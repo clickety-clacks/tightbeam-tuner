@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Native message field inset at the selected transcript edge, shaped like Chat's own composer:
-/// a rounded field with the agent's name as placeholder and a separate send button beside it.
+/// a rounded field with the agent name and reported model as placeholder, beside Send.
 /// An add button beside the status dot offers Paste, Photo Library and Camera when Chat accepts
 /// attachments, and is greyed out when it does not. Photos wait above the field until they are sent.
 struct NativeChatComposer: View {
@@ -75,6 +75,11 @@ struct NativeChatComposer: View {
         self.onFocusChange = onFocusChange
     }
 
+    private var placeholderName: String {
+        guard let name = bridge.agentName, !name.isEmpty else { return "Message" }
+        return name
+    }
+
     private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var canSend: Bool {
@@ -137,14 +142,32 @@ struct NativeChatComposer: View {
                         addAttachmentMenu
                             .padding(.vertical, statusVerticalGap)
 
-                        TextField(bridge.agentName ?? "Message", text: $draft, axis: .vertical)
+                        TextField(
+                            placeholderName, text: $draft,
+                            prompt: bridge.agentModel == nil ? nil : Text(""), axis: .vertical
+                        )
                             .lineLimit(1...6)
                             .foregroundStyle(Color.nordicText)
                             .focused($focused)
+                            .overlay(alignment: .leading) {
+                                if draft.isEmpty, let model = bridge.agentModel {
+                                    HStack(spacing: 0) {
+                                        Text(verbatim: placeholderName)
+                                        Text(verbatim: " • " + model)
+                                            .layoutPriority(1)
+                                    }
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .foregroundStyle(Color(uiColor: .placeholderText))
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                                }
+                            }
                             .padding(.trailing, 4)
                             .padding(.vertical, textFieldVerticalPadding)
                             .frame(minHeight: contentHeight, alignment: .center)
                             .accessibilityLabel("Message")
+                            .accessibilityHint(draft.isEmpty ? bridge.agentModel.map { "\(placeholderName) • \($0)" } ?? "" : "")
                     }
                     .padding(.vertical, glassVerticalInset)
                     .glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius, style: .continuous))

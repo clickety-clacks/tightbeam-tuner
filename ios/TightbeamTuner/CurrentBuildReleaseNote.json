@@ -1,17 +1,17 @@
 {
   "version": "1.0",
-  "build": 87,
-  "date": "November 28, 2026",
+  "build": 89,
+  "date": "December 1, 2026",
   "items": [
     {
-      "symbol": "iphone",
-      "title": "iOS feature changes",
-      "detail": "This build has no iOS feature changes."
+      "symbol": "text.bubble",
+      "title": "Running model in the message field",
+      "detail": "The native message field shows the agent name and its reported running model when Chat provides one."
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "No version-specific compatibility is verified for this build. It has not been verified with Tightbeam CLI 0.1.17 or Chat v0.1.104."
+      "detail": "No version-specific compatibility is verified for this build. It has not been verified with Tightbeam CLI 0.1.17 or Chat v0.1.136."
     },
     {
       "symbol": "exclamationmark.triangle",
