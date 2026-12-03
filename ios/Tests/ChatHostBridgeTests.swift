@@ -607,6 +607,84 @@ final class ChatHostBridgeTests: XCTestCase {
         XCTAssertEqual(PhotoDraftStore(root: root).load("agent:one"), [])
     }
 
+    // MARK: Running model
+    private func modelEvent(_ model: Any, lifetimeId: String = "l_test", sessionKey: String = "agent:test",
+                            version: Any = 1) -> [String: Any] {
+        ["version": version, "lifetimeId": lifetimeId, "sessionKey": sessionKey, "model": model]
+    }
+
+    func testAgentModelUpdatesAndNullClearsWithinReadyLifetime() {
+        let bridge = readyBridge()
+        XCTAssertNil(bridge.agentModel)
+        bridge.handle(type: "agent-model", event: modelEvent("Opus 5.5"))
+        XCTAssertEqual(bridge.agentModel, "Opus 5.5")
+        bridge.handle(type: "agent-model", event: modelEvent("Another model"))
+        XCTAssertEqual(bridge.agentModel, "Another model")
+        bridge.handle(type: "agent-model", event: modelEvent(NSNull()))
+        XCTAssertNil(bridge.agentModel)
+        XCTAssertTrue(bridge.isReady)
+    }
+
+    func testAgentModelIgnoresWrongTargetAndMalformedValues() {
+        let bridge = readyBridge()
+        bridge.handle(type: "agent-model", event: modelEvent("Current model"))
+        var missingModel = modelEvent(NSNull())
+        missingModel.removeValue(forKey: "model")
+        for event in [modelEvent(NSNull(), lifetimeId: "l_old"),
+                      modelEvent("Other", sessionKey: "agent:other"),
+                      modelEvent("Other", version: true),
+                      modelEvent("Other", version: 1.5),
+                      modelEvent("Other", version: 2),
+                      modelEvent(42), modelEvent(" "), modelEvent("one\ntwo"), missingModel] {
+            bridge.handle(type: "agent-model", event: event)
+            XCTAssertEqual(bridge.agentModel, "Current model")
+        }
+        bridge.handle(type: "lifetime-ended", event: ["lifetimeId": "l_old"])
+        XCTAssertEqual(bridge.agentModel, "Current model")
+    }
+
+    func testAgentModelClearsOnFeedLossAndRefreshesBeforeConnectedEvent() {
+        let bridge = readyBridge()
+        bridge.handle(type: "agent-model", event: modelEvent("Before loss"))
+        reportConnection(bridge, "reconnecting")
+        XCTAssertNil(bridge.agentModel)
+        XCTAssertTrue(bridge.isReady)
+
+        // Chat emits the updated label first, then announces the feed is connected again.
+        bridge.handle(type: "agent-model", event: modelEvent("After recovery"))
+        XCTAssertNil(bridge.agentModel)
+        reportConnection(bridge, "connected")
+        XCTAssertEqual(bridge.agentModel, "After recovery")
+
+        reportConnection(bridge, "disconnected")
+        reportConnection(bridge, "connected")
+        XCTAssertNil(bridge.agentModel)
+    }
+
+    func testAgentModelClearsOnReadinessAndPageChanges() {
+        let bridge = readyBridge()
+        bridge.handle(type: "agent-model", event: modelEvent("First"))
+        reportReady(bridge, lifetimeId: lifetime)
+        XCTAssertNil(bridge.agentModel)
+        bridge.handle(type: "agent-model", event: modelEvent("Refreshed"))
+        bridge.handle(type: "unavailable", event: ["lifetimeId": lifetime])
+        bridge.handle(type: "agent-model", event: modelEvent("Stale"))
+        XCTAssertNil(bridge.agentModel)
+
+        reportReady(bridge, lifetimeId: "l_next")
+        bridge.handle(type: "agent-model", event: modelEvent("Still stale"))
+        XCTAssertNil(bridge.agentModel)
+        bridge.handle(type: "agent-model", event: modelEvent("New", lifetimeId: "l_next"))
+        XCTAssertEqual(bridge.agentModel, "New")
+        bridge.handle(type: "lifetime-ended", event: ["lifetimeId": "l_next"])
+        XCTAssertNil(bridge.agentModel)
+
+        reportReady(bridge, lifetimeId: "l_reload")
+        bridge.handle(type: "agent-model", event: modelEvent("Reload", lifetimeId: "l_reload"))
+        bridge.pageStarted()
+        XCTAssertNil(bridge.agentModel)
+    }
+
     // MARK: Failed-turn restore (Chat's optional restore-requested event)
 
     private func restoreEvent(lifetimeId: String? = nil, sessionKey: String = "agent:test", messageId: String = "m_failed",
@@ -619,7 +697,7 @@ final class ChatHostBridgeTests: XCTestCase {
     }
 
     /// Runs the injected script in a bare JavaScript context, as the Chat page would see it.
-    func testDeclarationOptsIntoRestoreRequestedVersionOne() throws {
+    func testDeclarationOptsIntoRestoreAndAgentModelVersionOne() throws {
         let bridge = ChatHostBridge(chatURL: URL(string: "https://chat.example:9443/")!)
         let context = try XCTUnwrap(JSContext())
         context.evaluateScript("""
@@ -631,7 +709,7 @@ final class ChatHostBridgeTests: XCTestCase {
         let declaration = "window.__TIGHTBEAM_CHAT_HOST__"
         XCTAssertEqual(context.evaluateScript("JSON.stringify(\(declaration).versions)")?.toString(), "[1]")
         XCTAssertEqual(context.evaluateScript("JSON.stringify(\(declaration).events)")?.toString(),
-                       #"{"restore-requested":[1]}"#)
+                       #"{"restore-requested":[1],"agent-model":[1]}"#)
         XCTAssertTrue(context.evaluateScript("typeof \(declaration).onEvent === 'function'")?.toBool() ?? false)
 
         let elsewhere = try XCTUnwrap(JSContext())
