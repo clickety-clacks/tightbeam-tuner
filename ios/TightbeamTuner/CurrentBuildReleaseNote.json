@@ -11,7 +11,7 @@
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Send a text-only prompt. Then use Add attachment to choose a photo from Photo Library or use Paste with a copied image. Check that the photo previews and arrives with your prompt. Paired file/image sends, older-host behavior, and physical-device behavior remain unverified."
+      "detail": "Send a text-only prompt. Then use Add attachment to paste a copied image, select a photo from Photo Library, or take a photo with Camera on a supported device. Check that the photo previews and arrives with your prompt. Paired file/image sends, older-host behavior, and physical-device behavior remain unverified."
     },
     {
       "symbol": "info.circle",
