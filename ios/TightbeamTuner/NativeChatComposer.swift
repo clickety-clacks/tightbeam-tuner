@@ -16,7 +16,7 @@ struct NativeChatComposer: View {
     let glassHeight: CGFloat?
     let focusOnAppear: Bool
     let onFocusChange: (Bool) -> Void
-    @FocusState private var focused: Bool
+    @State private var focused = false
     @State private var showingStatus = false
     @State private var showingLibrary = false
     @State private var showingCamera = false
@@ -748,9 +748,9 @@ struct ComposerPasteDraft {
 }
 
 /// Only a user-initiated Paste reads providers. A normal text or image-only paste stays with UIKit.
-private struct ComposerPasteInput: UIViewRepresentable {
+struct ComposerPasteInput: UIViewRepresentable {
     @Binding var text: String
-    @FocusState.Binding var focused: Bool
+    @Binding var focused: Bool
     let onPaste: ([ComposerPasteItem], @escaping (String) -> Bool) -> Void
 
     func makeUIView(context: Context) -> Input {
@@ -803,8 +803,13 @@ private struct ComposerPasteInput: UIViewRepresentable {
             parent.text = textView.text
             textView.invalidateIntrinsicContentSize()
         }
-        func textViewDidBeginEditing(_ textView: UITextView) { parent.focused = true }
-        func textViewDidEndEditing(_ textView: UITextView) { parent.focused = false }
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            if !parent.focused { parent.focused = true }
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            if parent.focused { parent.focused = false }
+        }
     }
 
     final class Input: UITextView {
@@ -819,19 +824,31 @@ private struct ComposerPasteInput: UIViewRepresentable {
         }
 
         override func paste(_ sender: Any?) {
-            let items = UIPasteboard.general.itemProviders.compactMap(ComposerPasteItem.init)
-            guard items.contains(where: \.isFile), let onPaste else {
+            if !pasteFiles(from: UIPasteboard.general.itemProviders) {
                 super.paste(sender)
-                return
             }
+        }
+
+        func pasteFiles(from providers: [NSItemProvider]) -> Bool {
+            let items = providers.compactMap(ComposerPasteItem.init)
+            guard items.contains(where: \.isFile), let onPaste else { return false }
             let selection = selectedRange
             let original = text
             onPaste(items) { [weak self] plainText in
-                guard let self, isFirstResponder, text == original else { return false }
-                selectedRange = selection
-                insertText(plainText)
+                guard let self, text == original, selection.location != NSNotFound,
+                      NSMaxRange(selection) <= textStorage.length else { return false }
+                if isFirstResponder {
+                    selectedRange = selection
+                    insertText(plainText)
+                } else {
+                    // The same draft can finish a paste after UIKit dismisses the keyboard.
+                    textStorage.replaceCharacters(in: selection, with: plainText)
+                    selectedRange = NSRange(location: selection.location + plainText.utf16.count, length: 0)
+                    delegate?.textViewDidChange?(self)
+                }
                 return true
             }
+            return true
         }
     }
 }

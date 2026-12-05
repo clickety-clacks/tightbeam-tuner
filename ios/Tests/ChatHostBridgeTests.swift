@@ -618,6 +618,134 @@ final class ChatHostBridgeTests: XCTestCase {
         XCTAssertNil(rejected)
     }
 
+    func testNativeComposerKeepsTypingFocusAndHonorsOverlayAndRestore() async throws {
+        let bridge = readyBridge()
+        var draft = ""
+        let composer = NativeChatComposer(
+            draft: Binding(get: { draft }, set: { draft = $0 }), attachments: .constant([]),
+            pasteState: .constant(ComposerPasteState()), bridge: bridge, glassHeight: nil
+        ) { _ in }
+
+        try await withHostedComposer(composer) { field in
+            XCTAssertTrue(field.becomeFirstResponder())
+            try await waitForComposer("UIKit reports focus after editing begins") {
+                bridge.nativeComposerFocused
+            }
+            field.insertText("l")
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertTrue(field.isFirstResponder, "Updating the SwiftUI draft must retain the UIKit responder")
+            XCTAssertTrue(bridge.nativeComposerFocused)
+            field.insertText("eft")
+            XCTAssertEqual(draft, "left")
+
+            bridge.handle(type: "overlay", event: [
+                "event": "overlay", "version": 1, "lifetimeId": lifetime, "open": true
+            ])
+            try await waitForComposer("Opening the overlay releases the native responder") {
+                !field.isFirstResponder && !bridge.nativeComposerFocused
+            }
+            bridge.handle(type: "overlay", event: [
+                "event": "overlay", "version": 1, "lifetimeId": lifetime, "open": false
+            ])
+            try await waitForComposer("Closing the overlay returns focus to the native composer") {
+                field.isFirstResponder && bridge.nativeComposerFocused
+            }
+
+            XCTAssertTrue(field.resignFirstResponder())
+            try await waitForComposer("An intentional UIKit dismissal stays dismissed") {
+                !field.isFirstResponder && !bridge.nativeComposerFocused
+            }
+            bridge.handle(type: "restore-requested", event: restoreEvent(content: "restored"))
+            try await waitForComposer("Restore updates the draft and focuses the field") {
+                field.isFirstResponder && bridge.nativeComposerFocused && draft == "restored\n\nleft"
+            }
+            XCTAssertEqual(field.text, draft)
+            XCTAssertNil(bridge.lastCommandJSON)
+        }
+    }
+
+    func testLegacyMixedPastePreservesSelectedCaptionAfterFocusEnds() async throws {
+        let bridge = readyBridge(capabilities: ["attachments": [String: Any]()])
+        XCTAssertFalse(bridge.fileAttachmentsEnabled)
+        var draft = "left TARGET right"
+        var attachments: [ChatHostBridge.Attachment] = []
+        var pasteState = ComposerPasteState()
+        let composer = NativeChatComposer(
+            draft: Binding(get: { draft }, set: { draft = $0 }),
+            attachments: Binding(get: { attachments }, set: { attachments = $0 }),
+            pasteState: Binding(get: { pasteState }, set: { pasteState = $0 }),
+            bridge: bridge, glassHeight: nil
+        ) { _ in }
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data("file bytes".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let document = NSItemProvider()
+        document.suggestedName = "notes.txt"
+        document.registerFileRepresentation(forTypeIdentifier: UTType.plainText.identifier, fileOptions: [],
+                                            visibility: .all) { finish in
+            finish(url, false, nil)
+            return nil
+        }
+        let caption = NSItemProvider(object: "CENTER" as NSString)
+
+        try await withHostedComposer(composer) { field in
+            XCTAssertTrue(field.becomeFirstResponder())
+            try await waitForComposer("The native field is active before Paste") {
+                bridge.nativeComposerFocused
+            }
+            field.selectedRange = NSRange(location: 5, length: 6)
+            XCTAssertTrue(field.pasteFiles(from: [document, caption]))
+            XCTAssertNotNil(pasteState.pending)
+            XCTAssertTrue(field.resignFirstResponder())
+            try await waitForComposer("The mixed paste finishes with a rejected-file warning") {
+                pasteState.pending == nil && pasteState.issue != nil
+            }
+            XCTAssertFalse(field.isFirstResponder, "Completing the caption must leave the keyboard dismissed")
+            XCTAssertEqual(field.text, "left CENTER right")
+            XCTAssertEqual(draft, "left CENTER right")
+            XCTAssertEqual(field.selectedRange, NSRange(location: 11, length: 0))
+            XCTAssertTrue(attachments.isEmpty)
+            XCTAssertTrue(pasteState.issue?.affects(draft, attachments: attachments) == true)
+            XCTAssertFalse(composer.canSend)
+            XCTAssertNil(bridge.lastCommandJSON, "A rejected attachment must leave the draft unsent")
+        }
+    }
+
+    private func withHostedComposer(
+        _ composer: NativeChatComposer, exercise: (ComposerPasteInput.Input) async throws -> Void
+    ) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let controller = UIHostingController(rootView: composer)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previousWindow?.makeKey()
+        }
+        func findInput(in view: UIView) -> ComposerPasteInput.Input? {
+            if let input = view as? ComposerPasteInput.Input { return input }
+            for child in view.subviews {
+                if let input = findInput(in: child) { return input }
+            }
+            return nil
+        }
+        try await waitForComposer("The hosted composer mounts its production UITextView") {
+            findInput(in: controller.view) != nil
+        }
+        try await exercise(XCTUnwrap(findInput(in: controller.view)))
+    }
+
+    private func waitForComposer(_ description: String, until condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition() && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        _ = try XCTUnwrap(condition() ? true : nil, description)
+    }
+
     func testPartialPasteAffectsOnlyTheUnresolvedDraft() throws {
         let text = "Keep these pasted words"
         var scope = ComposerPasteDraft(text: text, attachments: [file])
