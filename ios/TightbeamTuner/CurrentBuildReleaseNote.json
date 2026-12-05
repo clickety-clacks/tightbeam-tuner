@@ -1,17 +1,22 @@
 {
   "version": "1.0",
-  "build": 88,
-  "date": "December 1, 2026",
+  "build": 89,
+  "date": "December 5, 2026",
   "items": [
     {
-      "symbol": "text.bubble",
-      "title": "Running model in the message field",
-      "detail": "The native message field shows the agent name and its reported running model when Chat provides one."
+      "symbol": "doc.on.clipboard",
+      "title": "File attachment bridge support",
+      "detail": "Tuner's native bridge can negotiate files with Chat and carry ordered attachments. The native composer cannot stage ordinary files from Paste or Files in this build."
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Send a text-only prompt. Then use Add attachment to paste a copied image, select a photo from Photo Library, or take a photo with Camera on a supported device. Check that the photo previews and arrives with your prompt. Paired file/image sends, older-host behavior, and physical-device behavior remain unverified."
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "No version-specific compatibility is verified for this build. It has not been verified with Tightbeam CLI 0.1.17 or Chat v0.1.136."
+      "detail": "No version-specific compatibility is verified for this build, including Tightbeam CLI 0.1.17 or 0.1.16 and Chat v0.1.127 or v0.1.126."
     },
     {
       "symbol": "exclamationmark.triangle",
