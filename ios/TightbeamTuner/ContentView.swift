@@ -23,6 +23,7 @@ struct ContentView: View {
     @AppStorage("composerDrafts") private var draftsData = Data()
     /// Photos in each agent's draft. Saved to disk like the text draft, so they survive Tuner ending.
     @State private var attachmentDrafts: [String: [ChatHostBridge.Attachment]] = [:]
+    @State private var draftPastes: [String: ComposerPasteState] = [:]
     private let photoDrafts = PhotoDraftStore()
 
     private var splitViewColumnVisibility: Binding<NavigationSplitViewVisibility> {
@@ -58,6 +59,13 @@ struct ContentView: View {
                 attachmentDrafts[agentID] = $0
                 photoDrafts.save($0, for: agentID)
             }
+        )
+    }
+
+    private func pasteBinding(for agentID: String) -> Binding<ComposerPasteState> {
+        Binding(
+            get: { draftPastes[agentID] ?? ComposerPasteState() },
+            set: { draftPastes[agentID] = $0.isEmpty ? nil : $0 }
         )
     }
 
@@ -117,6 +125,7 @@ struct ContentView: View {
                 if let agent = store.selectedAgent, let url = store.connection.chatURL(for: agent) {
                     AgentChatView(url: url, reloadToken: reloadToken, draft: draftBinding(for: agent.id),
                                   attachments: attachmentsBinding(for: agent.id),
+                                  pasteState: pasteBinding(for: agent.id),
                                   repliedFeed: repliedFeed,
                                   isCompact: horizontalSizeClass == .compact)
                         .id(agent.id)
@@ -353,6 +362,7 @@ private struct AgentChatView: View {
     let reloadToken: Int
     @Binding var draft: String
     @Binding var attachments: [ChatHostBridge.Attachment]
+    @Binding var pasteState: ComposerPasteState
     let repliedFeed: RepliedFeed
     let isCompact: Bool
     @State private var bridge: ChatHostBridge
@@ -364,6 +374,7 @@ private struct AgentChatView: View {
         reloadToken: Int,
         draft: Binding<String>,
         attachments: Binding<[ChatHostBridge.Attachment]>,
+        pasteState: Binding<ComposerPasteState>,
         repliedFeed: RepliedFeed,
         isCompact: Bool
     ) {
@@ -371,6 +382,7 @@ private struct AgentChatView: View {
         self.reloadToken = reloadToken
         _draft = draft
         _attachments = attachments
+        _pasteState = pasteState
         self.repliedFeed = repliedFeed
         self.isCompact = isCompact
         _bridge = State(initialValue: ChatHostBridge(
@@ -391,6 +403,7 @@ private struct AgentChatView: View {
                     NativeChatComposer(
                         draft: $draft,
                         attachments: $attachments,
+                        pasteState: $pasteState,
                         bridge: bridge,
                         glassHeight: isCompact ? NativeChatComposer.compactSearchHeight : nil
                     ) { _ in }
@@ -758,6 +771,7 @@ struct WI721CaptureFixtureView: View {
     @State private var selectedSessionKey: String? = WI721CaptureFixtureConfiguration.sessionKey
     @State private var preferredCompactColumn: NavigationSplitViewColumn = .detail
     @State private var draft = ""
+    @State private var pasteState = ComposerPasteState()
     @State private var attachments: [ChatHostBridge.Attachment] = []
     @State private var filterQuery = ""
     @State private var repliedFeed: RepliedFeed
@@ -797,6 +811,7 @@ struct WI721CaptureFixtureView: View {
                             reloadToken: 0,
                             draft: $draft,
                             attachments: $attachments,
+                            pasteState: $pasteState,
                             repliedFeed: repliedFeed,
                             isCompact: horizontalSizeClass == .compact
                         )

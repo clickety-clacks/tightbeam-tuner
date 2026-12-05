@@ -1,6 +1,7 @@
 import ImageIO
 import PhotosUI
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 /// Native message field inset at the selected transcript edge, shaped like Chat's own composer:
@@ -10,11 +11,12 @@ import UniformTypeIdentifiers
 struct NativeChatComposer: View {
     @Binding var draft: String
     @Binding var attachments: [ChatHostBridge.Attachment]
+    @Binding var pasteState: ComposerPasteState
     let bridge: ChatHostBridge
     let glassHeight: CGFloat?
     let focusOnAppear: Bool
     let onFocusChange: (Bool) -> Void
-    @FocusState private var focused: Bool
+    @State private var focused = false
     @State private var showingStatus = false
     @State private var showingLibrary = false
     @State private var showingCamera = false
@@ -62,6 +64,7 @@ struct NativeChatComposer: View {
     init(
         draft: Binding<String>,
         attachments: Binding<[ChatHostBridge.Attachment]>,
+        pasteState: Binding<ComposerPasteState>,
         bridge: ChatHostBridge,
         glassHeight: CGFloat?,
         focusOnAppear: Bool = false,
@@ -69,6 +72,7 @@ struct NativeChatComposer: View {
     ) {
         _draft = draft
         _attachments = attachments
+        _pasteState = pasteState
         self.bridge = bridge
         self.glassHeight = glassHeight
         self.focusOnAppear = focusOnAppear
@@ -82,8 +86,12 @@ struct NativeChatComposer: View {
 
     private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var canSend: Bool {
-        guard bridge.isReady, !bridge.isSending, loadingPhotos == 0 else { return false }
+    private var loadingPaste: Bool { pasteState.pending?.draft.stillTargets(draft, attachments: attachments) == true }
+
+    private var pasteIssueAffectsDraft: Bool { pasteState.issue?.affects(draft, attachments: attachments) == true }
+
+    var canSend: Bool {
+        guard bridge.isReady, !bridge.isSending, loadingPhotos == 0, !loadingPaste, !pasteIssueAffectsDraft else { return false }
         // Photos go only to a Chat that accepts them; otherwise Send waits rather than dropping them.
         if !attachments.isEmpty { return bridge.attachmentCapabilities != nil }
         return !trimmed.isEmpty
@@ -104,8 +112,19 @@ struct NativeChatComposer: View {
     var body: some View {
         GlassEffectContainer(spacing: Self.glassMergeSpacing) {
             VStack(alignment: .leading, spacing: 8) {
-                if !attachments.isEmpty || loadingPhotos > 0 {
-                    DraftAttachmentStrip(attachments: $attachments, loading: loadingPhotos)
+                if !attachments.isEmpty || loadingPhotos > 0 || loadingPaste {
+                    DraftAttachmentStrip(attachments: $attachments, loading: loadingPhotos + (loadingPaste ? 1 : 0))
+                }
+                if let issue = pasteState.issue, !loadingPaste,
+                   pasteIssueAffectsDraft || issue.stillTargets(draft, attachments: attachments) {
+                    HStack {
+                        Text("Some pasted content couldn’t be added.")
+                        Button(pasteIssueAffectsDraft ? "Continue with draft" : "Dismiss") { pasteState.issue = nil }
+                    }
+                    .font(TunerTypography.supporting)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .glassEffect(.regular, in: .capsule)
                 }
                 if let notice {
                     Label(notice, systemImage: "exclamationmark.circle")
@@ -142,19 +161,14 @@ struct NativeChatComposer: View {
                         addAttachmentMenu
                             .padding(.vertical, statusVerticalGap)
 
-                        TextField(
-                            placeholderName, text: $draft,
-                            prompt: bridge.agentModel == nil ? nil : Text(""), axis: .vertical
-                        )
-                            .lineLimit(1...6)
-                            .foregroundStyle(Color.nordicText)
-                            .focused($focused)
+                        ComposerPasteInput(text: $draft, focused: $focused, onPaste: acquirePaste)
                             .overlay(alignment: .leading) {
-                                if draft.isEmpty, let model = bridge.agentModel {
+                                if draft.isEmpty {
                                     HStack(spacing: 0) {
                                         Text(verbatim: placeholderName)
-                                        Text(verbatim: " • " + model)
-                                            .layoutPriority(1)
+                                        if let model = bridge.agentModel {
+                                            Text(verbatim: " • " + model).layoutPriority(1)
+                                        }
                                     }
                                     .lineLimit(1)
                                     .truncationMode(.tail)
@@ -197,8 +211,8 @@ struct NativeChatComposer: View {
         .padding(.horizontal, 12)
         .tint(Color.chatAccent)
         .animation(.default, value: notice)
-        .onChange(of: attachments) { attachmentProblem = nil }
-        .onChange(of: draft) { attachmentProblem = nil }
+        .onChange(of: attachments) { clearEditedDraftNotices() }
+        .onChange(of: draft) { clearEditedDraftNotices() }
         .onChange(of: focused, initial: true) { _, focused in
             bridge.nativeComposerFocused = focused
             onFocusChange(focused)
@@ -270,6 +284,89 @@ struct NativeChatComposer: View {
         guard let attachment, bridge.attachmentCapabilities?.accepts(attachment.mimeType) == true else { return false }
         attachments.append(attachment)
         return true
+    }
+
+    private func clearEditedDraftNotices() {
+        attachmentProblem = nil
+        if !loadingPaste { pasteState.pending = nil }
+        if !pasteIssueAffectsDraft { pasteState.issue = nil }
+    }
+
+    private func acquirePaste(_ items: [ComposerPasteItem], insertText: @escaping (String) -> Bool) {
+        if loadingPaste {
+            pasteState.pending?.hadAnotherPaste = true
+            return
+        }
+        let operation = ComposerPasteState.Pending(draft: ComposerPasteDraft(text: draft, attachments: attachments))
+        let phase = bridge.phase
+        pasteState.pending = operation
+        Task { @MainActor in
+            var affected = operation.draft
+            var failed = false
+            func isCurrent() -> Bool {
+                pasteState.isCurrent(operation.id, text: draft, attachments: attachments)
+            }
+            defer {
+                pasteState.complete(operation.id, text: draft, attachments: attachments, failed: failed)
+            }
+            var text: [String] = []
+            for item in items {
+                if case let .text(provider) = item {
+                    if let plainText = await ComposerPasteItem.plainText(from: provider) {
+                        text.append(plainText)
+                    } else {
+                        failed = true
+                    }
+                }
+            }
+            guard isCurrent() else { return }
+            if !text.isEmpty {
+                let pastedText = text.joined(separator: "\n")
+                if insertText(pastedText) {
+                    affected.text = draft
+                    pasteState.pending?.draft = affected
+                } else {
+                    failed = true
+                }
+            }
+            for item in items {
+                guard bridge.phase == phase, isCurrent() else {
+                    failed = true
+                    break
+                }
+                let attachment: ChatHostBridge.Attachment?
+                switch item {
+                case .text:
+                    continue
+                case let .image(provider, type):
+                    let data = await Self.loadImageData(from: provider, typeIdentifier: type.identifier)
+                    attachment = data.flatMap { PhotoAttachment.encoded($0, name: "pasted-image") }
+                case let .file(provider, type):
+                    guard bridge.fileAttachmentsEnabled, let limits = bridge.attachmentCapabilities else {
+                        failed = true
+                        continue
+                    }
+                    if let count = limits.maxAttachments, attachments.count >= count {
+                        failed = true
+                        continue
+                    }
+                    let remaining = limits.maxTotalBytes.map { total in
+                        attachments.reduce(total) { max(0, $0 - $1.data.count) }
+                    }
+                    let maxBytes = [limits.maxAttachmentBytes, remaining].compactMap { $0 }.min()
+                    attachment = await ComposerPasteItem.file(from: provider, type: type, maxBytes: maxBytes)
+                }
+                if let attachment, bridge.phase == phase, isCurrent(),
+                   bridge.acceptsAttachments(attachments + [attachment]) {
+                    attachments.append(attachment)
+                    affected.attachmentIDs.append(attachment.id)
+                    affected.pastedAttachmentIDs.insert(attachment.id)
+                    pasteState.pending?.draft = affected
+                } else {
+                    failed = true
+                }
+            }
+        }
     }
 
     private func addPastedPhotos(_ providers: [NSItemProvider]) {
@@ -364,6 +461,7 @@ struct NativeChatComposer: View {
     /// Edit and resend on a failed turn in Chat: the prompt comes back as a draft to edit, and goes
     /// out only when the person taps Send, as a new message.
     private func takeRestore(_ request: ChatHostBridge.RestoreRequest) {
+        pasteState = ComposerPasteState()
         bridge.restoreTaken(request)
         let lost = ChatHostBridge.apply(request, draft: &draft, attachments: &attachments) {
             bridge.acceptsAttachments($0)
@@ -384,6 +482,7 @@ struct NativeChatComposer: View {
         guard canSend else { return }
         let text = draft
         let files = attachments
+        pasteState = ComposerPasteState()
         draft = ""
         attachments = []
         attachmentProblem = nil
@@ -494,6 +593,17 @@ private struct DraftAttachmentThumbnail: View {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     Color.nordicSecondaryText.opacity(0.15)
+                        .overlay {
+                            if attachment.mimeType != "image/jpeg" && attachment.mimeType != "image/png" {
+                                VStack(spacing: 3) {
+                                    Image(systemName: "doc")
+                                    Text(verbatim: attachment.filename).lineLimit(1).truncationMode(.middle)
+                                }
+                                .font(.caption2)
+                                .padding(4)
+                                .accessibilityLabel(attachment.filename)
+                            }
+                        }
                 }
             }
             .frame(width: Self.size, height: Self.size)
@@ -512,6 +622,7 @@ private struct DraftAttachmentThumbnail: View {
         .padding(.top, 6)
         .padding(.trailing, 6)
         .task(id: attachment.id) {
+            guard attachment.mimeType == "image/jpeg" || attachment.mimeType == "image/png" else { return }
             let data = attachment.data
             let side = Self.size * displayScale
             image = await Task.detached {
@@ -584,5 +695,260 @@ private struct CameraCapture: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { finish(nil) }
+    }
+}
+
+/// In-memory paste state is owned by the same view that owns the agent's draft.
+struct ComposerPasteState {
+    struct Pending {
+        let id = UUID()
+        var draft: ComposerPasteDraft
+        var hadAnotherPaste = false
+    }
+
+    var pending: Pending?
+    var issue: ComposerPasteDraft?
+
+    var isEmpty: Bool { pending == nil && issue == nil }
+
+    func isCurrent(_ id: UUID, text: String, attachments: [ChatHostBridge.Attachment]) -> Bool {
+        guard let pending, pending.id == id else { return false }
+        return pending.draft.stillTargets(text, attachments: attachments)
+    }
+
+    mutating func complete(_ id: UUID, text: String, attachments: [ChatHostBridge.Attachment], failed: Bool) {
+        guard let pending, pending.id == id else { return }
+        defer { self.pending = nil }
+        if (failed || pending.hadAnotherPaste), pending.draft.stillTargets(text, attachments: attachments) {
+            issue = pending.draft
+        }
+    }
+}
+
+struct ComposerPasteDraft {
+    var text: String
+    var attachmentIDs: [UUID]
+    var pastedAttachmentIDs: Set<UUID> = []
+
+    init(text: String, attachments: [ChatHostBridge.Attachment]) {
+        self.text = text
+        attachmentIDs = attachments.map(\.id)
+    }
+
+    /// Previously staged files alone do not tie a new prompt to this paste.
+    func affects(_ draft: String, attachments: [ChatHostBridge.Attachment]) -> Bool {
+        attachments.contains { pastedAttachmentIDs.contains($0.id) }
+            || (!text.isEmpty && text == draft)
+            || (text.isEmpty && !attachmentIDs.isEmpty && stillTargets(draft, attachments: attachments))
+    }
+
+    func stillTargets(_ draft: String, attachments: [ChatHostBridge.Attachment]) -> Bool {
+        text == draft && attachmentIDs == attachments.map(\.id)
+    }
+}
+
+/// Only a user-initiated Paste reads providers. A normal text or image-only paste stays with UIKit.
+struct ComposerPasteInput: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    let onPaste: ([ComposerPasteItem], @escaping (String) -> Bool) -> Void
+
+    func makeUIView(context: Context) -> Input {
+        let view = Input()
+        view.delegate = context.coordinator
+        view.backgroundColor = .clear
+        view.textColor = UIColor(resource: .nordicText)
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.accessibilityIdentifier = "Message"
+        return view
+    }
+
+    func updateUIView(_ view: Input, context: Context) {
+        context.coordinator.parent = self
+        view.onPaste = onPaste
+        if view.text != text {
+            let selection = view.selectedRange
+            let length = (text as NSString).length
+            view.text = text
+            let start = min(selection.location, length)
+            view.selectedRange = NSRange(location: start, length: min(selection.length, length - start))
+        }
+        if focused && !view.isFirstResponder {
+            view.becomeFirstResponder()
+        } else if !focused && view.isFirstResponder {
+            view.resignFirstResponder()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Input, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let line = uiView.font?.lineHeight ?? 20
+        let maximum = ceil(6 * line)
+        uiView.isScrollEnabled = height > maximum
+        return CGSize(width: width, height: min(maximum, max(ceil(line), height)))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: ComposerPasteInput
+        init(parent: ComposerPasteInput) { self.parent = parent }
+        func textViewDidChange(_ textView: UITextView) {
+            parent.text = textView.text
+            textView.invalidateIntrinsicContentSize()
+        }
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            if !parent.focused { parent.focused = true }
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            if parent.focused { parent.focused = false }
+        }
+    }
+
+    final class Input: UITextView {
+        var onPaste: (([ComposerPasteItem], @escaping (String) -> Bool) -> Void)?
+
+        override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+            if action == #selector(paste(_:)), isEditable, UIPasteboard.general.types.contains(where: {
+                guard let type = UTType($0) else { return false }
+                return type == .fileURL || type == .data || ComposerPasteItem.isOrdinaryType(type)
+            }) { return true }
+            return super.canPerformAction(action, withSender: sender)
+        }
+
+        override func paste(_ sender: Any?) {
+            if !pasteFiles(from: UIPasteboard.general.itemProviders) {
+                super.paste(sender)
+            }
+        }
+
+        func pasteFiles(from providers: [NSItemProvider]) -> Bool {
+            let items = providers.compactMap(ComposerPasteItem.init)
+            guard items.contains(where: \.isFile), let onPaste else { return false }
+            let selection = selectedRange
+            let original = text
+            onPaste(items) { [weak self] plainText in
+                guard let self, text == original, selection.location != NSNotFound,
+                      NSMaxRange(selection) <= textStorage.length else { return false }
+                if isFirstResponder {
+                    selectedRange = selection
+                    insertText(plainText)
+                } else {
+                    // The same draft can finish a paste after UIKit dismisses the keyboard.
+                    textStorage.replaceCharacters(in: selection, with: plainText)
+                    selectedRange = NSRange(location: selection.location + plainText.utf16.count, length: 0)
+                    delegate?.textViewDidChange?(self)
+                }
+                return true
+            }
+            return true
+        }
+    }
+}
+
+@MainActor
+enum ComposerPasteItem {
+    case file(NSItemProvider, UTType)
+    case image(NSItemProvider, UTType)
+    case text(NSItemProvider)
+
+    init?(_ provider: NSItemProvider) {
+        let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }
+        let nameType = provider.suggestedName.flatMap { name in
+            UTType(filenameExtension: (name as NSString).pathExtension)
+        }
+        if types.contains(.fileURL) {
+            self = .file(provider, .fileURL)
+        } else if let type = types.first(where: Self.isOrdinaryType) {
+            self = .file(provider, type)
+        } else if let type = types.first(where: { $0.conforms(to: .image) }) {
+            self = .image(provider, type)
+        } else if let named = nameType, named.conforms(to: .text),
+                  let type = types.first(where: { $0.conforms(to: .text) }) {
+            self = .file(provider, type)
+        } else if provider.suggestedName != nil, types.contains(.data) {
+            self = .file(provider, .data)
+        } else if types.contains(where: { $0.conforms(to: .text) }) {
+            self = .text(provider)
+        } else {
+            return nil
+        }
+    }
+
+    var isFile: Bool {
+        if case .file = self { return true }
+        return false
+    }
+
+    static func isOrdinaryType(_ type: UTType) -> Bool {
+        type != .data && type != .content && type.conforms(to: .data)
+            && !type.conforms(to: .image) && !type.conforms(to: .text)
+            && !type.conforms(to: .url)
+    }
+
+    static func plainText(from provider: NSItemProvider) async -> String? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadObject(ofClass: NSString.self) { value, _ in
+                continuation.resume(returning: (value as? NSString).map { $0 as String })
+            }
+        }
+    }
+
+    static func file(from provider: NSItemProvider, type: UTType,
+                     maxBytes: Int?) async -> ChatHostBridge.Attachment? {
+        let suggestedName = provider.suggestedName
+        let typeID = type.identifier
+        let result: ReadableFile? = await withCheckedContinuation { continuation in
+            if type == .fileURL {
+                provider.loadItem(forTypeIdentifier: typeID, options: nil) { value, _ in
+                    let url = value as? URL
+                        ?? (value as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                    continuation.resume(returning: url.flatMap {
+                        readFile($0, suggestedName: nil, typeID: nil, maxBytes: maxBytes)
+                    })
+                }
+            } else {
+                provider.loadFileRepresentation(forTypeIdentifier: typeID) { url, _ in
+                    continuation.resume(returning: url.flatMap {
+                        readFile($0, suggestedName: suggestedName, typeID: typeID, maxBytes: maxBytes)
+                    })
+                }
+            }
+        }
+        return result.map { .init(filename: $0.filename, mimeType: $0.mimeType, data: $0.data) }
+    }
+
+    private struct ReadableFile: Sendable {
+        var filename: String
+        var mimeType: String
+        var data: Data
+    }
+
+    private nonisolated static func readFile(_ url: URL, suggestedName: String?, typeID: String?,
+                                             maxBytes: Int?) -> ReadableFile? {
+        guard url.isFileURL else { return nil }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentTypeKey]),
+              values.isRegularFile == true, let size = values.fileSize, size > 0,
+              maxBytes.map({ size <= $0 }) ?? true,
+              let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        let filename = suggestedName.map { ($0 as NSString).lastPathComponent } ?? url.lastPathComponent
+        let nameType = UTType(filenameExtension: (filename as NSString).pathExtension)
+        let providedType = typeID.flatMap { UTType($0) }
+        let mime = nameType?.preferredMIMEType ?? providedType?.preferredMIMEType
+            ?? values.contentType?.preferredMIMEType ?? "application/octet-stream"
+        guard size < Int.max else { return nil }
+        let data = try? file.read(upToCount: size + 1)
+        guard let data, data.count == size, !filename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return ReadableFile(filename: filename, mimeType: mime, data: data)
     }
 }

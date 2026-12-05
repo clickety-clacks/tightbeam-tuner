@@ -1,17 +1,17 @@
 {
   "version": "1.0",
-  "build": 89,
+  "build": 90,
   "date": "December 5, 2026",
   "items": [
     {
       "symbol": "doc.on.clipboard",
-      "title": "File attachment bridge support",
-      "detail": "Tuner's native bridge can negotiate files with Chat and carry ordered attachments. The native composer cannot stage ordinary files from Paste or Files in this build."
+      "title": "Paste files into messages",
+      "detail": "Copy files in Files and use Paste in Tuner’s message field to add them to your draft when Chat supports files. Review the filenames before sending. Tuner shows a warning if part of the paste could not be added."
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Send a text-only prompt. Then use Add attachment to paste a copied image, select a photo from Photo Library, or take a photo with Camera on a supported device. Check that the photo previews and arrives with your prompt. Paired file/image sends, older-host behavior, and physical-device behavior remain unverified."
+      "detail": "Copy a small PDF and a text document from Files and use Paste in the message field. Check the order and filenames in the draft, then send and verify the files arrive. Also try plain text and an image from Add attachment. If a file is rejected, confirm that Send waits for you to review the remaining draft."
     },
     {
       "symbol": "info.circle",
