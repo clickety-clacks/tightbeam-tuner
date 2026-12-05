@@ -177,6 +177,12 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
     @ObservationIgnored var nativeComposerFocused = false
     /// The agent's display name from Chat's latest `ready`.
     private(set) var agentName: String?
+    private var reportedAgentModel: String?
+
+    var agentModel: String? {
+        guard isReady, connection == .connected else { return nil }
+        return reportedAgentModel
+    }
     /// The gateway from Chat's latest `ready`.
     private(set) var gatewayOrigin: String?
     /// Why Chat last reported the conversation unavailable.
@@ -276,7 +282,10 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
           window.\(Self.declarationName) = Object.freeze({
             versions: [1],
             capabilities: Object.freeze({ fileAttachments: Object.freeze([1]) }),
-            events: Object.freeze({ 'restore-requested': Object.freeze([1]) }),
+            events: Object.freeze({
+              'restore-requested': Object.freeze([1]),
+              'agent-model': Object.freeze([1])
+            }),
             onEvent: (event) => handler.postMessage(JSON.stringify(event))
           });
         })();
@@ -361,6 +370,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
     }
 
     private func resetPageState() {
+        reportedAgentModel = nil
         unavailableReason = nil
         overlayOpen = false
         reconnectSupported = false
@@ -557,6 +567,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             // so a reconnect already being timed keeps its start.
             if currentLifetimeId != lifetimeId { clearReconnectStall() }
             reportedConnection = nil
+            reportedAgentModel = nil
             phase = .ready(lifetimeId: lifetimeId, sessionKey: sessionKey)
             hostModeDeclined = false
             agentName = event["agentDisplayName"] as? String ?? agentName
@@ -571,19 +582,34 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
         case "unavailable":
             if let lifetimeId, case let .ready(current, _) = phase, current == lifetimeId {
                 unavailableReason = event["reason"] as? String
+                reportedAgentModel = nil
                 phase = .unavailable(lifetimeId: lifetimeId)
                 fileAttachmentsEnabled = false
                 recoveryStateObserver?()
             }
         case "lifetime-ended":
-            if hostComposerActive, let lifetimeId {
+            if hostComposerActive, let lifetimeId, lifetimeId == currentLifetimeId {
                 unavailableReason = "lifetime-ended"
+                reportedAgentModel = nil
                 phase = .unavailable(lifetimeId: lifetimeId)
                 reconnectSupported = false
                 fileAttachmentsEnabled = false
                 reportedConnection = nil
                 clearReconnectStall()
                 recoveryStateObserver?()
+            }
+        case "agent-model":
+            guard let version = event["version"] as? NSNumber,
+                  CFGetTypeID(version) != CFBooleanGetTypeID(), version.doubleValue == 1,
+                  case let .ready(current, sessionKey) = phase,
+                  lifetimeId == current, event["sessionKey"] as? String == sessionKey else { return }
+            if event["model"] is NSNull {
+                reportedAgentModel = nil
+            } else if let model = event["model"] as? String,
+                      !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      model.rangeOfCharacter(from: .newlines) == nil {
+                // Chat may send the fresh label just before reporting the feed connected.
+                reportedAgentModel = model
             }
         case "restore-requested":
             // Only for the conversation this composer sends to now; an older lifetime's tap is dropped.
@@ -632,8 +658,12 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
                   lifetimeId == currentLifetimeId else { return }
             switch event["state"] as? String {
             case "connected": reportedConnection = .connected
-            case "reconnecting": reportedConnection = .reconnecting
-            case "disconnected": reportedConnection = .disconnected
+            case "reconnecting":
+                reportedAgentModel = nil
+                reportedConnection = .reconnecting
+            case "disconnected":
+                reportedAgentModel = nil
+                reportedConnection = .disconnected
             default: break
             }
             if reportedConnection != nil {

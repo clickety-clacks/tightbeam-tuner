@@ -1,17 +1,22 @@
 {
   "version": "1.0",
-  "build": 88,
-  "date": "November 28, 2026",
+  "build": 89,
+  "date": "December 5, 2026",
   "items": [
     {
       "symbol": "doc.on.clipboard",
       "title": "File attachment bridge support",
-      "detail": "Tuner's native Chat bridge now negotiates file attachments, validates the complete ordered payload against the session's advertised limits, and restores the full list or reports when unavailable. This bridge capability does not add native prompt paste controls. Existing JPEG and PNG attachment support remains available."
+      "detail": "Tuner can negotiate files with Chat, keep files and images in order, and restore the complete attachment list or show when it cannot. Native prompt paste controls are unchanged."
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "With Chat that offers file attachments, send a prompt with a file and an image through the attachment flow. Confirm both arrive in order. Edit and resend to check that the complete list returns. Confirm JPEG/PNG and text-only messages still work, and check fallback with an older Chat host if available. Paired Chat/Tuner sends, older-host behavior and physical devices have not been verified."
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: none verified. This build was not tested with Tightbeam CLI 0.1.17 or 0.1.16, or Chat v0.1.127 or v0.1.126."
+      "detail": "No version-specific compatibility is verified for this build, including Tightbeam CLI 0.1.17 or 0.1.16 and Chat v0.1.127 or v0.1.126."
     },
     {
       "symbol": "exclamationmark.triangle",
