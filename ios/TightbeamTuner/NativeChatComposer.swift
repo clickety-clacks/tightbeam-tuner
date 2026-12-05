@@ -12,7 +12,6 @@ struct NativeChatComposer: View {
     @Binding var draft: String
     @Binding var attachments: [ChatHostBridge.Attachment]
     let bridge: ChatHostBridge
-    @Binding var incompletePaste: Bool
     let glassHeight: CGFloat?
     let focusOnAppear: Bool
     let onFocusChange: (Bool) -> Void
@@ -24,6 +23,7 @@ struct NativeChatComposer: View {
     @State private var loadingPhotos = 0
     @State private var loadingPaste = false
     @State private var anotherPasteWhileLoading = false
+    @State private var pasteIssue: ComposerPasteDraft?
     @State private var attachmentProblem: String?
     /// Set when Edit and resend could not bring back the full failed prompt attachment manifest; cleared on Send.
     @State private var restoreProblem: String?
@@ -67,7 +67,6 @@ struct NativeChatComposer: View {
         draft: Binding<String>,
         attachments: Binding<[ChatHostBridge.Attachment]>,
         bridge: ChatHostBridge,
-        incompletePaste: Binding<Bool> = .constant(false),
         glassHeight: CGFloat?,
         focusOnAppear: Bool = false,
         onFocusChange: @escaping (Bool) -> Void
@@ -75,7 +74,6 @@ struct NativeChatComposer: View {
         _draft = draft
         _attachments = attachments
         self.bridge = bridge
-        _incompletePaste = incompletePaste
         self.glassHeight = glassHeight
         self.focusOnAppear = focusOnAppear
         self.onFocusChange = onFocusChange
@@ -88,8 +86,10 @@ struct NativeChatComposer: View {
 
     private var trimmed: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var pasteIssueAffectsDraft: Bool { pasteIssue?.affects(draft, attachments: attachments) == true }
+
     private var canSend: Bool {
-        guard bridge.isReady, !bridge.isSending, loadingPhotos == 0, !loadingPaste, !incompletePaste else { return false }
+        guard bridge.isReady, !bridge.isSending, loadingPhotos == 0, !loadingPaste, !pasteIssueAffectsDraft else { return false }
         // Photos go only to a Chat that accepts them; otherwise Send waits rather than dropping them.
         if !attachments.isEmpty { return bridge.attachmentCapabilities != nil }
         return !trimmed.isEmpty
@@ -113,10 +113,10 @@ struct NativeChatComposer: View {
                 if !attachments.isEmpty || loadingPhotos > 0 || loadingPaste {
                     DraftAttachmentStrip(attachments: $attachments, loading: loadingPhotos + (loadingPaste ? 1 : 0))
                 }
-                if incompletePaste && !loadingPaste {
+                if pasteIssue != nil && !loadingPaste {
                     HStack {
                         Text("Some pasted content couldn’t be added.")
-                        Button("Continue with draft") { incompletePaste = false }
+                        Button(pasteIssueAffectsDraft ? "Continue with draft" : "Dismiss") { pasteIssue = nil }
                     }
                     .font(TunerTypography.supporting)
                     .padding(.horizontal, 12)
@@ -208,8 +208,8 @@ struct NativeChatComposer: View {
         .padding(.horizontal, 12)
         .tint(Color.chatAccent)
         .animation(.default, value: notice)
-        .onChange(of: attachments) { attachmentProblem = nil }
-        .onChange(of: draft) { attachmentProblem = nil }
+        .onChange(of: attachments) { clearEditedDraftNotices() }
+        .onChange(of: draft) { clearEditedDraftNotices() }
         .onChange(of: focused, initial: true) { _, focused in
             bridge.nativeComposerFocused = focused
             onFocusChange(focused)
@@ -283,16 +283,20 @@ struct NativeChatComposer: View {
         return true
     }
 
+    private func clearEditedDraftNotices() {
+        attachmentProblem = nil
+        if !pasteIssueAffectsDraft { pasteIssue = nil }
+    }
+
     private func acquirePaste(_ items: [ComposerPasteItem], insertText: @escaping (String) -> Bool) {
         guard !loadingPaste else {
             anotherPasteWhileLoading = true
             return
         }
         anotherPasteWhileLoading = false
-        let wasIncomplete = incompletePaste
         let phase = bridge.phase
+        var affected = ComposerPasteDraft(text: draft, attachments: attachments)
         loadingPaste = true
-        incompletePaste = true
         Task { @MainActor in
             var failed = false
             var text: [String] = []
@@ -305,11 +309,19 @@ struct NativeChatComposer: View {
                     }
                 }
             }
-            if !text.isEmpty && (bridge.phase != phase || !insertText(text.joined(separator: "\n"))) {
-                failed = true
+            if !text.isEmpty {
+                let pastedText = text.joined(separator: "\n")
+                if insertText(pastedText) {
+                    affected.text = draft
+                } else {
+                    failed = true
+                }
             }
             for item in items {
-                guard bridge.phase == phase else { failed = true; break }
+                guard bridge.phase == phase, affected.stillTargets(draft, attachments: attachments) else {
+                    failed = true
+                    break
+                }
                 let attachment: ChatHostBridge.Attachment?
                 switch item {
                 case .text:
@@ -333,14 +345,18 @@ struct NativeChatComposer: View {
                     attachment = await ComposerPasteItem.file(from: provider, type: type, maxBytes: maxBytes)
                 }
                 if let attachment, bridge.phase == phase,
+                   affected.stillTargets(draft, attachments: attachments),
                    bridge.acceptsAttachments(attachments + [attachment]) {
                     attachments.append(attachment)
+                    affected.attachmentIDs.insert(attachment.id)
                 } else {
                     failed = true
                 }
             }
             loadingPaste = false
-            incompletePaste = wasIncomplete || failed || anotherPasteWhileLoading
+            if (failed || anotherPasteWhileLoading), affected.stillTargets(draft, attachments: attachments) {
+                pasteIssue = affected
+            }
         }
     }
 
@@ -436,6 +452,7 @@ struct NativeChatComposer: View {
     /// Edit and resend on a failed turn in Chat: the prompt comes back as a draft to edit, and goes
     /// out only when the person taps Send, as a new message.
     private func takeRestore(_ request: ChatHostBridge.RestoreRequest) {
+        pasteIssue = nil
         bridge.restoreTaken(request)
         let lost = ChatHostBridge.apply(request, draft: &draft, attachments: &attachments) {
             bridge.acceptsAttachments($0)
@@ -456,6 +473,7 @@ struct NativeChatComposer: View {
         guard canSend else { return }
         let text = draft
         let files = attachments
+        pasteIssue = nil
         draft = ""
         attachments = []
         attachmentProblem = nil
@@ -668,6 +686,26 @@ private struct CameraCapture: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { finish(nil) }
+    }
+}
+
+/// A partial paste belongs to the captured draft text and the attachments it left there.
+struct ComposerPasteDraft {
+    var text: String
+    var attachmentIDs: Set<UUID>
+
+    init(text: String, attachments: [ChatHostBridge.Attachment]) {
+        self.text = text
+        attachmentIDs = Set(attachments.map(\.id))
+    }
+
+    func affects(_ draft: String, attachments: [ChatHostBridge.Attachment]) -> Bool {
+        (!text.isEmpty && text == draft) || attachments.contains { attachmentIDs.contains($0.id) }
+    }
+
+    func stillTargets(_ draft: String, attachments: [ChatHostBridge.Attachment]) -> Bool {
+        affects(draft, attachments: attachments)
+            || (text.isEmpty && attachmentIDs.isEmpty && draft.isEmpty && attachments.isEmpty)
     }
 }
 

@@ -617,6 +617,30 @@ final class ChatHostBridgeTests: XCTestCase {
         XCTAssertNil(rejected)
     }
 
+    func testPartialPasteAffectsOnlyTheUnresolvedDraft() throws {
+        let text = "Keep these pasted words"
+        let scope = ComposerPasteDraft(text: text, attachments: [file])
+
+        XCTAssertTrue(scope.affects(text, attachments: [file]))
+        XCTAssertTrue(scope.affects(text, attachments: []))
+        XCTAssertFalse(scope.affects("An unrelated draft containing pasted words", attachments: []))
+        XCTAssertTrue(scope.affects("", attachments: [file]))
+        XCTAssertFalse(scope.affects("", attachments: []))
+        XCTAssertFalse(scope.stillTargets("A new prompt", attachments: [photo]))
+
+        let empty = ComposerPasteDraft(text: "", attachments: [])
+        XCTAssertTrue(empty.stillTargets("", attachments: []))
+        XCTAssertFalse(empty.affects("A new prompt", attachments: []))
+
+        let olderHost = readyBridge()
+        let next = "An unrelated text-only draft"
+        XCTAssertFalse(scope.affects(next, attachments: []))
+        olderHost.send(next)
+        let encoded = try command(olderHost)
+        XCTAssertEqual(encoded["content"] as? String, next)
+        XCTAssertNil(encoded["attachments"])
+    }
+
     func testFileSendPreservesOrderedBytesAndDuplicateManifestEntries() throws {
         let bridge = readyBridge(capabilities: [
             "attachments": [
