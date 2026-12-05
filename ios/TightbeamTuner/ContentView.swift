@@ -21,6 +21,7 @@ struct ContentView: View {
     /// Native composer drafts per agent. Kept in app defaults, not scene storage, so a draft
     /// survives a force-quit or iOS ending Tuner in the background. Send state is not kept.
     @AppStorage("composerDrafts") private var draftsData = Data()
+    @AppStorage("incompleteComposerPastes") private var incompletePastesData = Data()
     /// Photos in each agent's draft. Saved to disk like the text draft, so they survive Tuner ending.
     @State private var attachmentDrafts: [String: [ChatHostBridge.Attachment]] = [:]
     private let photoDrafts = PhotoDraftStore()
@@ -47,6 +48,17 @@ struct ContentView: View {
                 var drafts = (try? JSONDecoder().decode([String: String].self, from: draftsData)) ?? [:]
                 drafts[agentID] = value.isEmpty ? nil : value
                 draftsData = (try? JSONEncoder().encode(drafts)) ?? Data()
+            }
+        )
+    }
+
+    private func incompletePasteBinding(for agentID: String) -> Binding<Bool> {
+        Binding(
+            get: { (try? JSONDecoder().decode(Set<String>.self, from: incompletePastesData))?.contains(agentID) ?? false },
+            set: { blocked in
+                var drafts = (try? JSONDecoder().decode(Set<String>.self, from: incompletePastesData)) ?? []
+                if blocked { drafts.insert(agentID) } else { drafts.remove(agentID) }
+                if let data = try? JSONEncoder().encode(drafts) { incompletePastesData = data }
             }
         )
     }
@@ -117,6 +129,7 @@ struct ContentView: View {
                 if let agent = store.selectedAgent, let url = store.connection.chatURL(for: agent) {
                     AgentChatView(url: url, reloadToken: reloadToken, draft: draftBinding(for: agent.id),
                                   attachments: attachmentsBinding(for: agent.id),
+                                  incompletePaste: incompletePasteBinding(for: agent.id),
                                   repliedFeed: repliedFeed,
                                   isCompact: horizontalSizeClass == .compact)
                         .id(agent.id)
@@ -353,6 +366,7 @@ private struct AgentChatView: View {
     let reloadToken: Int
     @Binding var draft: String
     @Binding var attachments: [ChatHostBridge.Attachment]
+    @Binding var incompletePaste: Bool
     let repliedFeed: RepliedFeed
     let isCompact: Bool
     @State private var bridge: ChatHostBridge
@@ -364,6 +378,7 @@ private struct AgentChatView: View {
         reloadToken: Int,
         draft: Binding<String>,
         attachments: Binding<[ChatHostBridge.Attachment]>,
+        incompletePaste: Binding<Bool> = .constant(false),
         repliedFeed: RepliedFeed,
         isCompact: Bool
     ) {
@@ -371,6 +386,7 @@ private struct AgentChatView: View {
         self.reloadToken = reloadToken
         _draft = draft
         _attachments = attachments
+        _incompletePaste = incompletePaste
         self.repliedFeed = repliedFeed
         self.isCompact = isCompact
         _bridge = State(initialValue: ChatHostBridge(
@@ -392,6 +408,7 @@ private struct AgentChatView: View {
                         draft: $draft,
                         attachments: $attachments,
                         bridge: bridge,
+                        incompletePaste: $incompletePaste,
                         glassHeight: isCompact ? NativeChatComposer.compactSearchHeight : nil
                     ) { _ in }
                     .padding(.bottom, keyboardShown ? Self.keyboardGap : 0)

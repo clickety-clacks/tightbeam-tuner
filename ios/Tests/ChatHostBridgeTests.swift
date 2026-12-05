@@ -1,6 +1,7 @@
 import ImageIO
 import JavaScriptCore
 import UIKit
+import UniformTypeIdentifiers
 import XCTest
 import WebKit
 @testable import TightbeamTuner
@@ -541,6 +542,79 @@ final class ChatHostBridgeTests: XCTestCase {
         XCTAssertEqual(bridge.outgoing?.status, .accepted)
         report(bridge, "delivered", bridge.outgoing!.correlationId)
         XCTAssertEqual(bridge.outgoing?.status, .delivered)
+    }
+
+    func testNativeFileProviderPreservesOrderedBytesAndBridgeManifest() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let pdf = directory.appendingPathComponent("Quarterly résumé.pdf")
+        let pdfBytes = Data([0x25, 0x50, 0x44, 0x46, 0x00, 0xff])
+        try pdfBytes.write(to: pdf)
+
+        let pathProvider = NSItemProvider()
+        pathProvider.registerDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier, visibility: .all) { finish in
+            finish(pdf.dataRepresentation, nil)
+            return nil
+        }
+        let namedProvider = NSItemProvider()
+        namedProvider.suggestedName = "second.pdf"
+        namedProvider.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [],
+                                                 visibility: .all) { finish in
+            finish(pdf, false, nil)
+            return nil
+        }
+        let bridge = readyBridge(capabilities: [
+            "attachments": ["maxAttachments": 3, "maxAttachmentBytes": 20, "maxTotalBytes": 40],
+            "fileAttachments": 1
+        ])
+        var staged: [ChatHostBridge.Attachment] = []
+        for provider in [pathProvider, namedProvider, pathProvider] {
+            guard case let .file(source, type)? = ComposerPasteItem(provider) else {
+                XCTFail("Expected an actual file provider")
+                return
+            }
+            let candidate = await ComposerPasteItem.file(from: source, type: type, maxBytes: pdfBytes.count)
+            let attachment = try XCTUnwrap(candidate)
+            XCTAssertTrue(bridge.acceptsAttachments(staged + [attachment]))
+            staged.append(attachment)
+        }
+        bridge.send("Read these files", attachments: staged)
+        let encoded = try XCTUnwrap(try command(bridge)["attachments"] as? [[String: Any]])
+        XCTAssertEqual(encoded.compactMap { $0["filename"] as? String },
+                       ["Quarterly résumé.pdf", "second.pdf", "Quarterly résumé.pdf"])
+        XCTAssertEqual(encoded.compactMap { $0["mimeType"] as? String }, Array(repeating: "application/pdf", count: 3))
+        XCTAssertEqual(encoded.compactMap {
+            ($0["data"] as? String).flatMap { Data(base64Encoded: $0) }
+        }, Array(repeating: pdfBytes, count: 3))
+    }
+
+    func testNativeFileProviderRejectsOverLimitAndLeavesPlainTextDistinct() async throws {
+        let textProvider = NSItemProvider(object: "ordinary clipboard text" as NSString)
+        guard case let .text(provider)? = ComposerPasteItem(textProvider) else {
+            XCTFail("Plain text must stay on the native text route")
+            return
+        }
+        let text = await ComposerPasteItem.plainText(from: provider)
+        XCTAssertEqual(text, "ordinary clipboard text")
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        try Data("file bytes".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let fileProvider = NSItemProvider()
+        fileProvider.registerFileRepresentation(forTypeIdentifier: UTType.plainText.identifier, fileOptions: [],
+                                                 visibility: .all) { finish in
+            finish(url, false, nil)
+            return nil
+        }
+        fileProvider.suggestedName = "notes.txt"
+        guard case let .file(source, type)? = ComposerPasteItem(fileProvider) else {
+            XCTFail("A named text document must stage as a file")
+            return
+        }
+        let rejected = await ComposerPasteItem.file(from: source, type: type, maxBytes: 4)
+        XCTAssertNil(rejected)
     }
 
     func testFileSendPreservesOrderedBytesAndDuplicateManifestEntries() throws {
