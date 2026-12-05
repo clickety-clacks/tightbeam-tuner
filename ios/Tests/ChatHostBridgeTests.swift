@@ -1,5 +1,6 @@
 import ImageIO
 import JavaScriptCore
+import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import XCTest
@@ -619,7 +620,8 @@ final class ChatHostBridgeTests: XCTestCase {
 
     func testPartialPasteAffectsOnlyTheUnresolvedDraft() throws {
         let text = "Keep these pasted words"
-        let scope = ComposerPasteDraft(text: text, attachments: [file])
+        var scope = ComposerPasteDraft(text: text, attachments: [file])
+        scope.pastedAttachmentIDs.insert(file.id)
 
         XCTAssertTrue(scope.affects(text, attachments: [file]))
         XCTAssertTrue(scope.affects(text, attachments: []))
@@ -639,6 +641,39 @@ final class ChatHostBridgeTests: XCTestCase {
         let encoded = try command(olderHost)
         XCTAssertEqual(encoded["content"] as? String, next)
         XCTAssertNil(encoded["attachments"])
+    }
+
+    func testLatePasteCannotFollowReplacementTextWithTheSamePhoto() {
+        let original = "Read these files"
+        let replacement = "Send the photo by itself"
+        let photoDraft = [photo]
+        let operation = ComposerPasteState.Pending(draft: ComposerPasteDraft(text: original, attachments: photoDraft))
+        var state = ComposerPasteState(pending: operation)
+
+        XCTAssertTrue(state.isCurrent(operation.id, text: original, attachments: photoDraft))
+        XCTAssertFalse(state.isCurrent(operation.id, text: replacement, attachments: photoDraft))
+        state.complete(operation.id, text: replacement, attachments: photoDraft, failed: true)
+        XCTAssertTrue(state.isEmpty)
+        XCTAssertFalse(operation.draft.affects(replacement, attachments: photoDraft))
+    }
+
+    func testPartialPasteIssueSurvivesComposerRecreationForTheAffectedDraft() {
+        let original = "Send these together"
+        let bridge = readyBridge(capabilities: ["attachments": [String: Any]()])
+        let photos = [photo]
+        let operation = ComposerPasteState.Pending(draft: ComposerPasteDraft(text: original, attachments: photos))
+        var state = ComposerPasteState(pending: operation)
+        let binding = Binding(get: { state }, set: { state = $0 })
+
+        func makeComposer(_ text: String) -> NativeChatComposer {
+            NativeChatComposer(draft: .constant(text), attachments: .constant(photos),
+                               pasteState: binding, bridge: bridge, glassHeight: nil) { _ in }
+        }
+
+        XCTAssertFalse(makeComposer(original).canSend)
+        state.complete(operation.id, text: original, attachments: photos, failed: true)
+        XCTAssertFalse(makeComposer(original).canSend)
+        XCTAssertTrue(makeComposer("Only send the existing photo").canSend)
     }
 
     func testFileSendPreservesOrderedBytesAndDuplicateManifestEntries() throws {
