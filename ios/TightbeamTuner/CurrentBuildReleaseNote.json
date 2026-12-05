@@ -6,12 +6,12 @@
     {
       "symbol": "doc.on.clipboard",
       "title": "File attachment bridge support",
-      "detail": "Tuner can negotiate files with Chat, keep files and images in order, and restore the complete attachment list or show when it cannot. Native prompt paste controls are unchanged."
+      "detail": "Tuner's native bridge can negotiate files with Chat and carry ordered attachments. The native composer cannot stage ordinary files from Paste or Files in this build."
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "With Chat that offers file attachments, send a prompt with a file and an image through the attachment flow. Confirm both arrive in order. Edit and resend to check that the complete list returns. Confirm JPEG/PNG and text-only messages still work, and check fallback with an older Chat host if available. Paired Chat/Tuner sends, older-host behavior and physical devices have not been verified."
+      "detail": "Send a text-only prompt. Then use Add attachment to choose a photo from Photo Library or use Paste with a copied image. Check that the photo previews and arrives with your prompt. Paired file/image sends, older-host behavior, and physical-device behavior remain unverified."
     },
     {
       "symbol": "info.circle",
