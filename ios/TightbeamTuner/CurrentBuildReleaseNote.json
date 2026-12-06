@@ -11,7 +11,7 @@
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Copy a link and some formatted text in Safari, and text from Notes or Mail, then use Paste in the message field. Each should appear as text with no attachment. Also paste a PDF copied in Files and an image to confirm they still attach."
+      "detail": "Copy a link and some formatted text in Safari, and text from Notes or Mail, then use Paste in the message field. Each should appear as text with no attachment. Also paste a PDF copied in Files, and an image from Add attachment > Paste, to confirm they still attach."
     },
     {
       "symbol": "info.circle",

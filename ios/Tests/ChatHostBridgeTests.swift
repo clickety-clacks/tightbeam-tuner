@@ -690,6 +690,10 @@ final class ChatHostBridgeTests: XCTestCase {
         guard case .file? = ComposerPasteItem(pdf) else { return XCTFail("A copied PDF is a file") }
         guard case .file? = ComposerPasteItem(html) else { return XCTFail("A named HTML document is a file") }
         guard case .image? = ComposerPasteItem(png) else { return XCTFail("A copied image is still an image") }
+        for name in ["notes.md", "table.csv"] {
+            let document = dataProvider([(UTType.utf8PlainText.identifier, Data("a,b".utf8))], name: name)
+            guard case .file? = ComposerPasteItem(document) else { return XCTFail("\(name) offered as UTF-8 text is a file") }
+        }
 
         let caption = dataProvider(Self.richTextRepresentations)
         let items = [pdf, caption].compactMap(ComposerPasteItem.init)

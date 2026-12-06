@@ -870,7 +870,8 @@ enum ComposerPasteItem {
         let isDocument = !offersText || nameType.map { named in
             types.contains { registered in
                 ![UTType.item, .content, .data, .compositeContent].contains(registered)
-                    && (registered.conforms(to: named) || named.conforms(to: registered))
+                    && (registered.conforms(to: named) || named.conforms(to: registered)
+                        || (registered.conforms(to: .plainText) && named.conforms(to: .plainText)))
             }
         } == true
         if types.contains(.fileURL) {
