@@ -618,6 +618,134 @@ final class ChatHostBridgeTests: XCTestCase {
         XCTAssertNil(rejected)
     }
 
+    private func dataProvider(_ representations: [(String, Data)], name: String? = nil) -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.suggestedName = name
+        for (type, data) in representations {
+            provider.registerDataRepresentation(forTypeIdentifier: type, visibility: .all) { finish in
+                finish(data, nil)
+                return nil
+            }
+        }
+        return provider
+    }
+
+    private static let webArchiveBytes = Data("bplist00 web archive".utf8)
+    private static let richTextRepresentations: [(String, Data)] = [
+        ("com.apple.webarchive", webArchiveBytes),
+        ("com.apple.flat-rtfd", Data("rtfd".utf8)),
+        (UTType.rtf.identifier, Data("{\\rtf1 Copied words}".utf8)),
+        (UTType.html.identifier, Data("<b>Copied words</b>".utf8)),
+        (UTType.utf8PlainText.identifier, Data("Copied words".utf8))
+    ]
+
+    func testCopiedTextLinksAndRichTextStayTextDespiteWebArchiveForms() async throws {
+        let link = "https://example.com/article"
+        let safariLink = dataProvider([
+            ("com.apple.webarchive", Self.webArchiveBytes),
+            (UTType.url.identifier, Data(link.utf8)),
+            (UTType.utf8PlainText.identifier, Data(link.utf8))
+        ])
+        let titledLink = dataProvider([
+            (UTType.url.identifier, Data(link.utf8)),
+            ("com.apple.webarchive", Self.webArchiveBytes),
+            (UTType.utf8PlainText.identifier, Data(link.utf8))
+        ], name: "Example.com")
+        let richText = dataProvider(Self.richTextRepresentations)
+        let otherApp = dataProvider([
+            ("com.apple.flat-rtfd", Data("rtfd".utf8)),
+            (UTType.rtf.identifier, Data("{\\rtf1 Note}".utf8)),
+            (UTType.utf8PlainText.identifier, Data("Note".utf8))
+        ])
+        for (label, provider, expected) in [
+            ("Safari link", safariLink, link), ("titled link", titledLink, link),
+            ("Safari rich text", richText, "Copied words"), ("RTF from another app", otherApp, "Note")
+        ] {
+            guard case let .text(source)? = ComposerPasteItem(provider) else {
+                XCTFail("\(label) must paste as text, not a file")
+                continue
+            }
+            let text = await ComposerPasteItem.plainText(from: source)
+            XCTAssertEqual(text, expected, label)
+        }
+
+        let field = ComposerPasteInput.Input()
+        var reads = 0
+        field.onPaste = { _, _ in reads += 1 }
+        XCTAssertFalse(field.pasteFiles(from: [safariLink]), "A copied link stays with UIKit's text paste")
+        XCTAssertFalse(field.pasteFiles(from: [richText, otherApp]), "Copied rich text stays with UIKit's text paste")
+        XCTAssertEqual(reads, 0)
+    }
+
+    func testCopiedDocumentsStillStageAlongsideRichTextCaption() async throws {
+        let archive = dataProvider([("com.apple.webarchive", Self.webArchiveBytes)], name: "Saved page.webarchive")
+        guard case let .file(_, archiveType)? = ComposerPasteItem(archive) else {
+            return XCTFail("A web archive copied from Files is still a file")
+        }
+        XCTAssertEqual(archiveType.identifier, "com.apple.webarchive")
+
+        let pdf = dataProvider([(UTType.pdf.identifier, Data([0x25, 0x50, 0x44, 0x46]))], name: "report.pdf")
+        let html = dataProvider([(UTType.html.identifier, Data("<p>page</p>".utf8))], name: "page.html")
+        let png = dataProvider([(UTType.png.identifier, Data([0x89, 0x50, 0x4E, 0x47]))])
+        guard case .file? = ComposerPasteItem(pdf) else { return XCTFail("A copied PDF is a file") }
+        guard case .file? = ComposerPasteItem(html) else { return XCTFail("A named HTML document is a file") }
+        guard case .image? = ComposerPasteItem(png) else { return XCTFail("A copied image is still an image") }
+        for name in ["notes.md", "table.csv"] {
+            let document = dataProvider([(UTType.utf8PlainText.identifier, Data("a,b".utf8))], name: name)
+            guard case .file? = ComposerPasteItem(document) else { return XCTFail("\(name) offered as UTF-8 text is a file") }
+        }
+
+        let caption = dataProvider(Self.richTextRepresentations)
+        let items = [pdf, caption].compactMap(ComposerPasteItem.init)
+        XCTAssertEqual(items.map(\.isFile), [true, false], "Mixed paste keeps the file and the rich-text caption separate")
+
+        let field = ComposerPasteInput.Input()
+        var received: [ComposerPasteItem] = []
+        field.onPaste = { items, _ in received = items }
+        XCTAssertTrue(field.pasteFiles(from: [pdf, caption]))
+        XCTAssertEqual(received.map(\.isFile), [true, false])
+    }
+
+    func testPastingRichTextFromTheClipboardInsertsTextWithoutAttachments() async throws {
+        let bridge = readyBridge(capabilities: [
+            "attachments": ["maxAttachments": 3, "maxAttachmentBytes": 100_000, "maxTotalBytes": 200_000],
+            "fileAttachments": 1
+        ])
+        var draft = "See: "
+        var attachments: [ChatHostBridge.Attachment] = []
+        var pasteState = ComposerPasteState()
+        let composer = NativeChatComposer(
+            draft: Binding(get: { draft }, set: { draft = $0 }),
+            attachments: Binding(get: { attachments }, set: { attachments = $0 }),
+            pasteState: Binding(get: { pasteState }, set: { pasteState = $0 }),
+            bridge: bridge, glassHeight: nil
+        ) { _ in }
+        let link = "https://example.com/article"
+        let saved = UIPasteboard.general.items
+        defer { UIPasteboard.general.items = saved }
+        UIPasteboard.general.setItems([[
+            "com.apple.webarchive": Self.webArchiveBytes,
+            UTType.html.identifier: Data("<a href=\"\(link)\">\(link)</a>".utf8),
+            UTType.url.identifier: URL(string: link)!,
+            UTType.utf8PlainText.identifier: link
+        ]])
+
+        try await withHostedComposer(composer) { field in
+            XCTAssertTrue(field.becomeFirstResponder())
+            try await waitForComposer("The native field is active before Paste") {
+                bridge.nativeComposerFocused
+            }
+            field.selectedRange = NSRange(location: (draft as NSString).length, length: 0)
+            XCTAssertTrue(field.canPerformAction(#selector(UIResponderStandardEditActions.paste(_:)), withSender: nil))
+            field.paste(nil)
+            try await waitForComposer("The pasted link appears as text") { draft == "See: " + link }
+            XCTAssertEqual(field.text, "See: " + link)
+            XCTAssertTrue(attachments.isEmpty, "A copied link must not become a web archive attachment")
+            XCTAssertNil(pasteState.pending)
+            XCTAssertNil(pasteState.issue)
+        }
+    }
+
     func testNativeComposerKeepsTypingFocusAndHonorsOverlayAndRestore() async throws {
         let bridge = readyBridge()
         var draft = ""
