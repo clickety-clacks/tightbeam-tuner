@@ -864,16 +864,25 @@ enum ComposerPasteItem {
         let nameType = provider.suggestedName.flatMap { name in
             UTType(filenameExtension: (name as NSString).pathExtension)
         }
+        // Copied text, links and rich text also carry data-only forms such as a web archive or
+        // attributed string. They paste as text unless the provider's name says it is a document.
+        let offersText = types.contains { $0.conforms(to: .text) || $0.conforms(to: .url) }
+        let isDocument = !offersText || nameType.map { named in
+            types.contains { registered in
+                ![UTType.item, .content, .data, .compositeContent].contains(registered)
+                    && (registered.conforms(to: named) || named.conforms(to: registered))
+            }
+        } == true
         if types.contains(.fileURL) {
             self = .file(provider, .fileURL)
-        } else if let type = types.first(where: Self.isOrdinaryType) {
+        } else if isDocument, let type = types.first(where: Self.isOrdinaryType) {
             self = .file(provider, type)
         } else if let type = types.first(where: { $0.conforms(to: .image) }) {
             self = .image(provider, type)
-        } else if let named = nameType, named.conforms(to: .text),
+        } else if isDocument, let named = nameType, named.conforms(to: .text),
                   let type = types.first(where: { $0.conforms(to: .text) }) {
             self = .file(provider, type)
-        } else if provider.suggestedName != nil, types.contains(.data) {
+        } else if isDocument, provider.suggestedName != nil, types.contains(.data) {
             self = .file(provider, .data)
         } else if types.contains(where: { $0.conforms(to: .text) }) {
             self = .text(provider)
