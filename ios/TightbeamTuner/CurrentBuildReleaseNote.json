@@ -1,17 +1,17 @@
 {
   "version": "1.0",
-  "build": 91,
-  "date": "December 6, 2026",
+  "build": 92,
+  "date": "December 9, 2026",
   "items": [
     {
-      "symbol": "doc.on.clipboard",
-      "title": "Paste text and links normally",
-      "detail": "Text, links and formatted text copied from Safari or other apps paste as words in the message field again, instead of being added as a .webarchive attachment. Files copied in Files and images still attach as before."
+      "symbol": "info.circle",
+      "title": "See the agent's harness, model and effort",
+      "detail": "Tap the connection dot beside the message field to see the agent's harness, model and effort along with its connection details. They follow the agent list, so a switch to another harness or model shows the next time you open the details."
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Copy a link and some formatted text in Safari, and text from Notes or Mail, then use Paste in the message field. Each should appear as text with no attachment. Also paste a PDF copied in Files, and an image from Add attachment > Paste, to confirm they still attach."
+      "detail": "Open an agent's chat and tap the connection dot. Check that Harness, Model and Effort match the agent's caption in the agent list. Switch the agent to another model or harness, then open the details again and check they show the new values."
     },
     {
       "symbol": "info.circle",

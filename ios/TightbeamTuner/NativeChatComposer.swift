@@ -13,6 +13,8 @@ struct NativeChatComposer: View {
     @Binding var attachments: [ChatHostBridge.Attachment]
     @Binding var pasteState: ComposerPasteState
     let bridge: ChatHostBridge
+    /// The open agent's current roster entry, for the harness, model and effort in connection details.
+    let agent: Agent?
     let glassHeight: CGFloat?
     let focusOnAppear: Bool
     let onFocusChange: (Bool) -> Void
@@ -66,6 +68,7 @@ struct NativeChatComposer: View {
         attachments: Binding<[ChatHostBridge.Attachment]>,
         pasteState: Binding<ComposerPasteState>,
         bridge: ChatHostBridge,
+        agent: Agent? = nil,
         glassHeight: CGFloat?,
         focusOnAppear: Bool = false,
         onFocusChange: @escaping (Bool) -> Void
@@ -74,6 +77,7 @@ struct NativeChatComposer: View {
         _attachments = attachments
         _pasteState = pasteState
         self.bridge = bridge
+        self.agent = agent
         self.glassHeight = glassHeight
         self.focusOnAppear = focusOnAppear
         self.onFocusChange = onFocusChange
@@ -154,7 +158,7 @@ struct NativeChatComposer: View {
                         .padding(.vertical, statusVerticalGap)
                         .accessibilityLabel("Connection status: \(bridge.connection.label). Show details")
                         .popover(isPresented: $showingStatus) {
-                            ConnectionDetails(bridge: bridge) { showingStatus = false }
+                            ConnectionDetails(bridge: bridge, agent: agent) { showingStatus = false }
                                 .presentationCompactAdaptation(.popover)
                         }
 
@@ -514,6 +518,7 @@ extension ChatHostBridge.Connection {
 /// The details Chat's status popup shows, as far as Chat shares them with Tuner.
 private struct ConnectionDetails: View {
     let bridge: ChatHostBridge
+    let agent: Agent?
     let dismiss: () -> Void
 
     var body: some View {
@@ -527,6 +532,9 @@ private struct ConnectionDetails: View {
                 row("Gateway", bridge.gatewayOrigin)
                 row("Session", bridge.sessionKey)
                 row("Agent", bridge.agentName)
+                row("Harness", agent?.harness)
+                row("Model", agent?.model)
+                row("Effort", agent?.effort)
             }
             .font(TunerTypography.compactBody)
             if bridge.offersConnect {

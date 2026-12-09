@@ -123,7 +123,7 @@ struct ContentView: View {
         } detail: {
             Group {
                 if let agent = store.selectedAgent, let url = store.connection.chatURL(for: agent) {
-                    AgentChatView(url: url, reloadToken: reloadToken, draft: draftBinding(for: agent.id),
+                    AgentChatView(url: url, reloadToken: reloadToken, agent: agent, draft: draftBinding(for: agent.id),
                                   attachments: attachmentsBinding(for: agent.id),
                                   pasteState: pasteBinding(for: agent.id),
                                   repliedFeed: repliedFeed,
@@ -360,6 +360,7 @@ private struct AgentChatView: View {
 
     let url: URL
     let reloadToken: Int
+    let agent: Agent?
     @Binding var draft: String
     @Binding var attachments: [ChatHostBridge.Attachment]
     @Binding var pasteState: ComposerPasteState
@@ -372,6 +373,7 @@ private struct AgentChatView: View {
     init(
         url: URL,
         reloadToken: Int,
+        agent: Agent?,
         draft: Binding<String>,
         attachments: Binding<[ChatHostBridge.Attachment]>,
         pasteState: Binding<ComposerPasteState>,
@@ -380,6 +382,7 @@ private struct AgentChatView: View {
     ) {
         self.url = url
         self.reloadToken = reloadToken
+        self.agent = agent
         _draft = draft
         _attachments = attachments
         _pasteState = pasteState
@@ -405,6 +408,7 @@ private struct AgentChatView: View {
                         attachments: $attachments,
                         pasteState: $pasteState,
                         bridge: bridge,
+                        agent: agent,
                         glassHeight: isCompact ? NativeChatComposer.compactSearchHeight : nil
                     ) { _ in }
                     .padding(.bottom, keyboardShown ? Self.keyboardGap : 0)
@@ -809,6 +813,7 @@ struct WI721CaptureFixtureView: View {
                         AgentChatView(
                             url: chatURL,
                             reloadToken: 0,
+                            agent: nil,
                             draft: $draft,
                             attachments: $attachments,
                             pasteState: $pasteState,
