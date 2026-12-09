@@ -532,7 +532,15 @@ private struct ConnectionDetails: View {
                 row("Gateway", bridge.gatewayOrigin)
                 row("Session", bridge.sessionKey)
                 row("Agent", bridge.agentName)
-                row("Harness", agent?.harness)
+                GridRow {
+                    Text("Harness").foregroundStyle(Color.nordicSecondaryText)
+                    HStack(spacing: 5) {
+                        if let maker = agent?.harnessMaker {
+                            HarnessMakerLogo(maker: maker, size: 13, relativeTo: .callout)
+                        }
+                        Text(agent?.harness ?? "Unavailable").textSelection(.enabled)
+                    }
+                }
                 row("Model", agent?.model)
                 row("Effort", agent?.effort)
             }
