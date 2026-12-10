@@ -456,7 +456,26 @@ struct AgentSectionCounts {
     }
 }
 
-/// An agent's name with its archetype as a caption below.
+/// The logo of the company that makes an agent's current harness, scaled with the text beside it.
+struct HarnessMakerLogo: View {
+    let maker: Agent.HarnessMaker
+    @ScaledMetric private var size: CGFloat
+
+    init(maker: Agent.HarnessMaker, size: CGFloat, relativeTo textStyle: Font.TextStyle) {
+        self.maker = maker
+        _size = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
+    }
+
+    var body: some View {
+        Image(maker.logo)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityLabel(maker.name)
+    }
+}
+
+/// An agent's name with its harness maker's logo, archetype, model and effort as a caption below.
 private struct AgentRowLabel: View {
     let agent: Agent
     var contextOnly = false
@@ -467,10 +486,17 @@ private struct AgentRowLabel: View {
         let text = VStack(alignment: .leading, spacing: 1) {
             Text(agent.name)
                 .foregroundStyle(contextOnly ? Color.nordicSecondaryText : Color.nordicText)
-            if let rowDescription = agent.rowDescription {
-                Text(rowDescription)
-                    .font(TunerTypography.caption)
-                    .foregroundStyle(Color.nordicSecondaryText)
+            if agent.rowDescription != nil || agent.harnessMaker != nil {
+                HStack(spacing: 4) {
+                    if let maker = agent.harnessMaker {
+                        HarnessMakerLogo(maker: maker, size: 11, relativeTo: .caption)
+                    }
+                    if let rowDescription = agent.rowDescription {
+                        Text(rowDescription)
+                    }
+                }
+                .font(TunerTypography.caption)
+                .foregroundStyle(Color.nordicSecondaryText)
             }
         }
         if waitingForReply {

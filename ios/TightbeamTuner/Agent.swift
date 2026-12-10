@@ -14,6 +14,22 @@ struct Agent: Codable, Identifiable, Hashable, Sendable {
     let model: String?
     let effort: String?
 
+    struct HarnessMaker: Hashable {
+        let logo: String
+        let name: String
+    }
+
+    /// The company that makes the harness the agent runs on now (not its model's maker).
+    var harnessMaker: HarnessMaker? {
+        switch harness?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "claude": HarnessMaker(logo: "MakerAnthropic", name: "Anthropic")
+        case "codex": HarnessMaker(logo: "MakerOpenAI", name: "OpenAI")
+        case "antigravity": HarnessMaker(logo: "MakerGoogle", name: "Google")
+        case "pi": HarnessMaker(logo: "MakerEarendil", name: "Earendil")
+        default: nil
+        }
+    }
+
     var rowDescription: String? {
         let archetype = archetype?.trimmingCharacters(in: .whitespacesAndNewlines)
         let runtimeDetails = [model, effort]

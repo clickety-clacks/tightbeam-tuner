@@ -1,17 +1,17 @@
 {
   "version": "1.0",
-  "build": 92,
+  "build": 93,
   "date": "December 9, 2026",
   "items": [
     {
-      "symbol": "info.circle",
-      "title": "See the agent's harness, model and effort",
-      "detail": "Tap the connection dot beside the message field to see the agent's harness, model and effort along with its connection details. They follow the agent list, so a switch to another harness or model shows the next time you open the details."
+      "symbol": "person.2",
+      "title": "See who makes each agent's harness",
+      "detail": "Each agent's caption in Replies, Recent and Agents starts with the logo of the company that makes the harness it runs on: Anthropic for Claude, OpenAI for Codex, Google for Antigravity and Earendil for Pi. The same logo appears beside Harness when you tap the connection dot. It changes when an agent switches harness."
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Open an agent's chat and tap the connection dot. Check that Harness, Model and Effort match the agent's caption in the agent list. Switch the agent to another model or harness, then open the details again and check they show the new values."
+      "detail": "Look at the agent list and check that each agent's caption begins with the logo for its harness, followed by its archetype, model and effort as before. Tap the connection dot in a chat and check the same logo appears beside Harness. Switch an agent to another harness and check its logo changes."
     },
     {
       "symbol": "info.circle",
