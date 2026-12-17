@@ -456,25 +456,6 @@ struct AgentSectionCounts {
     }
 }
 
-/// The logo of the company that makes an agent's current harness, scaled with the text beside it.
-struct HarnessMakerLogo: View {
-    let maker: Agent.HarnessMaker
-    @ScaledMetric private var size: CGFloat
-
-    init(maker: Agent.HarnessMaker, size: CGFloat, relativeTo textStyle: Font.TextStyle) {
-        self.maker = maker
-        _size = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
-    }
-
-    var body: some View {
-        Image(maker.logo)
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
-            .accessibilityLabel(maker.name)
-    }
-}
-
 /// An agent's name with its harness maker's logo, archetype, model and effort as a caption below.
 private struct AgentRowLabel: View {
     let agent: Agent
@@ -920,67 +901,3 @@ struct WI721CaptureFixtureConfiguration {
     }
 }
 #endif
-
-/// Photos in each agent's draft, kept in Application Support so they survive Tuner ending as the
-/// text draft does. One folder per agent holds a manifest and one file per photo.
-/// Send state is not kept: after a relaunch, sending the restored draft is a new message with a new
-/// correlation, as it is for a restored text draft.
-final class PhotoDraftStore {
-    private struct Entry: Codable {
-        let id: UUID
-        let filename: String
-        let mimeType: String
-    }
-
-    private let root: URL
-    private var loaded: [String: [ChatHostBridge.Attachment]] = [:]
-
-    init(root: URL = URL.applicationSupportDirectory.appending(path: "ComposerPhotoDrafts", directoryHint: .isDirectory)) {
-        self.root = root
-    }
-
-    private func folder(for agentID: String) -> URL {
-        root.appending(path: Data(agentID.utf8).map { String(format: "%02x", $0) }.joined(), directoryHint: .isDirectory)
-    }
-
-    func load(_ agentID: String) -> [ChatHostBridge.Attachment] {
-        if let cached = loaded[agentID] { return cached }
-        let folder = folder(for: agentID)
-        let entries = (try? Data(contentsOf: folder.appending(path: "manifest.json")))
-            .flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
-        let attachments = entries.compactMap { entry in
-            (try? Data(contentsOf: folder.appending(path: entry.id.uuidString))).map {
-                ChatHostBridge.Attachment(id: entry.id, filename: entry.filename, mimeType: entry.mimeType, data: $0)
-            }
-        }
-        loaded[agentID] = attachments
-        return attachments
-    }
-
-    func save(_ attachments: [ChatHostBridge.Attachment], for agentID: String) {
-        loaded[agentID] = attachments
-        let folder = folder(for: agentID)
-        let manager = FileManager.default
-        guard !attachments.isEmpty else {
-            try? manager.removeItem(at: folder)
-            return
-        }
-        do {
-            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-            for attachment in attachments {
-                let file = folder.appending(path: attachment.id.uuidString)
-                if !manager.fileExists(atPath: file.path(percentEncoded: false)) {
-                    try attachment.data.write(to: file, options: .atomic)
-                }
-            }
-            let manifest = attachments.map { Entry(id: $0.id, filename: $0.filename, mimeType: $0.mimeType) }
-            try JSONEncoder().encode(manifest).write(to: folder.appending(path: "manifest.json"), options: .atomic)
-            let kept = Set(attachments.map(\.id.uuidString) + ["manifest.json"])
-            for name in (try? manager.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? [] where !kept.contains(name) {
-                try? manager.removeItem(at: folder.appending(path: name))
-            }
-        } catch {
-            // The photos stay in the draft for this run; only their survival across a relaunch is lost.
-        }
-    }
-}

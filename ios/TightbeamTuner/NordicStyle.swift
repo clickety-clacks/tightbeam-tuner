@@ -56,3 +56,22 @@ extension View {
             .font(TunerTypography.body)
     }
 }
+
+/// The logo of the company that makes an agent's current harness, scaled with the text beside it.
+struct HarnessMakerLogo: View {
+    let maker: Agent.HarnessMaker
+    @ScaledMetric private var size: CGFloat
+
+    init(maker: Agent.HarnessMaker, size: CGFloat, relativeTo textStyle: Font.TextStyle) {
+        self.maker = maker
+        _size = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
+    }
+
+    var body: some View {
+        Image(maker.logo)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityLabel(maker.name)
+    }
+}
