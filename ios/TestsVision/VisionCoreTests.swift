@@ -1,0 +1,192 @@
+import Foundation
+import XCTest
+@testable import TightbeamTunerVision
+
+@MainActor
+final class VisionCoreTests: XCTestCase {
+    private func makeDefaults() throws -> (UserDefaults, String) {
+        let suite = "TunerVisionTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        return (defaults, suite)
+    }
+
+    private func makeConnection() -> Connection {
+        var connection = Connection()
+        connection.chatServer = "https://chat.example.test"
+        connection.gateway = "https://gateway.example.test"
+        connection.sshHost = "server.example.test"
+        connection.sshUser = "tester"
+        connection.tightbeamUser = "tester"
+        return connection
+    }
+
+    private func decodeAgent(
+        id: String,
+        name: String,
+        state: String = "active",
+        archetype: String? = nil,
+        harness: String? = nil,
+        model: String? = nil,
+        effort: String? = nil
+    ) throws -> Agent {
+        var payload: [String: Any] = [
+            "sessionKey": id,
+            "displayName": name,
+            "state": state
+        ]
+        if let archetype { payload["archetype"] = archetype }
+        if let harness { payload["harness"] = harness }
+        if let model { payload["model"] = model }
+        if let effort { payload["effort"] = effort }
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        return try JSONDecoder().decode(Agent.self, from: data)
+    }
+
+    private func decodeMessage(_ json: String) throws -> RepliedMessage {
+        try JSONDecoder().decode(RepliedMessage.self, from: Data(json.utf8))
+    }
+
+    func testSpotlightSearchMatchesWordsAcrossNameAndArchetypeAndRanksExactThenPrefixThenAlpha() throws {
+        let agents = [
+            try decodeAgent(id: "s_1", name: "Spatial Tuner", archetype: "coder"),
+            try decodeAgent(id: "s_2", name: "Tuner", archetype: "exec"),
+            try decodeAgent(id: "s_3", name: "Tuner Core", archetype: "coder"),
+            try decodeAgent(id: "s_4", name: "Alpha Reviewer", archetype: "tuner"),
+            try decodeAgent(id: "s_5", name: "Tuner Retired", state: "retired", archetype: "coder")
+        ]
+
+        XCTAssertTrue(SpotlightAgentSearch.matching(agents, query: "").isEmpty)
+        XCTAssertTrue(SpotlightAgentSearch.matching(agents, query: "   \n  ").isEmpty)
+
+        // Exact name match ("Tuner") -> prefix match ("Tuner Core") -> remaining alphabetically ("Alpha Reviewer", "Spatial Tuner"); retired excluded.
+        let singleWord = SpotlightAgentSearch.matching(agents, query: "tuner")
+        XCTAssertEqual(singleWord.map(\.id), ["s_2", "s_3", "s_4", "s_1"])
+
+        // Multi-word matches across both name and archetype.
+        let multiWord = SpotlightAgentSearch.matching(agents, query: "tuner coder")
+        XCTAssertEqual(multiWord.map(\.id), ["s_1", "s_3"])
+
+        let caseInsensitive = SpotlightAgentSearch.matching(agents, query: "EXEC TUNER")
+        XCTAssertEqual(caseInsensitive.map(\.id), ["s_2"])
+    }
+
+    func testRepliesOnlyListKeepsOpenWindowsVisibleAndExcludesIdleRecentAgents() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = TunerStore(defaults: defaults)
+        let feed = RepliedFeed(defaults: defaults)
+        let connection = makeConnection()
+        store.connection = connection
+        feed.activateConnection(connection)
+
+        let idleAgent = try decodeAgent(id: "agent:idle", name: "Idle Agent", archetype: "coder")
+        let openAgent = try decodeAgent(id: "agent:open", name: "Open Agent", archetype: "coder")
+        store.agents = [idleAgent, openAgent]
+
+        let model = VisionAppModel(store: store, repliedFeed: feed, defaults: defaults)
+
+        // Opening agents does not add idle agents to Replies (no Recent section).
+        model.openAgent(idleAgent)
+        model.openAgent(openAgent)
+        model.markSharedWindowOpened(openAgent.id)
+        XCTAssertNil(model.repliedFeed.shownSessionKey)
+        XCTAssertTrue(model.repliesAgents.isEmpty)
+
+        // Prompt submitted for an already-open window keeps it visible in Replies while waiting.
+        model.repliedFeed.observePromptStatus(.accepted, sessionKey: openAgent.id, correlationID: "p1")
+        XCTAssertEqual(model.repliesAgents.map(\.id), [openAgent.id])
+        XCTAssertEqual(model.repliedFeed.state.rowIndicator(for: openAgent.id), .waiting)
+
+        // Assistant reply arrives while the window is open: still visible in Replies!
+        let reply = try decodeMessage(#"{"seq":10,"sessionKey":"agent:open","role":"assistant","turnIncludesHuman":true}"#)
+        model.repliedFeed.apply(.message(reply), userID: "tester")
+        XCTAssertEqual(model.repliesAgents.map(\.id), [openAgent.id])
+        XCTAssertEqual(model.repliedFeed.state.rowIndicator(for: openAgent.id), .reply)
+
+        // Chat URL remains valid even if the agent is removed/retired from the roster.
+        store.agents.removeAll { $0.id == openAgent.id }
+        let url = try XCTUnwrap(model.chatURL(for: openAgent.id))
+        let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        XCTAssertEqual(items.first(where: { $0.name == "session" })?.value, openAgent.id)
+    }
+
+    func testFlameStateLifecycleWorkingAnsweredInteractionAndNextPrompt() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = TunerStore(defaults: defaults)
+        let feed = RepliedFeed(defaults: defaults)
+        let connection = makeConnection()
+        store.connection = connection
+        feed.activateConnection(connection)
+
+        let agent = try decodeAgent(id: "agent:flame", name: "Flame Agent", archetype: "coder")
+        store.agents = [agent]
+
+        let model = VisionAppModel(store: store, repliedFeed: feed, defaults: defaults)
+        model.openAgent(agent)
+
+        // 1. Starts with no flame.
+        XCTAssertEqual(model.flameState(for: agent.id), .none)
+
+        // 2. Prompt accepted -> yellow working flame.
+        model.repliedFeed.observePromptStatus(.accepted, sessionKey: agent.id, correlationID: "c_1")
+        XCTAssertEqual(model.flameState(for: agent.id), .working)
+
+        // 3. Assistant replies -> green answered flame.
+        let userMsg1 = try decodeMessage(#"{"seq":1,"sessionKey":"agent:flame","role":"user","clientMessageId":"c_1"}"#)
+        let reply1 = try decodeMessage(#"{"seq":2,"sessionKey":"agent:flame","role":"assistant","turnIncludesHuman":true}"#)
+        model.repliedFeed.apply(.message(userMsg1), userID: "tester")
+        model.repliedFeed.apply(.message(reply1), userID: "tester")
+        XCTAssertEqual(model.flameState(for: agent.id), .answered)
+
+        // 4. User interacts with the chat window -> green flame clears to .none.
+        model.recordWindowInteraction(for: agent.id)
+        XCTAssertEqual(model.flameState(for: agent.id), .none)
+        XCTAssertTrue(model.repliesAgents.isEmpty)
+
+        // 5. User submits a follow-up prompt -> yellow working flame returns.
+        model.repliedFeed.observePromptStatus(.accepted, sessionKey: agent.id, correlationID: "c_2")
+        XCTAssertEqual(model.flameState(for: agent.id), .working)
+
+        // 6. If that prompt fails -> flame clears back to .none.
+        model.repliedFeed.observePromptStatus(.failed("network"), sessionKey: agent.id, correlationID: "c_2")
+        XCTAssertEqual(model.flameState(for: agent.id), .none)
+    }
+
+    func testSharedAndImmersiveWindowTrackingPreservesOpenChatsAcrossTransition() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = TunerStore(defaults: defaults)
+        let feed = RepliedFeed(defaults: defaults)
+        let agentA = try decodeAgent(id: "agent:a", name: "Agent A")
+        let agentB = try decodeAgent(id: "agent:b", name: "Agent B")
+        store.agents = [agentA, agentB]
+
+        let model = VisionAppModel(store: store, repliedFeed: feed, defaults: defaults)
+        model.openAgent(agentA)
+        model.openAgent(agentB)
+        model.openAgent(agentA) // duplicate open keeps single entry
+        XCTAssertEqual(model.openChatIDs, ["agent:a", "agent:b"])
+        XCTAssertEqual(model.pendingFocusAgentID, "agent:a")
+
+        // Entering Immersive suppresses shared window disappearance from wiping openChatIDs.
+        model.beginEnteringImmersive()
+        model.finishEnteringImmersive()
+        model.markSharedWindowClosed("agent:a")
+        model.markSharedWindowClosed("agent:b")
+        XCTAssertEqual(model.openChatIDs, ["agent:a", "agent:b"])
+
+        // Closing explicitly inside Immersive removes the window.
+        model.closeChatWindow(for: "agent:b")
+        XCTAssertEqual(model.openChatIDs, ["agent:a"])
+
+        // Exiting Immersive restores normal Shared Space close tracking.
+        model.beginExitingImmersive()
+        model.finishExitingImmersive()
+        model.markSharedWindowClosed("agent:a")
+        XCTAssertTrue(model.openChatIDs.isEmpty)
+    }
+}

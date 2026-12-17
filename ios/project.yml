@@ -64,3 +64,76 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner.tests
         GENERATE_INFOPLIST_FILE: YES
+  TightbeamTunerVision:
+    type: application
+    platform: visionOS
+    sources:
+      - path: TightbeamTunerVision
+      - path: TightbeamTuner
+        excludes:
+          - TightbeamTunerApp.swift
+          - ContentView.swift
+          - Info.plist
+    info:
+      path: TightbeamTunerVision/Info.plist
+      properties:
+        UIAppFonts:
+          - DM-Sans-Variable.ttf
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
+        NSHandsTrackingUsageDescription: Detect a two-hand grab gesture to rotate your chat space like a turntable.
+    dependencies:
+      - package: Citadel
+      - package: Crypto
+        product: Crypto
+      - package: NIOSSH
+        product: NIOSSH
+    settings:
+      base:
+        XROS_DEPLOYMENT_TARGET: '26.0'
+        TARGETED_DEVICE_FAMILY: '7'
+        PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner
+        CODE_SIGN_STYLE: Automatic
+        MARKETING_VERSION: '1.0'
+        CURRENT_PROJECT_VERSION: '1'
+        INFOPLIST_KEY_CFBundleShortVersionString: '1.0'
+        INFOPLIST_KEY_CFBundleVersion: '1'
+        INFOPLIST_KEY_CFBundleDisplayName: Tightbeam Tuner
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: 'NO'
+        INFOPLIST_KEY_UILaunchScreen_Generation: NO
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: VisionAppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
+  TightbeamTunerVisionTests:
+    type: bundle.unit-test
+    platform: visionOS
+    sources: [TestsVision]
+    dependencies:
+      - target: TightbeamTunerVision
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner.vision.tests
+        XROS_DEPLOYMENT_TARGET: '26.0'
+        TARGETED_DEVICE_FAMILY: '7'
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  TightbeamTuner:
+    build:
+      targets:
+        TightbeamTuner: all
+        TightbeamTunerTests: [test]
+    test:
+      targets:
+        - TightbeamTunerTests
+  TightbeamTunerVision:
+    build:
+      targets:
+        TightbeamTunerVision: all
+        TightbeamTunerVisionTests: [test]
+    test:
+      targets:
+        - TightbeamTunerVisionTests
