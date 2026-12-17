@@ -538,10 +538,10 @@ struct ChatWebView: UIViewControllerRepresentable {
                 releasePage()
                 return
             }
-            // The page is still handing a prompt to the gateway. Keep it until the gateway has it.
+            // The page is still handing a prompt to the gateway. Keep it until the gateway has it,
+            // however long that takes, so leaving a chat never drops a prompt.
             Task { @MainActor in
-                let deadline = ContinuousClock.now + .seconds(60)
-                while bridge.isSending, ContinuousClock.now < deadline {
+                while bridge.isSending {
                     try? await Task.sleep(for: .milliseconds(250))
                 }
                 withExtendedLifetime(webView) { releasePage() }
