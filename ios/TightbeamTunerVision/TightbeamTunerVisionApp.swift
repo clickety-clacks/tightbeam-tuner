@@ -148,8 +148,7 @@ private struct VisionImmersiveSceneView: View {
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
 
     var body: some View {
-        // SPATIAL_WORKSPACE_HOOK
-        VisionImmersivePlaceholderView(onExitImmersive: { Task { await exitImmersive() } })
+        ImmersiveWorkspaceView(model: model, onExitImmersive: { Task { await exitImmersive() } })
             .onDisappear {
                 // The system can end the space without the Exit button.
                 guard restoreSharedWindows(of: model, reopenSpotlight: true, with: openWindow) else { return }
@@ -163,24 +162,6 @@ private struct VisionImmersiveSceneView: View {
         restoreSharedWindows(of: model, reopenSpotlight: true, with: openWindow)
         await dismissImmersiveSpace()
         model.finishExitingImmersive()
-    }
-}
-
-private struct VisionImmersivePlaceholderView: View {
-    let onExitImmersive: () -> Void
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Text("Immersive Space Active")
-                .font(TunerTypography.sectionTitle)
-            Button("Exit Immersive", action: onExitImmersive)
-                .buttonStyle(.borderedProminent)
-        }
-        .padding(24)
-        .glassBackgroundEffect()
-        // An Immersive Space starts at the person's feet; bring this up to eye level and forward.
-        .offset(y: -1800)
-        .offset(z: -1500)
     }
 }
 
