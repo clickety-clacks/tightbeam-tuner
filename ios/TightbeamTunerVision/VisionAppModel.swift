@@ -72,6 +72,8 @@ final class VisionAppModel {
     /// Last known names, so a chat window keeps its title after its agent leaves the roster.
     /// Views write this while drawing, so it must not itself cause a redraw.
     @ObservationIgnored private var knownAgentNames: [String: String] = [:]
+    /// Open chats by last use, the latest first. Nothing draws from this order directly.
+    @ObservationIgnored private var chatUseOrder: [String] = []
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let photoDrafts: PhotoDraftStore
     @ObservationIgnored private var started = false
@@ -156,6 +158,7 @@ final class VisionAppModel {
         if !openChatIDs.contains(id) {
             openChatIDs.append(id)
         }
+        noteChatUse(id)
         pendingFocusAgentID = id
     }
 
@@ -165,6 +168,7 @@ final class VisionAppModel {
         }
         if !openChatIDs.contains(agentID) {
             openChatIDs.append(agentID)
+            noteChatUse(agentID)
         }
     }
 
@@ -184,9 +188,20 @@ final class VisionAppModel {
     }
 
     func recordWindowInteraction(for agentID: String) {
+        noteChatUse(agentID)
         // This runs on every keystroke, and any write to the reply state redraws every window.
         guard repliedFeed.state.hasUnreadReply(agentID) else { return }
         repliedFeed.markOpened(agentID)
+    }
+
+    /// The open chats, the most recently used one first.
+    var openChatIDsByRecentUse: [String] {
+        chatUseOrder.filter(openChatIDs.contains)
+    }
+
+    private func noteChatUse(_ agentID: String) {
+        chatUseOrder.removeAll { $0 == agentID }
+        chatUseOrder.insert(agentID, at: 0)
     }
 
     func agent(for id: String) -> Agent? {

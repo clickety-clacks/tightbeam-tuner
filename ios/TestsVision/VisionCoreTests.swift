@@ -178,6 +178,11 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertEqual(model.openChatIDs, ["agent:a", "agent:b"])
         XCTAssertEqual(model.pendingFocusAgentID, "agent:a")
 
+        // Immersive puts the chat used last in front, whichever was opened last.
+        XCTAssertEqual(model.openChatIDsByRecentUse, ["agent:a", "agent:b"])
+        model.recordWindowInteraction(for: "agent:b")
+        XCTAssertEqual(model.openChatIDsByRecentUse, ["agent:b", "agent:a"])
+
         // Entering Immersive suppresses shared window disappearance from wiping openChatIDs.
         model.beginEnteringImmersive()
         XCTAssertFalse(model.takeSharedWindowRestore())

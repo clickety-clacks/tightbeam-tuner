@@ -10,7 +10,6 @@ import ARKit
 struct HandJointSample: Equatable, Sendable {
     let wrist: SIMD3<Float>
     let palmCenter: SIMD3<Float>
-    let thumbTip: SIMD3<Float>
     let indexKnuckle: SIMD3<Float>
     let indexTip: SIMD3<Float>
     let middleKnuckle: SIMD3<Float>
@@ -23,7 +22,6 @@ struct HandJointSample: Equatable, Sendable {
     init(
         wrist: SIMD3<Float>,
         palmCenter: SIMD3<Float>,
-        thumbTip: SIMD3<Float>,
         indexKnuckle: SIMD3<Float>,
         indexTip: SIMD3<Float>,
         middleKnuckle: SIMD3<Float>,
@@ -35,7 +33,6 @@ struct HandJointSample: Equatable, Sendable {
     ) {
         self.wrist = wrist
         self.palmCenter = palmCenter
-        self.thumbTip = thumbTip
         self.indexKnuckle = indexKnuckle
         self.indexTip = indexTip
         self.middleKnuckle = middleKnuckle
@@ -55,10 +52,10 @@ struct HandJointSample: Equatable, Sendable {
 
         let originFromAnchor = handAnchor.originFromAnchorTransform
 
-        func worldPosition(_ jointName: HandSkeleton.JointName) -> SIMD3<Float>? {
-            let joint = skeleton.joint(jointName)
-            guard joint.isTracked else { return nil }
-            let worldMatrix = originFromAnchor * joint.anchorFromJointTransform
+        // A closed fist hides its own fingertips. ARKit still estimates where a hidden joint is, so
+        // it is enough that the hand as a whole is tracked.
+        func worldPosition(_ jointName: HandSkeleton.JointName) -> SIMD3<Float> {
+            let worldMatrix = originFromAnchor * skeleton.joint(jointName).anchorFromJointTransform
             return SIMD3<Float>(
                 worldMatrix.columns.3.x,
                 worldMatrix.columns.3.y,
@@ -66,43 +63,27 @@ struct HandJointSample: Equatable, Sendable {
             )
         }
 
-        guard
-            let wrist = worldPosition(.wrist),
-            let thumbTip = worldPosition(.thumbTip),
-            let indexKnuckle = worldPosition(.indexFingerKnuckle),
-            let indexTip = worldPosition(.indexFingerTip),
-            let middleKnuckle = worldPosition(.middleFingerKnuckle),
-            let middleTip = worldPosition(.middleFingerTip),
-            let ringKnuckle = worldPosition(.ringFingerKnuckle),
-            let ringTip = worldPosition(.ringFingerTip),
-            let littleKnuckle = worldPosition(.littleFingerKnuckle),
-            let littleTip = worldPosition(.littleFingerTip)
-        else {
-            return nil
-        }
-
-        let palmCenter = worldPosition(.middleFingerMetacarpal)
-            ?? (wrist * 0.4 + middleKnuckle * 0.6)
-
+        let wrist = worldPosition(.wrist)
+        let middleKnuckle = worldPosition(.middleFingerKnuckle)
         return HandJointSample(
             wrist: wrist,
-            palmCenter: palmCenter,
-            thumbTip: thumbTip,
-            indexKnuckle: indexKnuckle,
-            indexTip: indexTip,
+            palmCenter: wrist * 0.4 + middleKnuckle * 0.6,
+            indexKnuckle: worldPosition(.indexFingerKnuckle),
+            indexTip: worldPosition(.indexFingerTip),
             middleKnuckle: middleKnuckle,
-            middleTip: middleTip,
-            ringKnuckle: ringKnuckle,
-            ringTip: ringTip,
-            littleKnuckle: littleKnuckle,
-            littleTip: littleTip
+            middleTip: worldPosition(.middleFingerTip),
+            ringKnuckle: worldPosition(.ringFingerKnuckle),
+            ringTip: worldPosition(.ringFingerTip),
+            littleKnuckle: worldPosition(.littleFingerKnuckle),
+            littleTip: worldPosition(.littleFingerTip)
         )
     }
     #endif
 }
 
 /// Pure, scale-invariant closed-fist detector operating on `HandJointSample` positions.
-/// Forgiving for natural relaxed fists while cleanly rejecting open palms and pinch gestures.
+/// All four fingertips must be drawn in to the palm. That rejects open palms, half-curled resting
+/// hands, and pinches, whose index fingertip stands off the palm to meet the thumb.
 struct FistDetector: Sendable {
     /// Maximum allowed ratio of `distance(tip, palmCenter) / handScale` for a curled finger.
     let maxTipToPalmRatio: Float
@@ -114,9 +95,9 @@ struct FistDetector: Sendable {
     let minHandScale: Float
 
     init(
-        maxTipToPalmRatio: Float = 0.78,
-        maxTipToKnuckleRatio: Float = 0.85,
-        releaseHysteresis: Float = 0.08,
+        maxTipToPalmRatio: Float = 0.62,
+        maxTipToKnuckleRatio: Float = 0.72,
+        releaseHysteresis: Float = 0.16,
         minHandScale: Float = 0.03
     ) {
         self.maxTipToPalmRatio = maxTipToPalmRatio
@@ -150,14 +131,6 @@ struct FistDetector: Sendable {
         }
 
         return true
-    }
-
-    /// Returns `true` when the hand looks like a thumb-to-index pinch with other fingers open.
-    func isPinchGesture(_ sample: HandJointSample) -> Bool {
-        let handScale = simd_distance(sample.wrist, sample.middleKnuckle)
-        guard handScale >= minHandScale else { return false }
-        let thumbIndexRatio = simd_distance(sample.thumbTip, sample.indexTip) / handScale
-        return thumbIndexRatio <= 0.35 && !isClosedFist(sample)
     }
 }
 
@@ -199,6 +172,9 @@ struct TwoHandTurntableGesture: Sendable {
     let smoothingAlpha: Float
     /// Per-frame angular jump threshold (radians) guarding against single-frame tracking glitches.
     let maxFrameDeltaRadians: Float
+    /// How far below the head both wrists may be to start a grab (meters). Hands resting in a lap
+    /// are lower, and often loosely closed.
+    let maxStartDropBelowHead: Float
 
     private(set) var isEngaged: Bool = false
     private var previousOrbitAngle: Float?
@@ -209,12 +185,14 @@ struct TwoHandTurntableGesture: Sendable {
         detector: FistDetector = FistDetector(),
         gain: Float = 1.35,
         smoothingAlpha: Float = 0.42,
-        maxFrameDeltaRadians: Float = 0.75
+        maxFrameDeltaRadians: Float = 0.75,
+        maxStartDropBelowHead: Float = 0.5
     ) {
         self.detector = detector
         self.gain = gain
         self.smoothingAlpha = min(max(smoothingAlpha, 0.05), 1.0)
         self.maxFrameDeltaRadians = maxFrameDeltaRadians
+        self.maxStartDropBelowHead = maxStartDropBelowHead
     }
 
     /// Resets engagement state and clears stored angular history.
@@ -240,7 +218,9 @@ struct TwoHandTurntableGesture: Sendable {
         let leftClosed = detector.isClosedFist(left, wasClosed: isEngaged)
         let rightClosed = detector.isClosedFist(right, wasClosed: isEngaged)
 
-        guard leftClosed && rightClosed else {
+        let areRaised = min(left.wrist.y, right.wrist.y) >= input.headPosition.y - maxStartDropBelowHead
+
+        guard leftClosed && rightClosed && (isEngaged || areRaised) else {
             reset()
             return TurntableGestureUpdate(isEngaged: false, yawDelta: 0)
         }
@@ -321,19 +301,17 @@ struct TwoHandTurntableGesture: Sendable {
 @MainActor
 @Observable
 final class SpatialTrackingCoordinator {
-    /// Latest world-space head transform (updated from ARKit device anchor or head-anchor fallback).
-    var headTransform: simd_float4x4 = matrix_identity_float4x4
-    /// Whether ARKit hand tracking is supported on the current device.
-    let isHandTrackingSupported: Bool
-    /// Whether the ARKit hand tracking stream is actively running.
-    var isHandTrackingActive: Bool = false
+    /// Latest world-space head transform. Changes every frame, so it does not redraw views.
+    @ObservationIgnored private(set) var headTransform: simd_float4x4 = matrix_identity_float4x4
+    /// Whether ARKit has reported where the head is yet.
+    @ObservationIgnored private(set) var hasHeadPose = false
+    /// True when the fist gesture cannot work: hand tracking is missing, or the user declined it.
+    /// Stays false while the permission prompt is up.
+    private(set) var isHandTrackingUnavailable: Bool
     /// Whether the two-hand fist turntable grab is currently engaged.
     var isTwoHandFistEngaged: Bool = false
     /// Set by the workspace while dragging an individual window to inhibit turntable grabs.
     var isDraggingIndividualWindow: Bool = false
-    /// Optional diagnostic note when hand tracking is unavailable or authorization is denied.
-    var trackingStatusMessage: String?
-
     /// Invoked whenever two-hand fist rotation emits a non-zero turntable yaw delta.
     var onTurntableYawDelta: ((Float) -> Void)?
 
@@ -342,18 +320,22 @@ final class SpatialTrackingCoordinator {
     private var latestRightHand: HandJointSample?
 
     #if os(visionOS) && canImport(ARKit)
-    private var arkitSession: ARKitSession?
+    /// Head and hands run in separate sessions: the head pose needs no permission, and must not
+    /// wait for, or fail with, the hand-tracking permission.
+    private var headSession: ARKitSession?
+    private var handSession: ARKitSession?
     private var worldTracking: WorldTrackingProvider?
     private var handTracking: HandTrackingProvider?
-    private var sessionTask: Task<Void, Never>?
+    private var headSessionTask: Task<Void, Never>?
+    private var handSessionTask: Task<Void, Never>?
     private var handUpdatesTask: Task<Void, Never>?
     #endif
 
     init() {
         #if os(visionOS) && canImport(ARKit)
-        self.isHandTrackingSupported = HandTrackingProvider.isSupported
+        self.isHandTrackingUnavailable = !HandTrackingProvider.isSupported
         #else
-        self.isHandTrackingSupported = false
+        self.isHandTrackingUnavailable = true
         #endif
     }
 
@@ -362,43 +344,31 @@ final class SpatialTrackingCoordinator {
         #if os(visionOS) && canImport(ARKit)
         stop()
 
-        let session = ARKitSession()
-        let world = WorldTrackingProvider()
-        let hand = HandTrackingProvider()
-
-        var providers: [any DataProvider] = []
         if WorldTrackingProvider.isSupported {
-            providers.append(world)
-            self.worldTracking = world
-        }
-        if HandTrackingProvider.isSupported {
-            providers.append(hand)
-            self.handTracking = hand
-        } else {
-            trackingStatusMessage = "Hand tracking unavailable; turntable gesture fallback active."
+            let session = ARKitSession()
+            let world = WorldTrackingProvider()
+            headSession = session
+            worldTracking = world
+            headSessionTask = Task { try? await session.run([world]) }
         }
 
-        guard !providers.isEmpty else {
-            return
-        }
-
-        self.arkitSession = session
-
-        sessionTask = Task { [weak self] in
-            do {
-                try await session.run(providers)
-                await MainActor.run {
-                    guard let self else { return }
-                    self.isHandTrackingActive = self.handTracking != nil
-                    if self.isHandTrackingActive {
-                        self.trackingStatusMessage = nil
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    guard let self else { return }
-                    self.isHandTrackingActive = false
-                    self.trackingStatusMessage = "ARKit session unavailable: \(error.localizedDescription)"
+        guard HandTrackingProvider.isSupported else { return }
+        let session = ARKitSession()
+        let hand = HandTrackingProvider()
+        handSession = session
+        handTracking = hand
+        handSessionTask = Task { [weak self] in
+            let authorization = await session.requestAuthorization(for: [.handTracking])
+            guard !Task.isCancelled else { return }
+            guard authorization[.handTracking] == .allowed, (try? await session.run([hand])) != nil else {
+                self?.isHandTrackingUnavailable = true
+                return
+            }
+            self?.isHandTrackingUnavailable = false
+            // The permission can also be withdrawn in Settings while the space is open.
+            for await event in session.events {
+                if case .authorizationChanged(.handTracking, let status) = event, status != .allowed {
+                    self?.isHandTrackingUnavailable = true
                 }
             }
         }
@@ -423,8 +393,6 @@ final class SpatialTrackingCoordinator {
                 }
             }
         }
-        #else
-        trackingStatusMessage = "ARKit unavailable on this platform."
         #endif
     }
 
@@ -433,40 +401,35 @@ final class SpatialTrackingCoordinator {
         #if os(visionOS) && canImport(ARKit)
         handUpdatesTask?.cancel()
         handUpdatesTask = nil
-        sessionTask?.cancel()
-        sessionTask = nil
-        arkitSession?.stop()
-        arkitSession = nil
+        headSessionTask?.cancel()
+        headSessionTask = nil
+        handSessionTask?.cancel()
+        handSessionTask = nil
+        headSession?.stop()
+        headSession = nil
+        handSession?.stop()
+        handSession = nil
         worldTracking = nil
         handTracking = nil
         #endif
 
         latestLeftHand = nil
         latestRightHand = nil
-        isHandTrackingActive = false
         isTwoHandFistEngaged = false
+        hasHeadPose = false
         gestureMachine.reset()
     }
 
     /// Polls the current head pose and steps the two-hand fist gesture state machine.
-    /// Provide `fallbackHeadTransform` (for example from `AnchorEntity(.head)`) so Simulator
-    /// builds keep continuous head tracking even when `WorldTrackingProvider` returns nil.
-    func pollFrame(
-        atTimestamp timestamp: TimeInterval,
-        fallbackHeadTransform: simd_float4x4? = nil
-    ) {
+    func pollFrame(atTimestamp timestamp: TimeInterval) {
         #if os(visionOS) && canImport(ARKit)
         if let worldTracking,
            worldTracking.state == .running,
            let deviceAnchor = worldTracking.queryDeviceAnchor(atTimestamp: timestamp),
            deviceAnchor.isTracked {
+            // Without a fresh pose, the last good one stays.
             headTransform = deviceAnchor.originFromAnchorTransform
-        } else if let fallbackHeadTransform {
-            headTransform = fallbackHeadTransform
-        }
-        #else
-        if let fallbackHeadTransform {
-            headTransform = fallbackHeadTransform
+            hasHeadPose = true
         }
         #endif
 
@@ -485,7 +448,9 @@ final class SpatialTrackingCoordinator {
             )
         )
 
-        isTwoHandFistEngaged = update.isEngaged
+        if isTwoHandFistEngaged != update.isEngaged {
+            isTwoHandFistEngaged = update.isEngaged
+        }
         if update.isEngaged && abs(update.yawDelta) > 1e-5 {
             onTurntableYawDelta?(update.yawDelta)
         }

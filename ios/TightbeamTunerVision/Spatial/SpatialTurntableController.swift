@@ -44,18 +44,15 @@ final class SpatialTurntableController {
     /// Default lower-left / front-left head-space offset (~1.17m away) keeping central gaze clear.
     nonisolated static let defaultSpotlightHUDOffset = SIMD3<Float>(-0.38, -0.14, -1.10)
 
-    nonisolated static let spotlightMinBounds = SIMD3<Float>(-0.85, -0.55, -1.85)
-    nonisolated static let spotlightMaxBounds = SIMD3<Float>(0.85, 0.45, -0.65)
-
-    nonisolated static let minWindowRadius: Float = 0.55
-    nonisolated static let maxWindowRadius: Float = 3.60
-    nonisolated static let minWindowHeight: Float = 0.40
-    nonisolated static let maxWindowHeight: Float = 2.40
+    /// Nearest a panel's center may come to the user's head.
+    nonisolated static let headClearance: Float = 0.35
 
     /// Current rendered rotation of `turntableRoot` around the vertical +Y axis (radians).
     var turntableYaw: Float = 0
     /// Target rotation for smooth damped focus transitions (radians).
     var targetYaw: Float = 0
+    /// Where `turntableOrigin` is heading during a focus transition.
+    private var targetOrigin: SIMD3<Float> = .zero
     /// World-space horizontal center of `turntableRoot` (Y stays at 0; windows carry eye height).
     var turntableOrigin: SIMD3<Float> = .zero
     /// Open spatial chat windows owned by `turntableRoot`.
@@ -97,9 +94,7 @@ final class SpatialTurntableController {
         var nextWindows: [SpatialChatWindow] = []
         nextWindows.reserveCapacity(agentIDs.count)
 
-        let resolvedEyeHeight = Self.clampWindowHeight(
-            eyeHeight ?? Self.resolvedEyeHeight(from: headTransform)
-        )
+        let resolvedEyeHeight = eyeHeight ?? Self.resolvedEyeHeight(from: headTransform)
 
         // First preserve all already-open windows so newly added windows avoid their occupied slots.
         for agentID in agentIDs {
@@ -153,6 +148,14 @@ final class SpatialTurntableController {
         windows = orderedWindows
     }
 
+    /// Lays out the windows around the user's head for a new visit to the Immersive Space: the
+    /// first agent straight ahead, the rest fanned to either side in order.
+    func arrangeAroundHead(agentIDs: [String], headTransform: simd_float4x4) {
+        recenterOrigin(toHeadTransform: headTransform)
+        windows = []
+        syncOpenWindows(agentIDs: agentIDs, headTransform: headTransform)
+    }
+
     /// Returns the window state for an agent ID if currently open.
     func window(for agentID: String) -> SpatialChatWindow? {
         windows.first { $0.agentID == agentID }
@@ -162,27 +165,32 @@ final class SpatialTurntableController {
 
     /// Moves a single chat window freely in `turntableRoot` local space (X/Y/Z), reorienting it
     /// toward the center without disturbing any other window.
-    func moveWindow(agentID: String, toLocalPosition position: SIMD3<Float>) {
+    func moveWindow(
+        agentID: String,
+        toLocalPosition position: SIMD3<Float>,
+        headTransform: simd_float4x4? = nil
+    ) {
         guard let index = windows.firstIndex(where: { $0.agentID == agentID }) else { return }
-        let clamped = Self.clampWindowLocalPosition(position)
-        let yaw = Self.facingCenterYaw(for: clamped)
-        windows[index].localPosition = clamped
+        guard position.x.isFinite, position.y.isFinite, position.z.isFinite else { return }
+        var placed = position
+        if let headTransform {
+            let head = turntableWorldTransform.inverse * headTransform.columns.3
+            placed = Self.clearOfHead(position, head: SIMD3(head.x, head.y, head.z))
+        }
+        // Directly above or below the center there is no direction to face: keep the last one.
+        let yaw = hypot(placed.x, placed.z) < 1e-3
+            ? windows[index].localYaw
+            : Self.facingCenterYaw(for: placed)
+        windows[index].localPosition = placed
         windows[index].localYaw = yaw
         windows[index].hasCustomPlacement = true
-        savedCustomPlacements[agentID] = (clamped, yaw)
-    }
-
-    /// Translates an individual window by a delta in `turntableRoot` local space.
-    func translateWindow(agentID: String, byLocalDelta delta: SIMD3<Float>) {
-        guard let current = window(for: agentID) else { return }
-        moveWindow(agentID: agentID, toLocalPosition: current.localPosition + delta)
+        savedCustomPlacements[agentID] = (placed, yaw)
     }
 
     // MARK: - Turntable Rotation & Shortest-Path Focus
 
-    /// Computes the exact shortest-path yaw delta in `[-pi, pi]` that swings `agentID`'s current
-    /// turntable-local position directly in front of the user's forward gaze and starts smooth
-    /// damped rotation toward `targetYaw`.
+    /// Swings `agentID`'s window straight ahead of the user's gaze by the shortest way round, and
+    /// brings the whole ring of windows back around the user if they have moved since.
     @discardableResult
     func focusWindow(
         agentID: String,
@@ -190,28 +198,30 @@ final class SpatialTurntableController {
     ) -> Float? {
         guard let target = window(for: agentID) else { return nil }
 
-        let windowLocalAzimuth = Self.horizontalAzimuth(of: target.localPosition)
-        let headAzimuth = Self.headForwardAzimuth(from: headTransform)
-
         // World azimuth of a local point after turntable rotation R_y(yaw) is (localAzimuth - yaw).
-        // Setting localAzimuth - desiredYaw == headAzimuth gives desiredYaw = localAzimuth - headAzimuth.
-        let desiredYaw = windowLocalAzimuth - headAzimuth
+        let desiredYaw = Self.horizontalAzimuth(of: target.localPosition)
+            - Self.headForwardAzimuth(from: headTransform)
         let delta = Self.shortestAngleDelta(from: turntableYaw, to: desiredYaw)
 
         targetYaw = turntableYaw + delta
-        isAnimatingFocus = abs(delta) > focusSnapEpsilon
-        if !isAnimatingFocus {
-            turntableYaw = targetYaw
-        }
+        targetOrigin = Self.floorPoint(below: headTransform)
+        isAnimatingFocus = true
         return delta
     }
 
-    /// Applies an immediate manual rotation increment (from two-hand fist grab or simulator fallback).
-    func applyManualTurntableDelta(_ deltaYaw: Float) {
+    /// Applies an immediate manual rotation increment (from two-hand fist grab or the rotate
+    /// buttons). The windows turn around the user, wherever they now are.
+    func applyManualTurntableDelta(
+        _ deltaYaw: Float,
+        headTransform: simd_float4x4 = matrix_identity_float4x4
+    ) {
         guard deltaYaw.isFinite, abs(deltaYaw) > 0 else { return }
         isAnimatingFocus = false
         turntableYaw += deltaYaw
         targetYaw = turntableYaw
+        let pivot = Self.floorPoint(below: headTransform)
+        let turn = simd_quatf(angle: deltaYaw, axis: SIMD3<Float>(0, 1, 0))
+        turntableOrigin = pivot + turn.act(turntableOrigin - pivot)
     }
 
     /// Advances smooth damped turntable animation by `deltaTime` seconds.
@@ -220,37 +230,24 @@ final class SpatialTurntableController {
         let clampedDt = min(max(deltaTime, 0), 0.1)
         guard clampedDt > 0 else { return }
 
-        let remaining = targetYaw - turntableYaw
-        if abs(remaining) <= focusSnapEpsilon {
-            turntableYaw = targetYaw
-            isAnimatingFocus = false
-            return
-        }
-
         let alpha = 1.0 - exp(-focusResponseRate * clampedDt)
-        turntableYaw += remaining * alpha
+        turntableYaw += (targetYaw - turntableYaw) * alpha
+        turntableOrigin += (targetOrigin - turntableOrigin) * alpha
 
-        if abs(targetYaw - turntableYaw) <= focusSnapEpsilon {
+        if abs(targetYaw - turntableYaw) <= focusSnapEpsilon,
+           simd_distance(targetOrigin, turntableOrigin) <= focusSnapEpsilon {
             turntableYaw = targetYaw
+            turntableOrigin = targetOrigin
             isAnimatingFocus = false
         }
     }
 
     // MARK: - Spotlight HUD Head-Space Offset
 
-    /// Updates the head-anchored Spotlight HUD offset, clamped to comfortable viewing bounds.
+    /// Puts the head-anchored Spotlight HUD wherever the user drags it, short of their own head.
     func setSpotlightHUDOffset(_ offset: SIMD3<Float>) {
-        spotlightHUDOffset = Self.clampSpotlightHUDOffset(offset)
-    }
-
-    /// Translates the head-anchored Spotlight HUD offset in head space and clamps to bounds.
-    func translateSpotlightHUD(by delta: SIMD3<Float>) {
-        setSpotlightHUDOffset(spotlightHUDOffset + delta)
-    }
-
-    /// Resets the Spotlight HUD back to its default lower-left viewing position.
-    func resetSpotlightHUDOffset() {
-        spotlightHUDOffset = Self.defaultSpotlightHUDOffset
+        guard offset.x.isFinite, offset.y.isFinite, offset.z.isFinite else { return }
+        spotlightHUDOffset = Self.clearOfHead(offset, head: .zero)
     }
 
     // MARK: - World-Space Transforms
@@ -271,10 +268,14 @@ final class SpatialTurntableController {
 
     /// Centers the turntable's horizontal XZ origin around the user's current head position.
     func recenterOrigin(toHeadTransform headTransform: simd_float4x4) {
-        turntableOrigin = SIMD3<Float>(headTransform.columns.3.x, 0, headTransform.columns.3.z)
+        turntableOrigin = Self.floorPoint(below: headTransform)
     }
 
     // MARK: - Deterministic Spatial Math Helpers
+
+    nonisolated static func floorPoint(below headTransform: simd_float4x4) -> SIMD3<Float> {
+        SIMD3<Float>(headTransform.columns.3.x, 0, headTransform.columns.3.z)
+    }
 
     /// Wraps an angle in radians into `[-pi, pi]`.
     nonisolated static func normalizeAngle(_ radians: Float) -> Float {
@@ -332,35 +333,13 @@ final class SpatialTurntableController {
         return ordinal.isMultiple(of: 2) ? -step : step
     }
 
-    nonisolated static func clampSpotlightHUDOffset(_ offset: SIMD3<Float>) -> SIMD3<Float> {
-        SIMD3<Float>(
-            min(max(offset.x, spotlightMinBounds.x), spotlightMaxBounds.x),
-            min(max(offset.y, spotlightMinBounds.y), spotlightMaxBounds.y),
-            min(max(offset.z, spotlightMinBounds.z), spotlightMaxBounds.z)
-        )
-    }
-
-    nonisolated static func clampWindowHeight(_ height: Float) -> Float {
-        min(max(height, minWindowHeight), maxWindowHeight)
-    }
-
-    nonisolated static func clampWindowLocalPosition(_ position: SIMD3<Float>) -> SIMD3<Float> {
-        let planarDist = hypot(position.x, position.z)
-        var x = position.x
-        var z = position.z
-        if planarDist < 1e-4 {
-            x = 0
-            z = -defaultArcRadius
-        } else if planarDist < minWindowRadius {
-            let scale = minWindowRadius / planarDist
-            x *= scale
-            z *= scale
-        } else if planarDist > maxWindowRadius {
-            let scale = maxWindowRadius / planarDist
-            x *= scale
-            z *= scale
-        }
-        return SIMD3<Float>(x, clampWindowHeight(position.y), z)
+    /// Pushes a position that is on top of the user's head out to `headClearance` from it.
+    nonisolated static func clearOfHead(_ position: SIMD3<Float>, head: SIMD3<Float>) -> SIMD3<Float> {
+        let offset = position - head
+        let distance = simd_length(offset)
+        guard distance < headClearance else { return position }
+        let direction = distance > 1e-4 ? offset / distance : SIMD3<Float>(0, 0, -1)
+        return head + direction * headClearance
     }
 
     private static func resolvedEyeHeight(from headTransform: simd_float4x4) -> Float {

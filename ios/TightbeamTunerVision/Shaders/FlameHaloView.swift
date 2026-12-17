@@ -14,7 +14,10 @@ private struct FlameHaloBackdrop: View {
     let shape: FlameHaloShape
     let haloWidth: CGFloat
 
-    @State private var lastActiveState: ChatFlameState = .working
+    /// The flame's color: `0` is the yellow working flame, `1` the green answered flame.
+    @State private var colorFrom: Float = 0
+    @State private var colorTo: Float = 0
+    @State private var colorStart: Date = .distantPast
     @State private var transitionStart: Date = .distantPast
     @State private var transitionFromIntensity: Float = 0
     @State private var transitionToIntensity: Float = 0
@@ -22,6 +25,7 @@ private struct FlameHaloBackdrop: View {
 
     private static let fadeInDuration: TimeInterval = 0.28
     private static let fadeOutDuration: TimeInterval = 0.36
+    private static let colorChangeDuration: TimeInterval = 1.4
 
     var body: some View {
         Group {
@@ -30,12 +34,15 @@ private struct FlameHaloBackdrop: View {
                     let now = timeline.date
                     let intensity = currentIntensity(at: now)
                     let shaderTime = Float(now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3_600))
-                    let mode: Float = (lastActiveState == .answered) ? 1.0 : 0.0
+                    let mode = currentColor(at: now)
 
                     GeometryReader { proxy in
                         let size = proxy.size
                         if intensity > 0.001, size.width > 1, size.height > 1 {
-                            Color.clear
+                            // The shader replaces every pixel, but it only runs on pixels that
+                            // something has drawn: a clear color would leave nothing to shade.
+                            Rectangle()
+                                .fill(.white)
                                 .colorEffect(
                                     makeShader(
                                         size: size,
@@ -72,7 +79,9 @@ private struct FlameHaloBackdrop: View {
             transitionStart = .distantPast
             isTimelineActive = false
         case .working, .answered:
-            lastActiveState = state
+            colorFrom = Self.color(of: state)
+            colorTo = colorFrom
+            colorStart = .distantPast
             transitionFromIntensity = 1
             transitionToIntensity = 1
             transitionStart = .distantPast
@@ -91,10 +100,23 @@ private struct FlameHaloBackdrop: View {
             transitionToIntensity = 0
             isTimelineActive = current > 0.001
         case .working, .answered:
-            lastActiveState = newState
+            // A burning flame changes color gradually; a new one starts in its own color.
+            colorFrom = current > 0.001 ? currentColor(at: now) : Self.color(of: newState)
+            colorTo = Self.color(of: newState)
+            colorStart = now
             transitionToIntensity = 1
             isTimelineActive = true
         }
+    }
+
+    private static func color(of state: ChatFlameState) -> Float {
+        state == .answered ? 1 : 0
+    }
+
+    private func currentColor(at date: Date) -> Float {
+        let elapsed = max(0, date.timeIntervalSince(colorStart))
+        let progress = Float(min(1, elapsed / Self.colorChangeDuration))
+        return colorFrom + (colorTo - colorFrom) * progress
     }
 
     private func currentIntensity(at date: Date) -> Float {
