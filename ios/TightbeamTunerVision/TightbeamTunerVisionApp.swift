@@ -7,12 +7,14 @@ struct TightbeamTunerVisionApp: App {
     @AppStorage("appearance") private var appearance = "system"
 
     var body: some Scene {
-        WindowGroup(id: VisionWindowID.spotlight) {
+        // A single window, so opening it from a chat brings back the one that is already there.
+        Window("Tightbeam Tuner", id: VisionWindowID.spotlight) {
             VisionSpotlightSceneView(model: model)
                 .tint(Color(.accent))
                 .preferredColorScheme(preferredScheme)
         }
         .defaultSize(width: 460, height: 640)
+        .defaultLaunchBehavior(.presented)
 
         WindowGroup(id: VisionWindowID.chat, for: String.self) { $agentID in
             if let agentID {
@@ -115,7 +117,8 @@ private struct VisionChatSceneView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        VisionAgentChatContentView(model: model, agentID: agentID)
+        VisionAgentChatContentView(model: model, agentID: agentID,
+                                   onShowAgents: { openWindow(id: VisionWindowID.spotlight) })
             // The system can restore a chat window at launch without the Spotlight window.
             .task { model.startIfNeeded() }
             .onAppear {

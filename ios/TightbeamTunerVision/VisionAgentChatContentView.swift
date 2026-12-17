@@ -4,6 +4,7 @@ struct VisionAgentChatContentView: View {
     let model: VisionAppModel
     let agentID: String
     let onClose: (() -> Void)?
+    let onShowAgents: (() -> Void)?
 
     @State private var reloadToken = 0
     @State private var bridge: ChatHostBridge?
@@ -13,11 +14,13 @@ struct VisionAgentChatContentView: View {
     init(
         model: VisionAppModel,
         agentID: String,
-        onClose: (() -> Void)? = nil
+        onClose: (() -> Void)? = nil,
+        onShowAgents: (() -> Void)? = nil
     ) {
         self.model = model
         self.agentID = agentID
         self.onClose = onClose
+        self.onShowAgents = onShowAgents
         let initialURL = model.chatURL(for: agentID)
         _bridgeURL = State(initialValue: initialURL)
         _bridge = State(initialValue: initialURL.map { url in
@@ -137,6 +140,15 @@ struct VisionAgentChatContentView: View {
             }
 
             Spacer(minLength: 8)
+
+            if let onShowAgents {
+                Button(action: onShowAgents) {
+                    Image(systemName: "magnifyingglass")
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Show Agents")
+            }
 
             Button {
                 model.recordWindowInteraction(for: agentID)
