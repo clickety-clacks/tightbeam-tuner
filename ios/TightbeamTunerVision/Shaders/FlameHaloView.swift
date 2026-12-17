@@ -1,0 +1,212 @@
+import SwiftUI
+
+/// Visual style mode passed to the Metal flame halo shaders.
+private enum FlameHaloShape: Sendable {
+    case roundedRect(cornerRadius: CGFloat)
+    case capsule
+}
+
+/// Renders an animated GPU Metal flame halo around either a rounded rectangle or a capsule.
+/// Smoothly fades out to transparent when `state == .none` and pauses `TimelineView(.animation)`
+/// once faded so idle windows consume zero GPU.
+private struct FlameHaloBackdrop: View {
+    let state: ChatFlameState
+    let shape: FlameHaloShape
+    let haloWidth: CGFloat
+
+    @State private var lastActiveState: ChatFlameState = .working
+    @State private var transitionStart: Date = .distantPast
+    @State private var transitionFromIntensity: Float = 0
+    @State private var transitionToIntensity: Float = 0
+    @State private var isTimelineActive: Bool = false
+
+    private static let fadeInDuration: TimeInterval = 0.28
+    private static let fadeOutDuration: TimeInterval = 0.36
+
+    var body: some View {
+        Group {
+            if isTimelineActive || state != .none {
+                TimelineView(.animation(paused: !isTimelineActive)) { timeline in
+                    let now = timeline.date
+                    let intensity = currentIntensity(at: now)
+                    let shaderTime = Float(now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3_600))
+                    let mode: Float = (lastActiveState == .answered) ? 1.0 : 0.0
+
+                    GeometryReader { proxy in
+                        let size = proxy.size
+                        if intensity > 0.001, size.width > 1, size.height > 1 {
+                            Color.clear
+                                .colorEffect(
+                                    makeShader(
+                                        size: size,
+                                        time: shaderTime,
+                                        intensity: intensity,
+                                        mode: mode
+                                    )
+                                )
+                        }
+                    }
+                    .onChange(of: now) { _, date in
+                        if state == .none && currentIntensity(at: date) <= 0.001 {
+                            isTimelineActive = false
+                        }
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear {
+            configureInitialState()
+        }
+        .onChange(of: state) { _, newState in
+            beginTransition(to: newState)
+        }
+    }
+
+    private func configureInitialState() {
+        switch state {
+        case .none:
+            transitionFromIntensity = 0
+            transitionToIntensity = 0
+            transitionStart = .distantPast
+            isTimelineActive = false
+        case .working, .answered:
+            lastActiveState = state
+            transitionFromIntensity = 1
+            transitionToIntensity = 1
+            transitionStart = .distantPast
+            isTimelineActive = true
+        }
+    }
+
+    private func beginTransition(to newState: ChatFlameState) {
+        let now = Date()
+        let current = currentIntensity(at: now)
+        transitionFromIntensity = current
+        transitionStart = now
+
+        switch newState {
+        case .none:
+            transitionToIntensity = 0
+            isTimelineActive = current > 0.001
+        case .working, .answered:
+            lastActiveState = newState
+            transitionToIntensity = 1
+            isTimelineActive = true
+        }
+    }
+
+    private func currentIntensity(at date: Date) -> Float {
+        if transitionStart == .distantPast {
+            return transitionToIntensity
+        }
+        let duration = transitionToIntensity > transitionFromIntensity
+            ? Self.fadeInDuration
+            : Self.fadeOutDuration
+        let elapsed = max(0, date.timeIntervalSince(transitionStart))
+        let progress = Float(min(1.0, elapsed / duration))
+        let eased = progress * progress * (3.0 - 2.0 * progress)
+        return transitionFromIntensity + (transitionToIntensity - transitionFromIntensity) * eased
+    }
+
+    private func makeShader(size: CGSize, time: Float, intensity: Float, mode: Float) -> Shader {
+        switch shape {
+        case .roundedRect(let cornerRadius):
+            ShaderLibrary.flameHaloRect(
+                .float2(Float(size.width), Float(size.height)),
+                .float(Float(cornerRadius)),
+                .float(Float(haloWidth)),
+                .float(time),
+                .float(intensity),
+                .float(mode)
+            )
+        case .capsule:
+            ShaderLibrary.flameHaloCapsule(
+                .float2(Float(size.width), Float(size.height)),
+                .float(Float(haloWidth)),
+                .float(time),
+                .float(intensity),
+                .float(mode)
+            )
+        }
+    }
+}
+
+/// Wraps an Immersive Space chat window with an organic animated Metal flame halo around its border.
+struct FlameHaloFrameView<Content: View>: View {
+    let state: ChatFlameState
+    let cornerRadius: CGFloat
+    let haloWidth: CGFloat
+    private let content: Content
+
+    init(
+        state: ChatFlameState,
+        cornerRadius: CGFloat = 28,
+        haloWidth: CGFloat = 38,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.state = state
+        self.cornerRadius = cornerRadius
+        self.haloWidth = haloWidth
+        self.content = content()
+    }
+
+    var body: some View {
+        ZStack {
+            FlameHaloBackdrop(
+                state: state,
+                shape: .roundedRect(cornerRadius: cornerRadius),
+                haloWidth: haloWidth
+            )
+            content
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .padding(haloWidth)
+        }
+    }
+}
+
+/// Standalone animated Metal flame glow sized to sit behind a capsule or circular indicator bubble.
+struct FlameHaloIndicatorGlow: View {
+    let state: ChatFlameState
+    let haloWidth: CGFloat
+
+    init(state: ChatFlameState, haloWidth: CGFloat = 18) {
+        self.state = state
+        self.haloWidth = haloWidth
+    }
+
+    var body: some View {
+        FlameHaloBackdrop(
+            state: state,
+            shape: .capsule,
+            haloWidth: haloWidth
+        )
+    }
+}
+
+/// Applies the matching animated yellow/green Metal flame glow around a pill-shaped peripheral indicator.
+struct FlameHaloPillModifier: ViewModifier {
+    let state: ChatFlameState
+    let haloWidth: CGFloat
+
+    init(state: ChatFlameState, haloWidth: CGFloat = 18) {
+        self.state = state
+        self.haloWidth = haloWidth
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .padding(haloWidth)
+            .background {
+                FlameHaloIndicatorGlow(state: state, haloWidth: haloWidth)
+            }
+    }
+}
+
+extension View {
+    /// Surrounds a capsule or circular peripheral indicator with the active Metal flame halo.
+    func flameHaloPill(state: ChatFlameState, haloWidth: CGFloat = 18) -> some View {
+        modifier(FlameHaloPillModifier(state: state, haloWidth: haloWidth))
+    }
+}
