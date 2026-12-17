@@ -1,4 +1,6 @@
 import Foundation
+import SwiftUI
+import WebKit
 import XCTest
 @testable import TightbeamTunerVision
 
@@ -198,5 +200,32 @@ final class VisionCoreTests: XCTestCase {
         model.finishExitingImmersive()
         model.markSharedWindowClosed("agent:a")
         XCTAssertTrue(model.openChatIDs.isEmpty)
+    }
+
+
+    func testChatPageIsReleasedWhenItsViewGoesAway() async throws {
+        let url = try XCTUnwrap(URL(string: "https://chat.example.test/"))
+        let bridge = ChatHostBridge(chatURL: url)
+        let window = try makeWindow()
+        window.rootViewController = UIHostingController(rootView: ChatWebView(url: url, reloadToken: 0, bridge: bridge))
+        window.isHidden = false
+        try await waitUntil { bridge.webView != nil }
+
+        window.rootViewController = UIViewController()
+        try await waitUntil { bridge.webView == nil }
+    }
+
+
+    private func makeWindow() throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        return UIWindow(windowScene: scene)
+    }
+
+    private func waitUntil(_ condition: () async -> Bool) async throws {
+        for _ in 0..<100 {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("Timed out")
     }
 }

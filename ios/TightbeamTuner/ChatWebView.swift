@@ -223,6 +223,7 @@ struct ChatWebView: UIViewControllerRepresentable {
 
     static func dismantleUIViewController(_ controller: UIViewController, coordinator: Coordinator) {
         coordinator.stopRecovery()
+        coordinator.closePage()
     }
 
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
@@ -499,6 +500,28 @@ struct ChatWebView: UIViewControllerRepresentable {
             cancelRecovery(resetBackoff: true)
             cancelReconnectAttempt()
             bridge?.recoveryStateObserver = nil
+        }
+
+        /// Lets the page go. The page holds its script message handlers, one of which is this
+        /// coordinator, which holds the page; left alone, it would keep running unseen.
+        func closePage() {
+            guard let webView, let bridge, bridge.isSending else {
+                releasePage()
+                return
+            }
+            // The page is still handing a prompt to the gateway. Keep it until the gateway has it.
+            Task { @MainActor in
+                let deadline = ContinuousClock.now + .seconds(60)
+                while bridge.isSending, ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                withExtendedLifetime(webView) { releasePage() }
+            }
+        }
+
+        private func releasePage() {
+            webView?.configuration.userContentController.removeAllScriptMessageHandlers()
+            pageController = nil
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
