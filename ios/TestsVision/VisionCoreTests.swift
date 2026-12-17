@@ -99,6 +99,8 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertEqual(model.repliedFeed.state.rowIndicator(for: openAgent.id), .waiting)
 
         // Assistant reply arrives while the window is open: still visible in Replies!
+        let prompt = try decodeMessage(#"{"seq":9,"sessionKey":"agent:open","role":"user","clientMessageId":"p1"}"#)
+        model.repliedFeed.apply(.message(prompt), userID: "tester")
         let reply = try decodeMessage(#"{"seq":10,"sessionKey":"agent:open","role":"assistant","turnIncludesHuman":true}"#)
         model.repliedFeed.apply(.message(reply), userID: "tester")
         XCTAssertEqual(model.repliesAgents.map(\.id), [openAgent.id])
