@@ -58,7 +58,7 @@ inline half3 flamePalette(float heat, float mode) {
     float3 answeredColor = mix(coolOuter, coolMid, smoothstep(0.08, 0.58, h));
     answeredColor = mix(answeredColor, coolCore, smoothstep(0.55, 0.96, h));
 
-    float blend = smoothstep(0.25, 0.75, mode);
+    float blend = smoothstep(0.0, 1.0, mode);
     return half3(mix(workingColor, answeredColor, blend));
 }
 
@@ -167,7 +167,7 @@ inline half4 evaluateFlameHalo(
 } // namespace
 
 /// Animated multi-octave Metal flame halo around a rounded rectangle window border.
-/// - `mode`: `0.0` for `.working` (yellow/amber), `1.0` for `.answered` (emerald/green).
+/// - `mode`: `0.0` for `.working` (yellow/amber) through `1.0` for `.answered` (emerald/green).
 [[ stitchable ]] half4 flameHaloRect(
     float2 position,
     half4 currentColor,
@@ -193,7 +193,7 @@ inline half4 evaluateFlameHalo(
 }
 
 /// Animated multi-octave Metal flame halo around a capsule or circular indicator pill.
-/// - `mode`: `0.0` for `.working` (yellow/amber), `1.0` for `.answered` (emerald/green).
+/// - `mode`: `0.0` for `.working` (yellow/amber) through `1.0` for `.answered` (emerald/green).
 [[ stitchable ]] half4 flameHaloCapsule(
     float2 position,
     half4 currentColor,
