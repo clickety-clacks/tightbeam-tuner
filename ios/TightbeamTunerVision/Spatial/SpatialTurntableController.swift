@@ -51,6 +51,8 @@ final class SpatialTurntableController {
     var turntableYaw: Float = 0
     /// Target rotation for smooth damped focus transitions (radians).
     var targetYaw: Float = 0
+    /// Where `turntableOrigin` is heading during a focus transition.
+    private var targetOrigin: SIMD3<Float> = .zero
     /// World-space horizontal center of `turntableRoot` (Y stays at 0; windows carry eye height).
     var turntableOrigin: SIMD3<Float> = .zero
     /// Open spatial chat windows owned by `turntableRoot`.
@@ -187,9 +189,8 @@ final class SpatialTurntableController {
 
     // MARK: - Turntable Rotation & Shortest-Path Focus
 
-    /// Computes the exact shortest-path yaw delta in `[-pi, pi]` that swings `agentID`'s current
-    /// turntable-local position directly in front of the user's forward gaze and starts smooth
-    /// damped rotation toward `targetYaw`.
+    /// Swings `agentID`'s window straight ahead of the user's gaze by the shortest way round, and
+    /// brings the whole ring of windows back around the user if they have moved since.
     @discardableResult
     func focusWindow(
         agentID: String,
@@ -198,41 +199,29 @@ final class SpatialTurntableController {
         guard let target = window(for: agentID) else { return nil }
 
         // World azimuth of a local point after turntable rotation R_y(yaw) is (localAzimuth - yaw).
-        let desiredYaw = Self.horizontalAzimuth(of: target.localPosition) - azimuthAheadOfHead(
-            radius: hypot(target.localPosition.x, target.localPosition.z),
-            headTransform: headTransform
-        )
+        let desiredYaw = Self.horizontalAzimuth(of: target.localPosition)
+            - Self.headForwardAzimuth(from: headTransform)
         let delta = Self.shortestAngleDelta(from: turntableYaw, to: desiredYaw)
 
         targetYaw = turntableYaw + delta
-        isAnimatingFocus = abs(delta) > focusSnapEpsilon
-        if !isAnimatingFocus {
-            turntableYaw = targetYaw
-        }
+        targetOrigin = Self.floorPoint(below: headTransform)
+        isAnimatingFocus = true
         return delta
     }
 
-    /// Azimuth around the turntable's center at which a window `radius` away lies straight ahead of
-    /// the user, who may have walked away from the center since the windows were placed.
-    private func azimuthAheadOfHead(radius: Float, headTransform: simd_float4x4) -> Float {
-        let gaze = Self.headForwardAzimuth(from: headTransform)
-        let forward = SIMD2<Float>(sin(gaze), -cos(gaze))
-        let head = SIMD2(headTransform.columns.3.x - turntableOrigin.x, headTransform.columns.3.z - turntableOrigin.z)
-        let along = simd_dot(head, forward)
-        let discriminant = along * along - simd_length_squared(head) + radius * radius
-        let distance = -along + max(discriminant, 0).squareRoot()
-        // From outside the circle of windows, the gaze can miss it altogether.
-        guard discriminant >= 0, distance > 0 else { return gaze }
-        let ahead = head + forward * distance
-        return atan2(ahead.x, -ahead.y)
-    }
-
-    /// Applies an immediate manual rotation increment (from two-hand fist grab or simulator fallback).
-    func applyManualTurntableDelta(_ deltaYaw: Float) {
+    /// Applies an immediate manual rotation increment (from two-hand fist grab or the rotate
+    /// buttons). The windows turn around the user, wherever they now are.
+    func applyManualTurntableDelta(
+        _ deltaYaw: Float,
+        headTransform: simd_float4x4 = matrix_identity_float4x4
+    ) {
         guard deltaYaw.isFinite, abs(deltaYaw) > 0 else { return }
         isAnimatingFocus = false
         turntableYaw += deltaYaw
         targetYaw = turntableYaw
+        let pivot = Self.floorPoint(below: headTransform)
+        let turn = simd_quatf(angle: deltaYaw, axis: SIMD3<Float>(0, 1, 0))
+        turntableOrigin = pivot + turn.act(turntableOrigin - pivot)
     }
 
     /// Advances smooth damped turntable animation by `deltaTime` seconds.
@@ -241,18 +230,14 @@ final class SpatialTurntableController {
         let clampedDt = min(max(deltaTime, 0), 0.1)
         guard clampedDt > 0 else { return }
 
-        let remaining = targetYaw - turntableYaw
-        if abs(remaining) <= focusSnapEpsilon {
-            turntableYaw = targetYaw
-            isAnimatingFocus = false
-            return
-        }
-
         let alpha = 1.0 - exp(-focusResponseRate * clampedDt)
-        turntableYaw += remaining * alpha
+        turntableYaw += (targetYaw - turntableYaw) * alpha
+        turntableOrigin += (targetOrigin - turntableOrigin) * alpha
 
-        if abs(targetYaw - turntableYaw) <= focusSnapEpsilon {
+        if abs(targetYaw - turntableYaw) <= focusSnapEpsilon,
+           simd_distance(targetOrigin, turntableOrigin) <= focusSnapEpsilon {
             turntableYaw = targetYaw
+            turntableOrigin = targetOrigin
             isAnimatingFocus = false
         }
     }
@@ -283,10 +268,14 @@ final class SpatialTurntableController {
 
     /// Centers the turntable's horizontal XZ origin around the user's current head position.
     func recenterOrigin(toHeadTransform headTransform: simd_float4x4) {
-        turntableOrigin = SIMD3<Float>(headTransform.columns.3.x, 0, headTransform.columns.3.z)
+        turntableOrigin = Self.floorPoint(below: headTransform)
     }
 
     // MARK: - Deterministic Spatial Math Helpers
+
+    nonisolated static func floorPoint(below headTransform: simd_float4x4) -> SIMD3<Float> {
+        SIMD3<Float>(headTransform.columns.3.x, 0, headTransform.columns.3.z)
+    }
 
     /// Wraps an angle in radians into `[-pi, pi]`.
     nonisolated static func normalizeAngle(_ radians: Float) -> Float {

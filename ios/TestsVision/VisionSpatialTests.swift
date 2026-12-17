@@ -16,7 +16,6 @@ final class VisionSpatialTests: XCTestCase {
         return HandJointSample(
             wrist: wrist,
             palmCenter: palm,
-            thumbTip: wrist + SIMD3<Float>(-scale * 0.85, scale * 0.95, 0),
             indexKnuckle: wrist + SIMD3<Float>(-scale * 0.30, scale * 0.98, 0),
             indexTip: wrist + SIMD3<Float>(-scale * 0.32, scale * 1.92, 0),
             middleKnuckle: wrist + SIMD3<Float>(0, scale, 0),
@@ -38,7 +37,6 @@ final class VisionSpatialTests: XCTestCase {
         return HandJointSample(
             wrist: wrist,
             palmCenter: palm,
-            thumbTip: palm + SIMD3<Float>(-scale * 0.12, scale * 0.15, zCurl),
             indexKnuckle: wrist + SIMD3<Float>(-scale * 0.30, scale * 0.98, 0),
             indexTip: palm + SIMD3<Float>(-scale * 0.22 * looseness, scale * 0.12 * looseness, zCurl),
             middleKnuckle: wrist + SIMD3<Float>(0, scale, 0),
@@ -52,22 +50,37 @@ final class VisionSpatialTests: XCTestCase {
 
     private func makePinch(
         wrist: SIMD3<Float>,
-        scale: Float = 0.09
+        scale: Float = 0.09,
+        othersCurled: Bool = false
     ) -> HandJointSample {
         let palm = wrist + SIMD3<Float>(0, scale * 0.55, 0)
+        let others = othersCurled ? makeClosedFist(wrist: wrist, scale: scale) : makeOpenPalm(wrist: wrist, scale: scale)
         let pinchPoint = wrist + SIMD3<Float>(-scale * 0.26, scale * 1.35, scale * 0.25)
         return HandJointSample(
             wrist: wrist,
             palmCenter: palm,
-            thumbTip: pinchPoint,
             indexKnuckle: wrist + SIMD3<Float>(-scale * 0.30, scale * 0.98, 0),
             indexTip: pinchPoint + SIMD3<Float>(0.004, 0.004, 0),
             middleKnuckle: wrist + SIMD3<Float>(0, scale, 0),
-            middleTip: wrist + SIMD3<Float>(0, scale * 2.02, 0),
+            middleTip: others.middleTip,
             ringKnuckle: wrist + SIMD3<Float>(scale * 0.28, scale * 0.95, 0),
-            ringTip: wrist + SIMD3<Float>(scale * 0.30, scale * 1.88, 0),
+            ringTip: others.ringTip,
             littleKnuckle: wrist + SIMD3<Float>(scale * 0.52, scale * 0.85, 0),
-            littleTip: wrist + SIMD3<Float>(scale * 0.55, scale * 1.65, 0)
+            littleTip: others.littleTip
+        )
+    }
+
+    /// Fingers half curled, as they hang when the hand rests.
+    private func makeRestingHand(wrist: SIMD3<Float>, scale: Float = 0.09) -> HandJointSample {
+        let palm = wrist + SIMD3<Float>(0, scale * 0.55, 0)
+        let open = makeOpenPalm(wrist: wrist, scale: scale)
+        let tips = [-0.26, 0, 0.22, 0.42].map { (x: Float) in palm + SIMD3(scale * x, scale * 0.45, scale * 0.6) }
+        return HandJointSample(
+            wrist: wrist, palmCenter: palm,
+            indexKnuckle: open.indexKnuckle, indexTip: tips[0],
+            middleKnuckle: open.middleKnuckle, middleTip: tips[1],
+            ringKnuckle: open.ringKnuckle, ringTip: tips[2],
+            littleKnuckle: open.littleKnuckle, littleTip: tips[3]
         )
     }
 
@@ -95,7 +108,6 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertTrue(detector.isClosedFist(relaxedFist), "Natural slightly relaxed fist must still be detected")
         XCTAssertFalse(detector.isClosedFist(palm), "Open palm must not be classified as a fist")
         XCTAssertFalse(detector.isClosedFist(pinch), "Pinch gesture must not trigger fist detection")
-        XCTAssertTrue(detector.isPinchGesture(pinch), "Pinch helper should identify thumb-index pinch")
     }
 
     func testFistDetectorIsScaleInvariantAndRejectsSingleCurledFinger() {
@@ -110,7 +122,6 @@ final class VisionSpatialTests: XCTestCase {
         let oneCurledFinger = HandJointSample(
             wrist: palm.wrist,
             palmCenter: palm.palmCenter,
-            thumbTip: palm.thumbTip,
             indexKnuckle: palm.indexKnuckle,
             indexTip: palm.palmCenter + SIMD3<Float>(0, 0.01, 0.01),
             middleKnuckle: palm.middleKnuckle,
@@ -190,6 +201,26 @@ final class VisionSpatialTests: XCTestCase {
         ))
         XCTAssertFalse(inhibited.isEngaged)
         XCTAssertEqual(inhibited.yawDelta, 0, accuracy: 1e-6)
+    }
+
+    func testPinchesAndRestingHandsDoNotGrabTheTurntable() {
+        let head = SIMD3<Float>(0, 1.2, 0)
+        let raised = (left: SIMD3<Float>(-0.2, 0.95, -0.4), right: SIMD3<Float>(0.2, 0.95, -0.4))
+        let lap = (left: SIMD3<Float>(-0.12, 0.62, -0.25), right: SIMD3<Float>(0.12, 0.62, -0.25))
+
+        func grabs(_ left: HandJointSample, _ right: HandJointSample) -> Bool {
+            var gesture = TwoHandTurntableGesture()
+            return gesture.update(TwoHandInput(leftHand: left, rightHand: right, headPosition: head)).isEngaged
+        }
+        for curled in [false, true] {
+            XCTAssertFalse(grabs(
+                makePinch(wrist: raised.left, othersCurled: curled),
+                makePinch(wrist: raised.right, othersCurled: curled)
+            ))
+        }
+        XCTAssertFalse(grabs(makeRestingHand(wrist: raised.left), makeRestingHand(wrist: raised.right)))
+        XCTAssertFalse(grabs(makeClosedFist(wrist: lap.left), makeClosedFist(wrist: lap.right)))
+        XCTAssertTrue(grabs(makeClosedFist(wrist: raised.left), makeClosedFist(wrist: raised.right)))
     }
 
     // MARK: - SpatialTurntableController Tests
@@ -339,7 +370,14 @@ final class VisionSpatialTests: XCTestCase {
         let window = try XCTUnwrap(controller.window(for: "c"))
         let local = head.inverse * SIMD4(controller.worldPosition(for: window), 1)
         XCTAssertEqual(HeadSpace.angles(of: SIMD3(local.x, local.y, local.z)).x, 0, accuracy: 0.01)
-        XCTAssertLessThan(local.z, 0)
+        XCTAssertEqual(local.z, -SpatialTurntableController.defaultArcRadius, accuracy: 0.01)
+
+        // The two-fist grab also turns the windows around where the user is now.
+        let distances = controller.windows.map { simd_distance(controller.worldPosition(for: $0), SIMD3(2, 0, 1)) }
+        controller.applyManualTurntableDelta(0.8, headTransform: makeHeadTransform(position: SIMD3(2, 0, 1)))
+        for (window, distance) in zip(controller.windows, distances) {
+            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), SIMD3(2, 0, 1)), distance, accuracy: 1e-3)
+        }
     }
 
     // MARK: - Off-Screen Indicators

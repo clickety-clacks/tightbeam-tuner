@@ -39,6 +39,28 @@ private final class ImmersiveSceneRig {
     var updateSubscription: EventSubscription?
     var hasArrangedWindows = false
     var activeDrag: ActiveSpatialDrag?
+
+    /// The panels' views hold the workspace's state, which holds this rig: without letting go of
+    /// them here, each visit would keep its whole scene alive.
+    func tearDown() {
+        updateSubscription?.cancel()
+        updateSubscription = nil
+        for root in [headAnchor, turntableRoot, spotlightContainer] {
+            for child in Array(root.children) { release(child) }
+            root.removeFromParent()
+        }
+        chatPanelEntities = [:]
+        indicatorEntities = [:]
+        indicatorTargets = [:]
+        indicatorAnimator = PeripheralIndicatorAnimator()
+        activeDrag = nil
+    }
+
+    private func release(_ entity: Entity) {
+        for child in Array(entity.children) { release(child) }
+        entity.components.remove(ViewAttachmentComponent.self)
+        entity.removeFromParent()
+    }
 }
 
 /// Official Apple Vision Pro Immersive Space workspace hosting:
@@ -75,14 +97,15 @@ struct ImmersiveWorkspaceView: View {
             model.isImmersiveActive = true
             trackingCoordinator.onTurntableYawDelta = { deltaYaw in
                 turntableController.isTurntableGrabbed = trackingCoordinator.isTwoHandFistEngaged
-                turntableController.applyManualTurntableDelta(deltaYaw)
+                rotateTurntable(by: deltaYaw)
             }
             trackingCoordinator.start()
         }
         .onDisappear {
-            rig.updateSubscription?.cancel()
-            rig.updateSubscription = nil
             trackingCoordinator.stop()
+            trackingCoordinator.onTurntableYawDelta = nil
+            turntableController.windows = []
+            rig.tearDown()
             model.isImmersiveActive = false
         }
         .onChange(of: model.openChatIDs) { _, newIDs in
@@ -121,9 +144,7 @@ struct ImmersiveWorkspaceView: View {
                         handleSpotlightSelect(agent)
                     },
                     onExitImmersive: onExitImmersive,
-                    onRotateTurntableStep: { delta in
-                        turntableController.applyManualTurntableDelta(delta)
-                    }
+                    onRotateTurntableStep: { rotateTurntable(by: $0) }
                 )
             )
         )
@@ -164,6 +185,13 @@ struct ImmersiveWorkspaceView: View {
         turntableController.step(deltaTime: deltaTime)
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
+    }
+
+    private func rotateTurntable(by deltaYaw: Float) {
+        turntableController.applyManualTurntableDelta(
+            deltaYaw,
+            headTransform: trackingCoordinator.headTransform
+        )
     }
 
     private func arrangeWindowsOnEntry() {
@@ -301,8 +329,9 @@ struct ImmersiveWorkspaceView: View {
                         agentID: window.agentID,
                         panelSize: Self.chatWindowSize,
                         haloWidth: Self.chatHaloWidth,
-                        onClose: {
-                            model.closeChatWindow(for: window.agentID)
+                        // Not the whole workspace: the chat page keeps its closures for a while.
+                        onClose: { [model, agentID = window.agentID] in
+                            model.closeChatWindow(for: agentID)
                         }
                     )
                 )
@@ -493,8 +522,8 @@ private struct ImmersiveChatPanelAttachment: View {
     }
 }
 
-/// Head-anchored Spotlight HUD view with unobtrusive simulator-only turntable controls when ARKit
-/// hand tracking is unavailable.
+/// Head-anchored Spotlight HUD view, with buttons to rotate the windows when the two-fist gesture
+/// cannot work.
 private struct ImmersiveSpotlightHUDPanel: View {
     let model: VisionAppModel
     let trackingCoordinator: SpatialTrackingCoordinator
@@ -502,7 +531,7 @@ private struct ImmersiveSpotlightHUDPanel: View {
     let onExitImmersive: () -> Void
     let onRotateTurntableStep: (Float) -> Void
 
-    private static let simulatorStepRadians: Float = 30.0 * .pi / 180.0
+    private static let rotateStepRadians: Float = 30.0 * .pi / 180.0
 
     var body: some View {
         VStack(spacing: 10) {
@@ -515,10 +544,10 @@ private struct ImmersiveSpotlightHUDPanel: View {
             .frame(width: 420, height: 500)
             .glassBackgroundEffect()
 
-            if !trackingCoordinator.isHandTrackingSupported {
+            if trackingCoordinator.isHandTrackingUnavailable {
                 HStack(spacing: 12) {
                     Button {
-                        onRotateTurntableStep(-Self.simulatorStepRadians)
+                        onRotateTurntableStep(-Self.rotateStepRadians)
                     } label: {
                         Label("Rotate Left", systemImage: "rotate.left")
                             .labelStyle(.iconOnly)
@@ -532,7 +561,7 @@ private struct ImmersiveSpotlightHUDPanel: View {
                         .foregroundStyle(.secondary)
 
                     Button {
-                        onRotateTurntableStep(Self.simulatorStepRadians)
+                        onRotateTurntableStep(Self.rotateStepRadians)
                     } label: {
                         Label("Rotate Right", systemImage: "rotate.right")
                             .labelStyle(.iconOnly)
