@@ -1,4 +1,3 @@
-import CoreGraphics
 import QuartzCore
 import RealityKit
 import SwiftUI
@@ -20,39 +19,49 @@ private enum ActiveSpatialDrag {
     case spotlightHUD(startOffset: SIMD3<Float>, startGesturePoint: SIMD3<Float>)
 }
 
+/// One off-screen indicator and the entity that carries it.
+@MainActor
+private struct IndicatorEntity {
+    let entity: Entity
+    let model: PeripheralIndicatorModel
+}
+
 /// Mutable RealityKit scene graph holder kept in `@State` across SwiftUI view updates.
 @MainActor
 private final class ImmersiveSceneRig {
     let headAnchor = AnchorEntity(.head)
     let turntableRoot = Entity()
     let spotlightContainer = Entity()
-    let peripheralHUDEntity = Entity()
-    var skyDomeEntity: ModelEntity?
     var chatPanelEntities: [String: Entity] = [:]
+    var indicatorEntities: [String: IndicatorEntity] = [:]
+    var indicatorAnimator = PeripheralIndicatorAnimator()
+    var indicatorTargets: [String: PeripheralIndicatorTarget] = [:]
     var updateSubscription: EventSubscription?
-    var hasCenteredOrigin = false
+    var hasArrangedWindows = false
     var activeDrag: ActiveSpatialDrag?
 }
 
 /// Official Apple Vision Pro Immersive Space workspace hosting:
-/// - A calm Nordic twilight sky dome that smoothly emerges with the Digital Crown (`.progressive`)
 /// - A head-anchored draggable Spotlight HUD that stays where dragged as the user looks around
 /// - A 3D turntable of individually placeable chat windows wrapped in animated Metal flame halos
-/// - ARKit two-hand fist turntable rotation and continuous head-tracked peripheral off-screen HUD
+/// - ARKit two-hand fist turntable rotation
+/// - An indicator at the edge of view for every chat window outside it
 struct ImmersiveWorkspaceView: View {
     let model: VisionAppModel
     let onExitImmersive: () -> Void
 
     @State private var turntableController = SpatialTurntableController()
     @State private var trackingCoordinator = SpatialTrackingCoordinator()
-    @State private var peripheralHUDState = PeripheralHUDState()
     @State private var rig = ImmersiveSceneRig()
 
     private static let chatWindowSize = CGSize(width: 680, height: 760)
-    private static let chatHaloWidth: CGFloat = 38
-    private static let chatHandleYOffset: Float = -0.34
+    private static let chatHaloWidth: CGFloat = 76
+    private static let chatHandleYOffset: Float = -0.345
     private static let spotlightHandleYOffset: Float = -0.23
-    private static let peripheralHUDZOffset: Float = -0.95
+    private static let indicatorDistance: Float = 1.0
+    /// What each panel covers around its center in meters, with its halo and grab handle.
+    private static let chatPanelExtents = (lower: SIMD2<Float>(-0.31, -0.36), upper: SIMD2<Float>(0.31, 0.34))
+    private static let spotlightPanelExtents = (lower: SIMD2<Float>(-0.16, -0.25), upper: SIMD2<Float>(0.16, 0.21))
 
     var body: some View {
         RealityView { content in
@@ -69,12 +78,6 @@ struct ImmersiveWorkspaceView: View {
                 turntableController.applyManualTurntableDelta(deltaYaw)
             }
             trackingCoordinator.start()
-            turntableController.syncOpenWindows(
-                agentIDs: model.openChatIDs,
-                headTransform: trackingCoordinator.headTransform
-            )
-            syncChatPanelEntities()
-            consumePendingFocusIfNeeded()
         }
         .onDisappear {
             rig.updateSubscription?.cancel()
@@ -83,6 +86,7 @@ struct ImmersiveWorkspaceView: View {
             model.isImmersiveActive = false
         }
         .onChange(of: model.openChatIDs) { _, newIDs in
+            guard rig.hasArrangedWindows else { return }
             turntableController.syncOpenWindows(
                 agentIDs: newIDs,
                 headTransform: trackingCoordinator.headTransform
@@ -97,11 +101,6 @@ struct ImmersiveWorkspaceView: View {
     // MARK: - Scene Assembly
 
     private func setupScene(in content: RealityViewContent) {
-        if let skyDome = NordicTwilightSkyDome.makeEntity() {
-            rig.skyDomeEntity = skyDome
-            content.add(skyDome)
-        }
-
         rig.turntableRoot.name = "turntable-root"
         content.add(rig.turntableRoot)
 
@@ -110,7 +109,6 @@ struct ImmersiveWorkspaceView: View {
 
         // Head-anchored Spotlight HUD (stays at relative dragged offset; ignores turntable rotation).
         rig.spotlightContainer.name = "spotlight-hud-container"
-        rig.spotlightContainer.position = turntableController.spotlightHUDOffset
 
         let spotlightPanel = Entity()
         spotlightPanel.name = "spotlight-hud-panel"
@@ -140,30 +138,6 @@ struct ImmersiveWorkspaceView: View {
         rig.spotlightContainer.addChild(spotlightHandle)
         rig.headAnchor.addChild(rig.spotlightContainer)
 
-        // Head-anchored peripheral off-screen indicators HUD.
-        rig.peripheralHUDEntity.name = "peripheral-indicators-hud"
-        rig.peripheralHUDEntity.position = SIMD3<Float>(0, 0, Self.peripheralHUDZOffset)
-        rig.peripheralHUDEntity.components.set(
-            ViewAttachmentComponent(
-                rootView: PeripheralHUDContainerView(
-                    hudState: peripheralHUDState,
-                    trackingCoordinator: trackingCoordinator,
-                    onSelectAgent: { agentID in
-                        turntableController.focusWindow(
-                            agentID: agentID,
-                            headTransform: trackingCoordinator.headTransform
-                        )
-                    }
-                )
-            )
-        )
-        rig.headAnchor.addChild(rig.peripheralHUDEntity)
-
-        turntableController.syncOpenWindows(
-            agentIDs: model.openChatIDs,
-            headTransform: trackingCoordinator.headTransform
-        )
-        syncChatPanelEntities()
         applySceneTransforms()
 
         rig.updateSubscription?.cancel()
@@ -175,27 +149,32 @@ struct ImmersiveWorkspaceView: View {
     // MARK: - Frame Update Loop
 
     private func handleFrameUpdate(deltaTime: Float) {
-        let fallbackHead = rig.headAnchor.transformMatrix(relativeTo: nil)
-        let validFallback: simd_float4x4? = fallbackHead.columns.3.w != 0 ? fallbackHead : nil
-
         trackingCoordinator.isDraggingIndividualWindow = (turntableController.draggingWindowAgentID != nil)
-        trackingCoordinator.pollFrame(
-            atTimestamp: CACurrentMediaTime(),
-            fallbackHeadTransform: validFallback
-        )
-        turntableController.isTurntableGrabbed = trackingCoordinator.isTwoHandFistEngaged
+        trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
 
-        if !rig.hasCenteredOrigin {
-            let headPos = trackingCoordinator.headTransform.columns.3
-            if abs(headPos.x) > 0.001 || abs(headPos.y) > 0.001 || abs(headPos.z) > 0.001 {
-                turntableController.recenterOrigin(toHeadTransform: trackingCoordinator.headTransform)
-                rig.hasCenteredOrigin = true
-            }
+        if !rig.hasArrangedWindows {
+            // Wait for the head, so the windows open around where the user is and is looking.
+            guard trackingCoordinator.hasHeadPose else { return }
+            arrangeWindowsOnEntry()
+        }
+        if turntableController.isTurntableGrabbed != trackingCoordinator.isTwoHandFistEngaged {
+            turntableController.isTurntableGrabbed = trackingCoordinator.isTwoHandFistEngaged
         }
 
         turntableController.step(deltaTime: deltaTime)
         applySceneTransforms()
-        updatePeripheralIndicators()
+        updatePeripheralIndicators(deltaTime: deltaTime)
+    }
+
+    private func arrangeWindowsOnEntry() {
+        turntableController.arrangeAroundHead(
+            agentIDs: model.openChatIDsByRecentUse,
+            headTransform: trackingCoordinator.headTransform
+        )
+        // The most recently used chat is already in front.
+        model.pendingFocusAgentID = nil
+        rig.hasArrangedWindows = true
+        syncChatPanelEntities()
     }
 
     private func applySceneTransforms() {
@@ -204,7 +183,9 @@ struct ImmersiveWorkspaceView: View {
             angle: turntableController.turntableYaw,
             axis: SIMD3<Float>(0, 1, 0)
         )
-        rig.spotlightContainer.position = turntableController.spotlightHUDOffset
+        let offset = turntableController.spotlightHUDOffset
+        rig.spotlightContainer.position = offset
+        rig.spotlightContainer.orientation = Self.orientationFacingHead(from: offset)
 
         for window in turntableController.windows {
             guard let entity = rig.chatPanelEntities[window.agentID] else { continue }
@@ -213,20 +194,80 @@ struct ImmersiveWorkspaceView: View {
         }
     }
 
-    private func updatePeripheralIndicators() {
-        let nextItems = PeripheralIndicatorLayout.layout(
-            controller: turntableController,
-            headTransform: trackingCoordinator.headTransform,
-            displayNameForAgent: { agentID in
-                model.agent(for: agentID)?.name ?? agentID
-            },
-            flameStateForAgent: { agentID in
-                model.flameState(for: agentID)
-            }
+    /// Turns a panel at a head-space position so its front faces the head.
+    private static func orientationFacingHead(from position: SIMD3<Float>) -> simd_quatf {
+        let angles = HeadSpace.angles(of: position)
+        return simd_quatf(angle: -angles.x, axis: SIMD3(0, 1, 0))
+            * simd_quatf(angle: angles.y, axis: SIMD3(1, 0, 0))
+    }
+
+    // MARK: - Off-Screen Indicators
+
+    private func updatePeripheralIndicators(deltaTime: Float) {
+        let head = trackingCoordinator.headTransform
+        let offset = turntableController.spotlightHUDOffset
+        let agentList = SpatialPanel(
+            transform: head * Transform(rotation: Self.orientationFacingHead(from: offset), translation: offset).matrix,
+            lower: Self.spotlightPanelExtents.lower,
+            upper: Self.spotlightPanelExtents.upper
         )
-        if peripheralHUDState.items != nextItems {
-            peripheralHUDState.items = nextItems
+        let windows = turntableController.windows.map { window in
+            PeripheralWindowInput(
+                agentID: window.agentID,
+                panel: SpatialPanel(
+                    transform: turntableController.turntableWorldTransform * Transform(
+                        rotation: simd_quatf(angle: window.localYaw, axis: SIMD3(0, 1, 0)),
+                        translation: window.localPosition
+                    ).matrix,
+                    lower: Self.chatPanelExtents.lower,
+                    upper: Self.chatPanelExtents.upper
+                )
+            )
         }
+        let targets = PeripheralIndicatorLayout.layout(
+            windows: windows,
+            agentList: agentList,
+            headTransform: head,
+            previous: rig.indicatorTargets
+        )
+        rig.indicatorTargets = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
+        rig.indicatorAnimator.step(toward: targets, deltaTime: deltaTime)
+
+        for (agentID, indicator) in rig.indicatorEntities where rig.indicatorAnimator.items[agentID] == nil {
+            indicator.entity.removeFromParent()
+            rig.indicatorEntities[agentID] = nil
+        }
+        for (agentID, item) in rig.indicatorAnimator.items {
+            let indicator = rig.indicatorEntities[agentID] ?? makeIndicatorEntity(for: agentID, side: item.side)
+            if indicator.model.side != item.side { indicator.model.side = item.side }
+            let position = HeadSpace.point(at: item.drawnAngles, distance: Self.indicatorDistance)
+            indicator.entity.position = position
+            indicator.entity.orientation = Self.orientationFacingHead(from: position)
+            indicator.entity.components.set(OpacityComponent(opacity: item.opacity))
+        }
+    }
+
+    private func makeIndicatorEntity(for agentID: String, side: PeripheralEdgeSide) -> IndicatorEntity {
+        let indicator = IndicatorEntity(entity: Entity(), model: PeripheralIndicatorModel(side: side))
+        indicator.entity.name = "indicator-\(agentID)"
+        indicator.entity.components.set(
+            ViewAttachmentComponent(
+                rootView: PeripheralIndicatorBubble(
+                    model: model,
+                    agentID: agentID,
+                    indicator: indicator.model,
+                    onTap: {
+                        turntableController.focusWindow(
+                            agentID: agentID,
+                            headTransform: trackingCoordinator.headTransform
+                        )
+                    }
+                )
+            )
+        )
+        rig.headAnchor.addChild(indicator.entity)
+        rig.indicatorEntities[agentID] = indicator
+        return indicator
     }
 
     // MARK: - Chat Panel Entities
@@ -344,7 +385,7 @@ struct ImmersiveWorkspaceView: View {
         switch rig.activeDrag {
         case .chatWindow(let activeID, let startPos, let startGesturePoint) where activeID == agentID:
             let delta = currentPoint - startGesturePoint
-            turntableController.moveWindow(agentID: agentID, toLocalPosition: startPos + delta)
+            turntableController.moveWindow(agentID: agentID, toLocalPosition: startPos + delta, headTransform: trackingCoordinator.headTransform)
             applySceneTransforms()
 
         default:
@@ -364,35 +405,30 @@ struct ImmersiveWorkspaceView: View {
             model.recordWindowInteraction(for: agentID)
 
             let delta = currentPoint - startGesturePoint
-            turntableController.moveWindow(agentID: agentID, toLocalPosition: window.localPosition + delta)
+            turntableController.moveWindow(agentID: agentID, toLocalPosition: window.localPosition + delta, headTransform: trackingCoordinator.headTransform)
             applySceneTransforms()
         }
     }
 
     private func handleSpotlightHUDDrag(value: EntityTargetValue<DragGesture.Value>) {
-        let currentPoint = value.convert(value.location3D, from: .local, to: rig.headAnchor)
-
-        switch rig.activeDrag {
-        case .spotlightHUD(let startOffset, let startGesturePoint):
-            let delta = currentPoint - startGesturePoint
-            turntableController.setSpotlightHUDOffset(startOffset + delta)
-            rig.spotlightContainer.position = turntableController.spotlightHUDOffset
-
-        default:
-            let startOffset = turntableController.spotlightHUDOffset
-            let startGesturePoint = value.convert(
-                value.startLocation3D,
-                from: .local,
-                to: rig.headAnchor
-            )
-            rig.activeDrag = .spotlightHUD(
-                startOffset: startOffset,
-                startGesturePoint: startGesturePoint
-            )
-            let delta = currentPoint - startGesturePoint
-            turntableController.setSpotlightHUDOffset(startOffset + delta)
-            rig.spotlightContainer.position = turntableController.spotlightHUDOffset
+        // Measured against the tracked head rather than the head anchor, whose transform the
+        // system does not share with the app.
+        let headFromScene = trackingCoordinator.headTransform.inverse
+        func headPoint(_ point: Point3D) -> SIMD3<Float> {
+            let local = headFromScene * SIMD4(value.convert(point, from: .local, to: .scene), 1)
+            return SIMD3(local.x, local.y, local.z)
         }
+        if case .spotlightHUD = rig.activeDrag {} else {
+            rig.activeDrag = .spotlightHUD(
+                startOffset: turntableController.spotlightHUDOffset,
+                startGesturePoint: headPoint(value.startLocation3D)
+            )
+        }
+        guard case .spotlightHUD(let startOffset, let startGesturePoint) = rig.activeDrag else { return }
+        turntableController.setSpotlightHUDOffset(
+            startOffset + headPoint(value.location3D) - startGesturePoint
+        )
+        applySceneTransforms()
     }
 
     // MARK: - Spotlight Selection & Pending Focus
@@ -411,7 +447,7 @@ struct ImmersiveWorkspaceView: View {
     }
 
     private func consumePendingFocusIfNeeded() {
-        guard let agentID = model.pendingFocusAgentID else { return }
+        guard rig.hasArrangedWindows, let agentID = model.pendingFocusAgentID else { return }
         turntableController.syncOpenWindows(
             agentIDs: model.openChatIDs,
             headTransform: trackingCoordinator.headTransform
@@ -510,126 +546,5 @@ private struct ImmersiveSpotlightHUDPanel: View {
                 .glassBackgroundEffect()
             }
         }
-    }
-}
-
-/// Head-anchored container hosting `PeripheralIndicatorsHUD` and a subtle feedback pill when the
-/// two-hand fist turntable grab is actively engaged.
-private struct PeripheralHUDContainerView: View {
-    let hudState: PeripheralHUDState
-    let trackingCoordinator: SpatialTrackingCoordinator
-    let onSelectAgent: (String) -> Void
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            PeripheralIndicatorsHUD(
-                state: hudState,
-                onSelectAgent: onSelectAgent
-            )
-
-            if trackingCoordinator.isTwoHandFistEngaged {
-                Label("Rotating Workspace", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.92))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(.bottom, 16)
-                    .allowsHitTesting(false)
-            }
-        }
-        .frame(width: 1120, height: 680)
-        .background(Color.clear)
-    }
-}
-
-// MARK: - Procedural Nordic Twilight Sky Dome
-
-/// Generates an inverted spherical sky dome with a calm, procedural Nordic twilight gradient
-/// that stays invisible in full passthrough and emerges smoothly as `.progressive` immersion rises.
-private enum NordicTwilightSkyDome {
-    @MainActor
-    static func makeEntity() -> ModelEntity? {
-        guard let image = makeEquirectangularTwilightImage(width: 512, height: 256) else {
-            return nil
-        }
-        guard let texture = try? TextureResource(
-            image: image,
-            withName: "NordicTwilightSkyDome",
-            options: .init(semantic: .color)
-        ) else {
-            return nil
-        }
-
-        var material = UnlitMaterial()
-        material.color = .init(tint: .white, texture: .init(texture))
-
-        let sphere = MeshResource.generateSphere(radius: 14.0)
-        let dome = ModelEntity(mesh: sphere, materials: [material])
-        dome.name = "nordic-twilight-sky-dome"
-        // Invert X scale so sphere faces inward around the user.
-        dome.scale = SIMD3<Float>(-1, 1, 1)
-        return dome
-    }
-
-    private static func makeEquirectangularTwilightImage(width: Int, height: Int) -> CGImage? {
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
-        guard let ctx = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else {
-            return nil
-        }
-
-        // Calm dark Nordic twilight palette matching the app's dark warm stone aesthetic.
-        let colors: [CGColor] = [
-            CGColor(srgbRed: 0.043, green: 0.055, blue: 0.086, alpha: 1.0), // Deep Nordic zenith
-            CGColor(srgbRed: 0.075, green: 0.102, blue: 0.153, alpha: 1.0), // Quiet twilight indigo
-            CGColor(srgbRed: 0.118, green: 0.129, blue: 0.165, alpha: 1.0), // Soft dusk blue-slate
-            CGColor(srgbRed: 0.145, green: 0.125, blue: 0.110, alpha: 1.0), // Warm stone horizon
-            CGColor(srgbRed: 0.094, green: 0.082, blue: 0.075, alpha: 1.0), // Nordic dark stone
-            CGColor(srgbRed: 0.055, green: 0.047, blue: 0.043, alpha: 1.0)  // Quiet deep nadir
-        ]
-        let locations: [CGFloat] = [0.0, 0.28, 0.46, 0.54, 0.72, 1.0]
-
-        guard let gradient = CGGradient(
-            colorsSpace: colorSpace,
-            colors: colors as CFArray,
-            locations: locations
-        ) else {
-            return nil
-        }
-
-        // CGContext origin is bottom-left; draw top-to-bottom so zenith sits at the upper pole.
-        ctx.drawLinearGradient(
-            gradient,
-            start: CGPoint(x: 0, y: CGFloat(height)),
-            end: CGPoint(x: 0, y: 0),
-            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
-        )
-
-        // Subtle deterministic pinprick stars in the upper twilight hemisphere.
-        var rng: UInt64 = 0x5EED_CAFE_1234_9876
-        for _ in 0..<110 {
-            rng = rng &* 6_364_136_223_846_793_005 &+ 1
-            let x = CGFloat(rng % UInt64(width))
-            rng = rng &* 6_364_136_223_846_793_005 &+ 1
-            let skyBand = UInt64(max(1, Int(Double(height) * 0.44)))
-            let y = CGFloat(height) - CGFloat(rng % skyBand) - 2
-            rng = rng &* 6_364_136_223_846_793_005 &+ 1
-            let alpha = 0.08 + Double(rng % 26) / 100.0
-            let radius: CGFloat = (rng % 5 == 0) ? 1.15 : 0.75
-
-            ctx.setFillColor(CGColor(srgbRed: 0.94, green: 0.93, blue: 0.98, alpha: alpha))
-            ctx.fillEllipse(in: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2))
-        }
-
-        return ctx.makeImage()
     }
 }

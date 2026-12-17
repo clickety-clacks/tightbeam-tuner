@@ -321,8 +321,10 @@ struct TwoHandTurntableGesture: Sendable {
 @MainActor
 @Observable
 final class SpatialTrackingCoordinator {
-    /// Latest world-space head transform (updated from ARKit device anchor or head-anchor fallback).
-    var headTransform: simd_float4x4 = matrix_identity_float4x4
+    /// Latest world-space head transform. Changes every frame, so it does not redraw views.
+    @ObservationIgnored private(set) var headTransform: simd_float4x4 = matrix_identity_float4x4
+    /// Whether ARKit has reported where the head is yet.
+    @ObservationIgnored private(set) var hasHeadPose = false
     /// Whether ARKit hand tracking is supported on the current device.
     let isHandTrackingSupported: Bool
     /// Whether the ARKit hand tracking stream is actively running.
@@ -342,10 +344,14 @@ final class SpatialTrackingCoordinator {
     private var latestRightHand: HandJointSample?
 
     #if os(visionOS) && canImport(ARKit)
-    private var arkitSession: ARKitSession?
+    /// Head and hands run in separate sessions: the head pose needs no permission, and must not
+    /// wait for, or fail with, the hand-tracking permission.
+    private var headSession: ARKitSession?
+    private var handSession: ARKitSession?
     private var worldTracking: WorldTrackingProvider?
     private var handTracking: HandTrackingProvider?
-    private var sessionTask: Task<Void, Never>?
+    private var headSessionTask: Task<Void, Never>?
+    private var handSessionTask: Task<Void, Never>?
     private var handUpdatesTask: Task<Void, Never>?
     #endif
 
@@ -362,44 +368,30 @@ final class SpatialTrackingCoordinator {
         #if os(visionOS) && canImport(ARKit)
         stop()
 
-        let session = ARKitSession()
-        let world = WorldTrackingProvider()
-        let hand = HandTrackingProvider()
-
-        var providers: [any DataProvider] = []
         if WorldTrackingProvider.isSupported {
-            providers.append(world)
-            self.worldTracking = world
-        }
-        if HandTrackingProvider.isSupported {
-            providers.append(hand)
-            self.handTracking = hand
-        } else {
-            trackingStatusMessage = "Hand tracking unavailable; turntable gesture fallback active."
+            let session = ARKitSession()
+            let world = WorldTrackingProvider()
+            headSession = session
+            worldTracking = world
+            headSessionTask = Task { try? await session.run([world]) }
         }
 
-        guard !providers.isEmpty else {
+        guard HandTrackingProvider.isSupported else {
+            trackingStatusMessage = "Hand tracking unavailable; turntable gesture fallback active."
             return
         }
-
-        self.arkitSession = session
-
-        sessionTask = Task { [weak self] in
+        let session = ARKitSession()
+        let hand = HandTrackingProvider()
+        handSession = session
+        handTracking = hand
+        handSessionTask = Task { [weak self] in
             do {
-                try await session.run(providers)
-                await MainActor.run {
-                    guard let self else { return }
-                    self.isHandTrackingActive = self.handTracking != nil
-                    if self.isHandTrackingActive {
-                        self.trackingStatusMessage = nil
-                    }
-                }
+                try await session.run([hand])
+                self?.isHandTrackingActive = true
+                self?.trackingStatusMessage = nil
             } catch {
-                await MainActor.run {
-                    guard let self else { return }
-                    self.isHandTrackingActive = false
-                    self.trackingStatusMessage = "ARKit session unavailable: \(error.localizedDescription)"
-                }
+                self?.isHandTrackingActive = false
+                self?.trackingStatusMessage = "Hand tracking unavailable: \(error.localizedDescription)"
             }
         }
 
@@ -433,10 +425,14 @@ final class SpatialTrackingCoordinator {
         #if os(visionOS) && canImport(ARKit)
         handUpdatesTask?.cancel()
         handUpdatesTask = nil
-        sessionTask?.cancel()
-        sessionTask = nil
-        arkitSession?.stop()
-        arkitSession = nil
+        headSessionTask?.cancel()
+        headSessionTask = nil
+        handSessionTask?.cancel()
+        handSessionTask = nil
+        headSession?.stop()
+        headSession = nil
+        handSession?.stop()
+        handSession = nil
         worldTracking = nil
         handTracking = nil
         #endif
@@ -445,28 +441,19 @@ final class SpatialTrackingCoordinator {
         latestRightHand = nil
         isHandTrackingActive = false
         isTwoHandFistEngaged = false
+        hasHeadPose = false
         gestureMachine.reset()
     }
 
     /// Polls the current head pose and steps the two-hand fist gesture state machine.
-    /// Provide `fallbackHeadTransform` (for example from `AnchorEntity(.head)`) so Simulator
-    /// builds keep continuous head tracking even when `WorldTrackingProvider` returns nil.
-    func pollFrame(
-        atTimestamp timestamp: TimeInterval,
-        fallbackHeadTransform: simd_float4x4? = nil
-    ) {
+    func pollFrame(atTimestamp timestamp: TimeInterval) {
         #if os(visionOS) && canImport(ARKit)
         if let worldTracking,
            worldTracking.state == .running,
            let deviceAnchor = worldTracking.queryDeviceAnchor(atTimestamp: timestamp),
            deviceAnchor.isTracked {
             headTransform = deviceAnchor.originFromAnchorTransform
-        } else if let fallbackHeadTransform {
-            headTransform = fallbackHeadTransform
-        }
-        #else
-        if let fallbackHeadTransform {
-            headTransform = fallbackHeadTransform
+            hasHeadPose = true
         }
         #endif
 
@@ -485,7 +472,9 @@ final class SpatialTrackingCoordinator {
             )
         )
 
-        isTwoHandFistEngaged = update.isEngaged
+        if isTwoHandFistEngaged != update.isEngaged {
+            isTwoHandFistEngaged = update.isEngaged
+        }
         if update.isEngaged && abs(update.yawDelta) > 1e-5 {
             onTurntableYawDelta?(update.yawDelta)
         }

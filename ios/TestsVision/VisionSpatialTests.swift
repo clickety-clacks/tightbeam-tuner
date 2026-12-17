@@ -291,179 +291,178 @@ final class VisionSpatialTests: XCTestCase {
     }
 
     @MainActor
-    func testSpotlightHUDOffsetClampsToComfortableBounds() {
+    func testPanelsGoWhereverTheyAreDraggedExceptOntoTheHead() throws {
         let controller = SpatialTurntableController()
-        controller.setSpotlightHUDOffset(SIMD3<Float>(5.0, -4.0, 2.0))
-
-        XCTAssertEqual(controller.spotlightHUDOffset.x, SpatialTurntableController.spotlightMaxBounds.x, accuracy: 1e-5)
-        XCTAssertEqual(controller.spotlightHUDOffset.y, SpatialTurntableController.spotlightMinBounds.y, accuracy: 1e-5)
-        XCTAssertEqual(controller.spotlightHUDOffset.z, SpatialTurntableController.spotlightMaxBounds.z, accuracy: 1e-5)
-    }
-
-    // MARK: - PeripheralIndicatorLayout Tests
-
-    func testPeripheralCentralFOVHasZeroOpacityAndSmoothRampFrom26To38Degrees() {
         let head = makeHeadTransform(position: SIMD3<Float>(0, 1.35, 0))
-        let config = PeripheralIndicatorConfig()
+        controller.syncOpenWindows(agentIDs: ["a"])
 
-        func evalAtDegrees(_ deg: Float) -> PeripheralIndicatorItem {
-            let rad = deg * .pi / 180.0
-            let world = SIMD3<Float>(1.55 * sin(rad), 1.35, -1.55 * cos(rad))
-            return PeripheralIndicatorLayout.evaluate(
-                window: PeripheralWindowInput(
-                    agentID: "a",
-                    displayName: "Agent A",
-                    worldPosition: world,
-                    flameState: .working
-                ),
-                headTransform: head,
-                config: config
-            )
+        for far in [SIMD3<Float>(7, 4, -9), SIMD3<Float>(-0.4, -1, 0.6)] {
+            controller.moveWindow(agentID: "a", toLocalPosition: far, headTransform: head)
+            XCTAssertEqual(controller.window(for: "a")?.localPosition, far)
+            controller.setSpotlightHUDOffset(far)
+            XCTAssertEqual(controller.spotlightHUDOffset, far)
         }
 
-        XCTAssertEqual(evalAtDegrees(0).opacity, 0, accuracy: 1e-5)
-        XCTAssertEqual(evalAtDegrees(20).opacity, 0, accuracy: 1e-5)
-        XCTAssertEqual(evalAtDegrees(26).opacity, 0, accuracy: 1e-4)
-
-        let at30 = evalAtDegrees(30)
-        let at32 = evalAtDegrees(32)
-        let at35 = evalAtDegrees(35)
-        let at38 = evalAtDegrees(38)
-        let at90 = evalAtDegrees(90)
-
-        XCTAssertGreaterThan(at30.opacity, 0)
-        XCTAssertLessThan(at30.opacity, at32.opacity)
-        XCTAssertLessThan(at32.opacity, at35.opacity)
-        XCTAssertLessThan(at35.opacity, 1.0)
-        XCTAssertEqual(at38.opacity, 1.0, accuracy: 1e-4)
-        XCTAssertEqual(at90.opacity, 1.0, accuracy: 1e-4)
-
-        // Slide-in progress pulls indicator inward from periphery as opacity increases.
-        XCTAssertGreaterThan(at30.normalizedPosition.x, at38.normalizedPosition.x)
-
-        // Central-FOV window must be excluded from visible layout list.
-        let centralLayout = PeripheralIndicatorLayout.layout(
-            windows: [
-                PeripheralWindowInput(
-                    agentID: "center",
-                    displayName: "Center",
-                    worldPosition: SIMD3<Float>(0, 1.35, -1.55),
-                    flameState: .none
-                )
-            ],
-            headTransform: head,
-            config: config
-        )
-        XCTAssertTrue(centralLayout.isEmpty)
-    }
-
-    func testPeripheralPlacementForLeftRightBehindAndFlameStates() throws {
-        let head = makeHeadTransform(position: SIMD3<Float>(0, 1.35, 0))
-        let windows = [
-            PeripheralWindowInput(
-                agentID: "left",
-                displayName: "Left Agent",
-                worldPosition: SIMD3<Float>(-1.55, 1.35, -0.30),
-                flameState: .working
-            ),
-            PeripheralWindowInput(
-                agentID: "right",
-                displayName: "Right Agent",
-                worldPosition: SIMD3<Float>(1.55, 1.35, -0.30),
-                flameState: .answered
-            ),
-            PeripheralWindowInput(
-                agentID: "behind",
-                displayName: "Behind Agent",
-                worldPosition: SIMD3<Float>(0.20, 1.35, 1.55),
-                flameState: .none
-            )
-        ]
-
-        let items = PeripheralIndicatorLayout.layout(windows: windows, headTransform: head)
-        XCTAssertEqual(items.count, 3)
-
-        let leftItem = try XCTUnwrap(items.first { $0.agentID == "left" })
-        let rightItem = try XCTUnwrap(items.first { $0.agentID == "right" })
-        let behindItem = try XCTUnwrap(items.first { $0.agentID == "behind" })
-
-        XCTAssertEqual(leftItem.edgeSide, .left)
-        XCTAssertLessThan(leftItem.normalizedPosition.x, 0)
-        XCTAssertEqual(leftItem.flameState, .working)
-        XCTAssertEqual(leftItem.displayName, "Left Agent")
-        XCTAssertFalse(leftItem.isBehindUser)
-
-        XCTAssertEqual(rightItem.edgeSide, .right)
-        XCTAssertGreaterThan(rightItem.normalizedPosition.x, 0)
-        XCTAssertEqual(rightItem.flameState, .answered)
-        XCTAssertEqual(rightItem.displayName, "Right Agent")
-        XCTAssertFalse(rightItem.isBehindUser)
-
-        XCTAssertTrue(behindItem.isBehindUser)
-        XCTAssertEqual(behindItem.opacity, 1.0, accuracy: 1e-4)
-        XCTAssertEqual(behindItem.edgeSide, .right)
-    }
-
-    func testPeripheralVerticalOverlapSeparationKeepsStackedIndicatorsLegible() {
-        let head = makeHeadTransform(position: SIMD3<Float>(0, 1.35, 0))
-        let config = PeripheralIndicatorConfig(minVerticalSpacingNormalized: 0.24)
-
-        // Three windows stacked at nearly identical elevation on the right side.
-        let windows = [
-            PeripheralWindowInput(agentID: "r1", displayName: "One", worldPosition: SIMD3<Float>(1.55, 1.35, -0.2), flameState: .working),
-            PeripheralWindowInput(agentID: "r2", displayName: "Two", worldPosition: SIMD3<Float>(1.55, 1.36, 0.0), flameState: .answered),
-            PeripheralWindowInput(agentID: "r3", displayName: "Three", worldPosition: SIMD3<Float>(1.55, 1.37, 0.2), flameState: .none)
-        ]
-
-        let items = PeripheralIndicatorLayout.layout(windows: windows, headTransform: head, config: config)
-        XCTAssertEqual(items.count, 3)
-
-        let sortedY = items.map(\.normalizedPosition.y).sorted()
-        XCTAssertGreaterThanOrEqual(sortedY[1] - sortedY[0], config.minVerticalSpacingNormalized - 0.005)
-        XCTAssertGreaterThanOrEqual(sortedY[2] - sortedY[1], config.minVerticalSpacingNormalized - 0.005)
+        controller.moveWindow(agentID: "a", toLocalPosition: SIMD3(0, 1.35, 0), headTransform: head)
+        let window = try XCTUnwrap(controller.window(for: "a"))
+        let clearance = SpatialTurntableController.headClearance
+        XCTAssertEqual(simd_distance(window.localPosition, SIMD3(0, 1.35, 0)), clearance, accuracy: 1e-4)
+        XCTAssertTrue(window.localYaw.isFinite)
+        controller.setSpotlightHUDOffset(.zero)
+        XCTAssertEqual(simd_length(controller.spotlightHUDOffset), clearance, accuracy: 1e-4)
     }
 
     @MainActor
-    func testPeripheralLayoutUpdatesContinuouslyWithHeadYawAndTurntableYaw() {
+    func testEntryPutsTheFirstChatAheadOfTheUserAndFansTheRest() {
         let controller = SpatialTurntableController()
-        controller.syncOpenWindows(agentIDs: ["front"])
+        let head = makeHeadTransform(position: SIMD3<Float>(0.8, 1.2, -0.5), yawRadians: 1.1)
+        controller.arrangeAroundHead(agentIDs: ["recent", "second", "third"], headTransform: head)
 
-        // Initially straight ahead -> not off-screen.
-        let headStraight = makeHeadTransform(position: SIMD3<Float>(0, 1.35, 0), yawRadians: 0)
-        let initiallyVisible = PeripheralIndicatorLayout.layout(
-            controller: controller,
-            headTransform: headStraight,
-            displayNameForAgent: { $0 },
-            flameStateForAgent: { _ in .working }
-        )
-        XCTAssertTrue(initiallyVisible.isEmpty)
+        let azimuths = controller.windows.map { window in
+            let local = head.inverse * SIMD4(controller.worldPosition(for: window), 1)
+            return HeadSpace.angles(of: SIMD3(local.x, local.y, local.z)).x * 180 / .pi
+        }
+        for (azimuth, expected) in zip(azimuths, [Float(0), 36, -36]) {
+            XCTAssertEqual(azimuth, expected, accuracy: 0.1)
+        }
+    }
 
-        // User turns head 50 degrees right (yaw = -50 deg) -> window now appears on the LEFT edge.
-        let headTurnedRight = makeHeadTransform(
-            position: SIMD3<Float>(0, 1.35, 0),
-            yawRadians: -50.0 * .pi / 180.0
-        )
-        let afterHeadTurn = PeripheralIndicatorLayout.layout(
-            controller: controller,
-            headTransform: headTurnedRight,
-            displayNameForAgent: { $0 },
-            flameStateForAgent: { _ in .working }
-        )
-        XCTAssertEqual(afterHeadTurn.count, 1)
-        XCTAssertEqual(afterHeadTurn[0].edgeSide, .left)
-        XCTAssertEqual(afterHeadTurn[0].opacity, 1.0, accuracy: 1e-4)
+    @MainActor
+    func testFocusCentersTheWindowAfterTheUserWalksAwayFromTheCenter() throws {
+        let controller = SpatialTurntableController()
+        controller.arrangeAroundHead(agentIDs: ["a", "b", "c"], headTransform: makeHeadTransform(position: SIMD3(0, 1.35, 0)))
+        let head = makeHeadTransform(position: SIMD3<Float>(0.9, 1.35, 0.4), yawRadians: -0.7)
 
-        // Now keep head straight and rotate turntable by -50 degrees -> window swings +50 deg right -> RIGHT edge.
-        controller.applyManualTurntableDelta(-50.0 * .pi / 180.0)
-        let afterTurntableSpin = PeripheralIndicatorLayout.layout(
-            controller: controller,
-            headTransform: headStraight,
-            displayNameForAgent: { $0 },
-            flameStateForAgent: { _ in .answered }
+        controller.focusWindow(agentID: "c", headTransform: head)
+        for _ in 0..<180 { controller.step(deltaTime: 1.0 / 60.0) }
+
+        let window = try XCTUnwrap(controller.window(for: "c"))
+        let local = head.inverse * SIMD4(controller.worldPosition(for: window), 1)
+        XCTAssertEqual(HeadSpace.angles(of: SIMD3(local.x, local.y, local.z)).x, 0, accuracy: 0.01)
+        XCTAssertLessThan(local.z, 0)
+    }
+
+    // MARK: - Off-Screen Indicators
+
+    private let head = simd_float4x4(1)
+
+    /// A chat-window-sized panel `degrees` around the head, facing it.
+    private func window(_ id: String, at degrees: Float, elevation: Float = 0) -> PeripheralWindowInput {
+        let azimuth = degrees * .pi / 180
+        var transform = simd_float4x4(simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0)))
+        transform.columns.3 = SIMD4(HeadSpace.point(at: SIMD2(azimuth, elevation * .pi / 180), distance: 1.55), 1)
+        return PeripheralWindowInput(
+            agentID: id,
+            panel: SpatialPanel(transform: transform, lower: SIMD2(-0.31, -0.36), upper: SIMD2(0.31, 0.34))
         )
-        XCTAssertEqual(afterTurntableSpin.count, 1)
-        XCTAssertEqual(afterTurntableSpin[0].edgeSide, .right)
-        XCTAssertEqual(afterTurntableSpin[0].flameState, .answered)
-        XCTAssertEqual(afterTurntableSpin[0].opacity, 1.0, accuracy: 1e-4)
+    }
+
+    private func agentList(atAzimuth degrees: Float) -> SpatialPanel {
+        let azimuth = degrees * .pi / 180
+        var transform = simd_float4x4(simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0)))
+        transform.columns.3 = SIMD4(HeadSpace.point(at: SIMD2(azimuth, 0), distance: 1.17), 1)
+        return SpatialPanel(transform: transform, lower: SIMD2(-0.16, -0.25), upper: SIMD2(0.16, 0.21))
+    }
+
+    func testIndicatorAppearsGraduallyAsItsWindowLeavesTheView() {
+        func opacity(_ degrees: Float) -> Float {
+            PeripheralIndicatorLayout.layout(windows: [window("a", at: degrees)], agentList: nil, headTransform: head)
+                .first?.opacity ?? 0
+        }
+        XCTAssertEqual(opacity(0), 0)
+        XCTAssertEqual(opacity(36), 0)
+        XCTAssertGreaterThan(opacity(49), 0)
+        XCTAssertLessThan(opacity(49), opacity(52))
+        XCTAssertEqual(opacity(60), 1)
+        XCTAssertEqual(opacity(180), 1)
+        XCTAssertEqual(opacity(-60), 1)
+    }
+
+    func testIndicatorsSitAtTheEdgeOnTheSideOfTheirWindow() {
+        let targets = PeripheralIndicatorLayout.layout(
+            windows: [
+                window("left", at: -80), window("right", at: 80), window("behind", at: 170),
+                window("above", at: 0, elevation: 70), window("below", at: 0, elevation: -70)
+            ],
+            agentList: agentList(atAzimuth: -19),
+            headTransform: head
+        )
+        let byID = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
+        let edge = PeripheralIndicatorLayout.edgeAngles
+        XCTAssertEqual(byID["left"]?.angles.x ?? 0, -edge.x, accuracy: 1e-4)
+        XCTAssertEqual(byID["right"]?.angles.x ?? 0, edge.x, accuracy: 1e-4)
+        XCTAssertEqual(byID["behind"]?.side, .right)
+        XCTAssertEqual(byID["above"]?.angles.y ?? 0, edge.y, accuracy: 1e-4)
+        XCTAssertEqual(byID["below"]?.angles.y ?? 0, -edge.y, accuracy: 1e-4)
+    }
+
+    func testIndicatorsCoverNeitherTheAgentListNorChatWindowsNorEachOther() {
+        let windows = [
+            window("front", at: 0), window("edge", at: 36),
+            window("r1", at: 72), window("r2", at: 108), window("r3", at: 144), window("l1", at: -72)
+        ]
+        // The agent list dragged out to the left edge, right where an indicator would go.
+        let list = agentList(atAzimuth: -38)
+        let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: list, headTransform: head)
+        XCTAssertEqual(Set(targets.map(\.agentID)), ["r1", "r2", "r3", "l1"])
+
+        var rects = [list, windows[0].panel, windows[1].panel].compactMap {
+            AngularRect(panel: $0, headTransform: head)
+        }
+        XCTAssertEqual(rects.count, 3)
+        for target in targets {
+            let rect = AngularRect(center: target.angles, halfSize: PeripheralIndicatorLayout.indicatorHalfAngles)
+            for other in rects { XCTAssertEqual(rect.overlapArea(with: other), 0, accuracy: 1e-6) }
+            rects.append(rect)
+        }
+    }
+
+    func testIndicatorsForAFullCircleOfWindowsStayInViewAndApart() {
+        let windows = (0..<10).map { window("a\($0)", at: Float($0) * 36) }
+        let list = agentList(atAzimuth: -19)
+        let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: list, headTransform: head)
+        XCTAssertEqual(targets.count, 7)
+
+        var rects = ([list] + [0, 1, 9].map { windows[$0].panel }).compactMap {
+            AngularRect(panel: $0, headTransform: head)
+        }
+        for target in targets {
+            XCTAssertLessThanOrEqual(abs(target.angles.y), PeripheralIndicatorLayout.sideReach + 1e-4)
+            let rect = AngularRect(center: target.angles, halfSize: PeripheralIndicatorLayout.indicatorHalfAngles)
+            for other in rects { XCTAssertEqual(rect.overlapArea(with: other), 0, accuracy: 1e-6) }
+            rects.append(rect)
+        }
+    }
+
+    func testIndicatorMovesSmoothlyAndChangesSidesOnlyWhileInvisible() {
+        var animator = PeripheralIndicatorAnimator()
+        var previous: [String: PeripheralIndicatorTarget] = [:]
+        var last: PeripheralIndicatorAnimator.Item?
+        var sides: [PeripheralEdgeSide] = []
+        // One full turn of the turntable at 60 degrees a second.
+        for frame in 0..<360 {
+            let targets = PeripheralIndicatorLayout.layout(
+                windows: [window("a", at: Float(frame))],
+                agentList: agentList(atAzimuth: -19),
+                headTransform: head,
+                previous: previous
+            )
+            previous = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
+            animator.step(toward: targets, deltaTime: 1.0 / 60.0)
+            let item = animator.items["a"]
+            if let item, let last {
+                XCTAssertLessThan(abs(item.opacity - last.opacity), 0.16)
+                if item.side != last.side {
+                    XCTAssertLessThan(last.opacity, 0.02)
+                } else {
+                    XCTAssertLessThan(simd_distance(item.drawnAngles, last.drawnAngles), 2 * .pi / 180)
+                }
+            }
+            if let item, sides.last != item.side { sides.append(item.side) }
+            last = item
+        }
+        XCTAssertEqual(sides, [.right, .left])
+        for _ in 0..<60 { animator.step(toward: [], deltaTime: 1.0 / 60.0) }
+        XCTAssertTrue(animator.items.isEmpty)
     }
 }
