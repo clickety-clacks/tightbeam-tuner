@@ -174,6 +174,7 @@ final class VisionCoreTests: XCTestCase {
 
         // Entering Immersive suppresses shared window disappearance from wiping openChatIDs.
         model.beginEnteringImmersive()
+        XCTAssertFalse(model.takeSharedWindowRestore())
         model.finishEnteringImmersive()
         model.markSharedWindowClosed("agent:a")
         model.markSharedWindowClosed("agent:b")
@@ -182,6 +183,10 @@ final class VisionCoreTests: XCTestCase {
         // Closing explicitly inside Immersive removes the window.
         model.closeChatWindow(for: "agent:b")
         XCTAssertEqual(model.openChatIDs, ["agent:a"])
+
+        // The Shared Space windows are restored once per visit, however the space ended.
+        XCTAssertTrue(model.takeSharedWindowRestore())
+        XCTAssertFalse(model.takeSharedWindowRestore())
 
         // Exiting Immersive restores normal Shared Space close tracking.
         model.beginExitingImmersive()

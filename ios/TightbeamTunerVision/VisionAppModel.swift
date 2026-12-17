@@ -68,14 +68,17 @@ final class VisionAppModel {
     private var textDrafts: [String: String]
     private var attachmentDrafts: [String: [ChatHostBridge.Attachment]] = [:]
     private var draftPastes: [String: ComposerPasteState] = [:]
-    private var knownAgentNames: [String: String] = [:]
 
+    /// Last known names, so a chat window keeps its title after its agent leaves the roster.
+    /// Views write this while drawing, so it must not itself cause a redraw.
+    @ObservationIgnored private var knownAgentNames: [String: String] = [:]
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let photoDrafts: PhotoDraftStore
     @ObservationIgnored private var started = false
     @ObservationIgnored private var feedTask: Task<Void, Never>?
     @ObservationIgnored private var activeFeedConnection: Connection?
     @ObservationIgnored private var suppressSharedWindowClose = false
+    @ObservationIgnored private var sharedWindowsNeedRestore = false
 
     init(
         store: TunerStore = TunerStore(),
@@ -246,6 +249,7 @@ final class VisionAppModel {
     func finishEnteringImmersive() {
         isImmersiveActive = true
         suppressSharedWindowClose = false
+        sharedWindowsNeedRestore = true
     }
 
     func cancelEnteringImmersive() {
@@ -261,6 +265,13 @@ final class VisionAppModel {
     func finishExitingImmersive() {
         isImmersiveActive = false
         suppressSharedWindowClose = false
+    }
+
+    /// True once after each visit to the Immersive Space, so the Shared Space windows come back
+    /// exactly once whether the person left with the button or the system ended the space.
+    func takeSharedWindowRestore() -> Bool {
+        defer { sharedWindowsNeedRestore = false }
+        return sharedWindowsNeedRestore
     }
 
     private var repliedSnapshotRecentSessionKeys: [String] {

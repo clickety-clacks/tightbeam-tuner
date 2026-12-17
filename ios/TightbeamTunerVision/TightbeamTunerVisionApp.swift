@@ -16,16 +16,10 @@ struct TightbeamTunerVisionApp: App {
 
         WindowGroup(id: VisionWindowID.chat, for: String.self) { $agentID in
             if let agentID {
-                VisionAgentChatContentView(model: model, agentID: agentID)
+                VisionChatSceneView(model: model, agentID: agentID)
                     .id(agentID)
                     .tint(Color(.accent))
                     .preferredColorScheme(preferredScheme)
-                    .onAppear {
-                        model.markSharedWindowOpened(agentID)
-                    }
-                    .onDisappear {
-                        model.markSharedWindowClosed(agentID)
-                    }
             } else {
                 ContentUnavailableView("Choose an agent", systemImage: "bubble.left.and.bubble.right")
                     .foregroundStyle(Color.nordicSecondaryText)
@@ -34,8 +28,7 @@ struct TightbeamTunerVisionApp: App {
         .defaultSize(width: 780, height: 820)
 
         ImmersiveSpace(id: VisionWindowID.immersive) {
-            // SPATIAL_WORKSPACE_HOOK
-            VisionImmersivePlaceholderView(model: model)
+            VisionImmersiveSceneView(model: model)
                 .tint(Color(.accent))
                 .preferredColorScheme(preferredScheme)
         }
@@ -78,15 +71,12 @@ private struct VisionSpotlightSceneView: View {
     private func toggleImmersive() async {
         if model.isImmersiveActive {
             model.beginExitingImmersive()
-            for id in model.openChatIDs {
-                openWindow(id: VisionWindowID.chat, value: id)
-            }
+            restoreSharedWindows(of: model, reopenSpotlight: false, with: openWindow)
             await dismissImmersiveSpace()
             model.finishExitingImmersive()
         } else {
             model.beginEnteringImmersive()
-            let result = await openImmersiveSpace(id: VisionWindowID.immersive)
-            switch result {
+            switch await openImmersiveSpace(id: VisionWindowID.immersive) {
             case .opened:
                 model.finishEnteringImmersive()
                 for id in model.openChatIDs {
@@ -102,40 +92,86 @@ private struct VisionSpotlightSceneView: View {
     }
 }
 
-private struct VisionImmersivePlaceholderView: View {
+/// One agent's chat window in the Shared Space.
+private struct VisionChatSceneView: View {
+    let model: VisionAppModel
+    let agentID: String
+    /// Closing a window moves its scene to the background, and the view can disappear much later,
+    /// after the same chat was reopened. Each window reports its own close once.
+    @State private var isOpen = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        VisionAgentChatContentView(model: model, agentID: agentID)
+            // The system can restore a chat window at launch without the Spotlight window.
+            .task { model.startIfNeeded() }
+            .onAppear { markOpened() }
+            .onDisappear { markClosed() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { markClosed() } else { markOpened() }
+            }
+    }
+
+    private func markOpened() {
+        guard !isOpen else { return }
+        isOpen = true
+        model.markSharedWindowOpened(agentID)
+    }
+
+    private func markClosed() {
+        guard isOpen else { return }
+        isOpen = false
+        model.markSharedWindowClosed(agentID)
+    }
+}
+
+/// The Immersive Space, and the return to Shared Space windows when it ends.
+private struct VisionImmersiveSceneView: View {
     let model: VisionAppModel
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text("Immersive Space Active")
-                .font(TunerTypography.sectionTitle)
-            Button("Exit Immersive") {
-                Task { await exitImmersive() }
+        // SPATIAL_WORKSPACE_HOOK
+        VisionImmersivePlaceholderView(onExitImmersive: { Task { await exitImmersive() } })
+            .onDisappear {
+                // The system can end the space without the Exit button.
+                guard restoreSharedWindows(of: model, reopenSpotlight: true, with: openWindow) else { return }
+                model.finishExitingImmersive()
             }
-            .buttonStyle(.borderedProminent)
-        }
-        .padding(24)
-        .onDisappear {
-            guard model.isImmersiveActive else { return }
-            model.beginExitingImmersive()
-            openWindow(id: VisionWindowID.spotlight)
-            for id in model.openChatIDs {
-                openWindow(id: VisionWindowID.chat, value: id)
-            }
-            model.finishExitingImmersive()
-        }
     }
 
     @MainActor
     private func exitImmersive() async {
         model.beginExitingImmersive()
-        openWindow(id: VisionWindowID.spotlight)
-        for id in model.openChatIDs {
-            openWindow(id: VisionWindowID.chat, value: id)
-        }
+        restoreSharedWindows(of: model, reopenSpotlight: true, with: openWindow)
         await dismissImmersiveSpace()
         model.finishExitingImmersive()
     }
+}
+
+private struct VisionImmersivePlaceholderView: View {
+    let onExitImmersive: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text("Immersive Space Active")
+                .font(TunerTypography.sectionTitle)
+            Button("Exit Immersive", action: onExitImmersive)
+                .buttonStyle(.borderedProminent)
+        }
+        .padding(24)
+    }
+}
+
+/// Reopens the windows that entering the Immersive Space dismissed. Returns false if they are
+/// already back.
+@MainActor @discardableResult
+private func restoreSharedWindows(of model: VisionAppModel, reopenSpotlight: Bool, with openWindow: OpenWindowAction) -> Bool {
+    guard model.takeSharedWindowRestore() else { return false }
+    if reopenSpotlight { openWindow(id: VisionWindowID.spotlight) }
+    for id in model.openChatIDs {
+        openWindow(id: VisionWindowID.chat, value: id)
+    }
+    return true
 }
