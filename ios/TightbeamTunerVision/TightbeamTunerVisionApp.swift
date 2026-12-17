@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct TightbeamTunerVisionApp: App {
     @State private var model = VisionAppModel()
-    @State private var immersionStyle: ImmersionStyle = .progressive
+    @State private var immersionStyle: ImmersionStyle = .mixed
     @AppStorage("appearance") private var appearance = "system"
 
     var body: some Scene {
@@ -43,7 +43,11 @@ struct TightbeamTunerVisionApp: App {
                 .tint(Color(.accent))
                 .preferredColorScheme(preferredScheme)
         }
-        .immersionStyle(selection: $immersionStyle, in: .progressive)
+        // Mixed, so the space opens in the plain room with every panel visible all around. A
+        // progressive space would cut panels off at the edge of its portal. Coexisting lets the
+        // Digital Crown raise the system Environment as the background.
+        .immersionStyle(selection: $immersionStyle, in: .mixed)
+        .immersiveEnvironmentBehavior(.coexist)
     }
 
     private var preferredScheme: ColorScheme? {
