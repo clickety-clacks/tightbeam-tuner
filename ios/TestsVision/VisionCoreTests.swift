@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import SwiftUI
 import WebKit
 import XCTest
@@ -202,6 +204,33 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertTrue(model.openChatIDs.isEmpty)
     }
 
+    func testInteractionLeavesReplyStateAloneUnlessAReplyIsUnread() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let feed = RepliedFeed(defaults: defaults)
+        feed.activateConnection(makeConnection())
+        let model = VisionAppModel(store: TunerStore(defaults: defaults), repliedFeed: feed, defaults: defaults)
+
+        func interactionRedraws() -> Bool {
+            let changed = OSAllocatedUnfairLock(initialState: false)
+            withObservationTracking { _ = feed.state } onChange: { changed.withLock { $0 = true } }
+            model.recordWindowInteraction(for: "agent:a")
+            return changed.withLock { $0 }
+        }
+
+        XCTAssertFalse(interactionRedraws())
+
+        // A reply that arrives while another prompt is pending is still read by interacting.
+        feed.observePromptStatus(.accepted, sessionKey: "agent:a", correlationID: "p1")
+        XCTAssertFalse(interactionRedraws())
+        feed.apply(.message(try decodeMessage(#"{"seq":5,"sessionKey":"agent:a","role":"user","clientMessageId":"p1"}"#)), userID: "tester")
+        feed.apply(.message(try decodeMessage(#"{"seq":4,"sessionKey":"agent:a","role":"assistant","turnIncludesHuman":true}"#)), userID: "tester")
+        XCTAssertEqual(model.flameState(for: "agent:a"), .working)
+        XCTAssertTrue(interactionRedraws())
+        XCTAssertFalse(interactionRedraws())
+        feed.observePromptStatus(.failed("network"), sessionKey: "agent:a", correlationID: "p1")
+        XCTAssertEqual(model.flameState(for: "agent:a"), .none)
+    }
 
     func testChatPageIsReleasedWhenItsViewGoesAway() async throws {
         let url = try XCTUnwrap(URL(string: "https://chat.example.test/"))

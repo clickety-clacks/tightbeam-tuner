@@ -184,6 +184,8 @@ final class VisionAppModel {
     }
 
     func recordWindowInteraction(for agentID: String) {
+        // This runs on every keystroke, and any write to the reply state redraws every window.
+        guard repliedFeed.state.hasUnreadReply(agentID) else { return }
         repliedFeed.markOpened(agentID)
     }
 
