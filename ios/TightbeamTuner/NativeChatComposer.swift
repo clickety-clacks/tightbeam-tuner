@@ -297,6 +297,10 @@ struct NativeChatComposer: View {
                 .frame(width: Self.statusButtonSize, height: Self.statusButtonSize)
                 .contentShape(.circle)
         }
+#if os(visionOS)
+        // A menu's default button there is a tinted capsule wider than its slot in the composer.
+        .buttonStyle(.plain)
+#endif
         .disabled(!canAddAttachment)
         .accessibilityLabel("Add attachment")
     }

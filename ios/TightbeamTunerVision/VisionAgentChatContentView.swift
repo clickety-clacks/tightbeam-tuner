@@ -62,6 +62,8 @@ struct VisionAgentChatContentView: View {
                         model.recordWindowInteraction(for: agentID)
                     }
                 )
+                // As on iOS, the page runs under the composer and insets its own content.
+                .ignoresSafeArea(.container, edges: .bottom)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     chatHeaderBar
                 }
