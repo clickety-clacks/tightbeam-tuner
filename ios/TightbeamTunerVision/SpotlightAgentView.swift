@@ -55,7 +55,9 @@ struct SpotlightAgentView: View {
                     if !trimmedQuery.isEmpty {
                         searchResultsSection
                     }
-                    repliesSection
+                    if trimmedQuery.isEmpty || !replies.isEmpty {
+                        repliesSection
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
@@ -111,9 +113,13 @@ struct SpotlightAgentView: View {
 
     private var headerBar: some View {
         HStack(spacing: 10) {
-            Text("Tightbeam Tuner")
-                .font(TunerTypography.sectionTitle)
-                .lineLimit(1)
+            // The narrower immersive panel has no room for the title beside "Exit Immersive".
+            if !isImmersive {
+                Text("Tightbeam Tuner")
+                    .font(TunerTypography.sectionTitle)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
 
             if model.store.isLoading {
                 ProgressView()
@@ -137,10 +143,12 @@ struct SpotlightAgentView: View {
             } label: {
                 Label(isImmersive ? "Exit Immersive" : "Immersive", systemImage: "visionpro")
                     .font(TunerTypography.compactBody.weight(.semibold))
+                    .lineLimit(1)
             }
             .buttonStyle(.borderedProminent)
             .tint(isImmersive ? Color.nordicDanger : Color.chatAccent)
             .controlSize(.regular)
+            .fixedSize()
 
             Button {
                 model.showingSettings = true
@@ -224,22 +232,20 @@ struct SpotlightAgentView: View {
             sectionHeader("Replies", count: replies.count)
 
             if replies.isEmpty {
-                if trimmedQuery.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "sparkle.magnifyingglass")
-                            .font(.system(size: 26))
-                            .foregroundStyle(Color.nordicSecondaryText)
-                        Text("No active replies")
-                            .font(TunerTypography.title)
-                        Text("Search above to open any agent window. Waiting and replied chats stay listed here.")
-                            .font(TunerTypography.supporting)
-                            .foregroundStyle(Color.nordicSecondaryText)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
-                    .padding(.horizontal, 20)
+                VStack(spacing: 8) {
+                    Image(systemName: "sparkle.magnifyingglass")
+                        .font(.system(size: 26))
+                        .foregroundStyle(Color.nordicSecondaryText)
+                    Text("No active replies")
+                        .font(TunerTypography.title)
+                    Text("Search above to open any agent window. Waiting and replied chats stay listed here.")
+                        .font(TunerTypography.supporting)
+                        .foregroundStyle(Color.nordicSecondaryText)
+                        .multilineTextAlignment(.center)
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 32)
+                .padding(.horizontal, 20)
             } else {
                 VStack(spacing: 4) {
                     ForEach(replies) { agent in
