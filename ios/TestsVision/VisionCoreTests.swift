@@ -187,8 +187,11 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertEqual(model.openChatIDs, ["agent:a"])
 
         // The Shared Space windows are restored once per visit, however the space ended.
+        XCTAssertNil(model.takeNextChatToRestore())
         XCTAssertTrue(model.takeSharedWindowRestore())
         XCTAssertFalse(model.takeSharedWindowRestore())
+        XCTAssertEqual(model.takeNextChatToRestore(), "agent:a")
+        XCTAssertNil(model.takeNextChatToRestore())
 
         // Exiting Immersive restores normal Shared Space close tracking.
         model.beginExitingImmersive()

@@ -26,6 +26,17 @@ struct TightbeamTunerVisionApp: App {
             }
         }
         .defaultSize(width: 780, height: 820)
+        // Beside the Spotlight window, so its Replies stay in view while a chat is open.
+        .defaultWindowPlacement { _, context in
+            guard let spotlight = context.windows.first(where: { $0.id == VisionWindowID.spotlight }) else {
+                return WindowPlacement()
+            }
+            switch context.windows.count(where: { $0.id == VisionWindowID.chat }) {
+            case 0: return WindowPlacement(.trailing(spotlight))
+            case 1: return WindowPlacement(.leading(spotlight))
+            default: return WindowPlacement()
+            }
+        }
 
         ImmersiveSpace(id: VisionWindowID.immersive) {
             VisionImmersiveSceneView(model: model)
@@ -65,6 +76,7 @@ private struct VisionSpotlightSceneView: View {
                 Task { await toggleImmersive() }
             }
         )
+        .onAppear { openNextRestoredChat(of: model, with: openWindow) }
     }
 
     @MainActor
@@ -100,12 +112,16 @@ private struct VisionChatSceneView: View {
     /// after the same chat was reopened. Each window reports its own close once.
     @State private var isOpen = false
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VisionAgentChatContentView(model: model, agentID: agentID)
             // The system can restore a chat window at launch without the Spotlight window.
             .task { model.startIfNeeded() }
-            .onAppear { markOpened() }
+            .onAppear {
+                markOpened()
+                openNextRestoredChat(of: model, with: openWindow)
+            }
             .onDisappear { markClosed() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { markClosed() } else { markOpened() }
@@ -161,17 +177,27 @@ private struct VisionImmersivePlaceholderView: View {
                 .buttonStyle(.borderedProminent)
         }
         .padding(24)
+        .glassBackgroundEffect()
+        // An Immersive Space starts at the person's feet; bring this up to eye level and forward.
+        .offset(y: -1800)
+        .offset(z: -1500)
     }
 }
 
-/// Reopens the windows that entering the Immersive Space dismissed. Returns false if they are
-/// already back.
+/// Reopens the windows that entering the Immersive Space dismissed, starting with Spotlight.
+/// Returns false if they are already back.
 @MainActor @discardableResult
 private func restoreSharedWindows(of model: VisionAppModel, reopenSpotlight: Bool, with openWindow: OpenWindowAction) -> Bool {
     guard model.takeSharedWindowRestore() else { return false }
-    if reopenSpotlight { openWindow(id: VisionWindowID.spotlight) }
-    for id in model.openChatIDs {
-        openWindow(id: VisionWindowID.chat, value: id)
+    if reopenSpotlight {
+        openWindow(id: VisionWindowID.spotlight)
+    } else {
+        openNextRestoredChat(of: model, with: openWindow)
     }
     return true
+}
+
+@MainActor
+private func openNextRestoredChat(of model: VisionAppModel, with openWindow: OpenWindowAction) {
+    if let id = model.takeNextChatToRestore() { openWindow(id: VisionWindowID.chat, value: id) }
 }

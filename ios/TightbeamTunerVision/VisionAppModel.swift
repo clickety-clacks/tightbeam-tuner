@@ -79,6 +79,7 @@ final class VisionAppModel {
     @ObservationIgnored private var activeFeedConnection: Connection?
     @ObservationIgnored private var suppressSharedWindowClose = false
     @ObservationIgnored private var sharedWindowsNeedRestore = false
+    @ObservationIgnored private var chatsToRestore: [String] = []
 
     init(
         store: TunerStore = TunerStore(),
@@ -270,8 +271,16 @@ final class VisionAppModel {
     /// True once after each visit to the Immersive Space, so the Shared Space windows come back
     /// exactly once whether the person left with the button or the system ended the space.
     func takeSharedWindowRestore() -> Bool {
-        defer { sharedWindowsNeedRestore = false }
-        return sharedWindowsNeedRestore
+        guard sharedWindowsNeedRestore else { return false }
+        sharedWindowsNeedRestore = false
+        chatsToRestore = openChatIDs
+        return true
+    }
+
+    /// The next chat window to bring back. Windows return one at a time, each opened by the one
+    /// before it, because a window can only be placed beside windows that are already there.
+    func takeNextChatToRestore() -> String? {
+        chatsToRestore.isEmpty ? nil : chatsToRestore.removeFirst()
     }
 
     private var repliedSnapshotRecentSessionKeys: [String] {
