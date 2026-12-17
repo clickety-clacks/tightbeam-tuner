@@ -1,4 +1,8 @@
 import Foundation
+import Observation
+import os
+import SwiftUI
+import WebKit
 import XCTest
 @testable import TightbeamTunerVision
 
@@ -203,5 +207,92 @@ final class VisionCoreTests: XCTestCase {
         model.finishExitingImmersive()
         model.markSharedWindowClosed("agent:a")
         XCTAssertTrue(model.openChatIDs.isEmpty)
+    }
+
+    func testInteractionLeavesReplyStateAloneUnlessAReplyIsUnread() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let feed = RepliedFeed(defaults: defaults)
+        feed.activateConnection(makeConnection())
+        let model = VisionAppModel(store: TunerStore(defaults: defaults), repliedFeed: feed, defaults: defaults)
+
+        func interactionRedraws() -> Bool {
+            let changed = OSAllocatedUnfairLock(initialState: false)
+            withObservationTracking { _ = feed.state } onChange: { changed.withLock { $0 = true } }
+            model.recordWindowInteraction(for: "agent:a")
+            return changed.withLock { $0 }
+        }
+
+        XCTAssertFalse(interactionRedraws())
+
+        // A reply that arrives while another prompt is pending is still read by interacting.
+        feed.observePromptStatus(.accepted, sessionKey: "agent:a", correlationID: "p1")
+        XCTAssertFalse(interactionRedraws())
+        feed.apply(.message(try decodeMessage(#"{"seq":5,"sessionKey":"agent:a","role":"user","clientMessageId":"p1"}"#)), userID: "tester")
+        feed.apply(.message(try decodeMessage(#"{"seq":4,"sessionKey":"agent:a","role":"assistant","turnIncludesHuman":true}"#)), userID: "tester")
+        XCTAssertEqual(model.flameState(for: "agent:a"), .working)
+        XCTAssertTrue(interactionRedraws())
+        XCTAssertFalse(interactionRedraws())
+        feed.observePromptStatus(.failed("network"), sessionKey: "agent:a", correlationID: "p1")
+        XCTAssertEqual(model.flameState(for: "agent:a"), .none)
+    }
+
+    func testChatPageIsReleasedWhenItsViewGoesAway() async throws {
+        let url = try XCTUnwrap(URL(string: "https://chat.example.test/"))
+        let bridge = ChatHostBridge(chatURL: url)
+        let window = try makeWindow()
+        window.rootViewController = UIHostingController(rootView: ChatWebView(url: url, reloadToken: 0, bridge: bridge))
+        window.isHidden = false
+        try await waitUntil { bridge.webView != nil }
+
+        window.rootViewController = UIViewController()
+        try await waitUntil { bridge.webView == nil }
+    }
+
+    func testPageHoldsChatsOwnReadUntilTheChatIsUsed() async throws {
+        let url = try XCTUnwrap(URL(string: "https://chat.example.test/"))
+        let bridge = ChatHostBridge(chatURL: url)
+        let window = try makeWindow()
+        window.rootViewController = UIHostingController(
+            rootView: ChatWebView(url: url, reloadToken: 0, bridge: bridge, onUserInteraction: {}))
+        window.isHidden = false
+        try await waitUntil { bridge.webView != nil }
+        let page = try XCTUnwrap(bridge.webView)
+        page.stopLoading()
+        page.loadHTMLString("<p id=loaded>Chat</p>", baseURL: url)
+        try await waitUntil { await Self.value("!!document.getElementById('loaded')", in: page) }
+
+        _ = try await page.evaluateJavaScript("""
+            window.settled = {};
+            for (const verb of ['post', 'read-marker-set']) {
+              const note = () => { window.settled[verb] = true; };
+              fetch('data:,', { method: 'POST', body: JSON.stringify({ verb }) }).then(note, note);
+            }
+            true
+            """)
+        try await waitUntil { await Self.value("!!settled['post']", in: page) }
+        try await Task.sleep(for: .milliseconds(300))
+        let sentEarly = await Self.value("!!settled['read-marker-set']", in: page)
+        XCTAssertFalse(sentEarly)
+
+        _ = try? await page.evaluateJavaScript(ChatWebView.releaseReadsScript)
+        try await waitUntil { await Self.value("!!settled['read-marker-set']", in: page) }
+    }
+
+    private static func value(_ script: String, in page: WKWebView) async -> Bool {
+        (try? await page.evaluateJavaScript(script)) as? Bool ?? false
+    }
+
+    private func makeWindow() throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        return UIWindow(windowScene: scene)
+    }
+
+    private func waitUntil(_ condition: () async -> Bool) async throws {
+        for _ in 0..<100 {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTFail("Timed out")
     }
 }

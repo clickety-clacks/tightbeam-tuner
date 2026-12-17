@@ -76,11 +76,40 @@ struct ChatWebView: UIViewControllerRepresentable {
 
     static let pinchHandlerName = "tunerPinch"
 
+    /// Tells the page that the person has used this chat outside the page, so a read it is
+    /// holding can go out. Has no effect unless `onUserInteraction` is set.
+    static let releaseReadsScript = "window.__tunerReleaseReads?.()"
+
+    // Chat also marks a conversation read without being touched: when its page loads, and when it
+    // comes back into view. Where Tuner tracks interaction, hold that write until the person uses
+    // the chat. The gateway's marker then always means someone read it, on this device or another.
     private static let userInteractionScript = #"""
         (() => {
+          const send = window.fetch;
+          let held = [];
+          let lastInteraction = -Infinity;
+          const releaseReads = () => {
+            lastInteraction = performance.now();
+            const waiting = held;
+            held = [];
+            waiting.forEach((resume) => resume());
+          };
+          window.__tunerReleaseReads = releaseReads;
+          const marksRead = (init) => {
+            const body = init && init.body;
+            if (typeof body !== 'string' || !body.includes('read-marker-set')) return false;
+            try { return JSON.parse(body).verb === 'read-marker-set'; } catch { return false; }
+          };
+          window.fetch = (input, init) => {
+            // A read the person's own scroll or tap just caused goes straight out.
+            if (!marksRead(init) || performance.now() - lastInteraction < 2000) return send.call(window, input, init);
+            return new Promise((resume) => held.push(resume)).then(() => send.call(window, input, init));
+          };
+
           let lastNotified = 0;
           const notify = (event) => {
             if (event && event.isTrusted === false) return;
+            releaseReads();
             const now = Date.now();
             if (now - lastNotified < 250) return;
             lastNotified = now;
@@ -153,7 +182,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         if onUserInteraction != nil {
             configuration.userContentController.addUserScript(WKUserScript(
                 source: Self.userInteractionScript,
-                injectionTime: .atDocumentEnd,
+                injectionTime: .atDocumentStart,
                 forMainFrameOnly: true
             ))
         }
@@ -223,6 +252,7 @@ struct ChatWebView: UIViewControllerRepresentable {
 
     static func dismantleUIViewController(_ controller: UIViewController, coordinator: Coordinator) {
         coordinator.stopRecovery()
+        coordinator.closePage()
     }
 
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
@@ -499,6 +529,28 @@ struct ChatWebView: UIViewControllerRepresentable {
             cancelRecovery(resetBackoff: true)
             cancelReconnectAttempt()
             bridge?.recoveryStateObserver = nil
+        }
+
+        /// Lets the page go. The page holds its script message handlers, one of which is this
+        /// coordinator, which holds the page; left alone, it would keep running unseen.
+        func closePage() {
+            guard let webView, let bridge, bridge.isSending else {
+                releasePage()
+                return
+            }
+            // The page is still handing a prompt to the gateway. Keep it until the gateway has it.
+            Task { @MainActor in
+                let deadline = ContinuousClock.now + .seconds(60)
+                while bridge.isSending, ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                withExtendedLifetime(webView) { releasePage() }
+            }
+        }
+
+        private func releasePage() {
+            webView?.configuration.userContentController.removeAllScriptMessageHandlers()
+            pageController = nil
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {

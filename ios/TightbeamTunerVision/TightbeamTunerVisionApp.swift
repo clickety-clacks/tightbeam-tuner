@@ -13,6 +13,7 @@ struct TightbeamTunerVisionApp: App {
                 .preferredColorScheme(preferredScheme)
         }
         .defaultSize(width: 460, height: 640)
+        .defaultLaunchBehavior(.presented)
 
         WindowGroup(id: VisionWindowID.chat, for: String.self) { $agentID in
             if let agentID {
@@ -117,9 +118,11 @@ private struct VisionChatSceneView: View {
     @State private var isOpen = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
-        VisionAgentChatContentView(model: model, agentID: agentID)
+        VisionAgentChatContentView(model: model, agentID: agentID,
+                                   onShowAgents: showAgents)
             // The system can restore a chat window at launch without the Spotlight window.
             .task { model.startIfNeeded() }
             .onAppear {
@@ -130,6 +133,12 @@ private struct VisionChatSceneView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { markClosed() } else { markOpened() }
             }
+    }
+
+    /// Brings the agent list in front, replacing any list already open so there is only one.
+    private func showAgents() {
+        dismissWindow(id: VisionWindowID.spotlight)
+        openWindow(id: VisionWindowID.spotlight)
     }
 
     private func markOpened() {
