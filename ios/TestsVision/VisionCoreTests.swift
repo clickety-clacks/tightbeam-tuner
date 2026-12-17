@@ -215,6 +215,39 @@ final class VisionCoreTests: XCTestCase {
         try await waitUntil { bridge.webView == nil }
     }
 
+    func testPageHoldsChatsOwnReadUntilTheChatIsUsed() async throws {
+        let url = try XCTUnwrap(URL(string: "https://chat.example.test/"))
+        let bridge = ChatHostBridge(chatURL: url)
+        let window = try makeWindow()
+        window.rootViewController = UIHostingController(
+            rootView: ChatWebView(url: url, reloadToken: 0, bridge: bridge, onUserInteraction: {}))
+        window.isHidden = false
+        try await waitUntil { bridge.webView != nil }
+        let page = try XCTUnwrap(bridge.webView)
+        page.stopLoading()
+        page.loadHTMLString("<p id=loaded>Chat</p>", baseURL: url)
+        try await waitUntil { await Self.value("!!document.getElementById('loaded')", in: page) }
+
+        _ = try await page.evaluateJavaScript("""
+            window.settled = {};
+            for (const verb of ['post', 'read-marker-set']) {
+              const note = () => { window.settled[verb] = true; };
+              fetch('data:,', { method: 'POST', body: JSON.stringify({ verb }) }).then(note, note);
+            }
+            true
+            """)
+        try await waitUntil { await Self.value("!!settled['post']", in: page) }
+        try await Task.sleep(for: .milliseconds(300))
+        let sentEarly = await Self.value("!!settled['read-marker-set']", in: page)
+        XCTAssertFalse(sentEarly)
+
+        _ = try? await page.evaluateJavaScript(ChatWebView.releaseReadsScript)
+        try await waitUntil { await Self.value("!!settled['read-marker-set']", in: page) }
+    }
+
+    private static func value(_ script: String, in page: WKWebView) async -> Bool {
+        (try? await page.evaluateJavaScript(script)) as? Bool ?? false
+    }
 
     private func makeWindow() throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

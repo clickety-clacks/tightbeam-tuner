@@ -112,6 +112,11 @@ struct VisionAgentChatContentView: View {
         .onChange(of: chatURL) { _, newURL in
             syncBridge(for: newURL)
         }
+        .onChange(of: flameState) { old, _ in
+            // The reply was just read, perhaps from the header or message field, which the page
+            // cannot see. Let the page tell the gateway.
+            if old == .answered { bridge?.webView?.evaluateJavaScript(ChatWebView.releaseReadsScript) }
+        }
     }
 
     private var chatHeaderBar: some View {
