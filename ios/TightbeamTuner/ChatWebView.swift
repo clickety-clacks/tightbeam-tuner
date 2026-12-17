@@ -72,8 +72,28 @@ struct ChatWebView: UIViewControllerRepresentable {
     let bridge: ChatHostBridge
     /// Height of the native composer floating over the bottom of the page.
     var composerInset: CGFloat = 0
+    var onUserInteraction: (() -> Void)? = nil
 
     static let pinchHandlerName = "tunerPinch"
+
+    private static let userInteractionScript = #"""
+        (() => {
+          let lastNotified = 0;
+          const notify = (event) => {
+            if (event && event.isTrusted === false) return;
+            const now = Date.now();
+            if (now - lastNotified < 250) return;
+            lastNotified = now;
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tunerPinch) {
+              window.webkit.messageHandlers.tunerPinch.postMessage({ userInteraction: true });
+            }
+          };
+          document.addEventListener('pointerdown', notify, { capture: true, passive: true });
+          document.addEventListener('touchstart', notify, { capture: true, passive: true });
+          document.addEventListener('wheel', notify, { capture: true, passive: true });
+          document.addEventListener('keydown', notify, { capture: true, passive: true });
+        })();
+        """#
 
     // Page gestures: pinch for text size, and swipe down to put the keyboard away.
     // WebKit claims pinches before a native gesture recognizer can see them, so the page handles
@@ -130,6 +150,13 @@ struct ChatWebView: UIViewControllerRepresentable {
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true
         ))
+        if onUserInteraction != nil {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: Self.userInteractionScript,
+                injectionTime: .atDocumentEnd,
+                forMainFrameOnly: true
+            ))
+        }
         configuration.userContentController.add(context.coordinator, name: Self.pinchHandlerName)
         let webView = ChatPageView(frame: .zero, configuration: configuration)
         webView.bridge = bridge
@@ -144,9 +171,16 @@ struct ChatWebView: UIViewControllerRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
+        if onUserInteraction != nil {
+            webView.scrollView.panGestureRecognizer.addTarget(
+                context.coordinator,
+                action: #selector(Coordinator.handleScrollPan(_:))
+            )
+        }
         bridge.webView = webView
         context.coordinator.bridge = bridge
         context.coordinator.webView = webView
+        context.coordinator.onUserInteraction = onUserInteraction
         bridge.recoveryStateObserver = { [weak coordinator = context.coordinator] in
             coordinator?.bridgeStateDidChange()
         }
@@ -168,6 +202,7 @@ struct ChatWebView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIViewController, context: Context) {
+        context.coordinator.onUserInteraction = onUserInteraction
         if let pageController = context.coordinator.pageController,
            pageController.additionalSafeAreaInsets.bottom != composerInset {
             pageController.additionalSafeAreaInsets.bottom = composerInset
@@ -195,6 +230,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         var reloadToken = 0
         var pageController: UIViewController?
         weak var bridge: ChatHostBridge?
+        var onUserInteraction: (() -> Void)?
         private var wasInactive = false
         private var recoveryTask: Task<Void, Never>?
         private var recoveryGeneration = 0
@@ -212,7 +248,17 @@ struct ChatWebView: UIViewControllerRepresentable {
             return value > 0 ? min(max(value, Self.zoomRange.lowerBound), Self.zoomRange.upperBound) : 1
         }
 
+        @objc func handleScrollPan(_ recognizer: UIPanGestureRecognizer) {
+            if recognizer.state == .began {
+                onUserInteraction?()
+            }
+        }
+
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if let body = message.body as? [String: Any], body["userInteraction"] as? Bool == true {
+                onUserInteraction?()
+                return
+            }
             if let body = message.body as? [String: Any], body["dismissKeyboard"] as? Bool == true {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 return

@@ -81,6 +81,7 @@ struct SettingsView: View {
                             Text("Dark").tag("dark")
                         }
                     }
+#if !os(visionOS)
                     Section {
                         Stepper(value: $maxRecents, in: 0...TunerStore.storedRecents) {
                             LabeledContent("Recent agents", value: maxRecents == 0 ? "Off" : "\(maxRecents)")
@@ -90,6 +91,7 @@ struct SettingsView: View {
                     } footer: {
                         Text("How many recently opened agents appear above the agent tree.")
                     }
+#endif
                     Section("About") {
                         LabeledContent("Version", value: ReleaseNotes.currentVersion)
                         if let compatibility = ReleaseNotes.currentCompatibilityStatement {
