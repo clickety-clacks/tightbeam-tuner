@@ -203,10 +203,10 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertEqual(inhibited.yawDelta, 0, accuracy: 1e-6)
     }
 
-    func testPinchesAndRestingHandsDoNotGrabTheTurntable() {
+    func testOnlyTwoClosedFistsGrabTheTurntable() {
         let head = SIMD3<Float>(0, 1.2, 0)
         let raised = (left: SIMD3<Float>(-0.2, 0.95, -0.4), right: SIMD3<Float>(0.2, 0.95, -0.4))
-        let lap = (left: SIMD3<Float>(-0.12, 0.62, -0.25), right: SIMD3<Float>(0.12, 0.62, -0.25))
+        let low = (left: SIMD3<Float>(-0.12, 0.62, -0.25), right: SIMD3<Float>(0.12, 0.62, -0.25))
 
         func grabs(_ left: HandJointSample, _ right: HandJointSample) -> Bool {
             var gesture = TwoHandTurntableGesture()
@@ -219,7 +219,7 @@ final class VisionSpatialTests: XCTestCase {
             ))
         }
         XCTAssertFalse(grabs(makeRestingHand(wrist: raised.left), makeRestingHand(wrist: raised.right)))
-        XCTAssertFalse(grabs(makeClosedFist(wrist: lap.left), makeClosedFist(wrist: lap.right)))
+        XCTAssertTrue(grabs(makeClosedFist(wrist: low.left), makeClosedFist(wrist: low.right)))
         XCTAssertTrue(grabs(makeClosedFist(wrist: raised.left), makeClosedFist(wrist: raised.right)))
     }
 

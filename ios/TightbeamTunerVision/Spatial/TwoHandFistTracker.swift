@@ -172,9 +172,6 @@ struct TwoHandTurntableGesture: Sendable {
     let smoothingAlpha: Float
     /// Per-frame angular jump threshold (radians) guarding against single-frame tracking glitches.
     let maxFrameDeltaRadians: Float
-    /// How far below the head both wrists may be to start a grab (meters). Hands resting in a lap
-    /// are lower, and often loosely closed.
-    let maxStartDropBelowHead: Float
 
     private(set) var isEngaged: Bool = false
     private var previousOrbitAngle: Float?
@@ -185,14 +182,12 @@ struct TwoHandTurntableGesture: Sendable {
         detector: FistDetector = FistDetector(),
         gain: Float = 1.35,
         smoothingAlpha: Float = 0.42,
-        maxFrameDeltaRadians: Float = 0.75,
-        maxStartDropBelowHead: Float = 0.5
+        maxFrameDeltaRadians: Float = 0.75
     ) {
         self.detector = detector
         self.gain = gain
         self.smoothingAlpha = min(max(smoothingAlpha, 0.05), 1.0)
         self.maxFrameDeltaRadians = maxFrameDeltaRadians
-        self.maxStartDropBelowHead = maxStartDropBelowHead
     }
 
     /// Resets engagement state and clears stored angular history.
@@ -218,9 +213,7 @@ struct TwoHandTurntableGesture: Sendable {
         let leftClosed = detector.isClosedFist(left, wasClosed: isEngaged)
         let rightClosed = detector.isClosedFist(right, wasClosed: isEngaged)
 
-        let areRaised = min(left.wrist.y, right.wrist.y) >= input.headPosition.y - maxStartDropBelowHead
-
-        guard leftClosed && rightClosed && (isEngaged || areRaised) else {
+        guard leftClosed && rightClosed else {
             reset()
             return TurntableGestureUpdate(isEngaged: false, yawDelta: 0)
         }
