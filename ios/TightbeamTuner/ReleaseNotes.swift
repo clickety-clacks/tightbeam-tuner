@@ -512,7 +512,7 @@ struct WhatsNewView: View {
                 }
                 .fontWeight(.semibold)
                 .foregroundStyle(Color.nordicOnAccent)
-                .buttonStyle(.glassProminent)
+                .tunerProminentButtonStyle()
                 .controlSize(.large)
                 .frame(maxWidth: 520)
                 .padding(24)

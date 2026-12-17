@@ -119,7 +119,7 @@ struct NativeChatComposer: View {
     private var canAddAttachment: Bool { offersPhotos && (remainingAttachments.map { $0 > 0 } ?? true) }
 
     var body: some View {
-        GlassEffectContainer(spacing: Self.glassMergeSpacing) {
+        TunerGlassContainer(spacing: Self.glassMergeSpacing) {
             VStack(alignment: .leading, spacing: 8) {
                 if !attachments.isEmpty || loadingPhotos > 0 || loadingPaste {
                     DraftAttachmentStrip(attachments: $attachments, loading: loadingPhotos + (loadingPaste ? 1 : 0))
@@ -133,7 +133,7 @@ struct NativeChatComposer: View {
                     .font(TunerTypography.supporting)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .glassEffect(.regular, in: .capsule)
+                    .tunerGlass(in: .capsule)
                 }
                 if let notice {
                     Label(notice, systemImage: "exclamationmark.circle")
@@ -141,7 +141,7 @@ struct NativeChatComposer: View {
                         .foregroundStyle(Color.chatDanger)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .glassEffect(.regular, in: .capsule)
+                        .tunerGlass(in: .capsule)
                         .transition(.opacity)
                 }
                 HStack(alignment: .bottom, spacing: Self.horizontalGap) {
@@ -198,7 +198,7 @@ struct NativeChatComposer: View {
                             .accessibilityHint(draft.isEmpty ? bridge.agentModel.map { "\(placeholderName) • \($0)" } ?? "" : "")
                     }
                     .padding(.vertical, glassVerticalInset)
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius, style: .continuous))
+                    .tunerGlass(interactive: true, in: .rect(cornerRadius: cornerRadius, style: .continuous))
 
                     // Size the label so the glass style draws its circle at contentHeight.
                     Button(action: send) {
@@ -211,7 +211,7 @@ struct NativeChatComposer: View {
                         .foregroundStyle(canSend ? Color.chatOnAccent : Color.nordicSecondaryText)
                         // Grey whenever a tap would not send, so Send never looks available when it is not.
                         .tint(canSend ? Color.chatAccent : Color.nordicSecondaryText.opacity(0.25))
-                        .buttonStyle(.glassProminent)
+                        .tunerProminentButtonStyle()
                         .buttonBorderShape(.circle)
                         // The glass style pads wider than tall and centers its circle in that
                         // width; pin the layout to the circle so the gap is the same on every side.
@@ -571,7 +571,7 @@ private struct ConnectionDetails: View {
                     dismiss()
                     bridge.reconnect()
                 }
-                .buttonStyle(.glassProminent)
+                .tunerProminentButtonStyle()
                 .tint(Color.chatAccent)
             }
         }
@@ -611,7 +611,7 @@ private struct DraftAttachmentStrip: View {
         }
         .scrollIndicators(.hidden)
         .fixedSize(horizontal: false, vertical: true)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+        .tunerGlass(in: .rect(cornerRadius: 20, style: .continuous))
         .accessibilityLabel("Attachments in this draft")
     }
 }

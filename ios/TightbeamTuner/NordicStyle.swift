@@ -75,3 +75,38 @@ struct HarnessMakerLogo: View {
             .accessibilityLabel(maker.name)
     }
 }
+
+// Liquid Glass is not available on visionOS, where windows are already glass. These keep the
+// iOS appearance as it is and use the system's material and prominent button on visionOS.
+
+/// Groups nearby glass shapes, as `GlassEffectContainer` does.
+struct TunerGlassContainer<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+#if os(visionOS)
+        content
+#else
+        GlassEffectContainer(spacing: spacing) { content }
+#endif
+    }
+}
+
+extension View {
+    func tunerGlass(interactive: Bool = false, in shape: some Shape) -> some View {
+#if os(visionOS)
+        background(.regularMaterial, in: shape)
+#else
+        glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+#endif
+    }
+
+    func tunerProminentButtonStyle() -> some View {
+#if os(visionOS)
+        buttonStyle(.borderedProminent)
+#else
+        buttonStyle(.glassProminent)
+#endif
+    }
+}
