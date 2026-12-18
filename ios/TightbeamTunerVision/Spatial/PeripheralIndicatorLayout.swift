@@ -125,12 +125,12 @@ enum PeripheralIndicatorLayout {
         headTransform: simd_float4x4,
         previous: [String: PeripheralIndicatorTarget] = [:]
     ) -> [PeripheralIndicatorTarget] {
-        var occupied: [AngularRect] = []
+        var panels: [AngularRect] = []
         if let agentList, let rect = AngularRect(panel: agentList, headTransform: headTransform) {
-            occupied.append(rect)
+            panels.append(rect)
         }
         // Windows behind the indicators are drawn over; only those in front are kept clear of.
-        occupied += windows.compactMap { window in
+        panels += windows.compactMap { window in
             guard window.panel.nearestDistance(from: headTransform) < distance else { return nil }
             return AngularRect(panel: window.panel, headTransform: headTransform)
         }
@@ -154,14 +154,16 @@ enum PeripheralIndicatorLayout {
         }
         wanted.sort { ($0.along, $0.agentID) < ($1.along, $1.agentID) }
 
+        var indicators: [AngularRect] = []
         return wanted.map { item in
             let angles = freePosition(
                 side: item.side,
                 along: item.along,
                 previous: previous[item.agentID].flatMap { $0.side == item.side ? $0.angles : nil },
-                occupied: occupied
+                panels: panels,
+                indicators: indicators
             )
-            occupied.append(AngularRect(center: angles, halfSize: indicatorHalfAngles))
+            indicators.append(AngularRect(center: angles, halfSize: indicatorHalfAngles))
             return PeripheralIndicatorTarget(
                 agentID: item.agentID, side: item.side, angles: angles, opacity: item.opacity
             )
@@ -181,12 +183,14 @@ enum PeripheralIndicatorLayout {
         return azimuth >= 0 ? .right : .left
     }
 
-    /// The free spot up or down its side nearest to where the indicator would like to be.
+    /// The free spot up or down its side nearest to where the indicator would like to be. When a
+    /// window in front covers the whole side, indicators still stack clear of each other.
     private static func freePosition(
         side: PeripheralEdgeSide,
         along wanted: Float,
         previous: SIMD2<Float>?,
-        occupied: [AngularRect]
+        panels: [AngularRect],
+        indicators: [AngularRect]
     ) -> SIMD2<Float> {
         let step: Float = 0.5 * .pi / 180
         let count = Int((2 * stackReach / step).rounded())
@@ -197,10 +201,12 @@ enum PeripheralIndicatorLayout {
         for candidate in [wanted] + (0...count).map({ -stackReach + Float($0) * step }) {
             let position = SIMD2(azimuth, candidate)
             let rect = AngularRect(center: position, halfSize: indicatorHalfAngles)
-            let overlap = occupied.reduce(Float(0)) { $0 + $1.overlapArea(with: rect) }
-            // Overlap outweighs any distance. A slight pull toward the current spot stops an
-            // indicator from hopping between two equally good gaps.
-            var cost = overlap * 10_000 + abs(candidate - wanted)
+            let overlap = panels.reduce(Float(0)) { $0 + $1.overlapArea(with: rect) }
+            let crowding = indicators.reduce(Float(0)) { $0 + $1.overlapArea(with: rect) }
+            // Overlap outweighs any distance, and overlapping another indicator outweighs any
+            // other overlap. A slight pull toward the current spot stops an indicator from
+            // hopping between two equally good gaps.
+            var cost = crowding * 1_000_000 + overlap * 10_000 + abs(candidate - wanted)
             if let previous { cost += simd_distance(position, previous) * 0.25 }
             if cost < bestCost {
                 bestCost = cost

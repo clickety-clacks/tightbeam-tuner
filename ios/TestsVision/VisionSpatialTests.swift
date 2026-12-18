@@ -752,6 +752,16 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertEqual(frontRect.map { indicatorRect(target).overlapArea(with: $0) } ?? 1, 0, accuracy: 1e-6)
     }
 
+    func testIndicatorsStayApartWhenAWindowInFrontCoversTheirWholeSide() {
+        let edge = PeripheralIndicatorLayout.edgeAzimuth * 180 / .pi
+        let windows = [window("front", at: edge, distance: 0.85)]
+            + (0..<4).map { window("r\($0)", at: 80 + Float($0) * 25) }
+        let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: nil, headTransform: head)
+        XCTAssertEqual(targets.count, 4)
+        XCTAssertTrue(targets.allSatisfy { $0.side == .right })
+        assertNoIndicatorsOverlap(targets)
+    }
+
     func testIndicatorsStackUpAndDownTheirSideWithoutOverlapping() {
         // Six windows off to the left and four to the right, all level with the eyes.
         let windows = (0..<6).map { window("l\($0)", at: -70 - Float($0) * 15) }
