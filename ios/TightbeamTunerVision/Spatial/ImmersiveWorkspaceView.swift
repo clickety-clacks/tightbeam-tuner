@@ -156,9 +156,6 @@ private final class ImmersiveSceneRig {
     var browserLayout: [String: ImmersiveChatLayoutStore.Placement] = [:]
     /// Whether the turntable was turning or swinging a window in front at the last frame.
     var wasTurntableMoving = false
-    /// The eye height chat windows tilt toward, from the head when the windows were last arranged
-    /// or a window was last dragged.
-    var facingEyeHeight = SpatialTurntableController.defaultEyeHeight
 
     /// The panels' views hold the workspace's state, which holds this rig: without letting go of
     /// them here, each visit would keep its whole scene alive.
@@ -277,6 +274,7 @@ struct ImmersiveWorkspaceView: View {
             FlameWhoosh.shared.soundIgnitions(from: old, to: new, windows: rig.chatPanelEntities)
         }
         .task { await FlameWhoosh.shared.prepare() }
+        .task { await IndicatorBonk.shared.prepare() }
     }
 
     // MARK: - Scene Assembly
@@ -446,7 +444,6 @@ struct ImmersiveWorkspaceView: View {
     }
 
     private func arrangeWindowsOnEntry() {
-        rig.facingEyeHeight = eyeHeight()
         turntableController.arrangeAroundHead(
             agentIDs: model.openWindowKeysByRecentUse,
             headTransform: trackingCoordinator.headTransform
@@ -479,20 +476,10 @@ struct ImmersiveWorkspaceView: View {
         }
     }
 
-    /// Turns a chat window toward the turntable's center, and tilts it toward the eyes when it is
-    /// above or below them, as standard windows do.
+    /// A chat window turned and tilted to face the user's head as it was when the window was last
+    /// placed, as standard windows do.
     private func chatWindowOrientation(_ window: SpatialChatWindow) -> simd_quatf {
-        let p = window.localPosition
-        let pitch = atan2(p.y - rig.facingEyeHeight, max(hypot(p.x, p.z), 0.001))
-        return simd_quatf(angle: window.localYaw, axis: SIMD3<Float>(0, 1, 0))
-            * simd_quatf(angle: pitch, axis: SIMD3<Float>(1, 0, 0))
-    }
-
-    /// The height of the eyes above the floor, read the way the turntable reads it when it places
-    /// windows: a head reported lower than 0.4 m is taken as untracked.
-    private func eyeHeight() -> Float {
-        let headY = trackingCoordinator.headTransform.columns.3.y
-        return headY > 0.4 ? headY : SpatialTurntableController.defaultEyeHeight
+        SpatialTurntableController.orientation(of: window)
     }
 
     /// Saves where the open windows are now, in the space's coordinates, with their sizes.
@@ -608,6 +595,7 @@ struct ImmersiveWorkspaceView: View {
                     agentID: agentID,
                     indicator: indicator.model,
                     onTap: {
+                        IndicatorBonk.shared.play(on: indicator.entity)
                         turntableController.focusWindow(
                             agentID: agentID,
                             headTransform: trackingCoordinator.headTransform
@@ -651,6 +639,7 @@ struct ImmersiveWorkspaceView: View {
             rig.pinchHolds[agentID] = nil
             switch outcome {
             case .tap:
+                if let indicator = rig.indicatorEntities[agentID] { IndicatorBonk.shared.play(on: indicator.entity) }
                 turntableController.focusWindow(agentID: agentID, headTransform: trackingCoordinator.headTransform)
             case .place:
                 if rig.carry?.agentID != agentID { beginCarry(agentID: agentID) }
@@ -721,7 +710,6 @@ struct ImmersiveWorkspaceView: View {
         state.morph = 0
         rig.indicatorOpacityOverride[agentID] = 0
         turntableController.draggingWindowAgentID = agentID
-        rig.facingEyeHeight = eyeHeight()
         model.recordWindowInteraction(for: agentID)
         stepCarry(deltaTime: 0)
     }
@@ -1221,7 +1209,6 @@ struct ImmersiveWorkspaceView: View {
             )
             turntableController.draggingWindowAgentID = agentID
             trackingCoordinator.isDraggingIndividualWindow = true
-            rig.facingEyeHeight = eyeHeight()
             model.recordWindowInteraction(for: agentID)
 
             let delta = currentPoint - startGesturePoint

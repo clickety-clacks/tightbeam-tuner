@@ -33,7 +33,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
 
     func testTypedAddressOpensItsOwnBrowserWindowWithNavigation() throws {
         app.launch()
-        let search = app.textFields["Search agents..."]
+        let search = app.textFields["Search agents or URL"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
 
         // A word is still an agent search.
@@ -75,7 +75,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
 
     func testBrowserWindowBringsBackTheAgentList() throws {
         app.launch()
-        let search = app.textFields["Search agents..."]
+        let search = app.textFields["Search agents or URL"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         search.tap()
         search.typeText(server.url("/page").absoluteString + "\n")
@@ -83,14 +83,14 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         let showAgents = app.buttons["Show Agents"]
         XCTAssertTrue(showAgents.waitForExistence(timeout: 5))
         showAgents.tap()
-        let lists = app.textFields.matching(identifier: "Search agents...")
+        let lists = app.textFields.matching(identifier: "Search agents or URL")
         XCTAssertTrue(waitFor(timeout: 10) { lists.count == 1 && search.exists })
         attachScreenshot("browser-show-agents")
     }
 
     func testEachTypedAddressOpensItsOwnWindow() throws {
         app.launch()
-        let search = app.textFields["Search agents..."]
+        let search = app.textFields["Search agents or URL"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         search.tap()
         let pageURL = server.url("/page").absoluteString
@@ -106,7 +106,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
 
     func testCopyFromBrowserPageAndPasteIntoItsField() throws {
         app.launch()
-        let search = app.textFields["Search agents..."]
+        let search = app.textFields["Search agents or URL"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         search.tap()
         search.typeText(server.url("/page").absoluteString + "\n")
@@ -165,7 +165,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
 
     private func openChat() throws -> XCUIElement {
         app.launch()
-        let search = app.textFields["Search agents..."]
+        let search = app.textFields["Search agents or URL"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         search.tap()
         search.typeText("Copy\n")
