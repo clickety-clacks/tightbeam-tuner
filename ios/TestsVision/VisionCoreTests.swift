@@ -271,6 +271,39 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertNil(store.selectedID)
     }
 
+    /// Quitting Tuner in the Immersive Space can end the space first. The window never comes back
+    /// then, so the next launch still goes back in; after leaving with the window back, it does not.
+    /// A UI test can only end the app at once.
+    func testQuittingInImmersiveGoesBackIntoIt() async throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func launch() -> VisionAppModel {
+            VisionAppModel(store: TunerStore(defaults: defaults), repliedFeed: RepliedFeed(defaults: defaults), defaults: defaults)
+        }
+        func saved() async { for _ in 0..<10 { await Task.yield() } }
+
+        var model = launch()
+        XCTAssertFalse(model.windowAppeared(), "A first launch")
+        XCTAssertTrue(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive()), opened: true))
+        let page = model.openBrowser(try XCTUnwrap(URL(string: "https://example.com")))
+        XCTAssertTrue(model.takeWindowReturn(from: model.immersiveVisit))
+        await saved()
+
+        model = launch()
+        XCTAssertTrue(model.windowAppeared(), "Quit in Immersive")
+        XCTAssertFalse(model.windowAppeared(), "Only once")
+        XCTAssertEqual(model.openBrowsers, [page])
+        XCTAssertTrue(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive(resuming: true)), opened: true))
+        XCTAssertTrue(model.takeWindowReturn(from: model.immersiveVisit))
+        XCTAssertFalse(model.windowAppeared())
+        await saved()
+
+        model = launch()
+        XCTAssertFalse(model.windowAppeared(), "Quit outside")
+        XCTAssertEqual(model.openBrowsers, [page])
+        XCTAssertEqual(model.shownPage, page)
+    }
+
     /// A typed address shows on the right outside Immersive, becomes a panel on entering, and comes
     /// back on the right with its history when it was used last.
     func testPageMovesBetweenTheWindowAndImmersive() throws {
