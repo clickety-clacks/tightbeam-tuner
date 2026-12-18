@@ -287,6 +287,7 @@ struct ImmersiveWorkspaceView: View {
         applySceneTransforms()
 
         rig.chatLayout = ImmersiveChatLayoutStore.load()
+        turntableController.restoreSpotlightHUDOffset()
 
         rig.updateSubscription?.cancel()
         rig.updateSubscription = content.subscribe(to: SceneEvents.Update.self) { event in
@@ -792,6 +793,7 @@ struct ImmersiveWorkspaceView: View {
             .onEnded { _ in
                 switch rig.activeDrag {
                 case .chatWindow, .chatResize: saveChatLayout()
+                case .spotlightHUD: turntableController.saveSpotlightHUDOffset()
                 default: break
                 }
                 rig.activeDrag = nil

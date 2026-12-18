@@ -357,6 +357,21 @@ final class SpatialTurntableController {
         spotlightHUDOffset = Self.clearOfHead(offset, head: .zero)
     }
 
+    nonisolated static let spotlightHUDOffsetKey = "immersiveHUDOffset.v1"
+
+    /// Remembers where the HUD was dragged, so the next Immersive visit, even after a relaunch,
+    /// puts it there again.
+    func saveSpotlightHUDOffset(in defaults: UserDefaults = .standard) {
+        let offset = spotlightHUDOffset
+        defaults.set([Double(offset.x), Double(offset.y), Double(offset.z)], forKey: Self.spotlightHUDOffsetKey)
+    }
+
+    /// Puts the HUD where it was last dragged to, or leaves it at its default if it never was.
+    func restoreSpotlightHUDOffset(from defaults: UserDefaults = .standard) {
+        guard let stored = defaults.array(forKey: Self.spotlightHUDOffsetKey) as? [Double], stored.count == 3 else { return }
+        setSpotlightHUDOffset(SIMD3(Float(stored[0]), Float(stored[1]), Float(stored[2])))
+    }
+
     // MARK: - World-Space Transforms
 
     /// The world-space 4x4 transform matrix of `turntableRoot`.

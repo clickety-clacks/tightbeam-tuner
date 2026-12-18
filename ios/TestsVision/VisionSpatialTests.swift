@@ -911,6 +911,31 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertEqual(ImmersiveFollowSpring.hud.stiffness(in: defaults), ImmersiveFollowSpring.hud.defaultStiffness)
     }
 
+    @MainActor
+    func testDraggedHUDOffsetIsRememberedAcrossVisitsAndRelaunches() throws {
+        let suite = "hud-offset-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Never dragged: a new visit keeps the default spot.
+        let neverDragged = SpatialTurntableController()
+        neverDragged.restoreSpotlightHUDOffset(from: defaults)
+        XCTAssertEqual(neverDragged.spotlightHUDOffset, SpatialTurntableController.defaultSpotlightHUDOffset)
+
+        // Dragged up and to the right, then the visit ends.
+        let visit = SpatialTurntableController()
+        let dragged = SIMD3<Float>(0.32, 0.12, -0.95)
+        visit.setSpotlightHUDOffset(dragged)
+        visit.saveSpotlightHUDOffset(in: defaults)
+
+        // The next visit, or the next launch (a new controller reading the same stored settings),
+        // puts it back where it was dragged, relative to the head.
+        let nextVisit = SpatialTurntableController()
+        XCTAssertEqual(nextVisit.spotlightHUDOffset, SpatialTurntableController.defaultSpotlightHUDOffset)
+        nextVisit.restoreSpotlightHUDOffset(from: defaults)
+        XCTAssertLessThan(simd_distance(nextVisit.spotlightHUDOffset, dragged), 1e-6)
+    }
+
     // MARK: - Palm Arm List
 
     /// A hand 40 cm ahead of a head at the origin and 25 cm down, fingers up. `open` spreads the
