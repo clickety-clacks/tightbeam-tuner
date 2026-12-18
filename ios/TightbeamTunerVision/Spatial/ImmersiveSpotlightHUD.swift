@@ -17,6 +17,7 @@ struct ImmersiveSpotlightHUD: View {
 
     @State private var query = ""
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openWindow) private var openWindow
 
     static let fieldHeight: CGFloat = 44
     static let width: CGFloat = 340
@@ -33,6 +34,11 @@ struct ImmersiveSpotlightHUD: View {
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The page to open when the field holds a web address rather than an agent search.
+    private var queryURL: URL? {
+        BrowserAddress.url(from: query)
     }
 
     private var rows: [Agent] {
@@ -55,6 +61,9 @@ struct ImmersiveSpotlightHUD: View {
                 .frame(height: Self.fieldHeight)
 
             VStack(alignment: .leading, spacing: 0) {
+                if let queryURL {
+                    ImmersiveAddressRow(url: queryURL) { openAddress(queryURL) }
+                }
                 ForEach(rows) { agent in
                     ImmersiveAgentRow(agent: agent) {
                         query = ""
@@ -104,7 +113,9 @@ struct ImmersiveSpotlightHUD: View {
             .autocorrectionDisabled()
             .submitLabel(.go)
             .onSubmit {
-                if let top = rows.first {
+                if let queryURL {
+                    openAddress(queryURL)
+                } else if let top = rows.first {
                     query = ""
                     onOpenAgent(top)
                 }
@@ -128,6 +139,11 @@ struct ImmersiveSpotlightHUD: View {
                 .strokeBorder(.white, lineWidth: 1.5)
         }
         .contentShape(.hoverEffect, Capsule(style: .continuous))
+    }
+
+    private func openAddress(_ url: URL) {
+        query = ""
+        openBrowserWindow(url, with: openWindow)
     }
 
     private var rotateButtons: some View {
@@ -161,6 +177,33 @@ private struct HUDIconButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+}
+
+/// A typed web address, offered in white text like the agent rows.
+private struct ImmersiveAddressRow: View {
+    let url: URL
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Open in Browser")
+                    .font(.system(size: 16, weight: .semibold))
+                Text(url.absoluteString)
+                    .font(.system(size: 12))
+                    .truncationMode(.middle)
+                    .opacity(0.85)
+            }
+            .lineLimit(1)
+            .shadow(color: .black.opacity(0.55), radius: 2)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: ImmersiveSpotlightHUD.rowHeight, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .hoverEffect(.highlight)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("OpenAddress")
     }
 }
 
