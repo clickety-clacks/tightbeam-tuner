@@ -46,9 +46,16 @@ final class VisionArmPanelRenderTests: XCTestCase {
             makeAgent("s_4", "Indicator worker", archetype: "generic", harness: "claude", model: "sonnet", effort: "high"),
             makeAgent("s_5", "Browser windows", archetype: "generic", harness: "claude", model: "opus", effort: "medium"),
             makeAgent("s_6", "Titles and search", archetype: "generic", harness: "claude", model: "opus", effort: "high"),
+            makeAgent("s_7", "Sound designer", archetype: "generic", harness: "codex", model: "gpt", effort: "high"),
+            makeAgent("s_8", "Turntable physics", archetype: "generic", harness: "claude", model: "opus", effort: "high"),
+            makeAgent("s_9", "Flame halo", archetype: "generic", harness: "claude", model: "sonnet", effort: "medium"),
+            makeAgent("s_10", "Docs and README", archetype: "generic", harness: "claude", model: "haiku", effort: "low"),
+            makeAgent("s_11", "Independent reviewer", archetype: "generic", harness: "codex", model: "gpt", effort: "high"),
+            makeAgent("s_12", "Keyboard shortcuts", archetype: "generic", harness: "claude", model: "opus", effort: "medium"),
         ]
         store.agents = agents
-        store.recentIDs = ["s_3", "s_4", "s_5", "s_6", "s_2"]
+        // Every agent but Arm panel coder is recent, one more than the list shows.
+        store.recentIDs = ["s_3", "s_4", "s_5", "s_6", "s_2", "s_7", "s_8", "s_9", "s_10", "s_11", "s_12"]
         let model = VisionAppModel(store: store, repliedFeed: feed, defaults: defaults)
         for (index, id) in ["s_1", "s_2", "s_3"].enumerated() {
             model.repliedFeed.observePromptStatus(.accepted, sessionKey: id, correlationID: "p\(index)")
@@ -80,9 +87,9 @@ final class VisionArmPanelRenderTests: XCTestCase {
     func testRenderArmListText() throws {
         let model = try makeModel()
         // Three agents have replies waiting, one of them (Arm panel coder) not recent: the list
-        // shows only the five recent agents.
+        // shows only recent agents.
         XCTAssertEqual(model.repliesAgents.count, 3)
-        XCTAssertEqual(model.store.recentAgents.count, 5)
+        XCTAssertEqual(model.store.recentAgents.count, 11)
         let renderer = ImageRenderer(
             content: ImmersivePalmPanel(model: model, presence: shownArmList(), onOpenAgent: { _ in })
                 .padding(24)
@@ -90,6 +97,56 @@ final class VisionArmPanelRenderTests: XCTestCase {
         )
         renderer.scale = 2
         try attach(renderer.uiImage, "arm-list-text")
+    }
+
+    /// The ten most recent agents are all drawn at once, newest first, each in its own row: renaming
+    /// one changes the picture in that row alone, and renaming the eleventh changes nothing.
+    func testArmListShowsTheTenMostRecentAgentsAllAtOnce() throws {
+        let model = try makeModel()
+        let agents = model.store.agents
+        let recentIDs = model.store.recentIDs
+        let before = try pixels(of: renderPanel(model))
+        let size = ImmersivePalmPanel.size
+        XCTAssertEqual(before.height, Int(size.height) * 2)
+
+        for (index, id) in recentIDs.enumerated() {
+            model.store.agents = try agents.map { agent in
+                guard agent.id == id else { return agent }
+                return try makeAgent(id, "WWWWWWWW", archetype: "generic", harness: "claude", model: "opus", effort: "high")
+            }
+            let after = try pixels(of: renderPanel(model))
+            let changed = (0..<before.height).filter { before.row($0) != after.row($0) }
+            guard index < 10 else {
+                XCTAssertEqual(changed, [], "Only ten agents are shown")
+                continue
+            }
+            let first = try XCTUnwrap(changed.first, "Recent agent \(index + 1) is not shown")
+            let last = try XCTUnwrap(changed.last)
+            // The row's place, in the picture's pixels from its top.
+            let center = size.height / 2 - ImmersivePalmPanel.rowCenter(index: index, of: 10).y
+            XCTAssertGreaterThanOrEqual(first, Int(center - ImmersivePalmPanel.rowHeight / 2) * 2, "Row \(index + 1)")
+            XCTAssertLessThan(last, Int(center + ImmersivePalmPanel.rowHeight / 2) * 2, "Row \(index + 1)")
+        }
+    }
+
+    /// A rendered picture's pixels, read line by line.
+    private struct Pixels {
+        let data: [UInt8]
+        let bytesPerRow: Int
+        let height: Int
+        func row(_ y: Int) -> ArraySlice<UInt8> { data[y * bytesPerRow..<(y + 1) * bytesPerRow] }
+    }
+
+    private func pixels(of image: UIImage?) throws -> Pixels {
+        let image = try XCTUnwrap(image?.cgImage)
+        let bytesPerRow = image.width * 4
+        var data = [UInt8](repeating: 0, count: bytesPerRow * image.height)
+        let context = try XCTUnwrap(CGContext(
+            data: &data, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return Pixels(data: data, bytesPerRow: bytesPerRow, height: image.height)
     }
 
     // MARK: - As seen beside a turning hand

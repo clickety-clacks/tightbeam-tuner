@@ -9,7 +9,7 @@ final class ArmListPresence {
     var side: HandSide = .left
 }
 
-/// The arm list: shown beside a hand held open with its palm toward the face. Up to five recently
+/// The arm list: shown beside a hand held open with its palm toward the face. Up to ten recently
 /// opened agents, in white text inside a thin rounded border with nothing filled in behind it. Tapping one opens or
 /// focuses its chat window. Replies are in the Shared Space list and the off-screen indicators.
 ///
@@ -22,7 +22,7 @@ struct ImmersivePalmPanel: View {
     /// Called as each row starts to fly out of the arm or back into it.
     var onItemMotion: (ListItemMotionPoints) -> Void = { _ in }
 
-    nonisolated static let rowLimit = 5
+    nonisolated static let rowLimit = 10
     /// About a fifth larger than the search field's matches, with rows, headers and width grown
     /// to match so names have the same room.
     nonisolated static let nameSize: CGFloat = 19
@@ -44,8 +44,11 @@ struct ImmersivePalmPanel: View {
     /// The list with clear room on both sides out to the arm. A view in the space is cut off at its
     /// edges, so without it rows would appear at the list's edge instead of coming from the arm.
     static let flightWidth = size.width + armDistance * 2
+    /// Between one row starting and the next. Shorter than the search matches' stagger, so ten rows
+    /// are all on their way in the time five take at that one.
+    static let rowStagger: TimeInterval = 0.016
     /// Long enough for every row to fly back into the arm before the list hides.
-    static let flightTime = ListItemMotion.duration + ListItemMotion.delay(forItemAt: rowLimit)
+    static let flightTime = ListItemMotion.duration + rowStagger * TimeInterval(rowLimit)
 
     private var recents: [Agent] {
         Array(model.store.recentAgents.prefix(Self.rowLimit))
@@ -59,7 +62,7 @@ struct ImmersivePalmPanel: View {
 
     /// Top row first on the way out; bottom row first on the way back.
     private func delay(forRowAt index: Int, of count: Int) -> TimeInterval {
-        ListItemMotion.delay(forItemAt: presence.shown ? index : count - 1 - index)
+        Self.rowStagger * TimeInterval(presence.shown ? index : count - 1 - index)
     }
 
     var body: some View {
@@ -79,11 +82,11 @@ struct ImmersivePalmPanel: View {
             ImmersiveListBorder(cornerRadius: 16)
                 .opacity(presence.shown ? 1 : 0)
                 .animation(
-                    ListItemMotion.animation.delay(presence.shown ? 0 : ListItemMotion.delay(forItemAt: max(recents.count - 1, 0))),
+                    ListItemMotion.animation.delay(presence.shown ? 0 : Self.rowStagger * TimeInterval(max(recents.count - 1, 0))),
                     value: presence.shown
                 )
         }
-        .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
+        .frame(width: Self.size.width, height: Self.size.height)
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.55), radius: 2)
         .onChange(of: presence.shown) { _, shown in
@@ -91,9 +94,11 @@ struct ImmersivePalmPanel: View {
         }
     }
 
-    /// Where row `index` rests, from the list's center in view points, y up.
-    static func rowCenter(index: Int) -> CGPoint {
-        CGPoint(x: 0, y: size.height / 2 - listPadding - headerHeight - (CGFloat(index) + 0.5) * rowHeight)
+    /// Where row `index` of `count` rests, from the list's center in view points, y up. A list of
+    /// fewer than `rowLimit` rows is centered beside the hand too.
+    static func rowCenter(index: Int, of count: Int) -> CGPoint {
+        let top = (headerHeight + rowHeight * CGFloat(count)) / 2
+        return CGPoint(x: 0, y: top - headerHeight - (CGFloat(index) + 0.5) * rowHeight)
     }
 
     /// Reports each row as it starts to fly out of the arm or back into it.
@@ -101,7 +106,7 @@ struct ImmersivePalmPanel: View {
         let count = recents.count
         let arm = CGPoint(x: towardArm.width, y: 0)
         for index in 0..<count {
-            let place = Self.rowCenter(index: index)
+            let place = Self.rowCenter(index: index, of: count)
             let from = CGPoint(x: arm.x, y: place.y)
             let points = ListItemMotionPoints(
                 direction: shown ? .appear : .disappear,
