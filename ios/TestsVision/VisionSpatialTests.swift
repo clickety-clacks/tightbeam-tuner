@@ -263,6 +263,7 @@ final class VisionSpatialTests: XCTestCase {
         let headPoint = SIMD3<Float>(0.3, 1.4, -0.2)
         controller.arrangeAroundHead(agentIDs: ["a", "b", "c"], headTransform: head)
         controller.applyManualTurntableDelta(0.7, headTransform: head)
+        settle(controller)
         let before = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, controller.worldPosition(for: $0)) })
 
         XCTAssertFalse(controller.isTurntableGrabbed)
@@ -620,6 +621,7 @@ final class VisionSpatialTests: XCTestCase {
 
         // Rotating turntable by +90 deg swings alpha's world position rigidly around Y.
         controller.applyManualTurntableDelta(.pi / 2.0)
+        settle(controller)
         let rotatedWorld = controller.worldPosition(for: alpha)
         // R_y(+pi/2) maps (x, y, z) -> (z, y, -x).
         XCTAssertEqual(rotatedWorld.x, customPos.z, accuracy: 0.002)
@@ -725,6 +727,7 @@ final class VisionSpatialTests: XCTestCase {
         // The two-fist grab also turns the windows around where the user is now.
         let distances = controller.windows.map { simd_distance(controller.worldPosition(for: $0), SIMD3(2, 0, 1)) }
         controller.applyManualTurntableDelta(0.8, headTransform: makeHeadTransform(position: SIMD3(2, 0, 1)))
+        settle(controller)
         for (window, distance) in zip(controller.windows, distances) {
             XCTAssertEqual(simd_distance(controller.worldPosition(for: window), SIMD3(2, 0, 1)), distance, accuracy: 1e-3)
         }

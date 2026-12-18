@@ -364,10 +364,10 @@ struct ImmersiveWorkspaceView: View {
         for window in turntableController.windows {
             if let size = rig.chatPanelStates[window.agentID]?.size { turntableController.setSize(size, for: window.agentID) }
         }
+        updateIndicatorPinches()
         turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform)
         if turntableController.takeLayoutChange() { saveChatLayout() }
-        updateIndicatorPinches()
-        stepCarry(deltaTime: deltaTime)
+        finishCarries()
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
 
@@ -489,23 +489,18 @@ struct ImmersiveWorkspaceView: View {
         for window in turntableController.windows {
             guard let entity = rig.chatPanelEntities[window.agentID] else { continue }
             if let carry = window.activity.carry {
-                applyCarryLook(carry, to: entity, window: window)
+                applyCarryLook(carry, to: entity, agentID: window.agentID)
                 rig.windowsWithCarryLook.insert(window.agentID)
             } else if rig.windowsWithCarryLook.remove(window.agentID) != nil {
                 rig.chatPanelStates[window.agentID]?.morph = 1
                 setChromeOpacity(1, in: entity, agentID: window.agentID)
-            }
-            if window.activity.carry == nil {
-                // A window popping in grows on its spring.
-                entity.scale = SIMD3(repeating: turntableController.drawnScale(window.agentID))
             }
         }
         rig.windowsWithCarryLook.formIntersection(rig.chatPanelEntities.keys)
         applyWindowOpacity()
     }
 
-    /// A chat window turned and tilted to face the user's head as it was when the window was last
-    /// placed, as standard windows do.
+    /// A chat window turned and tilted to face the user's head.
     private func chatWindowOrientation(_ window: SpatialChatWindow) -> simd_quatf {
         SpatialTurntableController.orientation(of: window)
     }
@@ -832,18 +827,11 @@ struct ImmersiveWorkspaceView: View {
         state.morph = 0
         rig.indicatorOpacityOverride[agentID] = 0
         model.recordWindowInteraction(for: agentID)
-        stepCarry(deltaTime: 0)
     }
 
-    /// Springs the carried window toward the hand (or back into its indicator), growing it out of
-    /// the flag as it goes, and puts it down once it settles.
-    private func stepCarry(deltaTime: Float) {
-        let outcomes = turntableController.stepCarries(
-            deltaTime: deltaTime,
-            headTransform: trackingCoordinator.headTransform,
-            indicatorCenter: { rig.indicatorEntities[$0]?.entity.position(relativeTo: nil) }
-        )
-        for outcome in outcomes {
+    /// Follows up on carried windows the layout model has put down or back this frame.
+    private func finishCarries() {
+        for outcome in turntableController.takeCarryOutcomes() {
             switch outcome {
             case .placed:
                 // Placed like any moved window; its indicator stays hidden until it fades from the
@@ -856,24 +844,11 @@ struct ImmersiveWorkspaceView: View {
         }
     }
 
-    /// Size, turn and controls of a window coming out of its indicator.
-    private func applyCarryLook(_ carry: SpatialWindowCarry, to entity: Entity, window: SpatialChatWindow) {
-        let progress = carry.morph.progress
-        rig.chatPanelStates[window.agentID]?.morph = progress
-        let size = rig.chatPanelStates[window.agentID]?.size ?? Self.chatWindowSize
-        let scale = IndicatorWindowMorph.scale(
-            progress,
-            flagWidth: Float(carry.flagSize.width),
-            windowWidth: Float(size.width)
-        )
-        entity.scale = SIMD3(repeating: scale)
-        if let indicator = rig.indicatorEntities[window.agentID]?.entity {
-            // Turning from the way the indicator faces to the way the window faces.
-            let windowTurn = simd_quatf(angle: turntableController.turntableYaw, axis: SIMD3(0, 1, 0))
-                * chatWindowOrientation(window)
-            entity.setOrientation(simd_slerp(indicator.orientation(relativeTo: nil), windowTurn, progress), relativeTo: nil)
-        }
-        setChromeOpacity(IndicatorWindowMorph.chromeOpacity(progress), in: entity, agentID: window.agentID)
+    /// Outline and controls of a window coming out of its indicator; the layout model has its
+    /// place, size and turn.
+    private func applyCarryLook(_ carry: SpatialWindowCarry, to entity: Entity, agentID: String) {
+        rig.chatPanelStates[agentID]?.morph = carry.morph.progress
+        setChromeOpacity(IndicatorWindowMorph.chromeOpacity(carry.morph.progress), in: entity, agentID: agentID)
     }
 
     /// The window's title and the controls under it.

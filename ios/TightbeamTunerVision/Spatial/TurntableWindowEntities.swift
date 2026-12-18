@@ -58,9 +58,9 @@ final class TurntableWindowEntities {
         for window in controller.windows {
             guard let container = containers[window.agentID] else { continue }
             // Where the layout model draws it, on its spring; where it is is its own business.
-            let drawn = controller.drawnWindow(window)
-            container.position = drawn.localPosition
-            container.orientation = SpatialTurntableController.orientation(of: drawn)
+            container.position = controller.drawnWindow(window).localPosition
+            container.orientation = controller.drawnOrientation(window)
+            container.scale = SIMD3(repeating: controller.drawnScale(window.agentID))
         }
     }
 

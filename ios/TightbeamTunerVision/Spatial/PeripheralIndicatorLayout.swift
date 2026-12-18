@@ -179,7 +179,10 @@ enum PeripheralIndicatorLayout {
     ) -> [PeripheralIndicatorTarget] {
         // Windows behind the indicators are drawn over; only what is in front hides them, worked
         // out in true 3D from the eye: each panel's shadow on the indicator (see `WindowOcclusion`).
-        let panels = windows.map { WindowQuad($0.panel, inHead: headTransform) }
+        // A panel no nearer than the indicators anywhere can hide none of them.
+        let panels = windows.map(\.panel)
+            .filter { $0.nearestDistance(from: headTransform) < distance }
+            .map { WindowQuad($0, inHead: headTransform) }
         // The agent list is kept clear of whichever is in front.
         let list = agentList.map { WindowQuad($0, inHead: headTransform) }
 
@@ -415,6 +418,15 @@ struct ImmersiveIndicatorModel: Sendable {
             }
         }
         animator.step(toward: shown, deltaTime: deltaTime)
+    }
+
+    /// Where an indicator is drawn in the space, and the way it faces.
+    func worldPose(of agentID: String) -> (position: SIMD3<Float>, orientation: simd_quatf)? {
+        guard let item = items[agentID], let head = follower.transform else { return nil }
+        let inHead = HeadSpace.point(at: item.drawnAngles, distance: item.distance)
+        let world = head * SIMD4(inHead, 1)
+        return (SIMD3(world.x, world.y, world.z),
+                simd_quatf(head) * HeadSpace.levelOrientationFacingHead(from: inHead, in: head))
     }
 
     mutating func reset() {

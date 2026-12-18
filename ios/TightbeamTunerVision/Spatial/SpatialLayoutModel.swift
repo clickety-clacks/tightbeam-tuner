@@ -81,7 +81,26 @@ extension SpatialTurntableController {
         return shown
     }
 
-    func drawnScale(_ agentID: String) -> Float { max(drawn[agentID]?.appearance.x ?? 1, 0) }
+    /// How big the window is drawn: springing up as it pops in, or growing out of its indicator's
+    /// flag as it is carried.
+    func drawnScale(_ agentID: String) -> Float {
+        if let window = window(for: agentID), let carry = window.activity.carry {
+            return IndicatorWindowMorph.scale(
+                carry.morph.progress, flagWidth: Float(carry.flagSize.width), windowWidth: Float(window.size.width)
+            )
+        }
+        return max(drawn[agentID]?.appearance.x ?? 1, 0)
+    }
+
+    /// Which way the window is drawn facing, in turntable space. One coming out of its indicator
+    /// turns from the way the indicator faces to its own.
+    func drawnOrientation(_ window: SpatialChatWindow) -> simd_quatf {
+        let own = Self.orientation(of: drawnWindow(window))
+        guard let carry = window.activity.carry, let indicator = indicators.worldPose(of: window.agentID) else { return own }
+        let turntable = simd_quatf(angle: turntableYaw, axis: SIMD3(0, 1, 0))
+        return turntable.inverse * simd_slerp(indicator.orientation, turntable * own, carry.morph.progress)
+    }
+
     func isPoppingIn(_ agentID: String) -> Bool { drawn[agentID].map { $0.appearance != .one } ?? false }
     func drawnOpacity(_ agentID: String) -> Float { min(max(drawn[agentID]?.appearance.y ?? 1, 0), 1) }
 
@@ -90,22 +109,30 @@ extension SpatialTurntableController {
         WindowQuad(position: window.localPosition, orientation: orientation(of: window), size: window.size)
     }
 
-    /// `window` turned `turn` radians to the right around the vertical line through `eye`, still
-    /// facing the way it faced relative to the eye.
-    nonisolated static func turned(_ window: SpatialChatWindow, by turn: Float, around eye: SIMD3<Float>) -> SpatialChatWindow {
-        guard turn != 0 else { return window }
-        var turned = window
-        let rotation = simd_quatf(angle: -turn, axis: SIMD3(0, 1, 0))
+    /// `window` moved `angle` radians around `eye` one `way`, at the same distance and facing the
+    /// eye. The way round is the eye's own, a great circle through the window, so it parts windows
+    /// in every direction, straight above and below too.
+    nonisolated static func aside(
+        _ window: SpatialChatWindow, _ way: AsideWay, by angle: Float, around eye: SIMD3<Float>
+    ) -> SpatialChatWindow {
+        var moved = window
+        aim(&moved, at: eye)
         let offset = window.localPosition - eye
-        turned.localPosition = eye + rotation.act(SIMD3(offset.x, 0, offset.z)) + SIMD3(0, offset.y, 0)
-        turned.localYaw = window.localYaw - turn
-        return turned
+        let toward = simd_length(offset) * direction(way, of: moved)
+        moved.localPosition = eye + cos(angle) * offset + sin(angle) * toward
+        aim(&moved, at: eye)
+        return moved
     }
 
-    /// Which way round the eye `point` is from `reference`, in radians to the right.
-    nonisolated static func relativeAzimuth(of point: SIMD3<Float>, from reference: SIMD3<Float>, eye: SIMD3<Float>) -> Float {
-        func azimuth(_ p: SIMD3<Float>) -> Float { atan2(p.x - eye.x, -(p.z - eye.z)) }
-        return shortestAngleDelta(from: azimuth(reference), to: azimuth(point))
+    /// Which direction `way` is for a window facing the eye.
+    private nonisolated static func direction(_ way: AsideWay, of facing: SpatialChatWindow) -> SIMD3<Float> {
+        let orientation = orientation(of: facing)
+        return switch way {
+        case .right: orientation.act(SIMD3(1, 0, 0))
+        case .left: orientation.act(SIMD3(-1, 0, 0))
+        case .up: orientation.act(SIMD3(0, 1, 0))
+        case .down: orientation.act(SIMD3(0, -1, 0))
+        }
     }
 
     nonisolated static func overlap(_ a: WindowQuad, _ b: WindowQuad, from eye: SIMD3<Float>) -> Bool {
@@ -114,77 +141,136 @@ extension SpatialTurntableController {
 
     // MARK: - Peek
 
-    /// Works out this frame's peeks, in true 3D from the eye. Windows held by hand come first and
-    /// never move for anyone; then resting windows, nearest the eye first, each tested only against
-    /// those before it as they will be drawn. A resting window in front of a held window that hides
-    /// any of it gets out of its way entirely; any other resting window with no edge strip left in
-    /// sight turns aside until one shows. The real position (home) never changes for a peek.
+    /// Works out this frame's peeks, in true 3D from the eye, by one rule: what a resting window
+    /// must satisfy where it is drawn, and the smallest move around the eye that satisfies it.
+    ///
+    /// It must:
+    /// 1. hide nothing of a window held by hand, which never moves for another;
+    /// 2. be in sight: not all but hidden behind the windows before it, all together;
+    /// 3. not leave another resting window all but hidden that its own place does not.
+    ///
+    /// Windows are placed nearest the eye first, after the held ones, so a window moves for those
+    /// in front of it. One whose own place (home) satisfies all three is drawn there.
+    ///
+    /// A window stays where it is, at home or where it already peeks, while half a peek strip is in
+    /// sight; less is all but hidden. It only moves to where a whole strip is, and where it clears a
+    /// held window by half a strip's width. The slack between staying and moving is what a head
+    /// that sways uses up, so it cannot make a window swing to and fro.
     func updatePeeks(eye: SIMD3<Float>) {
+        let strip = WindowOcclusion.peekStripPoints / WindowOcclusion.pointsPerMeter
+        let held = windows.filter { $0.activity != .resting }.map(heldQuad)
+        // How far each window counts as being changes only once it has by half a strip, so two at one
+        // distance keep their order.
+        for window in windows {
+            let distance = simd_distance(window.localPosition, eye)
+            if abs(distance - (depths[window.agentID] ?? .infinity)) > strip / 2 { depths[window.agentID] = distance }
+        }
+        let resting = windows.filter { $0.activity == .resting }
+            .map { (window: $0, home: Self.quad(of: $0), depth: depths[$0.agentID] ?? 0) }
+            .sorted { ($0.depth, $0.window.agentID) < ($1.depth, $1.window.agentID) }
+
         var placed: [WindowQuad] = []
-        var held: [WindowQuad] = []
-        for window in windows where window.activity != .resting {
-            held.append(Self.quad(of: window))
-        }
-        placed = held
-        let resting = windows.filter { $0.activity == .resting }.sorted {
-            let a = simd_distance($0.localPosition, eye), b = simd_distance($1.localPosition, eye)
-            return a != b ? a < b : $0.agentID < $1.agentID
-        }
-        var turns: [String: Float] = [:]
-        for window in resting {
-            let home = Self.quad(of: window)
-            let occluders = placed
-            var turn: Float = 0
-            if let blocked = held.first(where: { WindowOcclusion.covers(home, $0, from: eye) }) {
-                turn = peekTurn(window.agentID, home: home, awayFrom: blocked, eye: eye) { _, turn in
-                    let moved = home.turned(by: turn, around: eye)
-                    return !held.contains { WindowOcclusion.covers(moved, $0, from: eye) }
+        var found: [String: WindowPeek] = [:]
+        for (index, item) in resting.enumerated() {
+            let before = held + placed
+            let after = resting[(index + 1)...].map(\.home)
+            /// How many peek strips of `quad` can be seen past `occluders`.
+            func strips(_ quad: WindowQuad, past occluders: [WindowQuad]) -> Float {
+                WindowOcclusion.visibleArea(of: quad, past: occluders, from: eye) / WindowOcclusion.peekArea(of: quad)
+            }
+            /// The rule, with `least` strips of every window in sight and `clearance` around a held one.
+            func satisfies(_ quad: WindowQuad, least: Float, clearance: Float) -> Bool {
+                func hides(_ window: WindowQuad, seenPast others: [WindowQuad], without: [WindowQuad]) -> Bool {
+                    guard WindowOcclusion.covers(quad, window, from: eye) else { return false }
+                    let left = strips(window, past: others + [quad])
+                    return left < least && left < strips(window, past: others + without) - 1e-3
                 }
-            } else if !WindowOcclusion.isPeeking(home, past: occluders, from: eye),
-                      let cover = occluders.first(where: { WindowOcclusion.covers($0, home, from: eye) }) {
-                turn = peekTurn(window.agentID, home: home, awayFrom: cover, eye: eye) { direction, turn in
-                    WindowOcclusion.isPeekStripClear(
-                        of: home.turned(by: turn, around: eye), side: direction, past: occluders, from: eye
-                    )
+                return !held.contains { WindowOcclusion.covers(quad, $0.grown(by: clearance), from: eye) }
+                    && strips(quad, past: before) >= least
+                    && !placed.indices.contains { other in
+                        var others = before
+                        let window = others.remove(at: held.count + other)
+                        return hides(window, seenPast: others, without: [])
+                    }
+                    // One after this in order still makes its own move if this window's home hides it.
+                    && !after.contains { hides($0, seenPast: before, without: [item.home]) }
+            }
+            func canStay(_ quad: WindowQuad) -> Bool { satisfies(quad, least: 0.5, clearance: 0) }
+            func canMoveTo(_ quad: WindowQuad) -> Bool { satisfies(quad, least: 1, clearance: strip / 2) }
+
+            let agentID = item.window.agentID
+            var quad = item.home
+            if !(peekMemory[agentID] == nil ? canStay(item.home) : canMoveTo(item.home)) {
+                let inTheWay = before.first { Self.overlap(item.home, $0, from: eye) }?.center ?? item.home.center
+                if let peek = smallestPeek(of: item.window, awayFrom: inTheWay, eye: eye, canStay: canStay, canMoveTo: canMoveTo) {
+                    found[agentID] = peek
+                    peekMemory[agentID] = peek
+                    quad = Self.quad(of: Self.aside(item.window, peek.way, by: peek.angle, around: eye))
                 }
             }
-            if turn != 0 { turns[window.agentID] = turn }
-            placed.append(turn == 0 ? home : home.turned(by: turn, around: eye))
+            placed.append(quad)
         }
-        peekTurns = turns
+        peeks = found
         peekEye = eye
         // A window back home and no longer in the way may choose its way afresh next time.
-        for agentID in peekDirections.keys where turns[agentID] == nil {
+        for agentID in peekMemory.keys where found[agentID] == nil {
             let window = self.window(for: agentID)
             if window == nil || window?.activity != .resting || drawn[agentID]?.isPoseAtRest != false {
-                peekDirections[agentID] = nil
+                peekMemory[agentID] = nil
             }
         }
     }
 
-    /// The smallest turn that makes `holds` true: the way it already peeks, or else its own side
-    /// of what it is getting out of the way of, unless the other way is less than half as far
-    /// (WK13: the other direction counts double).
-    private func peekTurn(
-        _ agentID: String, home: WindowQuad, awayFrom other: WindowQuad, eye: SIMD3<Float>,
-        holds: (Float, Float) -> Bool
-    ) -> Float {
-        if let kept = peekDirections[agentID] {
-            return WindowOcclusion.smallestTurn(direction: kept) { holds(kept, $0) } ?? 0
+    /// The smallest move of `window` to where it can be, over every way round. An angle counts more
+    /// across what it is getting out of the way of, and up or down, than toward the side the window
+    /// is already on (`AsideWay`). Where it already peeks counts half of what moving there would,
+    /// and it comes back from there only as far as it could move to.
+    private func smallestPeek(
+        of window: SpatialChatWindow, awayFrom other: SIMD3<Float>, eye: SIMD3<Float>,
+        canStay: @escaping (WindowQuad) -> Bool, canMoveTo: @escaping (WindowQuad) -> Bool
+    ) -> WindowPeek? {
+        func at(_ way: AsideWay, _ holds: @escaping (WindowQuad) -> Bool) -> (Float) -> Bool {
+            { holds(Self.quad(of: Self.aside(window, way, by: $0, around: eye))) }
         }
-        let own: Float = Self.relativeAzimuth(of: home.center, from: other.center, eye: eye) >= 0 ? 1 : -1
-        let ownTurn = WindowOcclusion.smallestTurn(direction: own) { holds(own, $0) }
-        let otherTurn = WindowOcclusion.smallestTurn(direction: -own) { holds(-own, $0) }
-        let chosen: Float?
-        switch (ownTurn, otherTurn) {
-        case let (a?, b?): chosen = abs(b) * 2 < abs(a) ? b : a
-        case let (a?, nil): chosen = a
-        case let (nil, b?): chosen = b
-        case (nil, nil): chosen = nil
+        func weight(_ way: AsideWay) -> Float {
+            switch way {
+            case .up, .down: return AsideWay.uprightWeight
+            case .left, .right:
+                let isOnRight = simd_dot(other - eye, Self.direction(.right, of: window)) <= 0
+                return (way == .right) == isOnRight ? 1 : AsideWay.acrossWeight
+            }
         }
-        guard let chosen, chosen != 0 else { return 0 }
-        peekDirections[agentID] = chosen > 0 ? 1 : -1
-        return chosen
+        var best: WindowPeek?
+        var bestCost = Float.infinity
+        if let kept = peekMemory[window.agentID], at(kept.way, canStay)(kept.angle) {
+            let moves = at(kept.way, canMoveTo)
+            let angle = moves(kept.angle) ? WindowOcclusion.lowestAngle(below: kept.angle, moves) : kept.angle
+            best = WindowPeek(way: kept.way, angle: angle)
+            bestCost = angle * (kept.way == .up || kept.way == .down ? AsideWay.uprightWeight : 1) / 2
+        }
+        // Where there is no room for a whole strip, half of one is still in sight.
+        for holds in [canMoveTo, canStay] {
+            for way in AsideWay.allCases.sorted(by: { weight($0) < weight($1) }) {
+                // No farther than would still be the smallest.
+                let limit = min(bestCost / weight(way), .pi)
+                if let angle = WindowOcclusion.smallestAngle(upTo: limit, at(way, holds)), angle * weight(way) < bestCost {
+                    best = WindowPeek(way: way, angle: angle)
+                    bestCost = angle * weight(way)
+                }
+            }
+            if best != nil { break }
+        }
+        return best
+    }
+
+    /// The panel of a window held by hand, as it is drawn: still growing, if it is coming out of
+    /// its indicator.
+    private func heldQuad(_ window: SpatialChatWindow) -> WindowQuad {
+        let scale = CGFloat(drawnScale(window.agentID))
+        return WindowQuad(
+            position: window.localPosition, orientation: drawnOrientation(window),
+            size: CGSize(width: window.size.width * scale, height: window.size.height * scale)
+        )
     }
 
     // MARK: - Room for a New Window
@@ -223,8 +309,7 @@ extension SpatialTurntableController {
             while sweep(around: agentID, eye: eye, scale: high) == nil {
                 low = high
                 high *= 2
-                // Straight above or below the eye, turning aside parts nothing at any distance:
-                // leave the windows where they are.
+                // Tiny by now and still in the way: leave the windows where they are, to peek.
                 guard high < 1024 else { return }
             }
             for _ in 0..<24 {
@@ -237,10 +322,9 @@ extension SpatialTurntableController {
         guard let turns else { return }
         for index in windows.indices where windows[index].activity == .resting && windows[index].agentID != agentID {
             let id = windows[index].agentID
-            let turn = turns[id] ?? 0
-            guard turn != 0 || scale != 1 else { continue }
+            guard turns[id] != nil || scale != 1 else { continue }
             var moved = Self.scaled(windows[index], by: scale, about: eye)
-            moved = Self.turned(moved, by: turn, around: eye)
+            if let turn = turns[id] { moved = Self.aside(moved, turn.way, by: turn.angle, around: eye) }
             windows[index].localPosition = moved.localPosition
             windows[index].localYaw = moved.localYaw
             windows[index].localPitch = moved.localPitch
@@ -262,21 +346,23 @@ extension SpatialTurntableController {
     /// far away, sweeping outward on each side. Only a window the opened one, or one already
     /// pushed, overlaps is moved; windows that overlapped each other before are left to it. Nil if
     /// the two sides meet behind the user.
-    private func sweep(around agentID: String, eye: SIMD3<Float>, scale: Float) -> [String: Float]? {
+    private func sweep(around agentID: String, eye: SIMD3<Float>, scale: Float) -> [String: WindowPeek]? {
         guard let opened = window(for: agentID) else { return nil }
         let openedQuad = Self.quad(of: opened)
+        // How far round to the right of the opened window, as the eye sees it, each window is.
+        let ahead = simd_normalize(opened.localPosition - eye), right = Self.direction(.right, of: opened)
         let others = windows.filter { $0.activity == .resting && $0.agentID != agentID }.map {
             (window: Self.scaled($0, by: scale, about: eye),
-             azimuth: Self.relativeAzimuth(of: $0.localPosition, from: opened.localPosition, eye: eye))
+             aside: atan2(simd_dot($0.localPosition - eye, right), simd_dot($0.localPosition - eye, ahead)))
         }
         func overlapsAny(_ quad: WindowQuad, _ quads: [WindowQuad]) -> Bool {
             quads.contains { Self.overlap(quad, $0, from: eye) }
         }
-        var turns: [String: Float] = [:]
+        var turns: [String: WindowPeek] = [:]
         var sides: [(all: [WindowQuad], pushed: [WindowQuad])] = []
         for side: Float in [1, -1] {
-            let list = others.filter { side > 0 ? $0.azimuth >= 0 : $0.azimuth < 0 }
-                .sorted { (abs($0.azimuth), $0.window.agentID) < (abs($1.azimuth), $1.window.agentID) }
+            let list = others.filter { side > 0 ? $0.aside >= 0 : $0.aside < 0 }
+                .sorted { (abs($0.aside), $0.window.agentID) < (abs($1.aside), $1.window.agentID) }
             var settled = [openedQuad]
             var pushed: [WindowQuad] = []
             for item in list {
@@ -285,13 +371,19 @@ extension SpatialTurntableController {
                     settled.append(quad)
                     continue
                 }
-                guard let turn = WindowOcclusion.smallestTurn(direction: side, {
-                    !overlapsAny(quad.turned(by: $0, around: eye), settled)
-                }), abs(item.azimuth + turn) < .pi else { return nil }
-                turns[item.window.agentID] = turn
-                let moved = quad.turned(by: turn, around: eye)
-                settled.append(moved)
-                pushed.append(moved)
+                // Its own way round that goes on to this side: near straight up, its right may be
+                // the opened window's left.
+                let onward = simd_cross(simd_cross(ahead, right), item.window.localPosition - eye)
+                let way: AsideWay = simd_dot(Self.direction(.right, of: item.window), onward) * side >= 0 ? .right : .left
+                func moved(by angle: Float) -> WindowQuad {
+                    Self.quad(of: Self.aside(item.window, way, by: angle, around: eye))
+                }
+                guard let angle = WindowOcclusion.smallestAngle(upTo: .pi - abs(item.aside), {
+                    !overlapsAny(moved(by: $0), settled)
+                }) else { return nil }
+                turns[item.window.agentID] = WindowPeek(way: way, angle: angle)
+                settled.append(moved(by: angle))
+                pushed.append(moved(by: angle))
             }
             sides.append((Array(settled.dropFirst()), pushed))
         }
@@ -304,7 +396,7 @@ extension SpatialTurntableController {
     // MARK: - Springs
 
     /// Moves every window's drawn pose a frame along its spring toward its target: where the hand
-    /// has it if held, else its home turned by its peek. Scale and opacity spring to 1, which is a
+    /// has it if held, else its home or where it peeks. Scale and opacity spring to 1, which is a
     /// new window's pop-in.
     func stepWindowSprings(deltaTime: Float) {
         let omega = Self.windowSpringStiffness
@@ -314,7 +406,7 @@ extension SpatialTurntableController {
             if window.activity != .resting {
                 state.snapPose(to: window)
             } else {
-                let target = Self.turned(window, by: peekTurns[window.agentID] ?? 0, around: peekEye)
+                let target = peeks[window.agentID].map { Self.aside(window, $0.way, by: $0.angle, around: peekEye) } ?? window
                 let targetAngles = SIMD2(
                     state.angles.x + Self.shortestAngleDelta(from: state.angles.x, to: target.localYaw),
                     target.localPitch
@@ -339,8 +431,8 @@ extension SpatialTurntableController {
     /// WK27: taking hold of a window takes it from where it is drawn, which becomes where it is.
     func commitDrawnPose(at index: Int) {
         let agentID = windows[index].agentID
-        peekTurns[agentID] = nil
-        peekDirections[agentID] = nil
+        peeks[agentID] = nil
+        peekMemory[agentID] = nil
         guard windows[index].activity == .resting, var state = drawn[agentID] else { return }
         let moved = simd_distance(state.position, windows[index].localPosition) > 1e-6
         windows[index].localPosition = state.position

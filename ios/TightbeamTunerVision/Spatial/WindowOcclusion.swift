@@ -52,16 +52,30 @@ struct WindowQuad: Equatable, Sendable {
          SIMD2(halfWidth, halfHeight), SIMD2(-halfWidth, halfHeight)]
     }
 
-    /// The panel turned by `angle` radians around the vertical line through `pivot`, to the
-    /// right as seen from above looking down -Z (clockwise from above), as a window peeks.
-    func turned(by angle: Float, around pivot: SIMD3<Float>) -> WindowQuad {
-        let rotation = simd_quatf(angle: -angle, axis: SIMD3(0, 1, 0))
-        var turned = self
-        turned.center = pivot + rotation.act(center - pivot)
-        turned.right = rotation.act(right)
-        turned.up = rotation.act(up)
-        return turned
+    /// The panel grown by `margin` meters on every side.
+    func grown(by margin: Float) -> WindowQuad {
+        var grown = self
+        grown.halfWidth += margin
+        grown.halfHeight += margin
+        return grown
     }
+}
+
+/// A way around the eye for a window to move aside, as the eye sees it.
+enum AsideWay: CaseIterable, Sendable {
+    case right, left, up, down
+
+    /// How much an angle this way counts against one toward the side the window is already on:
+    /// `across` is the other side of what is in the way (Scottland's WK13: it counts double). Up
+    /// and down are for when there is little room to either side.
+    static let acrossWeight: Float = 2
+    static let uprightWeight: Float = 4
+}
+
+/// How far a window is drawn from its own place to stay in sight: `angle` radians around the eye.
+struct WindowPeek: Equatable, Sendable {
+    var way: AsideWay
+    var angle: Float
 }
 
 /// What the eye cannot see of one window because another is in the way, worked out in true 3D:
@@ -69,12 +83,17 @@ struct WindowQuad: Equatable, Sendable {
 enum WindowOcclusion {
     /// How many points of window content one meter of panel holds.
     nonisolated static let pointsPerMeter: Float = 1360
-    /// Width of the edge of a window that peeking keeps in sight: Scottland's peek strip.
+    /// How wide a strip of a window's side edge peeking keeps in sight: Scottland's peek strip.
     nonisolated static let peekStripPoints: Float = 24
+
+    /// How much of `window` a peek shows, in square meters: as much as a strip of its side edge.
+    static func peekArea(of window: WindowQuad) -> Float {
+        min(peekStripPoints / pointsPerMeter, 2 * window.halfWidth) * 2 * window.halfHeight
+    }
 
     /// The part of `occludee`'s plane the eye cannot see because `occluder` is in the way: the
     /// central projection from `eye` onto `occludee`'s plane of the part of `occluder` between the
-    /// eye and that plane. A convex polygon in `occludee`'s plane coordinates, empty when nothing
+    /// eye and that plane. A convex counterclockwise polygon in `occludee`'s plane coordinates, empty when nothing
     /// of `occluder` is between them.
     static func shadow(of occluder: WindowQuad, on occludee: WindowQuad, from eye: SIMD3<Float>) -> [SIMD2<Float>] {
         let normal = occludee.normal
@@ -87,11 +106,14 @@ enum WindowOcclusion {
         // Keep the part of the occluder strictly between the eye and the plane.
         var polygon = occluder.corners
         polygon = clip(polygon, keeping: { depth($0) - 1e-5 }, lerp: lerp)
-        polygon = clip(polygon, keeping: { 1 - depth($0) }, lerp: lerp)
+        // Panels in one plane count as in front of each other, whichever way rounding falls.
+        polygon = clip(polygon, keeping: { 1 + 1e-4 - depth($0) }, lerp: lerp)
         guard polygon.count >= 3 else { return [] }
-        return polygon.map { point in
+        let shadow = polygon.map { point in
             occludee.planeCoordinates(of: eye + (point - eye) / depth(point))
         }
+        // Counterclockwise in the occludee's plane, whichever side of the occluder the eye sees.
+        return signedArea(shadow) < 0 ? shadow.reversed() : shadow
     }
 
     /// How much of `occludee`'s own rectangle (square meters) `occluder` hides from `eye`.
@@ -106,53 +128,58 @@ enum WindowOcclusion {
         hiddenArea(of: occludee, by: occluder, from: eye) > areaEpsilon
     }
 
-    /// Whether the edge strip of `window` on `side` (+1 right, -1 left, as the window faces the
-    /// eye) can be seen past every one of `occluders`. Each shadow is convex, so the strip is clear
-    /// of all of them together exactly when it is clear of each.
-    static func isPeekStripClear(
-        of window: WindowQuad, side: Float, past occluders: [WindowQuad], from eye: SIMD3<Float>
-    ) -> Bool {
-        let strip = min(peekStripPoints / pointsPerMeter, 2 * window.halfWidth)
-        let inner = side > 0 ? window.halfWidth - strip : -window.halfWidth
-        let outer = inner + strip
-        let rectangle = [SIMD2(inner, -window.halfHeight), SIMD2(outer, -window.halfHeight),
-                         SIMD2(outer, window.halfHeight), SIMD2(inner, window.halfHeight)]
+    /// How much of `window`, in square meters, can be seen from `eye` past all of `occluders`
+    /// together: its rectangle less the union of their shadows, worked out exactly.
+    static func visibleArea(of window: WindowQuad, past occluders: [WindowQuad], from eye: SIMD3<Float>) -> Float {
+        let rectangle = window.rectangle
+        var pieces = [rectangle]
         for occluder in occluders {
-            let shadow = shadow(of: occluder, on: window, from: eye)
-            if shadow.count >= 3, area(clip(shadow, to: rectangle)) > areaEpsilon { return false }
+            let hidden = clip(shadow(of: occluder, on: window, from: eye), to: rectangle)
+            guard area(hidden) > areaEpsilon else { continue }
+            pieces = pieces.flatMap { cut(hidden, outOf: $0) }
+            if pieces.isEmpty { return 0 }
         }
-        return true
+        return pieces.reduce(0) { $0 + area($1) }
     }
 
-    /// Whether some edge strip of `window` can be seen past `occluders`: it is not all but hidden.
-    static func isPeeking(_ window: WindowQuad, past occluders: [WindowQuad], from eye: SIMD3<Float>) -> Bool {
-        isPeekStripClear(of: window, side: 1, past: occluders, from: eye)
-            || isPeekStripClear(of: window, side: -1, past: occluders, from: eye)
-    }
-
-    /// The smallest turn (radians, `direction` +1 right or -1 left) around the vertical line
-    /// through `eye` after which `holds` is true, or nil if no turn short of half a circle does.
-    /// Steps out until it holds, in steps finer than any window is wide, then halves the last step
-    /// down to float precision.
-    static func smallestTurn(direction: Float, _ holds: (Float) -> Bool) -> Float? {
-        if holds(0) { return 0 }
-        var cleared: Float?
-        var blocked: Float = 0
+    /// The smallest angle (radians) from `start` up to `limit` at which `holds`, or nil if none
+    /// does. Steps out until it holds, finely enough to find a place among windows, then halves
+    /// the last step down to float precision.
+    static func smallestAngle(from start: Float = 0, upTo limit: Float, _ holds: (Float) -> Bool) -> Float? {
+        guard start <= limit else { return nil }
+        if holds(start) { return start }
+        var blocked = start
         var step: Float = 0.005
-        while blocked < .pi {
-            let next = min(blocked + step, .pi)
-            if holds(direction * next) { cleared = next; break }
+        while blocked < limit {
+            let next = min(blocked + step, limit)
+            if holds(next) { return narrowed(holding: next, not: blocked, holds) }
             blocked = next
             step = min(step * 2, 0.04)
         }
-        guard var high = cleared else { return nil }
-        var low = blocked
+        return nil
+    }
+
+    /// The smallest angle reached from `angle`, where it `holds`, by going down while it does.
+    static func lowestAngle(below angle: Float, _ holds: (Float) -> Bool) -> Float {
+        var high = angle
+        var step: Float = 0.005
+        while high > 0 {
+            let next = max(high - step, 0)
+            guard holds(next) else { return narrowed(holding: high, not: next, holds) }
+            high = next
+            step = min(step * 2, 0.04)
+        }
+        return 0
+    }
+
+    private static func narrowed(holding: Float, not blocked: Float, _ holds: (Float) -> Bool) -> Float {
+        var high = holding, low = blocked
         while high - low > max(high, 1) * Float.ulpOfOne * 4 {
             let middle = (low + high) / 2
             if middle <= low || middle >= high { break }
-            if holds(direction * middle) { high = middle } else { low = middle }
+            if holds(middle) { high = middle } else { low = middle }
         }
-        return direction * high
+        return high
     }
 
     // MARK: - Polygons
@@ -195,13 +222,33 @@ enum WindowOcclusion {
         return result.count >= 3 ? result : []
     }
 
-    static func area(_ polygon: [SIMD2<Float>]) -> Float {
+    /// What is left of a convex `polygon` with a convex `hole` cut out of it, in convex pieces.
+    private static func cut(_ hole: [SIMD2<Float>], outOf polygon: [SIMD2<Float>]) -> [[SIMD2<Float>]] {
+        var pieces: [[SIMD2<Float>]] = []
+        var rest = polygon
+        for index in hole.indices where rest.count >= 3 {
+            let a = hole[index], edge = hole[(index + 1) % hole.count] - a
+            func inside(_ point: SIMD2<Float>) -> Float {
+                let offset = point - a
+                return edge.x * offset.y - edge.y * offset.x
+            }
+            let outside = clip(rest, keeping: { -inside($0) }, lerp: lerp)
+            if area(outside) > areaEpsilon { pieces.append(outside) }
+            rest = clip(rest, keeping: inside, lerp: lerp)
+        }
+        return pieces
+    }
+
+    static func area(_ polygon: [SIMD2<Float>]) -> Float { abs(signedArea(polygon)) }
+
+    /// Positive when the polygon runs counterclockwise.
+    private static func signedArea(_ polygon: [SIMD2<Float>]) -> Float {
         guard polygon.count >= 3 else { return 0 }
         var twice: Float = 0
         for index in polygon.indices {
             let a = polygon[index], b = polygon[(index + 1) % polygon.count]
             twice += a.x * b.y - a.y * b.x
         }
-        return abs(twice) / 2
+        return twice / 2
     }
 }
