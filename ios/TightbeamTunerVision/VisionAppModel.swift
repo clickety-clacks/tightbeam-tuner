@@ -88,6 +88,10 @@ final class VisionAppModel {
     @ObservationIgnored private var activeFeedConnection: Connection?
     @ObservationIgnored private var suppressSharedWindowClose = false
     @ObservationIgnored private var sharedWindowsNeedRestore = false
+    /// Counts visits to the Immersive Space. The system can tell a visit's view that it
+    /// disappeared only after the next visit has begun, and what one visit has left to do must not
+    /// touch the next: windows reopened then take the keyboard from the Immersive Space.
+    @ObservationIgnored private(set) var immersiveVisit = 0
     @ObservationIgnored private var chatsToRestore: [String] = []
     /// Each open browser window's page, kept here so the page, its history and anything typed in
     /// it carry over when the window moves between the Shared Space and the Immersive Space.
@@ -334,6 +338,9 @@ final class VisionAppModel {
     }
 
     func beginEnteringImmersive() {
+        immersiveVisit += 1
+        // Windows still waiting their turn to come back would open during the new visit.
+        chatsToRestore = []
         suppressSharedWindowClose = true
     }
 
@@ -353,7 +360,9 @@ final class VisionAppModel {
         suppressSharedWindowClose = true
     }
 
-    func finishExitingImmersive() {
+    /// Ends `visit`, unless the next one has begun since.
+    func finishExitingImmersive(_ visit: Int) {
+        guard visit == immersiveVisit else { return }
         isImmersiveActive = false
         suppressSharedWindowClose = false
     }

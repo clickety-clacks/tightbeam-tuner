@@ -246,7 +246,6 @@ struct ImmersiveWorkspaceView: View {
             trackingCoordinator.onTwoHandGrab = nil
             turntableController.windows = []
             rig.tearDown()
-            model.isImmersiveActive = false
         }
         .onChange(of: model.openWindowKeys) { _, newIDs in
             guard rig.hasArrangedWindows else { return }
