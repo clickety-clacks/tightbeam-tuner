@@ -1,0 +1,249 @@
+import SwiftUI
+
+/// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
+/// the field outlined in white and a button beside it that leaves Immersive. While something is
+/// typed, up to five matching agents float below it in white text. Replies and recent agents are
+/// on the arm list instead (`ImmersivePalmPanel`).
+///
+/// The field sits at the center of the view, so the HUD's entity marks where the field is. The
+/// space above it holds the rotate buttons when they are needed, and the space below holds the
+/// grab handle and then any matches.
+struct ImmersiveSpotlightHUD: View {
+    let model: VisionAppModel
+    let trackingCoordinator: SpatialTrackingCoordinator
+    let onOpenAgent: (Agent) -> Void
+    let onExitImmersive: () -> Void
+    let onRotateTurntableStep: (Float) -> Void
+
+    @State private var query = ""
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openWindow) private var openWindow
+
+    static let fieldHeight: CGFloat = 44
+    static let width: CGFloat = 340
+    /// Room under the field for the grab handle, before the list starts.
+    static let handleGap: CGFloat = 40
+    static let rowHeight: CGFloat = 44
+    static let rowLimit = 5
+    static let listHeight: CGFloat = handleGap + rowHeight * CGFloat(rowLimit)
+    static let size = CGSize(width: width, height: fieldHeight + listHeight * 2)
+    /// How many view points make a meter in the space.
+    nonisolated static let pointsPerMeter: Float = 1360
+
+    private static let rotateStepRadians: Float = 30.0 * .pi / 180.0
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The page to open when the field holds a web address rather than an agent search.
+    private var queryURL: URL? {
+        BrowserAddress.url(from: query)
+    }
+
+    private var rows: [Agent] {
+        guard !trimmedQuery.isEmpty else { return [] }
+        return Array(model.searchAgents(matching: query).prefix(Self.rowLimit))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack {
+                Spacer(minLength: 0)
+                if trackingCoordinator.isHandTrackingUnavailable {
+                    rotateButtons
+                        .padding(.bottom, 10)
+                }
+            }
+            .frame(height: Self.listHeight)
+
+            fieldRow
+                .frame(height: Self.fieldHeight)
+
+            VStack(alignment: .leading, spacing: 0) {
+                if let queryURL {
+                    ImmersiveAddressRow(url: queryURL) { openAddress(queryURL) }
+                }
+                ForEach(rows) { agent in
+                    ImmersiveAgentRow(agent: agent) {
+                        query = ""
+                        onOpenAgent(agent)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, Self.handleGap)
+            .frame(height: Self.listHeight, alignment: .top)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .foregroundStyle(.white)
+        .onChange(of: scenePhase) { oldPhase, newPhase in
+            if oldPhase != .active && newPhase == .active {
+                Task { await model.store.refresh() }
+            } else if oldPhase == .active && newPhase != .active {
+                model.store.persistRosterSnapshotIfAvailable()
+            }
+        }
+        .task {
+            model.startIfNeeded()
+        }
+    }
+
+    private var fieldRow: some View {
+        HStack(spacing: 8) {
+            searchField
+            HUDIconButton(systemImage: "arrow.down.right.and.arrow.up.left", label: "Exit Immersive") {
+                onExitImmersive()
+            }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium))
+                .accessibilityHidden(true)
+
+            TextField(text: $query, prompt: Text("Search agents").foregroundStyle(.white.opacity(0.6))) {
+                Text("Search agents")
+            }
+            .textFieldStyle(.plain)
+            .font(.system(size: 17))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.go)
+            .onSubmit {
+                if let queryURL {
+                    openAddress(queryURL)
+                } else if let top = rows.first {
+                    query = ""
+                    onOpenAgent(top)
+                }
+            }
+
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 15))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: Self.fieldHeight)
+        .background {
+            Capsule(style: .continuous)
+                .strokeBorder(.white, lineWidth: 1.5)
+        }
+        .contentShape(.hoverEffect, Capsule(style: .continuous))
+    }
+
+    private func openAddress(_ url: URL) {
+        query = ""
+        openBrowserWindow(url, with: openWindow)
+    }
+
+    private var rotateButtons: some View {
+        HStack(spacing: 8) {
+            HUDIconButton(systemImage: "rotate.left", label: "Rotate workspace left") {
+                onRotateTurntableStep(-Self.rotateStepRadians)
+            }
+            HUDIconButton(systemImage: "rotate.right", label: "Rotate workspace right") {
+                onRotateTurntableStep(Self.rotateStepRadians)
+            }
+        }
+    }
+}
+
+/// A small round button drawn as a white outline, to match the search field.
+private struct HUDIconButton: View {
+    let systemImage: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .semibold))
+                .frame(width: ImmersiveSpotlightHUD.fieldHeight, height: ImmersiveSpotlightHUD.fieldHeight)
+                .background {
+                    Circle().strokeBorder(.white, lineWidth: 1.5)
+                }
+                .contentShape(Circle())
+                .hoverEffect()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+/// A typed web address, offered in white text like the agent rows.
+private struct ImmersiveAddressRow: View {
+    let url: URL
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Open in Browser")
+                    .font(.system(size: 16, weight: .semibold))
+                Text(url.absoluteString)
+                    .font(.system(size: 12))
+                    .truncationMode(.middle)
+                    .opacity(0.85)
+            }
+            .lineLimit(1)
+            .shadow(color: .black.opacity(0.55), radius: 2)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: ImmersiveSpotlightHUD.rowHeight, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .hoverEffect(.highlight)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("OpenAddress")
+    }
+}
+
+/// One agent floating in white text: its name, and under it what it runs as.
+struct ImmersiveAgentRow: View {
+    let agent: Agent
+    var rowHeight: CGFloat = ImmersiveSpotlightHUD.rowHeight
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(agent.name)
+                    .font(.system(size: 16, weight: .semibold))
+                if let details = agent.immersiveHUDDetails {
+                    Text(details)
+                        .font(.system(size: 12))
+                        .opacity(0.85)
+                }
+            }
+            .lineLimit(1)
+            .shadow(color: .black.opacity(0.55), radius: 2)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .hoverEffect(.highlight)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+extension Agent {
+    /// Archetype, harness, model and thinking level, those the agent has, separated by bullets.
+    var immersiveHUDDetails: String? {
+        let parts = [archetype, harness, model, effort].compactMap { value -> String? in
+            guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+                return nil
+            }
+            return trimmed
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " • ")
+    }
+}

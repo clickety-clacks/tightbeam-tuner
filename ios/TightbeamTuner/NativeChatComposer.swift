@@ -26,6 +26,10 @@ struct NativeChatComposer: View {
     @State private var showingFiles = false
 #if !os(visionOS)
     @State private var showingCamera = false
+#else
+    @Environment(\.composerPopoverHost) private var popoverHost
+    @State private var statusButtonFrame: CGRect = .zero
+    @State private var addButtonFrame: CGRect = .zero
 #endif
     @State private var libraryPicks: [PhotosPickerItem] = []
     @State private var loadingPhotos = 0
@@ -165,7 +169,7 @@ struct NativeChatComposer: View {
                     HStack(alignment: .bottom, spacing: 0) {
                         // Connection status, the same dot Chat's own composer shows at its left.
                         Button {
-                            showingStatus = true
+                            showConnectionDetails()
                         } label: {
                             Circle()
                                 .fill(bridge.connection.color)
@@ -183,15 +187,21 @@ struct NativeChatComposer: View {
                             ConnectionDetails(bridge: bridge, agent: agent) { showingStatus = false }
                                 .presentationCompactAdaptation(.popover)
                         }
+#if os(visionOS)
+                        .onGeometryChange(for: CGRect.self) {
+                            $0.frame(in: .named(ComposerPopoverHost.coordinateSpace))
+                        } action: { statusButtonFrame = $0 }
+#endif
 
-                        addAttachmentMenu
+                        addAttachmentButton
                             .padding(.vertical, statusVerticalGap)
 
                         ComposerPasteInput(
                             text: $draft,
                             focused: $focused,
                             onPaste: acquirePaste,
-                            onUserInteraction: onUserInteraction
+                            onUserInteraction: onUserInteraction,
+                            onReturn: send
                         )
                             .overlay(alignment: .leading) {
                                 if draft.isEmpty {
@@ -274,6 +284,9 @@ struct NativeChatComposer: View {
         .onChange(of: libraryPicks) { _, picks in
             guard !picks.isEmpty else { return }
             libraryPicks = []
+#if os(visionOS)
+            popoverHost?.dismiss()
+#endif
             onUserInteraction?()
             addLibraryPhotos(picks)
         }
@@ -305,6 +318,76 @@ struct NativeChatComposer: View {
         }
     }
 
+    private func showConnectionDetails() {
+#if os(visionOS)
+        if let popoverHost {
+            popoverHost.present(
+                AnyView(ConnectionDetails(bridge: bridge, agent: agent) { popoverHost.dismiss() }),
+                statusButtonFrame
+            )
+            return
+        }
+#endif
+        showingStatus = true
+    }
+
+    @ViewBuilder
+    private var addAttachmentButton: some View {
+#if os(visionOS)
+        if let popoverHost {
+            // The same choices as the menu, in a popover the host can open.
+            Button {
+                showAttachmentOptions(in: popoverHost)
+            } label: {
+                addAttachmentLabel
+            }
+            .buttonStyle(.plain)
+            .disabled(!canAddAttachment)
+            .accessibilityLabel("Add attachment")
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named(ComposerPopoverHost.coordinateSpace))
+            } action: { addButtonFrame = $0 }
+        } else {
+            addAttachmentMenu
+        }
+#else
+        addAttachmentMenu
+#endif
+    }
+
+#if os(visionOS)
+    private func showAttachmentOptions(in popoverHost: ComposerPopoverHost) {
+        popoverHost.present(
+            AnyView(
+                AttachmentOptions(
+                    libraryPicks: $libraryPicks,
+                    maxSelectionCount: remainingAttachments,
+                    offersPhotos: offersPhotos,
+                    offersFiles: offersFiles,
+                    onPaste: { providers in
+                        popoverHost.dismiss()
+                        addPastedPhotos(providers)
+                    },
+                    onFiles: {
+                        // Unlike the photo picker, the file picker opens in the Immersive Space as its own window.
+                        popoverHost.dismiss()
+                        showingFiles = true
+                    }
+                )
+            ),
+            addButtonFrame
+        )
+    }
+#endif
+
+    private var addAttachmentLabel: some View {
+        Image(systemName: "plus")
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(canAddAttachment ? Color.nordicText : Color.nordicSecondaryText.opacity(0.5))
+            .frame(width: Self.statusButtonSize, height: Self.statusButtonSize)
+            .contentShape(.circle)
+    }
+
     private var addAttachmentMenu: some View {
         Menu {
             PasteButton(supportedContentTypes: [.image], payloadAction: addPastedPhotos)
@@ -318,11 +401,7 @@ struct NativeChatComposer: View {
             Button("Files", systemImage: "folder") { showingFiles = true }
                 .disabled(!offersFiles)
         } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(canAddAttachment ? Color.nordicText : Color.nordicSecondaryText.opacity(0.5))
-                .frame(width: Self.statusButtonSize, height: Self.statusButtonSize)
-                .contentShape(.circle)
+            addAttachmentLabel
         }
 #if os(visionOS)
         // A menu's default button there is a tinted capsule wider than its slot in the composer.
@@ -584,6 +663,64 @@ extension ChatHostBridge.Connection {
     }
 }
 
+#if os(visionOS)
+/// Shows the message field's popovers where SwiftUI cannot present them: in an Immersive Space.
+/// `present` gets the popover and the frame of the button it belongs to, in the coordinate space
+/// named `coordinateSpace` that the host sets up.
+struct ComposerPopoverHost {
+    static let coordinateSpace = "composer-popover-host"
+
+    let present: (_ content: AnyView, _ source: CGRect) -> Void
+    let dismiss: () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var composerPopoverHost: ComposerPopoverHost?
+    /// The most room a popover from the host can take.
+    @Entry var composerPopoverRoom = CGSize(width: CGFloat.infinity, height: .infinity)
+}
+
+/// The add button's menu choices, for a popover: Paste, the Photo Library and Files, enabled as in
+/// the menu. The system photo picker cannot be presented there either, so Photo Library shows it in
+/// the popover. Files opens the system file picker, which the Immersive Space does present.
+private struct AttachmentOptions: View {
+    @Binding var libraryPicks: [PhotosPickerItem]
+    let maxSelectionCount: Int?
+    let offersPhotos: Bool
+    let offersFiles: Bool
+    let onPaste: ([NSItemProvider]) -> Void
+    let onFiles: () -> Void
+    @State private var showingLibrary = false
+    @Environment(\.composerPopoverRoom) private var room
+
+    var body: some View {
+        if showingLibrary {
+            PhotosPicker(
+                selection: $libraryPicks,
+                maxSelectionCount: maxSelectionCount,
+                selectionBehavior: .ordered,
+                matching: .images,
+                preferredItemEncoding: .compatible
+            ) {
+                Label("Photo Library", systemImage: "photo.on.rectangle")
+            }
+            .photosPickerStyle(.inline)
+            .frame(width: min(560, room.width), height: min(520, room.height))
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                PasteButton(supportedContentTypes: [.image], payloadAction: onPaste)
+                    .disabled(!offersPhotos)
+                Button("Photo Library", systemImage: "photo.on.rectangle") { showingLibrary = true }
+                    .disabled(!offersPhotos)
+                Button("Files", systemImage: "folder", action: onFiles)
+                    .disabled(!offersFiles)
+            }
+            .padding()
+        }
+    }
+}
+#endif
+
 /// The details Chat's status popup shows, as far as Chat shares them with Tuner.
 private struct ConnectionDetails: View {
     let bridge: ChatHostBridge
@@ -840,6 +977,8 @@ struct ComposerPasteInput: UIViewRepresentable {
     @Binding var focused: Bool
     let onPaste: ([ComposerPasteItem], @escaping (String) -> Bool) -> Void
     var onUserInteraction: (() -> Void)? = nil
+    /// Return on a hardware keyboard with no modifier, as in Chat's own composer.
+    var onReturn: (() -> Void)? = nil
 
     func makeUIView(context: Context) -> Input {
         let view = Input()
@@ -858,6 +997,7 @@ struct ComposerPasteInput: UIViewRepresentable {
     func updateUIView(_ view: Input, context: Context) {
         context.coordinator.parent = self
         view.onPaste = onPaste
+        view.onReturn = onReturn
         if view.text != text {
             let selection = view.selectedRange
             let length = (text as NSString).length
@@ -904,6 +1044,49 @@ struct ComposerPasteInput: UIViewRepresentable {
 
     final class Input: UITextView {
         var onPaste: (([ComposerPasteItem], @escaping (String) -> Bool) -> Void)?
+        var onReturn: (() -> Void)?
+        private var handledPresses = Set<UIPress>()
+
+        // Hardware keys arrive here; the on-screen keyboard's Return still types a newline.
+        // Return sends, Shift+Return and Control+Return start a new line, and Return while
+        // composing with an input method, or with Option or Command, stays with UIKit.
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let handled = presses.filter(handleReturn)
+            handledPresses.formUnion(handled)
+            let rest = presses.subtracting(handled)
+            if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+        }
+
+        override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let rest = presses.subtracting(handledPresses)
+            if !rest.isEmpty { super.pressesChanged(rest, with: event) }
+        }
+
+        override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let rest = presses.subtracting(handledPresses)
+            handledPresses.subtract(presses)
+            if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+        }
+
+        override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let rest = presses.subtracting(handledPresses)
+            handledPresses.subtract(presses)
+            if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
+        }
+
+        private func handleReturn(_ press: UIPress) -> Bool {
+            guard let key = press.key, key.keyCode == .keyboardReturnOrEnter, markedTextRange == nil else { return false }
+            switch key.modifierFlags.intersection([.shift, .control, .alternate, .command]) {
+            case []:
+                guard let onReturn else { return false }
+                onReturn()
+            case .shift, .control:
+                insertText("\n")
+            default:
+                return false
+            }
+            return true
+        }
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             if action == #selector(paste(_:)), isEditable, UIPasteboard.general.types.contains(where: {

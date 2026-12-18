@@ -3,10 +3,9 @@ import SwiftUI
 struct VisionAgentChatContentView: View {
     let model: VisionAppModel
     let agentID: String
-    let onClose: (() -> Void)?
-    let onShowAgents: (() -> Void)?
+    /// Reload requests from the window's reload button, which its host draws.
+    let reloadRequests: Int
 
-    @State private var reloadToken = 0
     @State private var bridge: ChatHostBridge?
     @State private var bridgeURL: URL?
     @State private var composerHeight: CGFloat = 0
@@ -14,13 +13,11 @@ struct VisionAgentChatContentView: View {
     init(
         model: VisionAppModel,
         agentID: String,
-        onClose: (() -> Void)? = nil,
-        onShowAgents: (() -> Void)? = nil
+        reloadRequests: Int = 0
     ) {
         self.model = model
         self.agentID = agentID
-        self.onClose = onClose
-        self.onShowAgents = onShowAgents
+        self.reloadRequests = reloadRequests
         let initialURL = model.chatURL(for: agentID)
         _bridgeURL = State(initialValue: initialURL)
         _bridge = State(initialValue: initialURL.map { url in
@@ -58,7 +55,7 @@ struct VisionAgentChatContentView: View {
             if let url = chatURL, let activeBridge = resolvedBridge(for: url) {
                 ChatWebView(
                     url: url,
-                    reloadToken: reloadToken,
+                    reloadToken: reloadRequests,
                     bridge: activeBridge,
                     composerInset: activeBridge.hostComposerActive ? composerHeight : 0,
                     onUserInteraction: {
@@ -67,9 +64,6 @@ struct VisionAgentChatContentView: View {
                 )
                 // As on iOS, the page runs under the composer and insets its own content.
                 .ignoresSafeArea(.container, edges: .bottom)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    chatHeaderBar
-                }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if activeBridge.hostComposerActive {
                         NativeChatComposer(
@@ -98,9 +92,6 @@ struct VisionAgentChatContentView: View {
                     systemImage: "network.slash",
                     description: Text("Configure your Tightbeam Chat server in Settings to open \(title).")
                 )
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    chatHeaderBar
-                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -116,85 +107,6 @@ struct VisionAgentChatContentView: View {
             // The reply was just read, perhaps from the header or message field, which the page
             // cannot see. Let the page tell the gateway.
             if old == .answered { bridge?.webView?.evaluateJavaScript(ChatWebView.releaseReadsScript) }
-        }
-    }
-
-    private var chatHeaderBar: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(TunerTypography.title)
-                        .foregroundStyle(Color.nordicText)
-                        .lineLimit(1)
-                    statusBadge
-                }
-                if let agent, agent.rowDescription != nil || agent.harnessMaker != nil {
-                    HStack(spacing: 4) {
-                        if let maker = agent.harnessMaker {
-                            HarnessMakerLogo(maker: maker, size: 11, relativeTo: .caption)
-                        }
-                        if let rowDescription = agent.rowDescription {
-                            Text(rowDescription)
-                                .lineLimit(1)
-                        }
-                    }
-                    .font(TunerTypography.caption)
-                    .foregroundStyle(Color.nordicSecondaryText)
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            if let onShowAgents {
-                Button(action: onShowAgents) {
-                    Image(systemName: "magnifyingglass")
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Show Agents")
-            }
-
-            Button {
-                model.recordWindowInteraction(for: agentID)
-                reloadToken += 1
-            } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.circle)
-            .accessibilityLabel("Reload Chat")
-
-            if let onClose {
-                Button {
-                    onClose()
-                } label: {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Close Chat")
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
-    }
-
-    @ViewBuilder
-    private var statusBadge: some View {
-        switch flameState {
-        case .working:
-            ProgressView()
-                .controlSize(.mini)
-                .accessibilityLabel("Waiting for reply")
-        case .answered:
-            Image(systemName: "arrowshape.turn.up.left.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.chatOk)
-                .accessibilityLabel("Replied")
-        case .none:
-            EmptyView()
         }
     }
 
@@ -223,5 +135,58 @@ struct VisionAgentChatContentView: View {
                 )
             }
         )
+    }
+}
+
+/// A chat window's title, floating on its own above the window with no panel behind it: the
+/// agent's name with its reply state, and under it the harness maker's logo with the agent's
+/// archetype and model, as in the iPhone agent list.
+struct ChatWindowTitle: View {
+    let model: VisionAppModel
+    let agentID: String
+
+    var body: some View {
+        let agent = model.agent(for: agentID)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(model.displayName(for: agentID))
+                    .font(TunerTypography.title)
+                    .lineLimit(1)
+                statusBadge
+            }
+            if let agent, agent.rowDescription != nil || agent.harnessMaker != nil {
+                HStack(spacing: 4) {
+                    if let maker = agent.harnessMaker {
+                        HarnessMakerLogo(maker: maker, size: 11, relativeTo: .caption)
+                    }
+                    if let rowDescription = agent.rowDescription {
+                        Text(rowDescription)
+                            .lineLimit(1)
+                    }
+                }
+                .font(TunerTypography.caption)
+                .opacity(0.8)
+            }
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.45), radius: 3)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var statusBadge: some View {
+        switch model.flameState(for: agentID) {
+        case .working:
+            ProgressView()
+                .controlSize(.mini)
+                .accessibilityLabel("Waiting for reply")
+        case .answered:
+            Image(systemName: "arrowshape.turn.up.left.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color.chatOk)
+                .accessibilityLabel("Replied")
+        case .none:
+            EmptyView()
+        }
     }
 }

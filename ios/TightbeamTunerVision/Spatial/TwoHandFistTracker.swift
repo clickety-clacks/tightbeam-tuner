@@ -134,159 +134,151 @@ struct FistDetector: Sendable {
     }
 }
 
-/// Per-frame hand and head input to `TwoHandTurntableGesture`.
+/// Per-frame hand input to `TwoHandTurntableGesture`.
 struct TwoHandInput: Equatable, Sendable {
     let leftHand: HandJointSample?
     let rightHand: HandJointSample?
-    let headPosition: SIMD3<Float>
     let isDraggingIndividualWindow: Bool
+    /// When the hands were sampled, in seconds; used to measure how fast the fists were turning.
+    let timestamp: TimeInterval
 
     init(
         leftHand: HandJointSample?,
         rightHand: HandJointSample?,
-        headPosition: SIMD3<Float> = .zero,
-        isDraggingIndividualWindow: Bool = false
+        isDraggingIndividualWindow: Bool = false,
+        timestamp: TimeInterval = 0
     ) {
         self.leftHand = leftHand
         self.rightHand = rightHand
-        self.headPosition = headPosition
         self.isDraggingIndividualWindow = isDraggingIndividualWindow
+        self.timestamp = timestamp
     }
 }
 
-/// Output produced by `TwoHandTurntableGesture` on each update.
+/// Output produced by `TwoHandTurntableGesture` on each update, measured from the grab.
 struct TurntableGestureUpdate: Equatable, Sendable {
     let isEngaged: Bool
-    /// Signed turntable yaw increment around +Y in radians.
-    let yawDelta: Float
+    /// How far the pair of fists has turned about a vertical axis since the grab, in radians,
+    /// positive counterclockwise seen from above (RealityKit's rotation about +Y). It keeps
+    /// counting past half a turn.
+    let rotation: Float
+    /// The distance between the fists now, divided by the distance at the grab.
+    let separationScale: Float
+    /// On the frame the grab lets go: how fast the fists were turning just before, in radians per
+    /// second about +Y. Zero otherwise.
+    let releaseAngularVelocity: Float
+
+    init(isEngaged: Bool, rotation: Float, separationScale: Float, releaseAngularVelocity: Float = 0) {
+        self.isEngaged = isEngaged
+        self.rotation = rotation
+        self.separationScale = separationScale
+        self.releaseAngularVelocity = releaseAngularVelocity
+    }
+
+    static let released = TurntableGestureUpdate(isEngaged: false, rotation: 0, separationScale: 1)
 }
 
-/// Pure, deterministic state machine for two-hand fist turntable rotation.
-/// Engages only when both left and right hands are tracked as closed fists and no individual
-/// window is being dragged; releases cleanly when either hand opens or tracking drops.
+/// Two closed fists grip handles on opposite sides of a small turntable whose spindle is the
+/// point between them. Turning the pair about that point turns the world turntable by the same
+/// angle; moving them apart or together scales how far the windows are from the user.
+/// Pure and deterministic: engages only when both hands are closed fists and no single window is
+/// being dragged, and lets go when either hand opens or tracking drops.
 struct TwoHandTurntableGesture: Sendable {
     let detector: FistDetector
-    /// Rotational sensitivity multiplier (~1.35x gives effortless full-circle spins).
-    let gain: Float
-    /// Exponential smoothing factor in `(0, 1]` applied to per-frame yaw deltas.
-    let smoothingAlpha: Float
-    /// Per-frame angular jump threshold (radians) guarding against single-frame tracking glitches.
-    let maxFrameDeltaRadians: Float
+
+    /// Below this horizontal distance between the fists (one almost above the other) the line
+    /// between them has no usable direction, so the turn holds until they spread again.
+    static let minimumHorizontalSeparation: Float = 0.05
+    /// How far back the turning speed at release is measured, as a scroll view measures a flick.
+    static let velocityWindow: TimeInterval = 0.1
 
     private(set) var isEngaged: Bool = false
-    private var previousOrbitAngle: Float?
-    private var previousBarAngle: Float?
-    private var smoothedYawDelta: Float = 0
+    private var previousLineYaw: Float?
+    private var rotation: Float = 0
+    private var separationAtGrab: Float = 0
+    /// The turn over the last `velocityWindow`, oldest first.
+    private var recentTurn: [(time: TimeInterval, rotation: Float)] = []
 
-    init(
-        detector: FistDetector = FistDetector(),
-        gain: Float = 1.35,
-        smoothingAlpha: Float = 0.42,
-        maxFrameDeltaRadians: Float = 0.75
-    ) {
+    init(detector: FistDetector = FistDetector()) {
         self.detector = detector
-        self.gain = gain
-        self.smoothingAlpha = min(max(smoothingAlpha, 0.05), 1.0)
-        self.maxFrameDeltaRadians = maxFrameDeltaRadians
     }
 
-    /// Resets engagement state and clears stored angular history.
+    /// Lets go of the turntable and forgets the grab.
     mutating func reset() {
         isEngaged = false
-        previousOrbitAngle = nil
-        previousBarAngle = nil
-        smoothedYawDelta = 0
+        previousLineYaw = nil
+        rotation = 0
+        separationAtGrab = 0
+        recentTurn = []
     }
 
-    /// Evaluates one frame of hand tracking input and returns whether the gesture is engaged
-    /// along with the smoothed turntable yaw delta to apply.
+    /// How fast the fists have been turning over the last `velocityWindow`, in radians per second.
+    var angularVelocity: Float {
+        guard let first = recentTurn.first, let last = recentTurn.last, last.time > first.time else { return 0 }
+        return (last.rotation - first.rotation) / Float(last.time - first.time)
+    }
+
+    /// Evaluates one frame of hand tracking and returns the turn and spread since the grab.
     mutating func update(_ input: TwoHandInput) -> TurntableGestureUpdate {
         guard
             !input.isDraggingIndividualWindow,
             let left = input.leftHand,
-            let right = input.rightHand
+            let right = input.rightHand,
+            detector.isClosedFist(left, wasClosed: isEngaged),
+            detector.isClosedFist(right, wasClosed: isEngaged)
         else {
+            let velocity = isEngaged ? angularVelocity : 0
             reset()
-            return TurntableGestureUpdate(isEngaged: false, yawDelta: 0)
+            return TurntableGestureUpdate(
+                isEngaged: false, rotation: 0, separationScale: 1, releaseAngularVelocity: velocity
+            )
         }
 
-        let leftClosed = detector.isClosedFist(left, wasClosed: isEngaged)
-        let rightClosed = detector.isClosedFist(right, wasClosed: isEngaged)
-
-        guard leftClosed && rightClosed else {
-            reset()
-            return TurntableGestureUpdate(isEngaged: false, yawDelta: 0)
-        }
-
-        let orbitAngle = Self.midpointOrbitAngle(
-            leftWrist: left.wrist,
-            rightWrist: right.wrist,
-            headPosition: input.headPosition
-        )
-        let barAngle = Self.wristBarAngle(leftWrist: left.wrist, rightWrist: right.wrist)
+        let line = right.palmCenter - left.palmCenter
+        let separation = simd_length(line)
+        let lineYaw = Self.horizontalYaw(of: line)
 
         if !isEngaged {
             isEngaged = true
-            previousOrbitAngle = orbitAngle
-            previousBarAngle = barAngle
-            smoothedYawDelta = 0
-            return TurntableGestureUpdate(isEngaged: true, yawDelta: 0)
+            previousLineYaw = lineYaw
+            rotation = 0
+            separationAtGrab = separation
+            recentTurn = [(input.timestamp, 0)]
+            return TurntableGestureUpdate(isEngaged: true, rotation: 0, separationScale: 1)
         }
 
-        let orbitDelta = Self.optionalAngleDelta(from: previousOrbitAngle, to: orbitAngle)
-        let barDelta = Self.optionalAngleDelta(from: previousBarAngle, to: barAngle)
-
-        previousOrbitAngle = orbitAngle
-        previousBarAngle = barAngle
-
-        let combinedHandSweep: Float
-        switch (orbitDelta, barDelta) {
-        case let (.some(orbit), .some(bar)):
-            combinedHandSweep = orbit * 0.65 + bar * 0.35
-        case let (.some(orbit), .none):
-            combinedHandSweep = orbit
-        case let (.none, .some(bar)):
-            combinedHandSweep = bar
-        case (.none, .none):
-            combinedHandSweep = 0
+        if let lineYaw {
+            if let previousLineYaw {
+                rotation += SpatialTurntableController.shortestAngleDelta(from: previousLineYaw, to: lineYaw)
+            }
+            previousLineYaw = lineYaw
         }
 
-        // Guard against single-frame tracking teleports.
-        guard abs(combinedHandSweep) <= maxFrameDeltaRadians else {
-            return TurntableGestureUpdate(isEngaged: true, yawDelta: 0)
+        recentTurn.append((input.timestamp, rotation))
+        // Keep the newest sample at or before the window's start, so the window is always spanned.
+        while recentTurn.count > 2, recentTurn[1].time <= input.timestamp - Self.velocityWindow {
+            recentTurn.removeFirst()
         }
 
-        // Negate hand sweep so pulling both fists to the right (+X) rotates windows to the right
-        // (+X) under right-handed Y-up turntable rotation.
-        let rawYawDelta = -combinedHandSweep * gain
-        smoothedYawDelta = smoothedYawDelta + (rawYawDelta - smoothedYawDelta) * smoothingAlpha
-
-        return TurntableGestureUpdate(isEngaged: true, yawDelta: smoothedYawDelta)
+        let scale = separationAtGrab > 0 ? separation / separationAtGrab : 1
+        return TurntableGestureUpdate(isEngaged: true, rotation: rotation, separationScale: scale)
     }
 
-    private static func midpointOrbitAngle(
-        leftWrist: SIMD3<Float>,
-        rightWrist: SIMD3<Float>,
-        headPosition: SIMD3<Float>
-    ) -> Float? {
-        let midpoint = (leftWrist + rightWrist) * 0.5 - headPosition
-        guard hypot(midpoint.x, midpoint.z) >= 0.08 else { return nil }
-        return atan2(midpoint.x, -midpoint.z)
+    /// Direction of the line from the left fist to the right one, as an angle about +Y; `nil`
+    /// when the fists are nearly one above the other.
+    static func horizontalYaw(of line: SIMD3<Float>) -> Float? {
+        guard hypot(line.x, line.z) >= minimumHorizontalSeparation else { return nil }
+        // R_y(a) carries +X to (cos a, 0, -sin a).
+        return atan2(-line.z, line.x)
     }
+}
 
-    private static func wristBarAngle(
-        leftWrist: SIMD3<Float>,
-        rightWrist: SIMD3<Float>
-    ) -> Float? {
-        let bar = rightWrist - leftWrist
-        guard hypot(bar.x, bar.z) >= 0.08 else { return nil }
-        return atan2(bar.z, bar.x)
-    }
-
-    private static func optionalAngleDelta(from previous: Float?, to current: Float?) -> Float? {
-        guard let previous, let current else { return nil }
-        return SpatialTurntableController.shortestAngleDelta(from: previous, to: current)
-    }
+/// What the two-fist grab is doing, reported once per frame while it lasts.
+enum TwoHandGrabEvent: Equatable, Sendable {
+    case began
+    case changed(rotation: Float, separationScale: Float)
+    /// The grab let go while the fists turned at `releaseAngularVelocity` radians per second.
+    case ended(releaseAngularVelocity: Float)
 }
 
 /// Coordinates ARKit `WorldTrackingProvider` (head pose) and `HandTrackingProvider` (two-hand fist
@@ -305,12 +297,12 @@ final class SpatialTrackingCoordinator {
     var isTwoHandFistEngaged: Bool = false
     /// Set by the workspace while dragging an individual window to inhibit turntable grabs.
     var isDraggingIndividualWindow: Bool = false
-    /// Invoked whenever two-hand fist rotation emits a non-zero turntable yaw delta.
-    var onTurntableYawDelta: ((Float) -> Void)?
+    /// Invoked as the two-fist grab begins, moves, and ends.
+    var onTwoHandGrab: ((TwoHandGrabEvent) -> Void)?
 
     private var gestureMachine = TwoHandTurntableGesture()
-    private var latestLeftHand: HandJointSample?
-    private var latestRightHand: HandJointSample?
+    private(set) var latestLeftHand: HandJointSample?
+    private(set) var latestRightHand: HandJointSample?
 
     #if os(visionOS) && canImport(ARKit)
     /// Head and hands run in separate sessions: the head pose needs no permission, and must not
@@ -408,12 +400,15 @@ final class SpatialTrackingCoordinator {
 
         latestLeftHand = nil
         latestRightHand = nil
-        isTwoHandFistEngaged = false
+        if isTwoHandFistEngaged {
+            isTwoHandFistEngaged = false
+            onTwoHandGrab?(.ended(releaseAngularVelocity: 0))
+        }
         hasHeadPose = false
         gestureMachine.reset()
     }
 
-    /// Polls the current head pose and steps the two-hand fist gesture state machine.
+    /// Polls the current head pose and steps the two-hand fist gesture.
     func pollFrame(atTimestamp timestamp: TimeInterval) {
         #if os(visionOS) && canImport(ARKit)
         if let worldTracking,
@@ -426,26 +421,28 @@ final class SpatialTrackingCoordinator {
         }
         #endif
 
-        let headPosition = SIMD3<Float>(
-            headTransform.columns.3.x,
-            headTransform.columns.3.y,
-            headTransform.columns.3.z
-        )
-
         let update = gestureMachine.update(
             TwoHandInput(
                 leftHand: latestLeftHand,
                 rightHand: latestRightHand,
-                headPosition: headPosition,
-                isDraggingIndividualWindow: isDraggingIndividualWindow
+                isDraggingIndividualWindow: isDraggingIndividualWindow,
+                timestamp: timestamp
             )
         )
 
-        if isTwoHandFistEngaged != update.isEngaged {
+        let wasEngaged = isTwoHandFistEngaged
+        if wasEngaged != update.isEngaged {
             isTwoHandFistEngaged = update.isEngaged
         }
-        if update.isEngaged && abs(update.yawDelta) > 1e-5 {
-            onTurntableYawDelta?(update.yawDelta)
+        switch (wasEngaged, update.isEngaged) {
+        case (false, true):
+            onTwoHandGrab?(.began)
+        case (true, true):
+            onTwoHandGrab?(.changed(rotation: update.rotation, separationScale: update.separationScale))
+        case (true, false):
+            onTwoHandGrab?(.ended(releaseAngularVelocity: update.releaseAngularVelocity))
+        case (false, false):
+            break
         }
     }
 }

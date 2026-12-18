@@ -1,32 +1,57 @@
 {
   "version": "1.0",
-  "build": 96,
+  "build": 97,
   "date": "December 18, 2026",
   "items": [
     {
-      "symbol": "folder",
-      "title": "Send files from the Files app",
-      "detail": "Choose + and then Files to pick one or more files of any type. They wait above the message field, each with an x to remove it, and go to the agent as their original bytes when you tap Send. Files is greyed out when the open Chat can't take files, and + is greyed out when it takes neither photos nor files."
+      "symbol": "hand.raised",
+      "title": "A lighter Immersive HUD and an arm list",
+      "detail": "In Immersive, the HUD is now just a clear search field with a white outline and a small exit button; matching agents float below it while you type. Turn an open palm toward you to show Replies and Recent beside that hand, in floating white rows with archetype, harness, model and effort. Tap a row to open that agent, pinching with either hand."
     },
     {
-      "symbol": "square.and.arrow.down",
-      "title": "Share files to Tuner",
-      "detail": "Tuner now appears in the share sheet for files in other apps, such as Files and Mail. A shared file is added to the message field of the chat on screen, ready to send. If no chat is open yet, it is added to the next chat you choose."
+      "symbol": "slider.horizontal.3",
+      "title": "Springy following",
+      "detail": "The HUD, the off-screen window markers and the arm list follow you on springs instead of sticking rigidly, so quick head turns no longer make them wiggle. Settings > Immersive follow sets how tight each spring is. The off-screen markers sit closer to the centre of view."
+    },
+    {
+      "symbol": "macwindow",
+      "title": "Windows that behave like Vision Pro windows",
+      "detail": "Immersive chat windows have a flat window bar with close on its left and reload on its right, can be resized from a bottom corner, and tilt to face you when raised or lowered. The agent's name, harness logo, archetype and model float above each window. The connection dot and + now work in Immersive, including Files. Each window's position and size are remembered between visits and relaunches."
+    },
+    {
+      "symbol": "arrow.triangle.2.circlepath",
+      "title": "Turntable with push, pull and coast",
+      "detail": "Hold two fists and twist them like turning a small turntable: the windows turn by the same angle around you. Spread your fists to push every window away, bring them together to pull them in. Let go while turning and the windows coast to a stop."
+    },
+    {
+      "symbol": "flame",
+      "title": "Windows catch fire",
+      "detail": "When an agent starts working, its window's flame ignites at the bottom and burns up both sides. Green on reply is unchanged."
+    },
+    {
+      "symbol": "safari",
+      "title": "Open web pages",
+      "detail": "Type a web address in the agent search or the Immersive field and choose Open in Browser to open it in its own window with back, forward and reload. Open in Safari hands the page to Safari, where passkeys and saved passwords work; Vision Pro doesn't let apps offer them in their own browser windows."
+    },
+    {
+      "symbol": "keyboard",
+      "title": "Copy, paste and Return",
+      "detail": "On Vision Pro you can now press and hold in a chat to copy text, and paste works in the message field and in web pages. With a hardware keyboard on any device, Return sends the message; Shift+Return or Control+Return adds a new line."
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Pick a zip and a log file from Files and send them with and without words. Share a file from the Files app to Tuner with a chat open, and again with no chat open, then choose an agent. Remove a staged file before sending. Check the message field, keyboard gap and scroll button look as before, unfolded and folded, in landscape and portrait."
+      "detail": "On Vision Pro in Immersive: type in the HUD field, open an agent, and type a web address. Raise an open palm, then pinch a row with the same hand and with the other hand. Turn your head quickly and watch the HUD and markers settle; change the springs in Settings. Drag, resize, raise and lower a window, close and reload it, use the connection dot and + (Paste, Photo Library, Files). Leave and re-enter Immersive, then relaunch, and check windows return where you left them. Twist, spread and close two fists, then let go mid-turn. Send a prompt and watch the window catch fire. Copy text from a chat and paste it. With a keyboard on any device, send with Return and add lines with Shift+Return."
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: 0.1.18 with Chat v0.1.151, verified end to end for Files and the share sheet. Not verified against Tightbeam 0.1.17. Files need a Chat version that accepts files from Tuner; with earlier Chat versions Files stays greyed out."
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.151."
     },
     {
       "symbol": "exclamationmark.triangle",
       "title": "Breaking changes",
-      "detail": "None."
+      "detail": "With a hardware keyboard, Return in the message field now sends instead of starting a new line. Use Shift+Return or Control+Return for a new line. The on-screen keyboard is unchanged."
     }
   ]
 }

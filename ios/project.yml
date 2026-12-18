@@ -71,6 +71,17 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner.tests
         GENERATE_INFOPLIST_FILE: YES
+  TightbeamTunerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests, UITestsShared]
+    dependencies:
+      - target: TightbeamTuner
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: TightbeamTuner
   TightbeamTunerVision:
     type: application
     platform: visionOS
@@ -91,7 +102,7 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
           UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
-        NSHandsTrackingUsageDescription: Detect a two-hand grab gesture to rotate your chat space like a turntable.
+        NSHandsTrackingUsageDescription: Show your agent list beside your hand when you turn an open palm toward you, and detect a two-hand grab gesture to rotate your chat space like a turntable.
     dependencies:
       - package: Citadel
       - package: Crypto
@@ -127,20 +138,37 @@ targets:
         XROS_DEPLOYMENT_TARGET: '26.0'
         TARGETED_DEVICE_FAMILY: '7'
         GENERATE_INFOPLIST_FILE: YES
+  TightbeamTunerVisionUITests:
+    type: bundle.ui-testing
+    platform: visionOS
+    sources: [UITestsVision, UITestsShared]
+    dependencies:
+      - target: TightbeamTunerVision
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner.vision.uitests
+        XROS_DEPLOYMENT_TARGET: '26.0'
+        TARGETED_DEVICE_FAMILY: '7'
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: TightbeamTunerVision
 schemes:
   TightbeamTuner:
     build:
       targets:
         TightbeamTuner: all
         TightbeamTunerTests: [test]
+        TightbeamTunerUITests: [test]
     test:
       targets:
         - TightbeamTunerTests
+        - TightbeamTunerUITests
   TightbeamTunerVision:
     build:
       targets:
         TightbeamTunerVision: all
         TightbeamTunerVisionTests: [test]
+        TightbeamTunerVisionUITests: [test]
     test:
       targets:
         - TightbeamTunerVisionTests
+        - TightbeamTunerVisionUITests

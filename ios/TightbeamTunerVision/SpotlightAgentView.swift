@@ -11,6 +11,7 @@ struct SpotlightAgentView: View {
     @State private var showingRosterError = false
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openWindow) private var openWindow
 
     init(
         model: VisionAppModel,
@@ -26,6 +27,11 @@ struct SpotlightAgentView: View {
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The page to open when the search field holds a web address rather than an agent search.
+    private var queryURL: URL? {
+        BrowserAddress.url(from: query)
     }
 
     private var searchResults: [Agent] {
@@ -52,7 +58,9 @@ struct SpotlightAgentView: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    if !trimmedQuery.isEmpty {
+                    if let queryURL {
+                        openAddressSection(queryURL)
+                    } else if !trimmedQuery.isEmpty {
                         searchResultsSection
                     }
                     if trimmedQuery.isEmpty || !replies.isEmpty {
@@ -174,7 +182,9 @@ struct SpotlightAgentView: View {
                 .submitLabel(.go)
                 .focused($searchFocused)
                 .onSubmit {
-                    if let top = searchResults.first {
+                    if let queryURL {
+                        openAddress(queryURL)
+                    } else if let top = searchResults.first {
                         selectAgent(top)
                     }
                 }
@@ -276,6 +286,49 @@ struct SpotlightAgentView: View {
         .font(TunerTypography.caption)
         .foregroundStyle(Color.nordicSecondaryText)
         .padding(.horizontal, 8)
+    }
+
+    private func openAddressSection(_ url: URL) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Web")
+                .font(TunerTypography.caption)
+                .foregroundStyle(Color.nordicSecondaryText)
+                .padding(.horizontal, 8)
+
+            Button {
+                openAddress(url)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "safari")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color.nordicSecondaryText)
+                        .frame(width: 22, height: 22)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Open in Browser")
+                            .font(TunerTypography.title)
+                            .foregroundStyle(Color.nordicText)
+                        Text(url.absoluteString)
+                            .font(TunerTypography.caption)
+                            .foregroundStyle(Color.nordicSecondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Spacer(minLength: 8)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .accessibilityIdentifier("OpenAddress")
+        }
+    }
+
+    private func openAddress(_ url: URL) {
+        query = ""
+        openBrowserWindow(url, with: openWindow)
     }
 
     private func selectAgent(_ agent: Agent) {

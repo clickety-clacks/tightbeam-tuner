@@ -19,7 +19,7 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>NSHandsTrackingUsageDescription</key>
-	<string>Detect a two-hand grab gesture to rotate your chat space like a turntable.</string>
+	<string>Show your agent list beside your hand when you turn an open palm toward you, and detect a two-hand grab gesture to rotate your chat space like a turntable.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

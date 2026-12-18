@@ -12,6 +12,7 @@ enum VisionWindowID {
     static let spotlight = "vision-spotlight"
     static let chat = "vision-chat"
     static let immersive = "vision-immersive"
+    static let browser = "vision-browser"
 }
 
 enum SpotlightAgentSearch {
