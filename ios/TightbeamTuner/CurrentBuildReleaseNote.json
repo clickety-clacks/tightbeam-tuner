@@ -16,7 +16,7 @@
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: none verified yet. Not verified against Tightbeam 0.1.18 with Chat v0.1.152, which can't check files ahead of time. The warning needs a later Chat release with attach-time checking; this note will name it once verified end to end."
+      "detail": "Compatible with Tightbeam: 0.1.18 with Chat v0.1.153, verified end to end for the won't-reach warning, Files and sending. Not verified against Tightbeam 0.1.17. With Chat v0.1.152 or earlier there is no warning and files send as before."
     },
     {
       "symbol": "exclamationmark.triangle",
