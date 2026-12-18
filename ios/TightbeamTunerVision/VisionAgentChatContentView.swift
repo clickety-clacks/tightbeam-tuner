@@ -9,6 +9,7 @@ struct VisionAgentChatContentView: View {
     @State private var bridge: ChatHostBridge?
     @State private var bridgeURL: URL?
     @State private var composerHeight: CGFloat = 0
+    @Environment(\.openWindow) private var openWindow
 
     init(
         model: VisionAppModel,
@@ -60,7 +61,9 @@ struct VisionAgentChatContentView: View {
                     composerInset: activeBridge.hostComposerActive ? composerHeight : 0,
                     onUserInteraction: {
                         model.recordWindowInteraction(for: agentID)
-                    }
+                    },
+                    // Safari would end Immersive, so links open in a browser window of Tuner's.
+                    onOpenLink: { openBrowserWindow($0, model: model, with: openWindow) }
                 )
                 // As on iOS, the page runs under the composer and insets its own content.
                 .ignoresSafeArea(.container, edges: .bottom)

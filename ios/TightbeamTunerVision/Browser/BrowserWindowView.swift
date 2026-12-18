@@ -20,7 +20,7 @@ struct BrowserWindowView: View {
 
     var body: some View {
         NavigationStack {
-            BrowserWebView(page: page)
+            BrowserPageContent(page: page)
                 .ignoresSafeArea(.container, edges: .bottom)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarLeading) {
@@ -84,8 +84,63 @@ struct BrowserPanelView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
-            BrowserWebView(page: page)
+            BrowserPageContent(page: page)
         }
+    }
+}
+
+/// The page, and over it any pop-up it opened, such as a site's sign-in window.
+private struct BrowserPageContent: View {
+    let page: BrowserPage
+
+    var body: some View {
+        ZStack {
+            BrowserWebView(page: page)
+            if let popup = page.popup {
+                Color.black.opacity(0.35)
+                    .onTapGesture {}
+                BrowserPopupView(popup: popup) { page.closePopup() }
+                    .padding(32)
+            }
+        }
+    }
+}
+
+/// A pop-up window a page opened: its title and site, a button that closes it, and its page.
+private struct BrowserPopupView: View {
+    let popup: BrowserPage
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(popup.title ?? popup.url?.host() ?? "Pop-up")
+                        .font(.headline)
+                        .lineLimit(1)
+                    if popup.title != nil, let host = popup.url?.host() {
+                        Text(host)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                Button(action: onClose) {
+                    Label("Close Pop-up", systemImage: "xmark")
+                }
+                .labelStyle(.iconOnly)
+                .buttonBorderShape(.circle)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            BrowserWebView(page: popup)
+        }
+        .frame(maxWidth: 640)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .accessibilityIdentifier("BrowserPopup")
     }
 }
 
@@ -207,13 +262,34 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var canGoBack = false
     private(set) var canGoForward = false
     private(set) var isLoading = false
+    /// A window the page opened with script, such as a site's sign-in pop-up, shown over the page
+    /// until it closes itself or is closed.
+    private(set) var popup: BrowserPage?
+    @ObservationIgnored private weak var opener: BrowserPage?
+    @ObservationIgnored private let history: BrowserHistory?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
 
-    init(url: URL) {
+    /// A page in a window of its own, loading `url`.
+    convenience init(url: URL, history: BrowserHistory?) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        self.init(configuration: configuration, url: url, history: history)
+        BrowserCookies.afterRestore { [weak self] in
+            self?.webView.load(URLRequest(url: url))
+        }
+    }
+
+    /// A pop-up `opener` opened. WebKit loads it, in the web view made with the configuration it
+    /// gave, so the pop-up and its opener can reach each other.
+    private convenience init(popupOf opener: BrowserPage, configuration: WKWebViewConfiguration) {
+        self.init(configuration: configuration, url: nil, history: nil)
+        self.opener = opener
+    }
+
+    private init(configuration: WKWebViewConfiguration, url: URL?, history: BrowserHistory?) {
         webView = WKWebView(frame: .zero, configuration: configuration)
         self.url = url
+        self.history = history
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -224,7 +300,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 MainActor.assumeIsolated { if let url = view.url { self?.url = url } }
             },
             webView.observe(\.title, options: [.new]) { [weak self] view, _ in
-                MainActor.assumeIsolated { self?.title = view.title.flatMap { $0.isEmpty ? nil : $0 } }
+                MainActor.assumeIsolated { self?.titleChanged(view.title) }
             },
             webView.observe(\.canGoBack, options: [.new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.canGoBack = view.canGoBack }
@@ -236,7 +312,6 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
                 MainActor.assumeIsolated { self?.isLoading = view.isLoading }
             },
         ]
-        webView.load(URLRequest(url: url))
     }
 
     func load(_ url: URL) {
@@ -252,11 +327,40 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    /// A link that asks for a new window opens in this one.
+    /// Closes the pop-up shown over the page.
+    func closePopup() {
+        popup = nil
+    }
+
+    private func titleChanged(_ newTitle: String?) {
+        title = newTitle.flatMap { $0.isEmpty ? nil : $0 }
+        // A page that names itself after it loads keeps that name in the history.
+        if let title, let url = webView.url, !webView.isLoading {
+            history?.updateTitle(title, for: url)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let url = webView.url { history?.record(url, title: title) }
+    }
+
+    /// A window the page opens with script opens over it, keeping its link to the page, which
+    /// sign-ins through Google, Apple and other single sign-on pop-ups need to report back. A link
+    /// that asks for a new window opens in this one.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.navigationType == .other && opener == nil {
+            let popup = BrowserPage(popupOf: self, configuration: configuration)
+            self.popup = popup
+            return popup.webView
+        }
         if action.targetFrame == nil { webView.load(action.request) }
         return nil
+    }
+
+    /// The pop-up closed itself, as a sign-in pop-up does once it has reported back.
+    func webViewDidClose(_ webView: WKWebView) {
+        if let opener, opener.popup === self { opener.popup = nil }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
