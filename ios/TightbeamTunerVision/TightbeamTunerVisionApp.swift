@@ -135,13 +135,38 @@ private struct VisionChatSceneView: View {
     /// Closing a window moves its scene to the background, and the view can disappear much later,
     /// after the same chat was reopened. Each window reports its own close once.
     @State private var isOpen = false
+    @State private var reloadRequests = 0
+    @State private var windowWidth: CGFloat = 780
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
-        VisionAgentChatContentView(model: model, agentID: agentID,
-                                   onShowAgents: showAgents)
+        VisionAgentChatContentView(model: model, agentID: agentID, reloadRequests: reloadRequests)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+            // The title floats above the window on its own, with the window's own buttons.
+            .ornament(attachmentAnchor: .scene(.top), contentAlignment: .bottom) {
+                HStack(alignment: .center, spacing: 12) {
+                    ChatWindowTitle(model: model, agentID: agentID)
+                    Spacer(minLength: 8)
+                    Button(action: showAgents) {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .buttonBorderShape(.circle)
+                    .accessibilityLabel("Show Agents")
+                    Button {
+                        model.recordWindowInteraction(for: agentID)
+                        reloadRequests += 1
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonBorderShape(.circle)
+                    .accessibilityLabel("Reload Chat")
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 12)
+                .frame(width: windowWidth)
+            }
             // The system can restore a chat window at launch without the Spotlight window.
             .task { model.startIfNeeded() }
             .onAppear {

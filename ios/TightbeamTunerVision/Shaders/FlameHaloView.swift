@@ -4,6 +4,12 @@ import SwiftUI
 private enum FlameHaloShape: Sendable {
     case roundedRect(cornerRadius: CGFloat)
     case capsule
+
+    /// Chat windows catch fire when their flame turns on; indicator pills fade in.
+    var catchesFire: Bool {
+        if case .roundedRect = self { return true }
+        return false
+    }
 }
 
 /// Renders an animated GPU Metal flame halo around either a rounded rectangle or a capsule.
@@ -22,10 +28,14 @@ private struct FlameHaloBackdrop: View {
     @State private var transitionFromIntensity: Float = 0
     @State private var transitionToIntensity: Float = 0
     @State private var isTimelineActive: Bool = false
+    /// When the window last caught fire: its flame turned on from nothing.
+    @State private var ignitionStart: Date = .distantPast
 
     private static let fadeInDuration: TimeInterval = 0.28
     private static let fadeOutDuration: TimeInterval = 0.36
     private static let colorChangeDuration: TimeInterval = 1.4
+    /// How long the flame takes to spread all the way around a window that catches fire.
+    private static let ignitionDuration: TimeInterval = 1.2
 
     var body: some View {
         Group {
@@ -35,6 +45,7 @@ private struct FlameHaloBackdrop: View {
                     let intensity = currentIntensity(at: now)
                     let shaderTime = Float(now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3_600))
                     let mode = currentColor(at: now)
+                    let ignition = currentIgnition(at: now)
 
                     GeometryReader { proxy in
                         let size = proxy.size
@@ -48,7 +59,8 @@ private struct FlameHaloBackdrop: View {
                                         size: size,
                                         time: shaderTime,
                                         intensity: intensity,
-                                        mode: mode
+                                        mode: mode,
+                                        ignition: ignition
                                     )
                                 )
                         }
@@ -105,6 +117,11 @@ private struct FlameHaloBackdrop: View {
             colorTo = Self.color(of: newState)
             colorStart = now
             transitionToIntensity = 1
+            if current <= 0.001 && shape.catchesFire {
+                // Nothing was burning: the window catches fire instead of fading in.
+                transitionFromIntensity = 1
+                ignitionStart = now
+            }
             isTimelineActive = true
         }
     }
@@ -117,6 +134,15 @@ private struct FlameHaloBackdrop: View {
         let elapsed = max(0, date.timeIntervalSince(colorStart))
         let progress = Float(min(1, elapsed / Self.colorChangeDuration))
         return colorFrom + (colorTo - colorFrom) * progress
+    }
+
+    /// How far a window catching fire has burned around, `1` once the flame is all the way round.
+    private func currentIgnition(at date: Date) -> Float {
+        let elapsed = date.timeIntervalSince(ignitionStart)
+        guard elapsed < Self.ignitionDuration else { return 1 }
+        let progress = Float(max(0, elapsed / Self.ignitionDuration))
+        // Takes hold slowly, then races round, then closes over the top.
+        return progress * progress * (3.0 - 2.0 * progress)
     }
 
     private func currentIntensity(at date: Date) -> Float {
@@ -132,7 +158,7 @@ private struct FlameHaloBackdrop: View {
         return transitionFromIntensity + (transitionToIntensity - transitionFromIntensity) * eased
     }
 
-    private func makeShader(size: CGSize, time: Float, intensity: Float, mode: Float) -> Shader {
+    private func makeShader(size: CGSize, time: Float, intensity: Float, mode: Float, ignition: Float) -> Shader {
         switch shape {
         case .roundedRect(let cornerRadius):
             ShaderLibrary.flameHaloRect(
@@ -141,7 +167,8 @@ private struct FlameHaloBackdrop: View {
                 .float(Float(haloWidth)),
                 .float(time),
                 .float(intensity),
-                .float(mode)
+                .float(mode),
+                .float(ignition)
             )
         case .capsule:
             ShaderLibrary.flameHaloCapsule(

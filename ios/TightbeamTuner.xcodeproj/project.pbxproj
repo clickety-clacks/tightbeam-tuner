@@ -9,7 +9,9 @@
 /* Begin PBXBuildFile section */
 		07133F5D5956D66BEB07AD7F /* ReleaseNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3D4BC72B500DAFB236E42C /* ReleaseNotes.swift */; };
 		09450AF22E32E08A35B1B364 /* ChatWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D03D0E09B76E27FDCF1396B1 /* ChatWebView.swift */; };
+		0A284C2A388F082B3FB12720 /* ImmersivePalmPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B475A8C20FA306A0D7042DE /* ImmersivePalmPanel.swift */; };
 		0B98BE9ED89F6E82FE43F48E /* VisionBrowserAndPasteUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF3B598E456515B755E6998C /* VisionBrowserAndPasteUITests.swift */; };
+		0C964E7EAEB0DA2066C1BD6F /* VisionImmersiveFollowSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F82AB5842A639A36EDC3DB81 /* VisionImmersiveFollowSettings.swift */; };
 		0F7A57CC4C1369C76D72F0C0 /* SpatialTurntableController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7917D2A64E4B69A3DE3BB76E /* SpatialTurntableController.swift */; };
 		10F6EA578517AB686524772D /* NordicStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28664AC3B51AC348AEFA363D /* NordicStyle.swift */; };
 		142DABF003AB6D0150046527 /* VisionAppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA96F72B3242334613C1C46 /* VisionAppModel.swift */; };
@@ -37,6 +39,7 @@
 		668D199101ED7482CB7468AD /* VisionAgentChatContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF272EEC7224051CBCA1AEA6 /* VisionAgentChatContentView.swift */; };
 		66F77BF4DB71E34645D09852 /* DM-Sans-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1002610F5FD92DFCCE889EBE /* DM-Sans-OFL.txt */; };
 		6D871E6F982DB9720FC3F162 /* RepliedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E5C99F34C2EB0117B642314 /* RepliedTests.swift */; };
+		72B0F1D5D89462F52E1ACD03 /* ImmersiveSpotlightHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47ECE0E38055BCFCF3C028F7 /* ImmersiveSpotlightHUD.swift */; };
 		773B38DFFC81D0C9DF4FA891 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B27FF03A215A345C45C5928 /* ContentView.swift */; };
 		7AF9C5AB698B7836BEF0E5F3 /* FlameHaloShader.metal in Sources */ = {isa = PBXBuildFile; fileRef = 22A0ADB3032180E589E4B8B3 /* FlameHaloShader.metal */; };
 		7B3479179B242422574C365B /* SSHRoster.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42FEFA0A365C135F071282FE /* SSHRoster.swift */; };
@@ -46,6 +49,7 @@
 		809A381B2BAFE2C839F450E9 /* AgentSectionCountsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07D97C9F33E7C21E3409EB8D /* AgentSectionCountsTests.swift */; };
 		87909C9A9B0CD07642AEED3B /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = AF7C95F4CAC685BA2965D520 /* NIOSSH */; };
 		899DD32854F5E52773D5B9B2 /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = 629B34E7A6BDE67284984C02 /* Citadel */; };
+		9C21F4DAADE95EFB1C91AF99 /* PalmPanelPlacement.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6237777174C04B3D74B88B4 /* PalmPanelPlacement.swift */; };
 		9ECD27FB3E476460ACCE8088 /* ChatHostBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53D3923635A58ACEFD594A57 /* ChatHostBridge.swift */; };
 		A415E7805B55C57E4D65AC5E /* SpotlightAgentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D9426B3FE6D97793BEADE68 /* SpotlightAgentView.swift */; };
 		A4745A950BF1C2A4B63FE8A6 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0290CD0850842496E03BFF8 /* SettingsView.swift */; };
@@ -54,6 +58,7 @@
 		A898A70BCBF35BB65EBE73B9 /* Crypto in Frameworks */ = {isa = PBXBuildFile; productRef = A64048008F0DE7B8D4C4FCD8 /* Crypto */; };
 		A981B0BA13B464004DF743BE /* ConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A981DB7748C7BCB960FCC7E9 /* ConnectionTests.swift */; };
 		A9F9EB7DE84A5BC0377C7C3F /* PeripheralIndicatorLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BA7834E6789DBCB5879198C /* PeripheralIndicatorLayout.swift */; };
+		ABBBDB1B2AB2C57E40F84348 /* SpringPoseFollower.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA1021F18124CDF64FC213D0 /* SpringPoseFollower.swift */; };
 		BFD33986031B52EFA16F83F3 /* Replied.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF57441B6732A2AF8915BA63 /* Replied.swift */; };
 		C0A111621DAC966D7FDE41E3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E849A636E74EE986F0D51A87 /* Assets.xcassets */; };
 		C13E3A5AEB0AC4048B4D7818 /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = 3F79AD618C35E38ED961FCC7 /* Citadel */; };
@@ -96,6 +101,7 @@
 		07D97C9F33E7C21E3409EB8D /* AgentSectionCountsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSectionCountsTests.swift; sourceTree = "<group>"; };
 		1002610F5FD92DFCCE889EBE /* DM-Sans-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "DM-Sans-OFL.txt"; sourceTree = "<group>"; };
 		18B5E41F047CE9E6C322D958 /* ImmersiveWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveWorkspaceView.swift; sourceTree = "<group>"; };
+		1B475A8C20FA306A0D7042DE /* ImmersivePalmPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersivePalmPanel.swift; sourceTree = "<group>"; };
 		1EB9081F0C52E7331FE52C84 /* VisionSpatialTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionSpatialTests.swift; sourceTree = "<group>"; };
 		22A0ADB3032180E589E4B8B3 /* FlameHaloShader.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = FlameHaloShader.metal; sourceTree = "<group>"; };
 		28664AC3B51AC348AEFA363D /* NordicStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NordicStyle.swift; sourceTree = "<group>"; };
@@ -105,6 +111,7 @@
 		426F20B171FEBC20EB6C51F6 /* VisionCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionCoreTests.swift; sourceTree = "<group>"; };
 		42FEFA0A365C135F071282FE /* SSHRoster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHRoster.swift; sourceTree = "<group>"; };
 		43CC7B3106FAD04288027279 /* TightbeamTuner.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TightbeamTuner.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		47ECE0E38055BCFCF3C028F7 /* ImmersiveSpotlightHUD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveSpotlightHUD.swift; sourceTree = "<group>"; };
 		4B27FF03A215A345C45C5928 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		504EAD276D7C297968E985BD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		51A223A372FEA4339231AA77 /* RosterCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RosterCacheTests.swift; sourceTree = "<group>"; };
@@ -132,8 +139,11 @@
 		DD60D061FF58B3083DD35A10 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		E4A935E4BCC41B51AA264932 /* CurrentBuildReleaseNote.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = CurrentBuildReleaseNote.json; sourceTree = "<group>"; };
 		E849A636E74EE986F0D51A87 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		EA1021F18124CDF64FC213D0 /* SpringPoseFollower.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpringPoseFollower.swift; sourceTree = "<group>"; };
 		F356E541109E44BB67E5912B /* Connection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connection.swift; sourceTree = "<group>"; };
 		F433E4102E0B6E836A16EC8A /* PeripheralIndicatorBubble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeripheralIndicatorBubble.swift; sourceTree = "<group>"; };
+		F6237777174C04B3D74B88B4 /* PalmPanelPlacement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PalmPanelPlacement.swift; sourceTree = "<group>"; };
+		F82AB5842A639A36EDC3DB81 /* VisionImmersiveFollowSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionImmersiveFollowSettings.swift; sourceTree = "<group>"; };
 		FB3E31184505CFF6C613B733 /* BrowserWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserWindowView.swift; sourceTree = "<group>"; };
 		FF3D4BC72B500DAFB236E42C /* ReleaseNotes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseNotes.swift; sourceTree = "<group>"; };
 		FF57441B6732A2AF8915BA63 /* Replied.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Replied.swift; sourceTree = "<group>"; };
@@ -171,6 +181,7 @@
 				D13BA8AED524AB9A4353323F /* TightbeamTunerVisionApp.swift */,
 				CF272EEC7224051CBCA1AEA6 /* VisionAgentChatContentView.swift */,
 				AAA96F72B3242334613C1C46 /* VisionAppModel.swift */,
+				F82AB5842A639A36EDC3DB81 /* VisionImmersiveFollowSettings.swift */,
 				39EC1BD57F57CD21A83DC0D1 /* Browser */,
 				EB4FB7D1F0228A84DB6C570D /* Shaders */,
 				329B24256C95BF5CCB162386 /* Spatial */,
@@ -181,10 +192,14 @@
 		329B24256C95BF5CCB162386 /* Spatial */ = {
 			isa = PBXGroup;
 			children = (
+				1B475A8C20FA306A0D7042DE /* ImmersivePalmPanel.swift */,
+				47ECE0E38055BCFCF3C028F7 /* ImmersiveSpotlightHUD.swift */,
 				18B5E41F047CE9E6C322D958 /* ImmersiveWorkspaceView.swift */,
+				F6237777174C04B3D74B88B4 /* PalmPanelPlacement.swift */,
 				F433E4102E0B6E836A16EC8A /* PeripheralIndicatorBubble.swift */,
 				2BA7834E6789DBCB5879198C /* PeripheralIndicatorLayout.swift */,
 				7917D2A64E4B69A3DE3BB76E /* SpatialTurntableController.swift */,
+				EA1021F18124CDF64FC213D0 /* SpringPoseFollower.swift */,
 				757EA37424EB39858CDF2560 /* TwoHandFistTracker.swift */,
 			);
 			path = Spatial;
@@ -494,9 +509,12 @@
 				FD05DD579A65DA3B8414FBCF /* Connection.swift in Sources */,
 				7AF9C5AB698B7836BEF0E5F3 /* FlameHaloShader.metal in Sources */,
 				444D33536659366994116865 /* FlameHaloView.swift in Sources */,
+				0A284C2A388F082B3FB12720 /* ImmersivePalmPanel.swift in Sources */,
+				72B0F1D5D89462F52E1ACD03 /* ImmersiveSpotlightHUD.swift in Sources */,
 				7B63637C41B084A286D2B9FF /* ImmersiveWorkspaceView.swift in Sources */,
 				59EF41C2EDF3152552B7BE48 /* NativeChatComposer.swift in Sources */,
 				10F6EA578517AB686524772D /* NordicStyle.swift in Sources */,
+				9C21F4DAADE95EFB1C91AF99 /* PalmPanelPlacement.swift in Sources */,
 				4C33271ACAC491F452DCFA56 /* PeripheralIndicatorBubble.swift in Sources */,
 				A9F9EB7DE84A5BC0377C7C3F /* PeripheralIndicatorLayout.swift in Sources */,
 				07133F5D5956D66BEB07AD7F /* ReleaseNotes.swift in Sources */,
@@ -505,10 +523,12 @@
 				4386413AFABEE4B28BB261C3 /* SettingsView.swift in Sources */,
 				0F7A57CC4C1369C76D72F0C0 /* SpatialTurntableController.swift in Sources */,
 				A415E7805B55C57E4D65AC5E /* SpotlightAgentView.swift in Sources */,
+				ABBBDB1B2AB2C57E40F84348 /* SpringPoseFollower.swift in Sources */,
 				1A078E5FB9ADB8AC49314145 /* TightbeamTunerVisionApp.swift in Sources */,
 				43D38907D152C1F58A8E141A /* TwoHandFistTracker.swift in Sources */,
 				668D199101ED7482CB7468AD /* VisionAgentChatContentView.swift in Sources */,
 				142DABF003AB6D0150046527 /* VisionAppModel.swift in Sources */,
+				0C964E7EAEB0DA2066C1BD6F /* VisionImmersiveFollowSettings.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

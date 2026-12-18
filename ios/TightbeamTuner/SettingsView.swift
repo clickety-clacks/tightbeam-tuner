@@ -91,6 +91,8 @@ struct SettingsView: View {
                     } footer: {
                         Text("How many recently opened agents appear above the agent tree.")
                     }
+#else
+                    VisionImmersiveFollowSettingsSection()
 #endif
                     Section("About") {
                         LabeledContent("Version", value: ReleaseNotes.currentVersion)

@@ -68,6 +68,28 @@ final class SpatialTurntableController {
 
     /// Remembers custom dragged placements across transient close/reopen within a session.
     private var savedCustomPlacements: [String: (position: SIMD3<Float>, yaw: Float)] = [:]
+    /// Turning speed (radians per second about +Y) the turntable keeps after a two-fist grab lets
+    /// go while turning, slowing to a stop like a flicked scroll view. Zero when not coasting.
+    private(set) var coastAngularVelocity: Float = 0
+    /// The vertical line the coast turns about: through the user's head at the grab.
+    private var coastPivot: SIMD3<Float> = .zero
+    /// How fast a coast slows, per second: iOS's normal scroll deceleration rate of 0.998 per
+    /// millisecond, so the speed halves about every 0.35 s and a coast travels half a second's
+    /// worth of its release speed.
+    nonisolated static let coastDecelerationPerSecond: Float = -1000 * log(0.998)
+    /// Below this speed (radians per second) a coast has come to rest.
+    nonisolated static let coastRestSpeed: Float = 0.005
+
+    /// Where the turntable and windows were when the two-fist grab began.
+    private var grabStart: TwoHandGrabStart?
+
+    private struct TwoHandGrabStart {
+        let yaw: Float
+        let origin: SIMD3<Float>
+        /// The user's head in world space at the grab: the turn and the push and pull are about it.
+        let head: SIMD3<Float>
+        let windowPositions: [String: SIMD3<Float>]
+    }
 
     /// Exponential damping rate (1/seconds) for smooth focus swing animations.
     private let focusResponseRate: Float = 9.5
@@ -206,29 +228,102 @@ final class SpatialTurntableController {
         targetYaw = turntableYaw + delta
         targetOrigin = Self.floorPoint(below: headTransform)
         isAnimatingFocus = true
+        coastAngularVelocity = 0
         return delta
     }
 
-    /// Applies an immediate manual rotation increment (from two-hand fist grab or the rotate
-    /// buttons). The windows turn around the user, wherever they now are.
+    /// Applies an immediate manual rotation increment (from the rotate buttons). The windows turn
+    /// around the user, wherever they now are.
     func applyManualTurntableDelta(
         _ deltaYaw: Float,
         headTransform: simd_float4x4 = matrix_identity_float4x4
     ) {
         guard deltaYaw.isFinite, abs(deltaYaw) > 0 else { return }
         isAnimatingFocus = false
+        coastAngularVelocity = 0
+        turn(by: deltaYaw, about: Self.floorPoint(below: headTransform))
+    }
+
+    /// Turns the turntable by `deltaYaw` about the vertical line through `pivot`.
+    private func turn(by deltaYaw: Float, about pivot: SIMD3<Float>) {
         turntableYaw += deltaYaw
         targetYaw = turntableYaw
-        let pivot = Self.floorPoint(below: headTransform)
         let turn = simd_quatf(angle: deltaYaw, axis: SIMD3<Float>(0, 1, 0))
         turntableOrigin = pivot + turn.act(turntableOrigin - pivot)
     }
 
+    // MARK: - Two-Fist Grab
+
+    /// Takes hold of the turntable, stopping any coast where it is: later grab updates are
+    /// measured from where everything is now.
+    func beginTwoHandGrab(headTransform: simd_float4x4) {
+        isTurntableGrabbed = true
+        isAnimatingFocus = false
+        coastAngularVelocity = 0
+        targetYaw = turntableYaw
+        let head = headTransform.columns.3
+        grabStart = TwoHandGrabStart(
+            yaw: turntableYaw,
+            origin: turntableOrigin,
+            head: SIMD3(head.x, head.y, head.z),
+            windowPositions: Dictionary(uniqueKeysWithValues: windows.map { ($0.agentID, $0.localPosition) })
+        )
+    }
+
+    /// Turns every window around the user by `rotation` (radians about +Y) and scales each
+    /// window's distance from the user's head by `separationScale`, both since the grab began.
+    /// No window comes nearer the head than `headClearance`.
+    func updateTwoHandGrab(rotation: Float, separationScale: Float, headTransform: simd_float4x4) {
+        guard let start = grabStart, rotation.isFinite, separationScale.isFinite else { return }
+
+        // Turn about the vertical line through the head, as the turntable is about the user.
+        let pivot = SIMD3<Float>(start.head.x, 0, start.head.z)
+        let turn = simd_quatf(angle: rotation, axis: SIMD3<Float>(0, 1, 0))
+        turntableYaw = start.yaw + rotation
+        targetYaw = turntableYaw
+        turntableOrigin = pivot + turn.act(start.origin - pivot)
+
+        // The turn leaves the head where it was in the turntable's own space, so the push and pull
+        // about the head can be done there.
+        let startTransform = Self.worldTransform(yaw: start.yaw, origin: start.origin)
+        let headAtGrab = startTransform.inverse * SIMD4(start.head, 1)
+        let grabHead = SIMD3(headAtGrab.x, headAtGrab.y, headAtGrab.z)
+        let headNow = turntableWorldTransform.inverse * headTransform.columns.3
+        let currentHead = SIMD3(headNow.x, headNow.y, headNow.z)
+
+        for index in windows.indices {
+            guard let startPosition = start.windowPositions[windows[index].agentID] else { continue }
+            let placed = Self.clearOfHead(
+                grabHead + (startPosition - grabHead) * separationScale,
+                head: currentHead
+            )
+            windows[index].localPosition = placed
+            if windows[index].hasCustomPlacement {
+                savedCustomPlacements[windows[index].agentID] = (placed, windows[index].localYaw)
+            }
+        }
+    }
+
+    /// Lets go of the turntable. The windows stay as far away as the grab left them; if the fists
+    /// were turning, the turntable coasts on at `releaseAngularVelocity` and slows to a stop.
+    func endTwoHandGrab(releaseAngularVelocity: Float = 0) {
+        isTurntableGrabbed = false
+        if let start = grabStart, releaseAngularVelocity.isFinite,
+           abs(releaseAngularVelocity) >= Self.coastRestSpeed {
+            coastPivot = SIMD3(start.head.x, 0, start.head.z)
+            coastAngularVelocity = releaseAngularVelocity
+        }
+        grabStart = nil
+    }
+
     /// Advances smooth damped turntable animation by `deltaTime` seconds.
     func step(deltaTime: Float) {
-        guard isAnimatingFocus, !isTurntableGrabbed else { return }
         let clampedDt = min(max(deltaTime, 0), 0.1)
-        guard clampedDt > 0 else { return }
+        guard clampedDt > 0, !isTurntableGrabbed else { return }
+        if coastAngularVelocity != 0 {
+            stepCoast(deltaTime: clampedDt)
+        }
+        guard isAnimatingFocus else { return }
 
         let alpha = 1.0 - exp(-focusResponseRate * clampedDt)
         turntableYaw += (targetYaw - turntableYaw) * alpha
@@ -239,6 +334,18 @@ final class SpatialTurntableController {
             turntableYaw = targetYaw
             turntableOrigin = targetOrigin
             isAnimatingFocus = false
+        }
+    }
+
+    /// Advances a coast by `deltaTime`: the speed decays exponentially, and the turn is the
+    /// exact distance that decaying speed covers in the step.
+    private func stepCoast(deltaTime: Float) {
+        let k = Self.coastDecelerationPerSecond
+        let decay = exp(-k * deltaTime)
+        turn(by: coastAngularVelocity * (1 - decay) / k, about: coastPivot)
+        coastAngularVelocity *= decay
+        if abs(coastAngularVelocity) < Self.coastRestSpeed {
+            coastAngularVelocity = 0
         }
     }
 
@@ -254,9 +361,12 @@ final class SpatialTurntableController {
 
     /// The world-space 4x4 transform matrix of `turntableRoot`.
     var turntableWorldTransform: simd_float4x4 {
-        let rotation = simd_float4x4(simd_quatf(angle: turntableYaw, axis: SIMD3<Float>(0, 1, 0)))
-        var transform = rotation
-        transform.columns.3 = SIMD4<Float>(turntableOrigin.x, turntableOrigin.y, turntableOrigin.z, 1.0)
+        Self.worldTransform(yaw: turntableYaw, origin: turntableOrigin)
+    }
+
+    nonisolated static func worldTransform(yaw: Float, origin: SIMD3<Float>) -> simd_float4x4 {
+        var transform = simd_float4x4(simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0)))
+        transform.columns.3 = SIMD4<Float>(origin.x, origin.y, origin.z, 1.0)
         return transform
     }
 

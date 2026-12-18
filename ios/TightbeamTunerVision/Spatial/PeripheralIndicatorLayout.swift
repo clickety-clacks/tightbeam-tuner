@@ -98,11 +98,11 @@ struct PeripheralIndicatorTarget: Equatable, Sendable {
 enum PeripheralIndicatorLayout {
     /// Half of the headset's field of view.
     static let viewHalfAngles = SIMD2<Float>(45, 30) * (.pi / 180)
-    /// Where indicator centers sit: as far out as a whole indicator still fits in the view.
-    static let edgeAngles = SIMD2<Float>(38, 25) * (.pi / 180)
-    /// How far up or down the left and right edges indicators spread. Farther, and they would
-    /// drop out of the corners of the view.
-    static let sideReach: Float = 20 * .pi / 180
+    /// Where indicator centers sit: well inside the edge of the view, toward its center, so they
+    /// are seen without looking into the periphery.
+    static let edgeAngles = SIMD2<Float>(30, 19) * (.pi / 180)
+    /// How far up or down the left and right edges indicators spread.
+    static let sideReach: Float = 15 * .pi / 180
     /// Half the angular size of an indicator with a long name, including its flame.
     static let indicatorHalfAngles = SIMD2<Float>(6, 2) * (.pi / 180)
     /// How far past straight behind a window must swing before its indicator changes sides.
