@@ -3,7 +3,8 @@ import SwiftUI
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
 /// the field outlined in white and a button beside it that leaves Immersive. While something is
 /// typed, up to five matching agents float above it in white text, the best match nearest the
-/// field. Recent agents are on the arm list instead (`ImmersivePalmPanel`).
+/// field. Each match rises out of the field to its row as it arrives and sinks back into the
+/// field as it goes. Recent agents are on the arm list instead (`ImmersivePalmPanel`).
 ///
 /// The field sits at the center of the view, so the HUD's entity marks where the field is. The
 /// space above it holds any matches, and the space below holds the grab handle and then the
@@ -14,6 +15,8 @@ struct ImmersiveSpotlightHUD: View {
     let onOpenAgent: (Agent) -> Void
     let onExitImmersive: () -> Void
     let onRotateTurntableStep: (Float) -> Void
+    /// Called as each match starts to rise out of the field or sink back into it.
+    var onItemMotion: (ListItemMotionPoints) -> Void = { _ in }
 
     @State private var query = ""
     @Environment(\.scenePhase) private var scenePhase
@@ -31,6 +34,9 @@ struct ImmersiveSpotlightHUD: View {
     static let rowLimit = 5
     /// Between the field and the nearest match above it.
     static let listGap: CGFloat = 8 * scale
+    /// Inside the thin rounded border around the matches.
+    static let listPadding: CGFloat = 4
+    static let listCornerRadius: CGFloat = 12
     static let spacing: CGFloat = 8 * scale
     static let horizontalPadding: CGFloat = 14 * scale
     static let strokeWidth: CGFloat = 1.5 * scale
@@ -40,7 +46,7 @@ struct ImmersiveSpotlightHUD: View {
     static let detailsSize: CGFloat = 12 * scale
     static let placeholder = "Search agents or URL"
     /// The matches above the field: a typed web address's row and up to `rowLimit` agents.
-    static let listHeight: CGFloat = listGap + rowHeight * CGFloat(rowLimit + 1)
+    static let listHeight: CGFloat = listGap + listPadding * 2 + rowHeight * CGFloat(rowLimit + 1)
     static let size = CGSize(width: width, height: fieldHeight + listHeight * 2)
     /// How many view points make a meter in the space.
     nonisolated static let pointsPerMeter: Float = 1360
@@ -61,25 +67,35 @@ struct ImmersiveSpotlightHUD: View {
         return Array(model.searchAgents(matching: query).prefix(Self.rowLimit))
     }
 
+    /// One line above the field: a typed web address, or a matching agent.
+    private enum Match: Identifiable {
+        case address(URL)
+        case agent(Agent)
+
+        var id: String {
+            switch self {
+            case .address: "address"
+            case .agent(let agent): "agent:" + agent.id
+            }
+        }
+    }
+
+    /// Nearest the field first: what Return opens, then the rest upward.
+    private var matches: [Match] {
+        (queryURL.map { [Match.address($0)] } ?? []) + rows.map(Match.agent)
+    }
+
+    /// How far above the field's center the match `index` lines from the field rests, in points.
+    static func matchRestHeight(index: Int) -> CGFloat {
+        fieldHeight / 2 + listGap + listPadding + (CGFloat(index) + 0.5) * rowHeight
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Listed upward from the field: what Return opens sits just above it.
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                ForEach(rows.reversed()) { agent in
-                    ImmersiveAgentRow(
-                        agent: agent,
-                        nameSize: Self.nameSize,
-                        detailsSize: Self.detailsSize,
-                        horizontalPadding: Self.horizontalPadding
-                    ) {
-                        query = ""
-                        onOpenAgent(agent)
-                    }
-                }
-                if let queryURL {
-                    ImmersiveAddressRow(url: queryURL) { openAddress(queryURL) }
-                }
+                matchList
             }
             .padding(.bottom, Self.listGap)
             .frame(height: Self.listHeight, alignment: .bottom)
@@ -107,6 +123,78 @@ struct ImmersiveSpotlightHUD: View {
         }
         .task {
             model.startIfNeeded()
+        }
+        .onChange(of: matches.map(\.id)) { old, new in
+            announceMotion(from: old, to: new)
+        }
+    }
+
+    /// The matches in a thin rounded border, so they read as one object standing on its own.
+    private var matchList: some View {
+        let matches = self.matches
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(matches.enumerated().reversed()), id: \.element.id) { index, match in
+                matchRow(match)
+                    .transition(Self.flight(index: index, count: matches.count))
+            }
+        }
+        .padding(Self.listPadding)
+        .background {
+            ImmersiveListBorder(cornerRadius: Self.listCornerRadius)
+                .opacity(matches.isEmpty ? 0 : 1)
+                .animation(
+                    ListItemMotion.animation.delay(matches.isEmpty ? ListItemMotion.delay(forItemAt: 1) : 0),
+                    value: matches.isEmpty
+                )
+        }
+        .animation(ListItemMotion.animation, value: matches.map(\.id))
+    }
+
+    @ViewBuilder
+    private func matchRow(_ match: Match) -> some View {
+        switch match {
+        case .address(let url):
+            ImmersiveAddressRow(url: url) { openAddress(url) }
+        case .agent(let agent):
+            ImmersiveAgentRow(
+                agent: agent,
+                nameSize: Self.nameSize,
+                detailsSize: Self.detailsSize,
+                horizontalPadding: Self.horizontalPadding
+            ) {
+                query = ""
+                onOpenAgent(agent)
+            }
+        }
+    }
+
+    /// A match rises out of the field to its line, nearest first, and sinks back into the field in
+    /// the opposite order.
+    private static func flight(index: Int, count: Int) -> some Transition {
+        let offset = CGSize(width: 0, height: matchRestHeight(index: index))
+        return AsymmetricTransition(
+            insertion: ListItemFlyTransition(offset: offset, delay: ListItemMotion.delay(forItemAt: index)),
+            removal: ListItemFlyTransition(offset: offset, delay: ListItemMotion.delay(forItemAt: count - 1 - index))
+        )
+    }
+
+    /// Reports each match that starts to rise or sink, as its motion starts.
+    private func announceMotion(from old: [String], to new: [String]) {
+        let inserted = new.enumerated().filter { !old.contains($0.element) }
+        let removed = old.enumerated().filter { !new.contains($0.element) }
+        let motions = inserted.map { (index: $0.offset, appear: true, delay: ListItemMotion.delay(forItemAt: $0.offset)) }
+            + removed.map { (index: $0.offset, appear: false, delay: ListItemMotion.delay(forItemAt: old.count - 1 - $0.offset)) }
+        for motion in motions {
+            let place = CGPoint(x: 0, y: Self.matchRestHeight(index: motion.index))
+            let points = ListItemMotionPoints(
+                direction: motion.appear ? .appear : .disappear,
+                from: motion.appear ? .zero : place,
+                to: motion.appear ? place : .zero
+            )
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(motion.delay))
+                onItemMotion(points)
+            }
         }
     }
 
@@ -176,6 +264,17 @@ struct ImmersiveSpotlightHUD: View {
                 onRotateTurntableStep(Self.rotateStepRadians)
             }
         }
+    }
+}
+
+/// The thin, faint white rounded border around a list floating in the Immersive Space, with
+/// nothing filled in behind it.
+struct ImmersiveListBorder: View {
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(.white.opacity(0.4), lineWidth: 1)
     }
 }
 
