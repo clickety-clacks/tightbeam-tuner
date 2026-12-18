@@ -361,9 +361,16 @@ struct NativeChatComposer: View {
                 AttachmentOptions(
                     libraryPicks: $libraryPicks,
                     maxSelectionCount: remainingAttachments,
+                    offersPhotos: offersPhotos,
+                    offersFiles: offersFiles,
                     onPaste: { providers in
                         popoverHost.dismiss()
                         addPastedPhotos(providers)
+                    },
+                    onFiles: {
+                        // Unlike the photo picker, the file picker opens in the Immersive Space as its own window.
+                        popoverHost.dismiss()
+                        showingFiles = true
                     }
                 )
             ),
@@ -672,12 +679,16 @@ extension EnvironmentValues {
     @Entry var composerPopoverRoom = CGSize(width: CGFloat.infinity, height: .infinity)
 }
 
-/// The add button's menu choices, for a popover: Paste and the Photo Library. The system photo
-/// picker cannot be presented there either, so Photo Library shows it in the popover.
+/// The add button's menu choices, for a popover: Paste, the Photo Library and Files, enabled as in
+/// the menu. The system photo picker cannot be presented there either, so Photo Library shows it in
+/// the popover. Files opens the system file picker, which the Immersive Space does present.
 private struct AttachmentOptions: View {
     @Binding var libraryPicks: [PhotosPickerItem]
     let maxSelectionCount: Int?
+    let offersPhotos: Bool
+    let offersFiles: Bool
     let onPaste: ([NSItemProvider]) -> Void
+    let onFiles: () -> Void
     @State private var showingLibrary = false
     @Environment(\.composerPopoverRoom) private var room
 
@@ -697,7 +708,11 @@ private struct AttachmentOptions: View {
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 PasteButton(supportedContentTypes: [.image], payloadAction: onPaste)
+                    .disabled(!offersPhotos)
                 Button("Photo Library", systemImage: "photo.on.rectangle") { showingLibrary = true }
+                    .disabled(!offersPhotos)
+                Button("Files", systemImage: "folder", action: onFiles)
+                    .disabled(!offersFiles)
             }
             .padding()
         }
