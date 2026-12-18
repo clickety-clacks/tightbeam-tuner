@@ -8,9 +8,11 @@ import simd
 @MainActor
 final class BrowserTabIndicatorTests: XCTestCase {
     private var server: PageServer!
+    private let askedForStuckIcon = XCTestExpectation(description: "The stuck icon was asked for")
 
     override func setUp() async throws {
         continueAfterFailure = false
+        let asked = askedForStuckIcon
         let small = Self.icon(16), large = Self.icon(64), usual = Self.icon(32)
         server = try await PageServer.start(pages: [
             "/icons": """
@@ -23,11 +25,19 @@ final class BrowserTabIndicatorTests: XCTestCase {
                 <!doctype html><html><head><title>Broken</title>
                 <link rel="icon" href="/missing.png"></head><body>Broken</body></html>
                 """,
+            "/stuck": """
+                <!doctype html><html><head><title>Stuck</title>
+                <link rel="icon" href="/never.png"></head><body>Stuck</body></html>
+                """,
             "/slow": "<!doctype html><html><head><title>Slow</title></head><body><img src='/late.png'></body></html>",
         ], routes: [
             "/small.png": { _ in PageServer.Response(png: small) },
             "/large.png": { _ in PageServer.Response(png: large) },
             "/favicon.ico": { _ in PageServer.Response(png: usual) },
+            "/never.png": { _ in
+                asked.fulfill()
+                return PageServer.Response(body: "", delay: 600)
+            },
             "/late.png": { _ in
                 var response = PageServer.Response(png: small)
                 response.delay = 2
@@ -75,6 +85,16 @@ final class BrowserTabIndicatorTests: XCTestCase {
         XCTAssertNil(page.siteIcon)
         XCTAssertEqual(page.siteName, "localhost")
         try await waitFor("the new site's icon") { page.siteIcon != nil }
+    }
+
+    /// A page closed while its icon is still being fetched goes away at once.
+    func testAClosedPageDoesNotWaitForItsIcon() async throws {
+        var page: BrowserPage? = BrowserPage(url: server.url("/stuck"), history: nil)
+        weak var webView = page?.webView
+        XCTAssertNotNil(webView)
+        await fulfillment(of: [askedForStuckIcon], timeout: 20)
+        page = nil
+        try await waitFor("the closed page to go away", timeout: 5) { webView == nil }
     }
 
     func testReportsHowFarThePageHasLoaded() async throws {

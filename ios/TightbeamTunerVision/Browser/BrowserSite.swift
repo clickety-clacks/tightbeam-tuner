@@ -10,11 +10,11 @@ enum BrowserSite {
         return host.lowercased().hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
-    /// The icon of the site `webView` is showing: the largest one its page names, or else the one
-    /// at the site's usual address. Nil when there is none that can be drawn.
+    /// Where the icon of the site `webView` is showing may be: the ones its page names, the
+    /// largest first, and then the site's usual address.
     @MainActor
-    static func icon(for webView: WKWebView) async -> UIImage? {
-        guard let page = webView.url else { return nil }
+    static func iconAddresses(for webView: WKWebView) async -> [URL] {
+        guard let page = webView.url else { return [] }
         let script = """
             return [...document.querySelectorAll('link[rel~="icon" i], link[rel^="apple-touch-icon" i]')]
               .map(link => ({
@@ -27,7 +27,12 @@ enum BrowserSite {
             """
         let named = try? await webView.callAsyncJavaScript(script, contentWorld: .defaultClient) as? [String]
         let usual = URL(string: "/favicon.ico", relativeTo: page)
-        for address in (named ?? []).compactMap({ URL(string: $0) }) + [usual].compactMap({ $0 }) {
+        return (named ?? []).compactMap { URL(string: $0) } + [usual].compactMap { $0 }
+    }
+
+    /// The first icon at `addresses` that can be drawn, or nil when there is none.
+    static func icon(at addresses: [URL]) async -> UIImage? {
+        for address in addresses {
             if Task.isCancelled { return nil }
             if let (data, _) = try? await URLSession.shared.data(from: address), let image = UIImage(data: data) {
                 return image

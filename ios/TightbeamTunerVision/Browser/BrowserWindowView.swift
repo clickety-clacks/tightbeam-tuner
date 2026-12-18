@@ -339,11 +339,17 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     private func findSiteIcon() {
         iconSearch?.cancel()
-        iconSearch = Task { [weak self, webView] in
-            let icon = await BrowserSite.icon(for: webView)
+        iconSearch = Task { [weak self] in
+            // Lets go of the page before fetching, so a slow icon does not keep a closed one open.
+            guard let addresses = await self?.iconAddresses() else { return }
+            let icon = await BrowserSite.icon(at: addresses)
             guard !Task.isCancelled, let icon else { return }
             self?.siteIcon = icon
         }
+    }
+
+    private func iconAddresses() async -> [URL] {
+        await BrowserSite.iconAddresses(for: webView)
     }
 
     private func titleChanged(_ newTitle: String?) {
