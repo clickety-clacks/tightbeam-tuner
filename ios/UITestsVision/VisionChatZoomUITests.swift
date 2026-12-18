@@ -42,7 +42,7 @@ final class VisionChatZoomUITests: XCTestCase {
         let replies = app.staticTexts.matching(identifier: UITestChat.replyText)
         if !waitFor(timeout: 8, { replies.count == 2 }) {
             for query in ["Copy", "Zoom"] {
-                let search = app.textFields["Search agents..."]
+                let search = app.textFields["Search agents or URL"]
                 XCTAssertTrue(search.waitForExistence(timeout: 20))
                 search.tap()
                 search.typeText(query + "\n")

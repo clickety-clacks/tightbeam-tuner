@@ -130,6 +130,12 @@ private final class ImmersiveSceneRig {
     let palmPanel = Entity()
     var palmFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.palmPanel.defaultStiffness)
     var palmDetector = PalmPanelDetector()
+    /// The arm list's own view, scaled down to arm's-length size, where its rows move.
+    let palmList = Entity()
+    /// Whether the arm list's rows are out, and from which arm.
+    let armList = ArmListPresence()
+    /// While the rows fly back into the arm, how long until the list is hidden, in seconds.
+    var palmHideRemaining: Float?
     let turntableRoot = Entity()
     let spotlightContainer = Entity()
     /// Chat and browser windows, by agent ID or browser window key.
@@ -163,9 +169,6 @@ private final class ImmersiveSceneRig {
     var browserLayout: [String: ImmersiveChatLayoutStore.Placement] = [:]
     /// Whether the turntable was turning or swinging a window in front at the last frame.
     var wasTurntableMoving = false
-    /// The eye height chat windows tilt toward, from the head when the windows were last arranged
-    /// or a window was last dragged.
-    var facingEyeHeight = SpatialTurntableController.defaultEyeHeight
 
     /// The panels' views hold the workspace's state, which holds this rig: without letting go of
     /// them here, each visit would keep its whole scene alive.
@@ -307,15 +310,19 @@ struct ImmersiveWorkspaceView: View {
 
         rig.palmPanel.name = "palm-panel"
         rig.palmPanel.isEnabled = false
-        let palmList = Entity()
+        let palmList = rig.palmList
         palmList.name = "palm-list"
         palmList.scale = SIMD3(repeating: PalmPanelDetector.panelScale)
         palmList.components.set(
             ViewAttachmentComponent(
                 rootView: ImmersivePalmPanel(
                     model: model,
+                    presence: rig.armList,
                     onOpenAgent: { agent in
                         handleSpotlightSelect(agent)
+                    },
+                    onItemMotion: { motion in
+                        ListItemMotionSound.itemMotionStarted(motion.event(list: .armRecents, entity: palmList))
                     }
                 )
             )
@@ -337,7 +344,10 @@ struct ImmersiveWorkspaceView: View {
                         handleSpotlightSelect(agent)
                     },
                     onExitImmersive: onExitImmersive,
-                    onRotateTurntableStep: { rotateTurntable(by: $0) }
+                    onRotateTurntableStep: { rotateTurntable(by: $0) },
+                    onItemMotion: { motion in
+                        ListItemMotionSound.itemMotionStarted(motion.event(list: .immersiveSearch, entity: spotlightPanel))
+                    }
                 )
             )
         )
@@ -427,7 +437,8 @@ struct ImmersiveWorkspaceView: View {
     }
 
     /// Shows the arm list beside a hand held open with its palm toward the face, following the
-    /// hand's position and orientation on a spring, and hides it when the palm turns away.
+    /// hand's position and orientation on a spring, and hides it when the palm turns away. Its
+    /// rows fly out from the arm as it shows, and back into the arm before it hides, where it was.
     private func updatePalmPanel(deltaTime: Float) {
         let head = trackingCoordinator.headTransform
         let headPosition = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
@@ -438,7 +449,16 @@ struct ImmersiveWorkspaceView: View {
                 right: trackingCoordinator.latestRightHand,
                 headPosition: headPosition
               ) else {
-            rig.palmPanel.isEnabled = false
+            if rig.armList.shown {
+                rig.armList.shown = false
+                rig.palmHideRemaining = Float(ImmersivePalmPanel.flightTime)
+            }
+            if let remaining = rig.palmHideRemaining {
+                rig.palmHideRemaining = remaining - deltaTime > 0 ? remaining - deltaTime : nil
+            }
+            if rig.palmHideRemaining == nil {
+                rig.palmPanel.isEnabled = false
+            }
             return
         }
         let target = PalmPanelDetector.panelTransform(beside: shown.hand, side: shown.side, headPosition: headPosition)
@@ -449,6 +469,9 @@ struct ImmersiveWorkspaceView: View {
         rig.palmFollower.stiffness = ImmersiveFollowSpring.palmPanel.stiffness()
         rig.palmPanel.transform = Transform(matrix: rig.palmFollower.step(toward: target, deltaTime: deltaTime))
         rig.palmPanel.isEnabled = true
+        rig.palmHideRemaining = nil
+        rig.armList.side = shown.side
+        rig.armList.shown = true
     }
 
     private func rotateTurntable(by deltaYaw: Float) {
@@ -459,7 +482,6 @@ struct ImmersiveWorkspaceView: View {
     }
 
     private func arrangeWindowsOnEntry() {
-        rig.facingEyeHeight = eyeHeight()
         turntableController.arrangeAroundHead(
             agentIDs: model.openWindowKeysByRecentUse,
             headTransform: trackingCoordinator.headTransform
@@ -492,20 +514,10 @@ struct ImmersiveWorkspaceView: View {
         }
     }
 
-    /// Turns a chat window toward the turntable's center, and tilts it toward the eyes when it is
-    /// above or below them, as standard windows do.
+    /// A chat window turned and tilted to face the user's head as it was when the window was last
+    /// placed, as standard windows do.
     private func chatWindowOrientation(_ window: SpatialChatWindow) -> simd_quatf {
-        let p = window.localPosition
-        let pitch = atan2(p.y - rig.facingEyeHeight, max(hypot(p.x, p.z), 0.001))
-        return simd_quatf(angle: window.localYaw, axis: SIMD3<Float>(0, 1, 0))
-            * simd_quatf(angle: pitch, axis: SIMD3<Float>(1, 0, 0))
-    }
-
-    /// The height of the eyes above the floor, read the way the turntable reads it when it places
-    /// windows: a head reported lower than 0.4 m is taken as untracked.
-    private func eyeHeight() -> Float {
-        let headY = trackingCoordinator.headTransform.columns.3.y
-        return headY > 0.4 ? headY : SpatialTurntableController.defaultEyeHeight
+        SpatialTurntableController.orientation(of: window)
     }
 
     /// Saves where the open windows are now, in the space's coordinates, with their sizes.
@@ -787,7 +799,6 @@ struct ImmersiveWorkspaceView: View {
         state.morph = 0
         rig.indicatorOpacityOverride[agentID] = 0
         turntableController.draggingWindowAgentID = agentID
-        rig.facingEyeHeight = eyeHeight()
         model.recordWindowInteraction(for: agentID)
         stepCarry(deltaTime: 0)
     }
@@ -1287,7 +1298,6 @@ struct ImmersiveWorkspaceView: View {
             )
             turntableController.draggingWindowAgentID = agentID
             trackingCoordinator.isDraggingIndividualWindow = true
-            rig.facingEyeHeight = eyeHeight()
             model.recordWindowInteraction(for: agentID)
 
             let delta = currentPoint - startGesturePoint
