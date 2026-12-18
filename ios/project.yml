@@ -120,6 +120,19 @@ targets:
         XROS_DEPLOYMENT_TARGET: '26.0'
         TARGETED_DEVICE_FAMILY: '7'
         GENERATE_INFOPLIST_FILE: YES
+  TightbeamTunerVisionUITests:
+    type: bundle.ui-testing
+    platform: visionOS
+    sources: [UITestsVision]
+    dependencies:
+      - target: TightbeamTunerVision
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner.vision.uitests
+        XROS_DEPLOYMENT_TARGET: '26.0'
+        TARGETED_DEVICE_FAMILY: '7'
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: TightbeamTunerVision
 schemes:
   TightbeamTuner:
     build:
@@ -134,6 +147,8 @@ schemes:
       targets:
         TightbeamTunerVision: all
         TightbeamTunerVisionTests: [test]
+        TightbeamTunerVisionUITests: [test]
     test:
       targets:
         - TightbeamTunerVisionTests
+        - TightbeamTunerVisionUITests

@@ -12,6 +12,7 @@ enum VisionWindowID {
     static let spotlight = "vision-spotlight"
     static let chat = "vision-chat"
     static let immersive = "vision-immersive"
+    static let browser = "vision-browser"
 }
 
 enum SpotlightAgentSearch {
@@ -221,7 +222,15 @@ final class VisionAppModel {
     }
 
     func chatURL(for agentID: String) -> URL? {
-        store.connection.chatURL(forSessionKey: agentID)
+#if DEBUG
+        // UI tests serve a stand-in Chat page from the test runner.
+        if let page = ProcessInfo.processInfo.environment["TUNER_UITEST_CHAT_PAGE"],
+           var components = URLComponents(string: page) {
+            components.queryItems = [URLQueryItem(name: "session", value: agentID)]
+            return components.url
+        }
+#endif
+        return store.connection.chatURL(forSessionKey: agentID)
     }
 
     func searchAgents(matching query: String) -> [Agent] {

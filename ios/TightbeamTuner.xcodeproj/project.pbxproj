@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		07133F5D5956D66BEB07AD7F /* ReleaseNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3D4BC72B500DAFB236E42C /* ReleaseNotes.swift */; };
 		09450AF22E32E08A35B1B364 /* ChatWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D03D0E09B76E27FDCF1396B1 /* ChatWebView.swift */; };
+		0B98BE9ED89F6E82FE43F48E /* VisionBrowserAndPasteUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF3B598E456515B755E6998C /* VisionBrowserAndPasteUITests.swift */; };
 		0F7A57CC4C1369C76D72F0C0 /* SpatialTurntableController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7917D2A64E4B69A3DE3BB76E /* SpatialTurntableController.swift */; };
 		10F6EA578517AB686524772D /* NordicStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28664AC3B51AC348AEFA363D /* NordicStyle.swift */; };
 		142DABF003AB6D0150046527 /* VisionAppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAA96F72B3242334613C1C46 /* VisionAppModel.swift */; };
@@ -27,6 +28,7 @@
 		444D33536659366994116865 /* FlameHaloView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524E1EEAAADD1F4C358AE0CD /* FlameHaloView.swift */; };
 		4C1A083A7D71D5C91F54F7DD /* CurrentBuildReleaseNote.json in Resources */ = {isa = PBXBuildFile; fileRef = E4A935E4BCC41B51AA264932 /* CurrentBuildReleaseNote.json */; };
 		4C33271ACAC491F452DCFA56 /* PeripheralIndicatorBubble.swift in Sources */ = {isa = PBXBuildFile; fileRef = F433E4102E0B6E836A16EC8A /* PeripheralIndicatorBubble.swift */; };
+		50D72A0C226BFC04F3C707DD /* BrowserAddress.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5C6FA1553574B90FADAFF01 /* BrowserAddress.swift */; };
 		53670126D52A2032D16366F4 /* ChatHostBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53D3923635A58ACEFD594A57 /* ChatHostBridge.swift */; };
 		56208609BC0647C3C75D9EF0 /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = BB2CC15BCFB4DD1441F8DBBD /* NIOSSH */; };
 		59420B91E91D379FC8136C91 /* DM-Sans-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1002610F5FD92DFCCE889EBE /* DM-Sans-OFL.txt */; };
@@ -61,11 +63,19 @@
 		EB8E4B2E042974BA420B82EE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E849A636E74EE986F0D51A87 /* Assets.xcassets */; };
 		EC4C716AD8C09EC3F601B724 /* VisionSpatialTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EB9081F0C52E7331FE52C84 /* VisionSpatialTests.swift */; };
 		EDB529079894BA4E2D456EED /* DM-Sans-Variable.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8318D8CA40201C4FB5225388 /* DM-Sans-Variable.ttf */; };
+		F0672055D9B794B736B1DE46 /* BrowserWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB3E31184505CFF6C613B733 /* BrowserWindowView.swift */; };
 		FD05DD579A65DA3B8414FBCF /* Connection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F356E541109E44BB67E5912B /* Connection.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
 		4C5C74C2FF621FD02B91FC63 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 204E5657662F7D099904DF0B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 50D4977A452B8EC14956B2B0;
+			remoteInfo = TightbeamTunerVision;
+		};
+		BA5ACB3F3C0A9031E10E6D02 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 204E5657662F7D099904DF0B /* Project object */;
 			proxyType = 1;
@@ -106,11 +116,14 @@
 		7B8D9D4A9AF12962904C5141 /* TightbeamTunerVision.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TightbeamTunerVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8318D8CA40201C4FB5225388 /* DM-Sans-Variable.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DM-Sans-Variable.ttf"; sourceTree = "<group>"; };
 		871CCBB6F96EE5C39A56AA51 /* TightbeamTunerVisionTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TightbeamTunerVisionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		9CA914FD34C80383EEABBCBC /* TightbeamTunerVisionUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TightbeamTunerVisionUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A25E8652060F43158F6050F6 /* ReleaseNotesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseNotesTests.swift; sourceTree = "<group>"; };
+		A5C6FA1553574B90FADAFF01 /* BrowserAddress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserAddress.swift; sourceTree = "<group>"; };
 		A981DB7748C7BCB960FCC7E9 /* ConnectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionTests.swift; sourceTree = "<group>"; };
 		AAA96F72B3242334613C1C46 /* VisionAppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionAppModel.swift; sourceTree = "<group>"; };
 		B0025914401F3E615BEC3509 /* Agent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agent.swift; sourceTree = "<group>"; };
 		B7FBFAE83CE0AFBFBB5697B3 /* ChatHostBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHostBridgeTests.swift; sourceTree = "<group>"; };
+		BF3B598E456515B755E6998C /* VisionBrowserAndPasteUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionBrowserAndPasteUITests.swift; sourceTree = "<group>"; };
 		CC9CFE0F84962B04E6A9B33D /* TightbeamTunerTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TightbeamTunerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		CF272EEC7224051CBCA1AEA6 /* VisionAgentChatContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionAgentChatContentView.swift; sourceTree = "<group>"; };
 		D0290CD0850842496E03BFF8 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -121,6 +134,7 @@
 		E849A636E74EE986F0D51A87 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F356E541109E44BB67E5912B /* Connection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connection.swift; sourceTree = "<group>"; };
 		F433E4102E0B6E836A16EC8A /* PeripheralIndicatorBubble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeripheralIndicatorBubble.swift; sourceTree = "<group>"; };
+		FB3E31184505CFF6C613B733 /* BrowserWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserWindowView.swift; sourceTree = "<group>"; };
 		FF3D4BC72B500DAFB236E42C /* ReleaseNotes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseNotes.swift; sourceTree = "<group>"; };
 		FF57441B6732A2AF8915BA63 /* Replied.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Replied.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -157,6 +171,7 @@
 				D13BA8AED524AB9A4353323F /* TightbeamTunerVisionApp.swift */,
 				CF272EEC7224051CBCA1AEA6 /* VisionAgentChatContentView.swift */,
 				AAA96F72B3242334613C1C46 /* VisionAppModel.swift */,
+				39EC1BD57F57CD21A83DC0D1 /* Browser */,
 				EB4FB7D1F0228A84DB6C570D /* Shaders */,
 				329B24256C95BF5CCB162386 /* Spatial */,
 			);
@@ -175,6 +190,23 @@
 			path = Spatial;
 			sourceTree = "<group>";
 		};
+		35CE3F79EDF994ACA8086EBE /* UITestsVision */ = {
+			isa = PBXGroup;
+			children = (
+				BF3B598E456515B755E6998C /* VisionBrowserAndPasteUITests.swift */,
+			);
+			path = UITestsVision;
+			sourceTree = "<group>";
+		};
+		39EC1BD57F57CD21A83DC0D1 /* Browser */ = {
+			isa = PBXGroup;
+			children = (
+				A5C6FA1553574B90FADAFF01 /* BrowserAddress.swift */,
+				FB3E31184505CFF6C613B733 /* BrowserWindowView.swift */,
+			);
+			path = Browser;
+			sourceTree = "<group>";
+		};
 		737BAF914332216E9A8A6866 = {
 			isa = PBXGroup;
 			children = (
@@ -182,6 +214,7 @@
 				9B61566C081562D3C499EFBC /* TestsVision */,
 				CB098734B4422762861D09F0 /* TightbeamTuner */,
 				0A950DA2080FA5B49FD022BA /* TightbeamTunerVision */,
+				35CE3F79EDF994ACA8086EBE /* UITestsVision */,
 				B5C103E43EBFC8DAED02EEA0 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -215,6 +248,7 @@
 				CC9CFE0F84962B04E6A9B33D /* TightbeamTunerTests.xctest */,
 				7B8D9D4A9AF12962904C5141 /* TightbeamTunerVision.app */,
 				871CCBB6F96EE5C39A56AA51 /* TightbeamTunerVisionTests.xctest */,
+				9CA914FD34C80383EEABBCBC /* TightbeamTunerVisionUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -284,6 +318,24 @@
 			productName = TightbeamTuner;
 			productReference = 43CC7B3106FAD04288027279 /* TightbeamTuner.app */;
 			productType = "com.apple.product-type.application";
+		};
+		3EBE5992FAA60063A3627A17 /* TightbeamTunerVisionUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CC5711BA2A13D76AD2B4259A /* Build configuration list for PBXNativeTarget "TightbeamTunerVisionUITests" */;
+			buildPhases = (
+				CC289AA96DBB054661A3C06D /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				27412874A932A60CA4CBBC64 /* PBXTargetDependency */,
+			);
+			name = TightbeamTunerVisionUITests;
+			packageProductDependencies = (
+			);
+			productName = TightbeamTunerVisionUITests;
+			productReference = 9CA914FD34C80383EEABBCBC /* TightbeamTunerVisionUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 		50D4977A452B8EC14956B2B0 /* TightbeamTunerVision */ = {
 			isa = PBXNativeTarget;
@@ -355,6 +407,9 @@
 					2E4B078686340D9426C89477 = {
 						ProvisioningStyle = Automatic;
 					};
+					3EBE5992FAA60063A3627A17 = {
+						TestTargetID = 50D4977A452B8EC14956B2B0;
+					};
 					50D4977A452B8EC14956B2B0 = {
 						ProvisioningStyle = Automatic;
 					};
@@ -383,6 +438,7 @@
 				91E3958714714D63C66D7754 /* TightbeamTunerTests */,
 				50D4977A452B8EC14956B2B0 /* TightbeamTunerVision */,
 				79058A1A41C77796E741036E /* TightbeamTunerVisionTests */,
+				3EBE5992FAA60063A3627A17 /* TightbeamTunerVisionUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -431,6 +487,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				2FD7202EB3B33F53E56C8B21 /* Agent.swift in Sources */,
+				50D72A0C226BFC04F3C707DD /* BrowserAddress.swift in Sources */,
+				F0672055D9B794B736B1DE46 /* BrowserWindowView.swift in Sources */,
 				9ECD27FB3E476460ACCE8088 /* ChatHostBridge.swift in Sources */,
 				1D74BAE0ECB3975D487FEC95 /* ChatWebView.swift in Sources */,
 				FD05DD579A65DA3B8414FBCF /* Connection.swift in Sources */,
@@ -473,6 +531,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CC289AA96DBB054661A3C06D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0B98BE9ED89F6E82FE43F48E /* VisionBrowserAndPasteUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E7916AB8D4B9487FA74D4F0E /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -485,6 +551,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		27412874A932A60CA4CBBC64 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 50D4977A452B8EC14956B2B0 /* TightbeamTunerVision */;
+			targetProxy = BA5ACB3F3C0A9031E10E6D02 /* PBXContainerItemProxy */;
+		};
 		C4094B0FA1E0AD63B01B1257 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 2E4B078686340D9426C89477 /* TightbeamTuner */;
@@ -521,6 +592,24 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "co.clicketyclacks.tightbeam-tuner";
 				SDKROOT = xros;
 				TARGETED_DEVICE_FAMILY = 7;
+				XROS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
+		1A893F650AB51481986AEB36 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "co.clicketyclacks.tightbeam-tuner.vision.uitests";
+				SDKROOT = xros;
+				TARGETED_DEVICE_FAMILY = 7;
+				TEST_TARGET_NAME = TightbeamTunerVision;
 				XROS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Debug;
@@ -651,6 +740,24 @@
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		6A3B01754B3263406798E77F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "co.clicketyclacks.tightbeam-tuner.vision.uitests";
+				SDKROOT = xros;
+				TARGETED_DEVICE_FAMILY = 7;
+				TEST_TARGET_NAME = TightbeamTunerVision;
+				XROS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Release;
 		};
@@ -840,6 +947,15 @@
 			buildConfigurations = (
 				9971E4169EEDEEE085675416 /* Debug */,
 				36460EBFEBB44331126FB3B6 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		CC5711BA2A13D76AD2B4259A /* Build configuration list for PBXNativeTarget "TightbeamTunerVisionUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1A893F650AB51481986AEB36 /* Debug */,
+				6A3B01754B3263406798E77F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

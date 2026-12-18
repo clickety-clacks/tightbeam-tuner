@@ -39,6 +39,25 @@ struct TightbeamTunerVisionApp: App {
             }
         }
 
+        // Each typed address opens its own window. Over the Immersive Space it is an ordinary
+        // window beside the panels, so the page keeps the system's window controls, keyboard and
+        // text editing.
+        WindowGroup(id: VisionWindowID.browser, for: BrowserWindowRequest.self) { $request in
+            if let request {
+                BrowserWindowView(url: request.url)
+                    .id(request.id)
+                    .preferredColorScheme(preferredScheme)
+            }
+        }
+        .defaultSize(width: 1040, height: 780)
+        // Beside the agent list rather than over it, so another address can be typed.
+        .defaultWindowPlacement { _, context in
+            guard let spotlight = context.windows.first(where: { $0.id == VisionWindowID.spotlight }) else {
+                return WindowPlacement()
+            }
+            return WindowPlacement(.trailing(spotlight))
+        }
+
         ImmersiveSpace(id: VisionWindowID.immersive) {
             VisionImmersiveSceneView(model: model)
                 .tint(Color(.accent))
