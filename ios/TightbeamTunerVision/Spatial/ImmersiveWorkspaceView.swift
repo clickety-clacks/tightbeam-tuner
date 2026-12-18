@@ -140,6 +140,8 @@ private final class ImmersiveSceneRig {
     var indicatorAnimator = PeripheralIndicatorAnimator()
     var indicatorTargets: [String: PeripheralIndicatorTarget] = [:]
     var fisting = FistingGesture()
+    /// The wind the indicators make as the ring forms and lets go.
+    var fistingSound = FistingSound()
     /// Pinches on indicators, telling short from long.
     var pinchHolds: [String: IndicatorPinchHold] = [:]
     /// The latest pinch on each indicator, until it is picked up or let go.
@@ -175,6 +177,7 @@ private final class ImmersiveSceneRig {
         indicatorTargets = [:]
         indicatorAnimator = PeripheralIndicatorAnimator()
         fisting.reset()
+        fistingSound.reset()
         pinchHolds = [:]
         pinchLocations = [:]
         carry = nil
@@ -595,6 +598,14 @@ struct ImmersiveWorkspaceView: View {
             let hidden = rig.indicatorOpacityOverride[agentID] ?? 1
             indicator.entity.components.set(OpacityComponent(opacity: item.opacity * hidden))
         }
+        // Each indicator in sight sounds from itself as it is pulled to the fist and as it goes back.
+        rig.fistingSound.update(
+            isGathered: fist != nil,
+            indicators: rig.indicatorAnimator.items.compactMap { agentID, item in
+                let shown = item.opacity * (rig.indicatorOpacityOverride[agentID] ?? 1)
+                return shown > FistingSound.audibleOpacity ? rig.indicatorEntities[agentID]?.entity : nil
+            }
+        )
     }
 
     private func makeIndicatorEntity(for agentID: String, side: PeripheralEdgeSide) -> IndicatorEntity {
