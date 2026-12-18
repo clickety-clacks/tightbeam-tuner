@@ -583,6 +583,7 @@
 				};
 			};
 			buildConfigurationList = 126666976D90F45A0BB03B6D /* Build configuration list for PBXProject "TightbeamTuner" */;
+			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -597,7 +598,6 @@
 				256C56C6413026AE82712303 /* XCRemoteSwiftPackageReference "swift-nio-ssh" */,
 			);
 			preferredProjectObjectVersion = 77;
-			productRefGroup = B5C103E43EBFC8DAED02EEA0 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
