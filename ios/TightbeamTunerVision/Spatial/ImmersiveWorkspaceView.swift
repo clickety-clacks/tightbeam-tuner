@@ -784,6 +784,10 @@ private struct ImmersiveChatPopoverCard: View {
                 .contentShape(.rect)
                 .onTapGesture(perform: onDismiss)
             popover.content
+                .environment(\.composerPopoverRoom, CGSize(
+                    width: windowSize.width - 2 * Self.margin,
+                    height: max(0, popover.source.minY - Self.arrowGap - Self.margin)
+                ))
                 .fixedSize()
                 .glassBackgroundEffect(in: .rect(cornerRadius: 24, style: .continuous))
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }

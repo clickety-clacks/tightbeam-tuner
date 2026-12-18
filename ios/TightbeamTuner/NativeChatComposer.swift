@@ -624,6 +624,8 @@ struct ComposerPopoverHost {
 
 extension EnvironmentValues {
     @Entry var composerPopoverHost: ComposerPopoverHost?
+    /// The most room a popover from the host can take.
+    @Entry var composerPopoverRoom = CGSize(width: CGFloat.infinity, height: .infinity)
 }
 
 /// The add button's menu choices, for a popover: Paste and the Photo Library. The system photo
@@ -633,6 +635,7 @@ private struct AttachmentOptions: View {
     let maxSelectionCount: Int?
     let onPaste: ([NSItemProvider]) -> Void
     @State private var showingLibrary = false
+    @Environment(\.composerPopoverRoom) private var room
 
     var body: some View {
         if showingLibrary {
@@ -646,7 +649,7 @@ private struct AttachmentOptions: View {
                 Label("Photo Library", systemImage: "photo.on.rectangle")
             }
             .photosPickerStyle(.inline)
-            .frame(width: 560, height: 520)
+            .frame(width: min(560, room.width), height: min(520, room.height))
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 PasteButton(supportedContentTypes: [.image], payloadAction: onPaste)
