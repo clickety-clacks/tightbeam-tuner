@@ -110,8 +110,11 @@ private final class ImmersiveSceneRig {
     /// The rest of the scene fading back, and the white circle round the fist, while it gathers.
     var gatherLook = GatherLook()
     let gatherRing = GatherRingEntity()
-    /// Where the gather circle was last drawn, kept while it fades out after the fist opens.
-    var gatherRingPlacement: (center: SIMD2<Float>, radius: Float, distance: Float)?
+    /// The gather circle as last drawn, kept while it fades out after the fist opens.
+    var gatherRingPlacement: GatherRing?
+    #if DEBUG
+    var uiTestGatherArm = UITestGatherArm()
+    #endif
     /// Agent name badges over the windows in view during a gather, by agent ID.
     let gatherBadgeRoot = Entity()
     var gatherBadges: [String: Entity] = [:]
@@ -585,33 +588,32 @@ struct ImmersiveWorkspaceView: View {
             return SIMD3(local.x, local.y, local.z)
         }
         #if DEBUG
-        let uiTestFist = rig.uiTestGather.fist(deltaTime: deltaTime)
+        let handInHead = fist.map { $0.hand.mapped(inHead) }
+            ?? rig.uiTestGatherArm.hand(deltaTime: deltaTime, head: head, on: rig.indicatorHead)
         #else
-        let uiTestFist: SIMD3<Float>? = nil
+        let handInHead = fist.map { $0.hand.mapped(inHead) }
         #endif
-        let fistInHead: SIMD3<Float>? = fist.map { inHead($0.hand.palmCenter) } ?? uiTestFist
-        // The hand and forearm, so the ring is drawn in front of them.
-        let arm = fist.map { fist in
-            PeripheralIndicatorRing.armBalls(fist.hand).map {
-                PeripheralIndicatorRing.ArmBall(center: inHead($0.center), radius: $0.radius)
-            }
-        } ?? []
-        // The flags as drawn, so each sits on the circle round the fist.
+        // The flags and tabs as drawn, so the circle round the fist never crosses one.
         let flags = rig.indicatorEntities.compactMapValues { indicator -> SIMD2<Float>? in
             let size = indicator.model.flagSize
             guard size.width > 0 else { return nil }
             let half = SIMD2(Float(size.width), Float(size.height)) / 2 / Self.pointsPerMeter / PeripheralIndicatorLayout.distance
             return SIMD2(atan(half.x), atan(half.y))
         }
-        let ring = fistInHead.map { PeripheralIndicatorRing.arrange(natural: targets, fist: $0, arm: arm, flags: flags) }
+        let up = simd_normalize(inHead(SIMD3(head.columns.3.x, head.columns.3.y + 1, head.columns.3.z)))
+        let ring = handInHead.map { PeripheralIndicatorRing.arrange(natural: targets, hand: $0, up: up, flags: flags) }
         let shown = ring?.targets ?? targets
         rig.indicatorAnimator.step(toward: shown, deltaTime: deltaTime)
-        if let fistInHead, let ring {
-            rig.gatherRingPlacement = (HeadSpace.angles(of: fistInHead), ring.radius, ring.distance)
+        if let target = ring?.ring {
+            if rig.gatherLook.isGathering {
+                rig.gatherRingPlacement?.step(toward: target, deltaTime: deltaTime)
+            } else {
+                rig.gatherRingPlacement = target
+            }
         }
         // A gather begins when the ring forms and ends when the fist lets it go.
-        rig.gatherLook.step(gathering: fistInHead != nil, deltaTime: deltaTime)
-        applyGatherLook(head: head)
+        rig.gatherLook.step(gathering: ring != nil, deltaTime: deltaTime)
+        applyGatherLook()
 
         var removed: [String] = []
         let faded = rig.indicatorEntities.keys.filter { rig.indicatorAnimator.items[$0] == nil }
@@ -642,6 +644,11 @@ struct ImmersiveWorkspaceView: View {
         #if DEBUG
         reportGather(deltaTime: deltaTime)
         rig.uiTestClosedPages.update(model, drawnTabs: Set(drawnFlags.keys), deltaTime: deltaTime)
+        rig.uiTestGatherArm.report(
+            deltaTime: deltaTime, head: head, ring: rig.gatherRingPlacement,
+            lineOpacity: rig.gatherRing.entity.components[OpacityComponent.self]?.opacity ?? 0,
+            flags: rig.indicatorEntities.mapValues { ($0.entity, $0.model) }
+        )
         #endif
         // Each indicator in sight sounds from itself as it is pulled to the fist and as it goes back.
         rig.fistingSound.update(
@@ -655,9 +662,9 @@ struct ImmersiveWorkspaceView: View {
 
     /// While a fist gathers the indicators, everything else fades to a quarter: the chat and
     /// browser windows with their titles, bars and flames, the search field and the arm list. A
-    /// window being carried out of the ring stays as it is. The circle the indicators sit on is
+    /// window being carried out of the ring stays as it is. The circle under the indicators is
     /// drawn round the fist.
-    private func applyGatherLook(head: simd_float4x4) {
+    private func applyGatherLook() {
         let opacity = rig.gatherLook.sceneOpacity
         func dim(_ entity: Entity, to opacity: Float) {
             if opacity < 1 {
@@ -672,13 +679,7 @@ struct ImmersiveWorkspaceView: View {
         dim(rig.hudHead, to: opacity)
         dim(rig.palmPanel, to: opacity)
         if let placement = rig.gatherRingPlacement {
-            rig.gatherRing.update(
-                center: placement.center,
-                radius: placement.radius,
-                distance: placement.distance,
-                opacity: rig.gatherLook.amount,
-                head: head
-            )
+            rig.gatherRing.update(placement, amount: rig.gatherLook.amount)
         }
     }
 
@@ -784,7 +785,7 @@ struct ImmersiveWorkspaceView: View {
             UITestGather.Panel(name: key, quad: GatherBadgeClearance.Quad(entity, size: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize))
         }
         rig.uiTestGather.report(
-            deltaTime: deltaTime, eye: SIMD3(head.x, head.y, head.z), badges: badges,
+            deltaTime: deltaTime, arm: rig.uiTestGatherArm, eye: SIMD3(head.x, head.y, head.z), badges: badges,
             flags: drawnFlags.map { UITestGather.Panel(name: $0, quad: $1) }, ring: rig.gatherRing.outline ?? [], windows: windows
         )
     }

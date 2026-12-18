@@ -33,8 +33,19 @@ final class GatherBadgeClearanceTests: XCTestCase {
         [badge("a", azimuth: -0.62), badge("b", azimuth: 0, width: 420), badge("c", azimuth: 0.62, distance: 1.1)]
     }
 
-    /// The ring and flags drawn round `fist` as the app draws them, the ring then turned by `tilt`.
-    private func blockers(fist: SIMD3<Float>, tilt: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)) throws -> [[SIMD3<Float>]] {
+    /// A fist with its forearm pointing toward `forearm`.
+    private func hand(_ palm: SIMD3<Float>, forearm: SIMD3<Float>) -> HandJointSample {
+        let along = simd_normalize(forearm)
+        let knuckle = palm + along * 0.035, tip = palm + along * 0.01, wrist = palm - along * 0.05
+        return HandJointSample(
+            wrist: wrist, palmCenter: palm, indexKnuckle: knuckle, indexTip: tip, middleKnuckle: knuckle, middleTip: tip,
+            ringKnuckle: knuckle, ringTip: tip, littleKnuckle: knuckle, littleTip: tip, forearm: wrist - along * 0.12
+        )
+    }
+
+    /// The ring and flags drawn round `fist` as the app draws them, with the arm pointing ahead
+    /// and a little up, or toward `forearm`.
+    private func blockers(fist: SIMD3<Float>, forearm: SIMD3<Float> = SIMD3(-0.15, 0.3, -0.2)) throws -> [[SIMD3<Float>]] {
         let windows = [("left", Float(-2.2)), ("right", 1.9), ("site", 2.8)].map { key, azimuth in
             let direction = SIMD3(sin(azimuth), 0, -cos(azimuth)) * 1.4
             let turn = simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0))
@@ -45,15 +56,14 @@ final class GatherBadgeClearanceTests: XCTestCase {
         }
         let natural = PeripheralIndicatorLayout.layout(windows: windows, agentList: nil, headTransform: head)
         let ring = PeripheralIndicatorRing.arrange(
-            natural: natural, fist: fist,
+            natural: natural, hand: hand(fist, forearm: forearm), up: SIMD3(0, 1, 0),
             flags: flagSizes.mapValues { SIMD2(atan(Float($0.width) / 2720), atan(Float($0.height) / 2720)) }
         )
         XCTAssertEqual(ring.targets.count, 3)
         let root = Entity()
         root.transform = Transform(matrix: head)
         root.addChild(circle.entity)
-        circle.update(center: HeadSpace.angles(of: fist), radius: ring.radius, distance: ring.distance, opacity: 1, head: head)
-        circle.entity.orientation *= tilt
+        circle.update(ring.ring, amount: 1)
         let flags = ring.targets.map { target -> GatherBadgeClearance.Quad in
             let flag = Entity()
             root.addChild(flag)
@@ -80,15 +90,15 @@ final class GatherBadgeClearanceTests: XCTestCase {
         try checkBadges()
     }
 
-    /// The ring need not face the eye.
-    func testBadgesAreClearOfATiltedRing() throws {
-        try checkBadges(tilt: simd_quatf(angle: -1.1, axis: SIMD3(1, 0, 0)) * simd_quatf(angle: 0.5, axis: SIMD3(0, 1, 0)))
+    /// The ring lies on the arm, so it is seen tilted, edge-on or flat.
+    func testBadgesAreClearHoweverTheArmPoints() throws {
+        for forearm in [SIMD3<Float>(0, 0, -1), SIMD3(-1, 0, -0.3), SIMD3(-1, 1, -0.2), SIMD3(0, 1, 0)] { try checkBadges(forearm: forearm) }
     }
 
-    private func checkBadges(tilt: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)) throws {
+    private func checkBadges(forearm: SIMD3<Float> = SIMD3(-0.15, 0.3, -0.2)) throws {
         var moved = 0
         for fist in fists {
-            let blockers = try blockers(fist: fist, tilt: tilt)
+            let blockers = try blockers(fist: fist, forearm: forearm)
             let offsets = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eye)
             var drawn: [GatherBadgeClearance.Quad] = []
             for badge in badges {

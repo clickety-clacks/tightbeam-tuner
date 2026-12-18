@@ -1,8 +1,8 @@
 import XCTest
 
 /// Enters Immersive with two browser windows and four chats floating, first with no fist and then
-/// holding one low in front of the head and then off to the left, which the app does when launched
-/// for this test since the simulator tracks no hands. The space's panels are not exposed to UI
+/// holding one low in front of the head with the arm pointing several ways and then off to the
+/// left, which the app does when launched for this test since the simulator tracks no hands. The space's panels are not exposed to UI
 /// tests, so during the gather the app measures what it has drawn and reports it: every name badge
 /// must be clear of the ring, its flags, the windows and the other badges, and one nothing is in
 /// front of must be where it belongs. To see it, with the browser windows' tabs beside the chats' flags, capture
@@ -66,35 +66,42 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
     }
 
     func testBadgesStayClearOfTheRingWithAChatInFront() throws {
-        try openImmersive(gatherAt: Self.fists)
+        try openImmersive(holding: Self.poses)
         try checkBadges(front: "Tabs Fourth Agent")
     }
 
     func testBadgesStayClearOfTheRingWithABrowserWindowInFront() throws {
-        try openImmersive(gatherAt: Self.fists, browserInFront: true)
+        try openImmersive(holding: Self.poses, browserInFront: true)
         try checkBadges(front: "127.0.0.1")
     }
 
-    /// Low in front of the middle window, then in front of the one on the left.
-    private static let fists = "0.06,-0.12,-0.42 -0.24,-0.1,-0.42"
+    /// The palm's place from the eye in meters and the way the forearm points: low in front of the
+    /// middle window, then in front of the one on the left.
+    private static let poses = [
+        ("ahead", "0.06,-0.12,-0.42,0,0,-1"),
+        ("across the body", "0.06,-0.12,-0.42,-1,0,-0.3"),
+        ("across the body and up", "0.06,-0.12,-0.42,-1,1,-0.2"),
+        ("upright", "0.06,-0.12,-0.42,0,1,0"),
+        ("upright on the left", "-0.24,-0.1,-0.42,0,1,0"),
+    ]
 
     private func checkBadges(front: String) throws {
-        // Each fist is held for 8 seconds; by 5 everything is at rest.
-        for fist in 0...1 {
+        // Each pose is held for 10 seconds; by 6 everything is at rest.
+        for (pose, (name, _)) in Self.poses.enumerated() {
             XCTAssertTrue(
-                waitFor(timeout: 40) { requests.reports.filter { $0.fist == fist && $0.held > 5 }.count >= 3 },
-                "No reports with the fist at place \(fist): \(String(describing: requests.reports.last))"
+                waitFor(timeout: 60) { requests.reports.filter { $0.pose == pose && $0.held > 6 }.count >= 3 },
+                "No reports with the arm \(name): \(String(describing: requests.reports.last))"
             )
-            for report in requests.reports where report.fist == fist && report.held > 5 {
-                XCTAssertEqual(report.badges.count, 3, "\(report)")
-                XCTAssertGreaterThanOrEqual(report.flags, 3, "\(report)")
-                for badge in report.badges { XCTAssertLessThan(badge.covered, 0.0001, "\(badge) in \(report)") }
+            for report in requests.reports where report.pose == pose && report.held > 6 {
+                XCTAssertEqual(report.badges.count, 3, "\(name): \(report)")
+                XCTAssertGreaterThanOrEqual(report.flags, 3, "\(name): \(report)")
+                for badge in report.badges { XCTAssertLessThan(badge.covered, 0.0001, "\(name): \(badge) in \(report)") }
                 let moved = report.badges.filter { $0.moved > 0.005 }.map(\.name)
-                if fist == 0 {
-                    XCTAssertEqual(moved, [front], "Only the window behind the fist moves its badge: \(report)")
+                if pose < Self.poses.count - 1 {
+                    XCTAssertEqual(moved, [front], "\(name): only the window behind the fist moves its badge: \(report)")
                 } else {
-                    XCTAssertFalse(moved.contains(front), "Nothing is in front of it now: \(report)")
-                    XCTAssertEqual(moved.count, 1, "The badge on the left moves: \(report)")
+                    XCTAssertFalse(moved.contains(front), "\(name): nothing is in front of it now: \(report)")
+                    XCTAssertEqual(moved.count, 1, "\(name): the badge on the left moves: \(report)")
                 }
             }
         }
@@ -112,11 +119,11 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
         XCTAssertEqual(closedPages.report?["left"], "0", "Closed pages are still there")
     }
 
-    private func openImmersive(gatherAt fists: String? = nil, browserInFront: Bool = false, closingPages: Bool = false) throws {
+    private func openImmersive(holding poses: [(String, String)] = [], browserInFront: Bool = false, closingPages: Bool = false) throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
-        if let fists {
-            app.launchEnvironment["TUNER_UITEST_FORCE_GATHER"] = fists
+        if !poses.isEmpty {
+            app.launchEnvironment["TUNER_UITEST_GATHER_ARM"] = poses.map(\.1).joined(separator: " ")
             app.launchEnvironment["TUNER_UITEST_GATHER_REPORT"] = server.url("/gather").absoluteString
         }
         if closingPages { app.launchEnvironment["TUNER_UITEST_CLOSE_PAGES"] = server.url("/closed").absoluteString }
@@ -158,7 +165,7 @@ private struct GatherReport: Decodable {
         let moved: Float
     }
 
-    let fist: Int
+    let pose: Int
     let held: Float
     let flags: Int
     let badges: [Badge]
