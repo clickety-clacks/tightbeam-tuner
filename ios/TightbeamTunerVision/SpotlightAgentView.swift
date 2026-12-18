@@ -175,7 +175,7 @@ struct SpotlightAgentView: View {
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(Color.nordicSecondaryText)
 
-            TextField("Search agents...", text: $query)
+            TextField("Search agents or URL", text: $query)
                 .font(TunerTypography.title)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

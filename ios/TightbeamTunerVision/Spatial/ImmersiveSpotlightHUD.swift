@@ -19,14 +19,26 @@ struct ImmersiveSpotlightHUD: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
 
-    static let fieldHeight: CGFloat = 44
-    static let width: CGFloat = 340
+    /// The field, its matches and the exit button are drawn at three quarters of their first size.
+    static let scale: CGFloat = 0.75
+    static let fieldHeight: CGFloat = 44 * scale
+    /// The field and the exit button beside it. The field is wider than at first, even at the
+    /// smaller scale.
+    static let width: CGFloat = 440
     /// Room under the field for the grab handle, before the rotate buttons.
-    static let handleGap: CGFloat = 40
-    static let rowHeight: CGFloat = 44
+    static let handleGap: CGFloat = 40 * scale
+    static let rowHeight: CGFloat = 44 * scale
     static let rowLimit = 5
     /// Between the field and the nearest match above it.
-    static let listGap: CGFloat = 8
+    static let listGap: CGFloat = 8 * scale
+    static let spacing: CGFloat = 8 * scale
+    static let horizontalPadding: CGFloat = 14 * scale
+    static let strokeWidth: CGFloat = 1.5 * scale
+    static let iconSize: CGFloat = 15 * scale
+    static let textSize: CGFloat = 17 * scale
+    static let nameSize: CGFloat = 16 * scale
+    static let detailsSize: CGFloat = 12 * scale
+    static let placeholder = "Search agents or URL"
     /// The matches above the field: a typed web address's row and up to `rowLimit` agents.
     static let listHeight: CGFloat = listGap + rowHeight * CGFloat(rowLimit + 1)
     static let size = CGSize(width: width, height: fieldHeight + listHeight * 2)
@@ -55,7 +67,12 @@ struct ImmersiveSpotlightHUD: View {
             VStack(alignment: .leading, spacing: 0) {
                 Spacer(minLength: 0)
                 ForEach(rows.reversed()) { agent in
-                    ImmersiveAgentRow(agent: agent) {
+                    ImmersiveAgentRow(
+                        agent: agent,
+                        nameSize: Self.nameSize,
+                        detailsSize: Self.detailsSize,
+                        horizontalPadding: Self.horizontalPadding
+                    ) {
                         query = ""
                         onOpenAgent(agent)
                     }
@@ -94,7 +111,7 @@ struct ImmersiveSpotlightHUD: View {
     }
 
     private var fieldRow: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Self.spacing) {
             searchField
             HUDIconButton(systemImage: "arrow.down.right.and.arrow.up.left", label: "Exit Immersive") {
                 onExitImmersive()
@@ -103,16 +120,16 @@ struct ImmersiveSpotlightHUD: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Self.spacing) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: Self.iconSize, weight: .medium))
                 .accessibilityHidden(true)
 
-            TextField(text: $query, prompt: Text("Search agents").foregroundStyle(.white.opacity(0.6))) {
-                Text("Search agents")
+            TextField(text: $query, prompt: Text(Self.placeholder).foregroundStyle(.white.opacity(0.6))) {
+                Text(Self.placeholder)
             }
             .textFieldStyle(.plain)
-            .font(.system(size: 17))
+            .font(.system(size: Self.textSize))
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .submitLabel(.go)
@@ -130,17 +147,17 @@ struct ImmersiveSpotlightHUD: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 15))
+                        .font(.system(size: Self.iconSize))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, Self.horizontalPadding)
         .frame(height: Self.fieldHeight)
         .background {
             Capsule(style: .continuous)
-                .strokeBorder(.white, lineWidth: 1.5)
+                .strokeBorder(.white, lineWidth: Self.strokeWidth)
         }
         .contentShape(.hoverEffect, Capsule(style: .continuous))
     }
@@ -151,7 +168,7 @@ struct ImmersiveSpotlightHUD: View {
     }
 
     private var rotateButtons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Self.spacing) {
             HUDIconButton(systemImage: "rotate.left", label: "Rotate workspace left") {
                 onRotateTurntableStep(-Self.rotateStepRadians)
             }
@@ -171,10 +188,10 @@ private struct HUDIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: ImmersiveSpotlightHUD.iconSize, weight: .semibold))
                 .frame(width: ImmersiveSpotlightHUD.fieldHeight, height: ImmersiveSpotlightHUD.fieldHeight)
                 .background {
-                    Circle().strokeBorder(.white, lineWidth: 1.5)
+                    Circle().strokeBorder(.white, lineWidth: ImmersiveSpotlightHUD.strokeWidth)
                 }
                 .contentShape(Circle())
                 .hoverEffect()
@@ -193,15 +210,15 @@ private struct ImmersiveAddressRow: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Open in Browser")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: ImmersiveSpotlightHUD.nameSize, weight: .semibold))
                 Text(url.absoluteString)
-                    .font(.system(size: 12))
+                    .font(.system(size: ImmersiveSpotlightHUD.detailsSize))
                     .truncationMode(.middle)
                     .opacity(0.85)
             }
             .lineLimit(1)
             .shadow(color: .black.opacity(0.55), radius: 2)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, ImmersiveSpotlightHUD.horizontalPadding)
             .frame(maxWidth: .infinity, minHeight: ImmersiveSpotlightHUD.rowHeight, alignment: .leading)
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .hoverEffect(.highlight)
@@ -217,6 +234,7 @@ struct ImmersiveAgentRow: View {
     var rowHeight: CGFloat = ImmersiveSpotlightHUD.rowHeight
     var nameSize: CGFloat = 16
     var detailsSize: CGFloat = 12
+    var horizontalPadding: CGFloat = 14
     let action: () -> Void
 
     var body: some View {
@@ -232,7 +250,7 @@ struct ImmersiveAgentRow: View {
             }
             .lineLimit(1)
             .shadow(color: .black.opacity(0.55), radius: 2)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, horizontalPadding)
             .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .hoverEffect(.highlight)

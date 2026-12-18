@@ -41,8 +41,16 @@ final class SpatialTurntableController {
     nonisolated static let arcSpacingRadians: Float = 36.0 * .pi / 180.0
     nonisolated static let defaultWindowSize = CGSize(width: 680, height: 760)
 
-    /// Default lower-left / front-left head-space offset (~1.17m away) keeping central gaze clear.
-    nonisolated static let defaultSpotlightHUDOffset = SIMD3<Float>(-0.38, -0.14, -1.10)
+    /// How far below eye level the search field HUD starts, straight ahead, until it is dragged.
+    nonisolated static let defaultSpotlightHUDPitch: Float = 22 * .pi / 180
+    /// How far from the head the search field HUD starts, until it is dragged.
+    nonisolated static let defaultSpotlightHUDDistance: Float = 1.1
+    /// Straight ahead of the head and low in view, 22° below eye level and 1.1 m away.
+    nonisolated static let defaultSpotlightHUDOffset = SIMD3<Float>(
+        0,
+        -defaultSpotlightHUDDistance * sin(defaultSpotlightHUDPitch),
+        -defaultSpotlightHUDDistance * cos(defaultSpotlightHUDPitch)
+    )
 
     /// Nearest a panel's center may come to the user's head.
     nonisolated static let headClearance: Float = 0.35
