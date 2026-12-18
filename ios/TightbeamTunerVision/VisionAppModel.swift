@@ -9,10 +9,10 @@ enum ChatFlameState: String, Equatable, Hashable, Sendable {
 }
 
 enum VisionWindowID {
-    static let spotlight = "vision-spotlight"
-    static let chat = "vision-chat"
+    /// Tuner's one window outside the Immersive Space: the agent list beside a chat or web page.
+    /// Keeps the id the agent list window had before, so a window the system saved then opens it.
+    static let main = "vision-spotlight"
     static let immersive = "vision-immersive"
-    static let browser = "vision-browser"
 }
 
 enum SpotlightAgentSearch {
@@ -60,13 +60,18 @@ final class VisionAppModel {
 
     let store: TunerStore
     let repliedFeed: RepliedFeed
-    /// Pages opened in browser windows, offered back as the agent search fields are typed in.
+    /// Pages opened in the browser, offered back as the agent search fields are typed in.
     let browserHistory: BrowserHistory
+    /// The chats floating in the Immersive Space. They stay open between visits: the window outside
+    /// shows one chat or page at a time and has no set of its own.
     var openChatIDs: [String] = []
-    /// Browser windows open now, in the order they opened: ordinary windows in the Shared Space,
-    /// panels in the Immersive Space.
+    /// The web pages floating in the Immersive Space, in the order they opened.
     var openBrowsers: [BrowserWindowRequest] = []
+    /// The web page on the right of the window outside the Immersive Space, in place of a chat.
+    private(set) var shownPage: BrowserWindowRequest?
     var isImmersiveActive = false
+    /// The system has been asked to open the Immersive Space and has not answered yet.
+    private(set) var isOpeningImmersive = false
     /// The window to bring in front in the Immersive Space: an agent ID, or a browser window's key.
     var pendingFocusAgentID: String?
     var showingSettings = false
@@ -86,15 +91,19 @@ final class VisionAppModel {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var feedTask: Task<Void, Never>?
     @ObservationIgnored private var activeFeedConnection: Connection?
-    @ObservationIgnored private var suppressSharedWindowClose = false
-    @ObservationIgnored private var sharedWindowsNeedRestore = false
+    /// The window outside closed for a visit to the Immersive Space and has not come back yet.
+    @ObservationIgnored private(set) var isWindowClosedForImmersive = false
     /// Counts visits to the Immersive Space. The system can tell a visit's view that it
     /// disappeared only after the next visit has begun, and what one visit has left to do must not
-    /// touch the next: windows reopened then take the keyboard from the Immersive Space.
+    /// touch the next: a window opened then takes the keyboard from the Immersive Space.
     @ObservationIgnored private(set) var immersiveVisit = 0
-    @ObservationIgnored private var chatsToRestore: [String] = []
-    /// Each open browser window's page, kept here so the page, its history and anything typed in
-    /// it carry over when the window moves between the Shared Space and the Immersive Space.
+    /// The last visit that ended, which can be before the system reports that it opened.
+    @ObservationIgnored private var endedImmersiveVisit = 0
+    /// The agent chosen in the list when the visit began. Opening an agent in the Immersive Space
+    /// chooses it too.
+    @ObservationIgnored private var selectedIDBeforeImmersive: String?
+    /// Each open web page, kept here so the page, its history and anything typed in it carry over
+    /// when it moves between the window outside and the Immersive Space.
     @ObservationIgnored private var browserPages: [UUID: BrowserPage] = [:]
 
     init(
@@ -111,7 +120,8 @@ final class VisionAppModel {
         self.photoDrafts = photoDrafts
         self.textDrafts = defaults.data(forKey: Self.draftsKey)
             .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
-        // On visionOS, keep open chat windows visible in Replies so alternate indicators stay available.
+        // Chats floating in the Immersive Space stay listed in Replies, so their indicators stay
+        // available. Only the window outside marks a chat as shown.
         repliedFeed.updateShownSessionKey(nil)
     }
 
@@ -128,7 +138,6 @@ final class VisionAppModel {
     }
 
     func syncFeed() {
-        repliedFeed.updateShownSessionKey(nil)
         guard store.connection.isComplete else {
             feedTask?.cancel()
             feedTask = nil
@@ -183,24 +192,6 @@ final class VisionAppModel {
         pendingFocusAgentID = id
     }
 
-    func markSharedWindowOpened(_ agentID: String) {
-        if let agent = store.agents.first(where: { $0.id == agentID }) {
-            knownAgentNames[agentID] = agent.name
-        }
-        if !openChatIDs.contains(agentID) {
-            openChatIDs.append(agentID)
-            noteChatUse(agentID)
-        }
-    }
-
-    func markSharedWindowClosed(_ agentID: String) {
-        guard !isImmersiveActive, !suppressSharedWindowClose else { return }
-        openChatIDs.removeAll { $0 == agentID }
-        if pendingFocusAgentID == agentID {
-            pendingFocusAgentID = nil
-        }
-    }
-
     func closeChatWindow(for agentID: String) {
         openChatIDs.removeAll { $0 == agentID }
         if pendingFocusAgentID == agentID {
@@ -208,14 +199,44 @@ final class VisionAppModel {
         }
     }
 
-    /// Opens `url` in a new browser window and asks for it in front, like a newly opened chat.
+    /// Opens `url` where pages go: a new panel in front in the Immersive Space, like a newly opened
+    /// chat, or the right side of the window outside it.
     @discardableResult
     func openBrowser(_ url: URL) -> BrowserWindowRequest {
         let request = BrowserWindowRequest(url: url)
-        openBrowsers.append(request)
+        if isImmersiveActive {
+            addImmersiveBrowser(request)
+        } else {
+            showPage(request)
+        }
+        return request
+    }
+
+    private func addImmersiveBrowser(_ request: BrowserWindowRequest) {
+        if !openBrowsers.contains(where: { $0.id == request.id }) { openBrowsers.append(request) }
         noteChatUse(request.windowKey)
         pendingFocusAgentID = request.windowKey
-        return request
+    }
+
+    /// Shows `request`'s page on the right of the window outside the Immersive Space.
+    func showPage(_ request: BrowserWindowRequest) {
+        releaseShownPage(unless: request)
+        shownPage = request
+        store.selectedID = nil
+    }
+
+    /// The chat chosen in the list replaces a page on the right.
+    func showSelectedChat() {
+        releaseShownPage(unless: nil)
+        shownPage = nil
+    }
+
+    /// Drops the page on the right when it is neither kept on the right nor floating in the
+    /// Immersive Space.
+    private func releaseShownPage(unless kept: BrowserWindowRequest?) {
+        guard let old = shownPage, old.id != kept?.id,
+              !openBrowsers.contains(where: { $0.id == old.id }) else { return }
+        browserPages[old.id] = nil
     }
 
     /// The page shown in `request`'s window, made the first time it is asked for.
@@ -230,24 +251,10 @@ final class VisionAppModel {
         openBrowsers.first { $0.windowKey == key }
     }
 
-    /// A browser window appeared in the Shared Space showing `page`, perhaps restored by the
-    /// system at launch or back from the background.
-    func markSharedBrowserOpened(_ request: BrowserWindowRequest, showing page: BrowserPage) {
-        browserPages[request.id] = page
-        guard !openBrowsers.contains(where: { $0.id == request.id }) else { return }
-        openBrowsers.append(request)
-        noteChatUse(request.windowKey)
-    }
-
-    func markSharedBrowserClosed(_ request: BrowserWindowRequest) {
-        guard !isImmersiveActive, !suppressSharedWindowClose else { return }
-        closeBrowser(request.windowKey)
-    }
-
     func closeBrowser(_ key: String) {
         guard let request = browserRequest(forWindowKey: key) else { return }
         openBrowsers.removeAll { $0.id == request.id }
-        browserPages[request.id] = nil
+        if shownPage?.id != request.id { browserPages[request.id] = nil }
         if pendingFocusAgentID == key {
             pendingFocusAgentID = nil
         }
@@ -269,11 +276,6 @@ final class VisionAppModel {
         // This runs on every keystroke, and any write to the reply state redraws every window.
         guard repliedFeed.state.hasUnreadReply(agentID) else { return }
         repliedFeed.markOpened(agentID)
-    }
-
-    /// The open chats, the most recently used one first.
-    var openChatIDsByRecentUse: [String] {
-        chatUseOrder.filter(openChatIDs.contains)
     }
 
     private func noteChatUse(_ agentID: String) {
@@ -337,55 +339,71 @@ final class VisionAppModel {
         )
     }
 
-    func beginEnteringImmersive() {
+    /// The chat or page on the right joins the windows floating in the Immersive Space, in front.
+    /// Windows left open there on earlier visits are still there. Gives the new visit's number, or
+    /// nil while a visit is already opening or open, as after a second tap on the button.
+    func prepareToEnterImmersive() -> Int? {
+        guard !isOpeningImmersive, !isImmersiveActive else { return nil }
+        isOpeningImmersive = true
         immersiveVisit += 1
-        // Windows still waiting their turn to come back would open during the new visit.
-        chatsToRestore = []
-        suppressSharedWindowClose = true
+        selectedIDBeforeImmersive = store.selectedID
+#if DEBUG
+        // UI tests of the layout need several chats floating, which take several visits to collect.
+        if ProcessInfo.processInfo.environment["TUNER_UITEST_FLOAT_ALL_CHATS"] != nil {
+            for agent in store.agents { openAgent(id: agent.id) }
+        }
+#endif
+        if let page = shownPage {
+            addImmersiveBrowser(page)
+        } else if let agent = store.selectedAgent, chatURL(for: agent.id) != nil {
+            openAgent(agent)
+        }
+        return immersiveVisit
     }
 
-    func finishEnteringImmersive() {
+    /// The system answered for `visit`. True when the Immersive Space is open, and the window
+    /// outside closes while it is. The window stays when the space did not open, or when the visit
+    /// has ended already, as when the Digital Crown is pressed while the space is coming up.
+    func didEnterImmersive(visit: Int, opened: Bool) -> Bool {
+        isOpeningImmersive = false
+        guard opened, endedImmersiveVisit != visit else {
+            endedImmersiveVisit = visit
+            isImmersiveActive = false
+            return false
+        }
         isImmersiveActive = true
-        suppressSharedWindowClose = false
-        sharedWindowsNeedRestore = true
-    }
-
-    func cancelEnteringImmersive() {
-        isImmersiveActive = false
-        suppressSharedWindowClose = false
-    }
-
-    func beginExitingImmersive() {
-        isImmersiveActive = false
-        suppressSharedWindowClose = true
-    }
-
-    /// Ends `visit`, unless the next one has begun since.
-    func finishExitingImmersive(_ visit: Int) {
-        guard visit == immersiveVisit else { return }
-        isImmersiveActive = false
-        suppressSharedWindowClose = false
-    }
-
-    /// True once after each visit to the Immersive Space, so the Shared Space windows come back
-    /// exactly once whether the person left with the button or the system ended the space.
-    func takeSharedWindowRestore() -> Bool {
-        guard sharedWindowsNeedRestore else { return false }
-        sharedWindowsNeedRestore = false
-        chatsToRestore = openChatIDs
+        isWindowClosedForImmersive = true
+        // No chat is shown outside now, so replies to the one that was are listed again.
+        repliedFeed.updateShownSessionKey(nil)
         return true
     }
 
-    /// The next chat window to bring back. Windows return one at a time, each opened by the one
-    /// before it, because a window can only be placed beside windows that are already there.
-    func takeNextChatToRestore() -> String? {
-        chatsToRestore.isEmpty ? nil : chatsToRestore.removeFirst()
+    /// Ends `visit`, unless it has ended already or the next visit has begun since. True when the
+    /// window outside had closed for it, so the window comes back exactly once whether the person
+    /// left with the button or the system ended the space. The window then shows what was used last
+    /// in the Immersive Space; with nothing open there, it keeps the chat or page it had.
+    func takeWindowReturn(from visit: Int) -> Bool {
+        guard visit == immersiveVisit, endedImmersiveVisit != visit else { return false }
+        endedImmersiveVisit = visit
+        isImmersiveActive = false
+        guard isWindowClosedForImmersive else { return false }
+        isWindowClosedForImmersive = false
+        let lastUsed = openWindowKeysByRecentUse.first
+        if let lastUsed, let request = browserRequest(forWindowKey: lastUsed) {
+            showPage(request)
+        } else if let lastUsed, store.agents.contains(where: { $0.id == lastUsed }) {
+            showSelectedChat()
+            store.selectedID = lastUsed
+        } else {
+            store.selectedID = selectedIDBeforeImmersive
+        }
+        return true
     }
 
     private var repliedSnapshotRecentSessionKeys: [String] {
         var keys: [String] = []
         var seen = Set<String>()
-        for id in openChatIDs + store.recentAgents.map(\.id) {
+        for id in [store.selectedID].compactMap({ $0 }) + openChatIDs + store.recentAgents.map(\.id) {
             if seen.insert(id).inserted {
                 keys.append(id)
             }

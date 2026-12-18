@@ -1,5 +1,6 @@
 import Foundation
 import QuartzCore
+import RealityKit
 import SwiftUI
 import XCTest
 import simd
@@ -46,9 +47,16 @@ final class VisionArmPanelRenderTests: XCTestCase {
             makeAgent("s_4", "Indicator worker", archetype: "generic", harness: "claude", model: "sonnet", effort: "high"),
             makeAgent("s_5", "Browser windows", archetype: "generic", harness: "claude", model: "opus", effort: "medium"),
             makeAgent("s_6", "Titles and search", archetype: "generic", harness: "claude", model: "opus", effort: "high"),
+            makeAgent("s_7", "Sound designer", archetype: "generic", harness: "codex", model: "gpt", effort: "high"),
+            makeAgent("s_8", "Turntable physics", archetype: "generic", harness: "claude", model: "opus", effort: "high"),
+            makeAgent("s_9", "Flame halo", archetype: "generic", harness: "claude", model: "sonnet", effort: "medium"),
+            makeAgent("s_10", "Docs and README", archetype: "generic", harness: "claude", model: "haiku", effort: "low"),
+            makeAgent("s_11", "Independent reviewer", archetype: "generic", harness: "codex", model: "gpt", effort: "high"),
+            makeAgent("s_12", "Keyboard shortcuts", archetype: "generic", harness: "claude", model: "opus", effort: "medium"),
         ]
         store.agents = agents
-        store.recentIDs = ["s_3", "s_4", "s_5", "s_6", "s_2"]
+        // Every agent but Arm panel coder is recent, one more than the list shows.
+        store.recentIDs = ["s_3", "s_4", "s_5", "s_6", "s_2", "s_7", "s_8", "s_9", "s_10", "s_11", "s_12"]
         let model = VisionAppModel(store: store, repliedFeed: feed, defaults: defaults)
         for (index, id) in ["s_1", "s_2", "s_3"].enumerated() {
             model.repliedFeed.observePromptStatus(.accepted, sessionKey: id, correlationID: "p\(index)")
@@ -80,9 +88,9 @@ final class VisionArmPanelRenderTests: XCTestCase {
     func testRenderArmListText() throws {
         let model = try makeModel()
         // Three agents have replies waiting, one of them (Arm panel coder) not recent: the list
-        // shows only the five recent agents.
+        // shows only recent agents.
         XCTAssertEqual(model.repliesAgents.count, 3)
-        XCTAssertEqual(model.store.recentAgents.count, 5)
+        XCTAssertEqual(model.store.recentAgents.count, 11)
         let renderer = ImageRenderer(
             content: ImmersivePalmPanel(model: model, presence: shownArmList(), onOpenAgent: { _ in })
                 .padding(24)
@@ -90,6 +98,107 @@ final class VisionArmPanelRenderTests: XCTestCase {
         )
         renderer.scale = 2
         try attach(renderer.uiImage, "arm-list-text")
+    }
+
+    /// The ten most recent agents are all drawn at once, newest first, each in its own row: renaming
+    /// one changes the picture in that row alone, and renaming the eleventh changes nothing.
+    func testArmListShowsTheTenMostRecentAgentsAllAtOnce() throws {
+        let model = try makeModel()
+        let agents = model.store.agents
+        let recentIDs = model.store.recentIDs
+        let before = try pixels(of: renderPanel(model))
+        let size = ImmersivePalmPanel.size
+        XCTAssertEqual(before.height, Int(size.height) * 2)
+
+        for (index, id) in recentIDs.enumerated() {
+            model.store.agents = try agents.map { agent in
+                guard agent.id == id else { return agent }
+                return try makeAgent(
+                    id, "WWWWWWWW", archetype: XCTUnwrap(agent.archetype), harness: XCTUnwrap(agent.harness),
+                    model: XCTUnwrap(agent.model), effort: XCTUnwrap(agent.effort)
+                )
+            }
+            let after = try pixels(of: renderPanel(model))
+            let changed = (0..<before.height).filter { before.row($0) != after.row($0) }
+            guard index < 10 else {
+                XCTAssertEqual(changed, [], "Only ten agents are shown")
+                continue
+            }
+            let first = try XCTUnwrap(changed.first, "Recent agent \(index + 1) is not shown")
+            let last = try XCTUnwrap(changed.last)
+            // The row's place, in the picture's pixels from its top.
+            let center = size.height / 2 - ImmersivePalmPanel.rowCenter(index: index, of: 10).y
+            XCTAssertGreaterThanOrEqual(first, Int(center - ImmersivePalmPanel.rowHeight / 2) * 2, "Row \(index + 1)")
+            XCTAssertLessThan(last, Int(center + ImmersivePalmPanel.rowHeight / 2) * 2, "Row \(index + 1)")
+        }
+    }
+
+    /// With fewer than ten recents the list is centered beside the hand, not hung from the top.
+    func testAShorterArmListIsCentered() throws {
+        let model = try makeModel()
+        model.store.recentIDs = Array(model.store.recentIDs.prefix(3))
+        let picture = try pixels(of: renderPanel(model))
+        let drawn = (0..<picture.height).filter { picture.row($0).contains { $0 != 0 } }
+        let above = try XCTUnwrap(drawn.first)
+        let below = picture.height - 1 - (try XCTUnwrap(drawn.last))
+        // Seven rows' room is left over, half of it on each side.
+        XCTAssertEqual(Double(above), Double(ImmersivePalmPanel.rowHeight) * 3.5 * 2, accuracy: 12)
+        XCTAssertEqual(Double(above), Double(below), accuracy: 4)
+    }
+
+    /// Ten rows swoosh together no louder than five do, and five sound as each row does alone.
+    func testTenRowsSwooshAsLoudAsFive() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for (recents, gain) in [(11, 0.5.squareRoot()), (5, 1.0), (2, 1.0)] {
+            let model = try makeModel()
+            model.store.recentIDs = Array(model.store.recentIDs.prefix(recents))
+            let rows = min(recents, 10)
+            let presence = ArmListPresence()
+            let list = Entity()
+            var gains: [TunerSound: [Double]] = [:]
+            let engine = SoundEngine(output: { sound, _, gain in gains[sound, default: []].append(gain) })
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: ImmersivePalmPanel(
+                model: model, presence: presence, onOpenAgent: { _ in },
+                onItemMotion: { ListItemSwoosh.play($0.event(list: .armRecents, entity: list), engine: engine) }
+            ))
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            for (shown, sound) in [(true, TunerSound.listIn), (false, .listOut)] {
+                try await Task.sleep(for: .milliseconds(200))
+                presence.shown = shown
+                let deadline = Date().addingTimeInterval(10)
+                while gains[sound, default: []].count < rows, Date() < deadline {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                let heard = gains[sound, default: []]
+                XCTAssertEqual(heard.count, rows, "\(recents) recents, \(sound)")
+                for each in heard { XCTAssertEqual(each, gain, accuracy: 1e-9, "\(recents) recents, \(sound)") }
+            }
+        }
+    }
+
+    /// A rendered picture's pixels, read line by line.
+    private struct Pixels {
+        let data: [UInt8]
+        let bytesPerRow: Int
+        let height: Int
+        func row(_ y: Int) -> ArraySlice<UInt8> { data[y * bytesPerRow..<(y + 1) * bytesPerRow] }
+    }
+
+    private func pixels(of image: UIImage?) throws -> Pixels {
+        let image = try XCTUnwrap(image?.cgImage)
+        let bytesPerRow = image.width * 4
+        var data = [UInt8](repeating: 0, count: bytesPerRow * image.height)
+        try data.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(
+                data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        return Pixels(data: data, bytesPerRow: bytesPerRow, height: image.height)
     }
 
     // MARK: - As seen beside a turning hand

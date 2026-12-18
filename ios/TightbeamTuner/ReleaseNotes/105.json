@@ -4,49 +4,51 @@
   "date": "December 18, 2026",
   "items": [
     {
-      "symbol": "sparkles",
-      "title": "Notes for your device",
-      "detail": "What's New and Settings > Release Notes now show only what applies to the device you're using: iPhone, iPad or Vision Pro."
-    },
-    {
-      "symbol": "clock.arrow.circlepath",
-      "title": "Every release is listed again",
-      "detail": "Settings > Release Notes skipped every release after build 85. They are all back.",
-      "platforms": ["iphone", "ipad"]
-    },
-    {
-      "symbol": "clock.arrow.circlepath",
-      "title": "Every release is listed",
-      "detail": "Settings > Release Notes now lists every Vision Pro release, starting with build 95, Tuner's first on Vision Pro.",
+      "symbol": "macwindow",
+      "title": "One window, like on iPad",
+      "detail": "On Apple Vision Pro, Tuner outside Immersive is now a single window: your agents on the left, and the chat or web page you choose on the right. The Immersive button is at the foot of the list.",
       "platforms": ["vision"]
     },
     {
-      "symbol": "ipad",
-      "title": "Release Notes no longer crashes on iPad",
-      "detail": "In the iPad simulator on iPadOS 27.0, Tuner crashed while scrolling through Settings > Release Notes. It now scrolls to the end and back there.",
-      "platforms": ["ipad"]
+      "symbol": "square.stack.3d.up",
+      "title": "Immersive keeps its own windows",
+      "detail": "The windows you arrange in Immersive are there again on your next visit. The chat or page open in the window outside joins them.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "hand.raised",
+      "title": "Ten recent agents on your arm",
+      "detail": "The list beside your raised hand shows your ten most recent agents instead of five.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "speaker.wave.2",
+      "title": "New sounds in Immersive",
+      "detail": "The flame, taps, lists and one-fist gather have new sounds: tiny glassy notes for the flame, taps and lists, and tuned air for the gather and release.",
+      "platforms": ["vision"]
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Open Settings > Release Notes and scroll down: every build should be there with no gaps, and nothing should be only about Vision Pro. The What's New list you saw after updating should follow the same rule.",
-      "platforms": ["iphone", "ipad"]
-    },
-    {
-      "symbol": "checklist",
-      "title": "What to Test",
-      "detail": "Open Settings > Release Notes and scroll down: every build from 95 on should be there, and nothing should be only about iPhone or iPad. The What's New list you saw after updating should follow the same rule.",
+      "detail": "On Vision Pro, choose agents and open a web address in the window outside Immersive. Enter Immersive, open a few chats, leave and come back: the window should return each time, and your Immersive windows should be where you left them. Press the Digital Crown just as Immersive opens. Raise an open hand and pinch agents all the way down the list of ten. Listen to a flame catching, a tap on an off-screen indicator, a list appearing, and the one-fist gather and release.",
       "platforms": ["vision"]
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only the release notes."
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Vision Pro's window outside Immersive, the list beside your arm and the sounds in Immersive."
     },
     {
       "symbol": "exclamationmark.triangle",
       "title": "Breaking changes",
-      "detail": "None."
+      "detail": "On Vision Pro, Tuner is one window outside Immersive. Chats and web pages no longer open in windows of their own there; they still do in Immersive.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None.",
+      "platforms": ["iphone", "ipad"]
     }
   ]
 }

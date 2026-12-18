@@ -1,9 +1,10 @@
 import XCTest
 
-/// Drives the Vision Pro app end to end in the Shared Space: web addresses typed in the agent
-/// search open browser windows, and text copies and pastes in chat and browser windows. Pages come
-/// from a small HTTP server in this runner, so nothing leaves the machine. The simulator does not
-/// expose the Immersive Space's panels to UI tests.
+/// Drives the Vision Pro app end to end outside the Immersive Space: one window with the agent list
+/// beside the chosen chat, web addresses typed in the list's field opening on the right, and text
+/// copying and pasting in chats and pages. Pages come from a small HTTP server in this runner, so
+/// nothing leaves the machine. The simulator does not expose the Immersive Space's panels to UI
+/// tests.
 @MainActor
 final class VisionBrowserAndPasteUITests: XCTestCase {
     private var server: PageServer!
@@ -29,36 +30,68 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         server?.stop()
     }
 
-    // MARK: - Browser windows from the search field
+    // MARK: - One window
 
-    func testTypedAddressOpensItsOwnBrowserWindowWithNavigation() throws {
+    /// The window is the iPad layout: the list stays on the left while the chat chosen in it shows on
+    /// the right, beside the Immersive button.
+    func testChoosingAnAgentShowsItsChatBesideTheList() throws {
         app.launch()
-        let search = app.textFields["Search agents or URL"]
-        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        let filter = filterField()
+        XCTAssertTrue(app.staticTexts["Choose an agent"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Immersive"].exists)
+        agentRow().tap()
+        XCTAssertTrue(app.staticTexts[Self.replyText].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.textViews["Message"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Reload Chat"].exists)
+        XCTAssertTrue(filter.exists, "The list stays beside the chat")
+        XCTAssertTrue(agentRow().exists)
+        attachScreenshot("one-window-chat")
+    }
 
-        // A word is still an agent search.
-        search.tap()
-        search.typeText("Copy")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
-            .waitForExistence(timeout: 5))
+    /// Return in the list's field opens the best match, also from a page on the right.
+    func testReturnOpensTheBestMatchingAgent() throws {
+        app.launch()
+        let filter = filterField()
+        filter.tap()
+        filter.typeText(server.url("/page").absoluteString + "\n")
+        XCTAssertTrue(app.staticTexts[Self.browserText].waitForExistence(timeout: 20))
+        filter.tap()
+        filter.typeText("copy test")
+        XCTAssertEqual(filter.value as? String, "copy test")
+        filter.typeText("\n")
+        XCTAssertTrue(app.staticTexts[Self.replyText].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.staticTexts[Self.browserText].exists)
+    }
+
+    // MARK: - Web addresses typed in the list
+
+    func testTypedAddressShowsItsPageOnTheRightWithNavigation() throws {
+        app.launch()
+        let filter = filterField()
+
+        // A word still filters the agents.
+        filter.tap()
+        filter.typeText("Copy")
+        XCTAssertTrue(agentRow().waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["OpenAddress"].exists)
-        clear(search)
+        clear(filter)
 
         // A bare domain opens over HTTPS.
-        search.typeText("example.com/some/path")
+        filter.typeText("example.com/some/path")
         let open = app.buttons["OpenAddress"]
         XCTAssertTrue(open.waitForExistence(timeout: 5))
         XCTAssertTrue(open.label.contains("https://example.com/some/path"), open.label)
-        clear(search)
+        clear(filter)
 
-        // An explicit URL opens as typed, in a window with the page and its address.
+        // An explicit URL opens as typed, on the right of the same window, with its address.
         let pageURL = server.url("/page").absoluteString
-        search.typeText(pageURL + "\n")
+        filter.typeText(pageURL + "\n")
         XCTAssertTrue(app.staticTexts[Self.browserText].waitForExistence(timeout: 20))
         let address = app.textFields["BrowserAddress"]
         XCTAssertTrue(address.waitForExistence(timeout: 5))
         XCTAssertEqual(address.value as? String, pageURL)
-        attachScreenshot("browser-window")
+        XCTAssertTrue(filter.exists, "The list stays beside the page")
+        attachScreenshot("browser-page")
 
         // Back, forward and reload.
         center(app.links["Next page"]).tap()
@@ -71,45 +104,18 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         app.buttons["Reload"].tap()
         XCTAssertTrue(app.staticTexts["Second page"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Open in Safari"].isEnabled)
-    }
 
-    func testBrowserWindowBringsBackTheAgentList() throws {
-        app.launch()
-        let search = app.textFields["Search agents or URL"]
-        XCTAssertTrue(search.waitForExistence(timeout: 20))
-        search.tap()
-        search.typeText(server.url("/page").absoluteString + "\n")
-        XCTAssertTrue(app.staticTexts[Self.browserText].waitForExistence(timeout: 20))
-        let showAgents = app.buttons["Show Agents"]
-        XCTAssertTrue(showAgents.waitForExistence(timeout: 5))
-        showAgents.tap()
-        let lists = app.textFields.matching(identifier: "Search agents or URL")
-        XCTAssertTrue(waitFor(timeout: 10) { lists.count == 1 && search.exists })
-        attachScreenshot("browser-show-agents")
-    }
-
-    func testEachTypedAddressOpensItsOwnWindow() throws {
-        app.launch()
-        let search = app.textFields["Search agents or URL"]
-        XCTAssertTrue(search.waitForExistence(timeout: 20))
-        search.tap()
-        let pageURL = server.url("/page").absoluteString
-        search.typeText(pageURL + "\n")
-        let addresses = app.textFields.matching(identifier: "BrowserAddress")
-        XCTAssertTrue(waitFor(timeout: 20) { addresses.count == 1 })
-        // The same address again is a second window, not the first one brought forward.
-        focus(search)
-        search.typeText(pageURL + "\n")
-        XCTAssertTrue(waitFor(timeout: 20) { addresses.count == 2 })
-        attachScreenshot("two-browser-windows")
+        // Choosing an agent takes the right side back for its chat.
+        agentRow().tap()
+        XCTAssertTrue(app.staticTexts[Self.replyText].waitForExistence(timeout: 20))
+        XCTAssertFalse(address.exists)
     }
 
     func testCopyFromBrowserPageAndPasteIntoItsField() throws {
         app.launch()
-        let search = app.textFields["Search agents or URL"]
-        XCTAssertTrue(search.waitForExistence(timeout: 20))
-        search.tap()
-        search.typeText(server.url("/page").absoluteString + "\n")
+        let filter = filterField()
+        filter.tap()
+        filter.typeText(server.url("/page").absoluteString + "\n")
         let text = app.staticTexts[Self.browserText]
         XCTAssertTrue(text.waitForExistence(timeout: 20))
 
@@ -165,14 +171,23 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
 
     private func openChat() throws -> XCUIElement {
         app.launch()
-        let search = app.textFields["Search agents or URL"]
-        XCTAssertTrue(search.waitForExistence(timeout: 20))
-        search.tap()
-        search.typeText("Copy\n")
+        let row = agentRow()
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.tap()
         XCTAssertTrue(app.staticTexts[Self.replyText].waitForExistence(timeout: 20))
         let field = app.textViews["Message"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         return field
+    }
+
+    private func filterField() -> XCUIElement {
+        let field = app.searchFields["Search agents or URL"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        return field
+    }
+
+    private func agentRow() -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
     }
 
     /// Selects a word of `element` with a long press and chooses Copy.

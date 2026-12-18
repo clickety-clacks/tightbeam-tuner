@@ -22,7 +22,6 @@ struct ImmersiveSpotlightHUD: View {
     @State private var query = ""
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.openWindow) private var openWindow
 
     /// The field, its matches and the exit button are drawn at three quarters of their first size.
     static let scale: CGFloat = 0.75
@@ -280,7 +279,7 @@ struct ImmersiveSpotlightHUD: View {
 
     private func openAddress(_ url: URL) {
         query = ""
-        openBrowserWindow(url, model: model, with: openWindow)
+        model.openBrowser(url)
     }
 
     private var rotateButtons: some View {

@@ -1,22 +1,10 @@
 import SwiftUI
 import WebKit
 
-/// Opens `url` in a browser window of its own: an ordinary window in the Shared Space, a panel
-/// among the chat windows in the Immersive Space.
-@MainActor
-func openBrowserWindow(_ url: URL, model: VisionAppModel, with openWindow: OpenWindowAction) {
-    let request = model.openBrowser(url)
-    if !model.isImmersiveActive {
-        openWindow(id: VisionWindowID.browser, value: request)
-    }
-}
-
-/// One web page in its own Shared Space window: back, forward, reload and the page address in the
-/// window's toolbar, and the page below.
+/// One web page on the right of the window outside the Immersive Space: back, forward, reload and
+/// the page address in the toolbar, and the page below.
 struct BrowserWindowView: View {
     let page: BrowserPage
-    /// Brings back the agent list, as the Show Agents button over a chat window does.
-    var onShowAgents: () -> Void = {}
 
     var body: some View {
         NavigationStack {
@@ -24,9 +12,6 @@ struct BrowserWindowView: View {
                 .ignoresSafeArea(.container, edges: .bottom)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarLeading) {
-                        Button(action: onShowAgents) {
-                            Label("Show Agents", systemImage: "magnifyingglass")
-                        }
                         BrowserBackButton(page: page)
                         BrowserForwardButton(page: page)
                     }
@@ -369,8 +354,8 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 }
 
 /// Shows the page's web view. The web view sits in a holder of its own, because the same page
-/// moves between a Shared Space window and an Immersive Space panel: the view that showed it
-/// before may let go of its holder after the new one has taken the web view.
+/// moves between the window and an Immersive Space panel: the view that showed it before may let
+/// go of its holder after the new one has taken the web view.
 private struct BrowserWebView: UIViewRepresentable {
     let page: BrowserPage
 
