@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-/// A flat panel in the scene: the agent list, or one chat window.
+/// A flat panel in the scene: the agent list, or one window.
 struct SpatialPanel: Equatable, Sendable {
     /// Panel-to-world transform. The panel faces its own +Z.
     var transform: simd_float4x4
@@ -150,9 +150,9 @@ struct PeripheralIndicatorTarget: Equatable, Sendable {
     var distance: Float = PeripheralIndicatorLayout.distance
 }
 
-/// Places an indicator at the left or right side of the field of view for each chat window
+/// Places an indicator at the left or right side of the field of view for each open window
 /// outside it. Indicators stack up and down their side clear of each other and of the agent list.
-/// They draw over chat windows behind them and move aside only for a chat window in front of them,
+/// They draw over windows behind them and move aside only for a window in front of them,
 /// nearer the user than they are.
 enum PeripheralIndicatorLayout {
     /// Half of the headset's field of view.
