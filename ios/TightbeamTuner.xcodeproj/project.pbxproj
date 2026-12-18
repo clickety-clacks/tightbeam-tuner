@@ -28,6 +28,7 @@
 		38C55F326AD9CFF80CE49692 /* DM-Sans-Variable.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8318D8CA40201C4FB5225388 /* DM-Sans-Variable.ttf */; };
 		3DC652A813958C2B5F5E4382 /* CurrentBuildReleaseNote.json in Resources */ = {isa = PBXBuildFile; fileRef = E4A935E4BCC41B51AA264932 /* CurrentBuildReleaseNote.json */; };
 		3FA347EB8A603721DE29F8E0 /* NativeChatComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A6346F05A278BDFB5CD929E /* NativeChatComposer.swift */; };
+		418693142B22B3777F53D9CC /* IndicatorBonkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F370DEB293E0F5D5B4EA33A5 /* IndicatorBonkTests.swift */; };
 		4386413AFABEE4B28BB261C3 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0290CD0850842496E03BFF8 /* SettingsView.swift */; };
 		43D38907D152C1F58A8E141A /* TwoHandFistTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 757EA37424EB39858CDF2560 /* TwoHandFistTracker.swift */; };
 		444D33536659366994116865 /* FlameHaloView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524E1EEAAADD1F4C358AE0CD /* FlameHaloView.swift */; };
@@ -52,7 +53,9 @@
 		7FB5AAFE3AF6850EA1B7E99C /* ReleaseNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3D4BC72B500DAFB236E42C /* ReleaseNotes.swift */; };
 		807B940D0AC55DEFBD9C324C /* SSHRoster.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42FEFA0A365C135F071282FE /* SSHRoster.swift */; };
 		809A381B2BAFE2C839F450E9 /* AgentSectionCountsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07D97C9F33E7C21E3409EB8D /* AgentSectionCountsTests.swift */; };
+		85F3F79F22568BE776029216 /* IndicatorBonk.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6F75D8126BA3170137AF3B5 /* IndicatorBonk.swift */; };
 		87909C9A9B0CD07642AEED3B /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = AF7C95F4CAC685BA2965D520 /* NIOSSH */; };
+		886F2DC675C52C46C4EECAD2 /* IndicatorBonk.wav in Resources */ = {isa = PBXBuildFile; fileRef = EFB2AF02C00F62068EB0BE6B /* IndicatorBonk.wav */; };
 		899DD32854F5E52773D5B9B2 /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = 629B34E7A6BDE67284984C02 /* Citadel */; };
 		9C21F4DAADE95EFB1C91AF99 /* PalmPanelPlacement.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6237777174C04B3D74B88B4 /* PalmPanelPlacement.swift */; };
 		9ECD27FB3E476460ACCE8088 /* ChatHostBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53D3923635A58ACEFD594A57 /* ChatHostBridge.swift */; };
@@ -155,6 +158,7 @@
 		9CA914FD34C80383EEABBCBC /* TightbeamTunerVisionUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TightbeamTunerVisionUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A25E8652060F43158F6050F6 /* ReleaseNotesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseNotesTests.swift; sourceTree = "<group>"; };
 		A5C6FA1553574B90FADAFF01 /* BrowserAddress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserAddress.swift; sourceTree = "<group>"; };
+		A6F75D8126BA3170137AF3B5 /* IndicatorBonk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndicatorBonk.swift; sourceTree = "<group>"; };
 		A981DB7748C7BCB960FCC7E9 /* ConnectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionTests.swift; sourceTree = "<group>"; };
 		AAA96F72B3242334613C1C46 /* VisionAppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionAppModel.swift; sourceTree = "<group>"; };
 		B0025914401F3E615BEC3509 /* Agent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Agent.swift; sourceTree = "<group>"; };
@@ -172,7 +176,9 @@
 		E849A636E74EE986F0D51A87 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		EA1021F18124CDF64FC213D0 /* SpringPoseFollower.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpringPoseFollower.swift; sourceTree = "<group>"; };
 		EAE2356843C5E5F2AEF0E7E8 /* IndicatorCarry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndicatorCarry.swift; sourceTree = "<group>"; };
+		EFB2AF02C00F62068EB0BE6B /* IndicatorBonk.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = IndicatorBonk.wav; sourceTree = "<group>"; };
 		F356E541109E44BB67E5912B /* Connection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connection.swift; sourceTree = "<group>"; };
+		F370DEB293E0F5D5B4EA33A5 /* IndicatorBonkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndicatorBonkTests.swift; sourceTree = "<group>"; };
 		F433E4102E0B6E836A16EC8A /* PeripheralIndicatorBubble.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeripheralIndicatorBubble.swift; sourceTree = "<group>"; };
 		F53CCE82FCD77A6D9E1311E8 /* FlameWhooshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlameWhooshTests.swift; sourceTree = "<group>"; };
 		F6237777174C04B3D74B88B4 /* PalmPanelPlacement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PalmPanelPlacement.swift; sourceTree = "<group>"; };
@@ -230,6 +236,7 @@
 				1B475A8C20FA306A0D7042DE /* ImmersivePalmPanel.swift */,
 				47ECE0E38055BCFCF3C028F7 /* ImmersiveSpotlightHUD.swift */,
 				18B5E41F047CE9E6C322D958 /* ImmersiveWorkspaceView.swift */,
+				A6F75D8126BA3170137AF3B5 /* IndicatorBonk.swift */,
 				EAE2356843C5E5F2AEF0E7E8 /* IndicatorCarry.swift */,
 				6A666A52CAC7700AD1617AB5 /* IndicatorMorphView.swift */,
 				F6237777174C04B3D74B88B4 /* PalmPanelPlacement.swift */,
@@ -300,6 +307,7 @@
 			isa = PBXGroup;
 			children = (
 				F53CCE82FCD77A6D9E1311E8 /* FlameWhooshTests.swift */,
+				F370DEB293E0F5D5B4EA33A5 /* IndicatorBonkTests.swift */,
 				5350E142479B8CF41D9E7FF2 /* VisionArmPanelRenderTests.swift */,
 				426F20B171FEBC20EB6C51F6 /* VisionCoreTests.swift */,
 				1D9C527E3D2255E179026053 /* VisionFlameRenderTests.swift */,
@@ -313,6 +321,7 @@
 			isa = PBXGroup;
 			children = (
 				DC39F17FAC9C3107D8179E5C /* FlameWhoosh.wav */,
+				EFB2AF02C00F62068EB0BE6B /* IndicatorBonk.wav */,
 			);
 			path = Sounds;
 			sourceTree = "<group>";
@@ -560,6 +569,7 @@
 				59420B91E91D379FC8136C91 /* DM-Sans-OFL.txt in Resources */,
 				38C55F326AD9CFF80CE49692 /* DM-Sans-Variable.ttf in Resources */,
 				F5DAE12615973ED63D8C8D99 /* FlameWhoosh.wav in Resources */,
+				886F2DC675C52C46C4EECAD2 /* IndicatorBonk.wav in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -615,6 +625,7 @@
 				0A284C2A388F082B3FB12720 /* ImmersivePalmPanel.swift in Sources */,
 				72B0F1D5D89462F52E1ACD03 /* ImmersiveSpotlightHUD.swift in Sources */,
 				7B63637C41B084A286D2B9FF /* ImmersiveWorkspaceView.swift in Sources */,
+				85F3F79F22568BE776029216 /* IndicatorBonk.swift in Sources */,
 				B5233FD0895A88BF3E93F66F /* IndicatorCarry.swift in Sources */,
 				4C6A8768E655CBEAEB854C5A /* IndicatorMorphView.swift in Sources */,
 				59EF41C2EDF3152552B7BE48 /* NativeChatComposer.swift in Sources */,
@@ -672,6 +683,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				1E60E26103FAAE4950672ACA /* FlameWhooshTests.swift in Sources */,
+				418693142B22B3777F53D9CC /* IndicatorBonkTests.swift in Sources */,
 				D406A42D5CB97D456F5279C2 /* VisionArmPanelRenderTests.swift in Sources */,
 				332157C26058828D3E596BB2 /* VisionCoreTests.swift in Sources */,
 				DCFA8E844BB5EB4B567CFF45 /* VisionFlameRenderTests.swift in Sources */,

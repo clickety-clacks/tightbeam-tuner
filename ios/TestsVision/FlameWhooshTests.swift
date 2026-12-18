@@ -85,8 +85,10 @@ final class FlameWhooshTests: XCTestCase {
         // Reading the flames again changes nothing, so nothing sounds.
         XCTAssertTrue(step {}.isEmpty)
 
-        // A burning flame turning from yellow to green is not a new fire.
-        XCTAssertTrue(try step { try reply(to: "agent:b", prompt: "b1", seq: 1, in: model) }.isEmpty)
+        // A working flame turning green as the agent answers sounds again, from that window.
+        sounded = try step { try reply(to: "agent:b", prompt: "b1", seq: 1, in: model) }
+        XCTAssertEqual(sounded.count, 1)
+        XCTAssertTrue(sounded.first === behind)
         XCTAssertEqual(states["agent:b"], .answered)
 
         // Going out is silent.
@@ -114,11 +116,11 @@ final class FlameWhooshTests: XCTestCase {
     }
 
     /// A green flame lighting a window that was not burning, as when a reply arrives from
-    /// elsewhere, is a fire too.
+    /// elsewhere, is a fire too; and a working flame turning green sounds as well.
     func testAnyFlameAppearingFromNothingIsAnIgnition() {
         XCTAssertTrue(FlameWhoosh.ignites(from: .none, to: .working))
         XCTAssertTrue(FlameWhoosh.ignites(from: .none, to: .answered))
-        XCTAssertFalse(FlameWhoosh.ignites(from: .working, to: .answered))
+        XCTAssertTrue(FlameWhoosh.ignites(from: .working, to: .answered))
         XCTAssertFalse(FlameWhoosh.ignites(from: .answered, to: .working))
         XCTAssertFalse(FlameWhoosh.ignites(from: .working, to: .none))
         XCTAssertFalse(FlameWhoosh.ignites(from: .none, to: .none))
@@ -127,7 +129,7 @@ final class FlameWhooshTests: XCTestCase {
                 from: ["a": .none, "b": .working, "c": .none],
                 to: ["a": .answered, "b": .answered, "c": .none, "d": .working]
             ),
-            ["a"]
+            ["a", "b"]
         )
     }
 
