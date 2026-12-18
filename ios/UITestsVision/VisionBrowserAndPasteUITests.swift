@@ -291,6 +291,8 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "-connection.v1", plistData(connection),
             "-rosterSnapshot.v1", plistData(roster),
             "-releaseNotesLastSeenBuild", "1000000",
+            // Each test starts with empty message fields.
+            "-composerDrafts", plistData([String: String]()),
         ]
     }
 
