@@ -109,6 +109,7 @@ private final class ImmersiveSceneRig {
     var indicatorEntities: [String: IndicatorEntity] = [:]
     var indicatorAnimator = PeripheralIndicatorAnimator()
     var indicatorTargets: [String: PeripheralIndicatorTarget] = [:]
+    var fisting = FistingGesture()
     var updateSubscription: EventSubscription?
     var hasArrangedWindows = false
     var activeDrag: ActiveSpatialDrag?
@@ -136,6 +137,7 @@ private final class ImmersiveSceneRig {
         indicatorEntities = [:]
         indicatorTargets = [:]
         indicatorAnimator = PeripheralIndicatorAnimator()
+        fisting.reset()
         hudFollower.reset()
         indicatorFollower.reset()
         palmFollower.reset()
@@ -295,6 +297,7 @@ struct ImmersiveWorkspaceView: View {
 
         rig.chatLayout = ImmersiveChatLayoutStore.load(ImmersiveChatLayoutStore.chatKey)
         rig.browserLayout = ImmersiveChatLayoutStore.load(ImmersiveChatLayoutStore.browserKey)
+        turntableController.restoreSpotlightHUDOffset()
 
         rig.updateSubscription?.cancel()
         rig.updateSubscription = content.subscribe(to: SceneEvents.Update.self) { event in
@@ -344,15 +347,20 @@ struct ImmersiveWorkspaceView: View {
     }
 
     /// Springs the HUD's and the indicators' heads toward the tracked head, each as tight as set.
+    /// They follow the head's turn and tilt but not its roll, so the HUD and indicators stay level.
     private func followHead(deltaTime: Float) {
         guard trackingCoordinator.hasHeadPose else { return }
-        let head = trackingCoordinator.headTransform
+        let head = HeadSpace.leveled(trackingCoordinator.headTransform)
         rig.hudFollower.stiffness = ImmersiveFollowSpring.hud.stiffness()
         rig.indicatorFollower.stiffness = ImmersiveFollowSpring.indicators.stiffness()
         rig.hudHead.transform = Transform(matrix: rig.hudFollower.step(toward: head, deltaTime: deltaTime))
         rig.indicatorHead.transform = Transform(matrix: rig.indicatorFollower.step(toward: head, deltaTime: deltaTime))
         rig.hudHead.isEnabled = true
         rig.indicatorHead.isEnabled = true
+        let offset = turntableController.spotlightHUDOffset
+        rig.spotlightContainer.orientation = HeadSpace.levelOrientationFacingHead(
+            from: offset, in: rig.hudHead.transform.matrix
+        )
     }
 
     /// Shows the arm list beside a hand held open with its palm toward the face, following it on a
@@ -407,7 +415,9 @@ struct ImmersiveWorkspaceView: View {
         )
         let offset = turntableController.spotlightHUDOffset
         rig.spotlightContainer.position = offset
-        rig.spotlightContainer.orientation = Self.orientationFacingHead(from: offset)
+        rig.spotlightContainer.orientation = HeadSpace.levelOrientationFacingHead(
+            from: offset, in: rig.hudHead.transform.matrix
+        )
 
         for window in turntableController.windows {
             guard let entity = rig.chatPanelEntities[window.agentID] else { continue }
@@ -454,49 +464,63 @@ struct ImmersiveWorkspaceView: View {
         ImmersiveChatLayoutStore.save(rig.browserLayout, as: ImmersiveChatLayoutStore.browserKey)
     }
 
-    /// Turns a panel at a head-space position so its front faces the head.
-    private static func orientationFacingHead(from position: SIMD3<Float>) -> simd_quatf {
-        let angles = HeadSpace.angles(of: position)
-        return simd_quatf(angle: -angles.x, axis: SIMD3(0, 1, 0))
-            * simd_quatf(angle: angles.y, axis: SIMD3(1, 0, 0))
-    }
-
     // MARK: - Off-Screen Indicators
 
     /// Laid out from the spring-following head they ride on, so they swing after the head too.
     private func updatePeripheralIndicators(deltaTime: Float) {
-        let head = rig.indicatorFollower.transform ?? trackingCoordinator.headTransform
-        let hudHead = rig.hudFollower.transform ?? trackingCoordinator.headTransform
+        let head = rig.indicatorFollower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
+        let hudHead = rig.hudFollower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
         let offset = turntableController.spotlightHUDOffset
         let agentList = SpatialPanel(
-            transform: hudHead * Transform(rotation: Self.orientationFacingHead(from: offset), translation: offset).matrix,
+            transform: hudHead * Transform(rotation: HeadSpace.levelOrientationFacingHead(from: offset, in: hudHead), translation: offset).matrix,
             lower: Self.spotlightPanelExtents.lower,
             upper: Self.spotlightPanelExtents.upper
         )
-        // Browser windows have no agent to show, so only chat windows get indicators.
-        let chatWindows = turntableController.windows.filter { !BrowserWindowRequest.isWindowKey($0.agentID) }
-        let windows = chatWindows.map { window in
-            let extents = Self.chatPanelExtents(for: rig.chatPanelStates[window.agentID]?.size ?? Self.chatWindowSize)
-            return PeripheralWindowInput(
-                agentID: window.agentID,
-                panel: SpatialPanel(
-                    transform: turntableController.turntableWorldTransform * Transform(
-                        rotation: chatWindowOrientation(window),
-                        translation: window.localPosition
-                    ).matrix,
-                    lower: extents.lower,
-                    upper: extents.upper
-                )
+        // Browser windows have no agent to show, so only chat windows get indicators; indicators
+        // keep clear of browser windows in front of them as they do of chat windows.
+        var windows: [PeripheralWindowInput] = []
+        var browserWindows: [SpatialPanel] = []
+        for window in turntableController.windows {
+            let isBrowser = BrowserWindowRequest.isWindowKey(window.agentID)
+            let size = rig.chatPanelStates[window.agentID]?.size ?? (isBrowser ? Self.browserWindowSize : Self.chatWindowSize)
+            let extents = Self.chatPanelExtents(for: size)
+            let panel = SpatialPanel(
+                transform: turntableController.turntableWorldTransform * Transform(
+                    rotation: chatWindowOrientation(window),
+                    translation: window.localPosition
+                ).matrix,
+                lower: extents.lower,
+                upper: extents.upper
             )
+            if isBrowser {
+                browserWindows.append(panel)
+            } else {
+                windows.append(PeripheralWindowInput(agentID: window.agentID, panel: panel))
+            }
         }
         let targets = PeripheralIndicatorLayout.layout(
             windows: windows,
+            otherWindows: browserWindows,
             agentList: agentList,
             headTransform: head,
             previous: rig.indicatorTargets
         )
         rig.indicatorTargets = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
-        rig.indicatorAnimator.step(toward: targets, deltaTime: deltaTime)
+        // Fisting: one fist pulls the indicators into a ring around it until it opens.
+        let fist = rig.fisting.update(
+            left: trackingCoordinator.latestLeftHand,
+            right: trackingCoordinator.latestRightHand,
+            armListHand: rig.palmDetector.shownHand,
+            isTurntableGrabbed: trackingCoordinator.isTwoHandFistEngaged,
+            isDraggingWindow: turntableController.draggingWindowAgentID != nil,
+            timestamp: CACurrentMediaTime()
+        )
+        let fistInHead: SIMD3<Float>? = fist.map { fist in
+            let local = head.inverse * SIMD4(fist.hand.palmCenter, 1)
+            return SIMD3(local.x, local.y, local.z)
+        }
+        let shown = fistInHead.map { PeripheralIndicatorRing.layout(natural: targets, fist: $0) } ?? targets
+        rig.indicatorAnimator.step(toward: shown, deltaTime: deltaTime)
 
         for (agentID, indicator) in rig.indicatorEntities where rig.indicatorAnimator.items[agentID] == nil {
             indicator.entity.removeFromParent()
@@ -505,9 +529,11 @@ struct ImmersiveWorkspaceView: View {
         for (agentID, item) in rig.indicatorAnimator.items {
             let indicator = rig.indicatorEntities[agentID] ?? makeIndicatorEntity(for: agentID, side: item.side)
             if indicator.model.side != item.side { indicator.model.side = item.side }
-            let position = HeadSpace.point(at: item.drawnAngles, distance: PeripheralIndicatorLayout.distance)
+            let position = HeadSpace.point(at: item.drawnAngles, distance: item.distance)
             indicator.entity.position = position
-            indicator.entity.orientation = Self.orientationFacingHead(from: position)
+            // Nearer in a fisting ring, and smaller in proportion, so it looks the same size.
+            indicator.entity.scale = SIMD3(repeating: item.distance / PeripheralIndicatorLayout.distance)
+            indicator.entity.orientation = HeadSpace.levelOrientationFacingHead(from: position, in: head)
             indicator.entity.components.set(OpacityComponent(opacity: item.opacity))
         }
     }
@@ -900,6 +926,7 @@ struct ImmersiveWorkspaceView: View {
             .onEnded { _ in
                 switch rig.activeDrag {
                 case .chatWindow, .chatResize: saveChatLayout()
+                case .spotlightHUD: turntableController.saveSpotlightHUDOffset()
                 default: break
                 }
                 rig.activeDrag = nil

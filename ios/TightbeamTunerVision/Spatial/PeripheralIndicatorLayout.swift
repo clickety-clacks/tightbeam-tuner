@@ -86,6 +86,38 @@ enum HeadSpace {
             -distance * cos(angles.y) * cos(angles.x)
         )
     }
+
+    /// The head's pose without its roll: it turns and tilts with the head, but its sideways axis
+    /// stays level with the floor, so what rides on it never leans when the head does.
+    static func leveled(_ head: simd_float4x4) -> simd_float4x4 {
+        let forward = -SIMD3(head.columns.2.x, head.columns.2.y, head.columns.2.z)
+        let up = SIMD3(head.columns.1.x, head.columns.1.y, head.columns.1.z)
+        // Looking straight up or down, the head's up (or down) shows which way it faces.
+        let heading = hypot(forward.x, forward.z) > 1e-4 ? forward : (forward.y < 0 ? up : -up)
+        let yaw = atan2(-heading.x, -heading.z)
+        let pitch = atan2(forward.y, hypot(forward.x, forward.z))
+        var leveled = simd_float4x4(
+            simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
+        )
+        leveled.columns.3 = head.columns.3
+        return leveled
+    }
+
+    /// Turns a panel at `position` in `head`'s space so its front faces the head with its sideways
+    /// axis level with the floor, whatever way the head frame itself is turned.
+    static func levelOrientationFacingHead(from position: SIMD3<Float>, in head: simd_float4x4) -> simd_quatf {
+        let world = head * SIMD4(position, 1)
+        let toHead = head.columns.3 - world
+        let yaw = atan2(toHead.x, toHead.z)
+        let pitch = atan2(-toHead.y, hypot(toHead.x, toHead.z))
+        let facing = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
+        let headRotation = simd_quatf(simd_float3x3(
+            SIMD3(head.columns.0.x, head.columns.0.y, head.columns.0.z),
+            SIMD3(head.columns.1.x, head.columns.1.y, head.columns.1.z),
+            SIMD3(head.columns.2.x, head.columns.2.y, head.columns.2.z)
+        ))
+        return (headRotation.inverse * facing).normalized
+    }
 }
 
 /// Where one indicator belongs this frame.
@@ -96,6 +128,9 @@ struct PeripheralIndicatorTarget: Equatable, Sendable {
     let angles: SIMD2<Float>
     /// `0` while the window is in view, `1` once all of it has left the view.
     let opacity: Float
+    /// How far from the head, in meters. Nearer than usual in a fisting ring, where the indicator
+    /// is scaled to keep its apparent size.
+    var distance: Float = PeripheralIndicatorLayout.distance
 }
 
 /// Places an indicator at the left or right side of the field of view for each chat window
@@ -119,20 +154,23 @@ enum PeripheralIndicatorLayout {
     /// How far past straight behind a window must swing before its indicator changes sides.
     static let sideSwitchMargin: Float = 8 * .pi / 180
 
+    /// `otherWindows` are windows with no indicator of their own, such as browser windows, which
+    /// indicators keep clear of in the same way when they are in front.
     static func layout(
         windows: [PeripheralWindowInput],
+        otherWindows: [SpatialPanel] = [],
         agentList: SpatialPanel?,
         headTransform: simd_float4x4,
         previous: [String: PeripheralIndicatorTarget] = [:]
     ) -> [PeripheralIndicatorTarget] {
-        var occupied: [AngularRect] = []
+        var panels: [AngularRect] = []
         if let agentList, let rect = AngularRect(panel: agentList, headTransform: headTransform) {
-            occupied.append(rect)
+            panels.append(rect)
         }
         // Windows behind the indicators are drawn over; only those in front are kept clear of.
-        occupied += windows.compactMap { window in
-            guard window.panel.nearestDistance(from: headTransform) < distance else { return nil }
-            return AngularRect(panel: window.panel, headTransform: headTransform)
+        panels += (windows.map(\.panel) + otherWindows).compactMap { panel in
+            guard panel.nearestDistance(from: headTransform) < distance else { return nil }
+            return AngularRect(panel: panel, headTransform: headTransform)
         }
 
         var wanted: [(agentID: String, side: PeripheralEdgeSide, along: Float, opacity: Float)] = []
@@ -154,14 +192,16 @@ enum PeripheralIndicatorLayout {
         }
         wanted.sort { ($0.along, $0.agentID) < ($1.along, $1.agentID) }
 
+        var indicators: [AngularRect] = []
         return wanted.map { item in
             let angles = freePosition(
                 side: item.side,
                 along: item.along,
                 previous: previous[item.agentID].flatMap { $0.side == item.side ? $0.angles : nil },
-                occupied: occupied
+                panels: panels,
+                indicators: indicators
             )
-            occupied.append(AngularRect(center: angles, halfSize: indicatorHalfAngles))
+            indicators.append(AngularRect(center: angles, halfSize: indicatorHalfAngles))
             return PeripheralIndicatorTarget(
                 agentID: item.agentID, side: item.side, angles: angles, opacity: item.opacity
             )
@@ -181,12 +221,14 @@ enum PeripheralIndicatorLayout {
         return azimuth >= 0 ? .right : .left
     }
 
-    /// The free spot up or down its side nearest to where the indicator would like to be.
+    /// The free spot up or down its side nearest to where the indicator would like to be. When a
+    /// window in front covers the whole side, indicators still stack clear of each other.
     private static func freePosition(
         side: PeripheralEdgeSide,
         along wanted: Float,
         previous: SIMD2<Float>?,
-        occupied: [AngularRect]
+        panels: [AngularRect],
+        indicators: [AngularRect]
     ) -> SIMD2<Float> {
         let step: Float = 0.5 * .pi / 180
         let count = Int((2 * stackReach / step).rounded())
@@ -197,10 +239,12 @@ enum PeripheralIndicatorLayout {
         for candidate in [wanted] + (0...count).map({ -stackReach + Float($0) * step }) {
             let position = SIMD2(azimuth, candidate)
             let rect = AngularRect(center: position, halfSize: indicatorHalfAngles)
-            let overlap = occupied.reduce(Float(0)) { $0 + $1.overlapArea(with: rect) }
-            // Overlap outweighs any distance. A slight pull toward the current spot stops an
-            // indicator from hopping between two equally good gaps.
-            var cost = overlap * 10_000 + abs(candidate - wanted)
+            let overlap = panels.reduce(Float(0)) { $0 + $1.overlapArea(with: rect) }
+            let crowding = indicators.reduce(Float(0)) { $0 + $1.overlapArea(with: rect) }
+            // Overlap outweighs any distance, and overlapping another indicator outweighs any
+            // other overlap. A slight pull toward the current spot stops an indicator from
+            // hopping between two equally good gaps.
+            var cost = crowding * 1_000_000 + overlap * 10_000 + abs(candidate - wanted)
             if let previous { cost += simd_distance(position, previous) * 0.25 }
             if cost < bestCost {
                 bestCost = cost
@@ -217,6 +261,7 @@ struct PeripheralIndicatorAnimator: Sendable {
         var side: PeripheralEdgeSide
         var angles: SIMD2<Float>
         var opacity: Float
+        var distance: Float = PeripheralIndicatorLayout.distance
 
         /// The drawn position: a fading indicator slides out past the edge of the view.
         var drawnAngles: SIMD2<Float> {
@@ -237,19 +282,20 @@ struct PeripheralIndicatorAnimator: Sendable {
         let byID = Dictionary(targets.map { ($0.agentID, $0) }, uniquingKeysWith: { first, _ in first })
 
         for target in targets where items[target.agentID] == nil {
-            items[target.agentID] = Item(side: target.side, angles: target.angles, opacity: 0)
+            items[target.agentID] = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance)
         }
         for (agentID, current) in items {
             var item = current
             if let target = byID[agentID], target.side == item.side {
                 item.angles += (target.angles - item.angles) * blend
                 item.opacity += (target.opacity - item.opacity) * blend
+                item.distance += (target.distance - item.distance) * blend
             } else {
                 // Back in view, closed, or moving to another edge: leave this edge first.
                 item.opacity -= item.opacity * blend
                 if item.opacity < Self.hidden {
                     if let target = byID[agentID] {
-                        item = Item(side: target.side, angles: target.angles, opacity: 0)
+                        item = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance)
                     } else {
                         items[agentID] = nil
                         continue
