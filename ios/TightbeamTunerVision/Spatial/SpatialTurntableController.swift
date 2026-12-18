@@ -58,9 +58,13 @@ struct SpatialChatWindow: Identifiable, Equatable, Sendable {
 }
 
 /// Brings the search field down on its spring while matches are listed above it, only as far as the
-/// whole list needs to stay inside the top of the view, and back up as they go. The place the field
+/// whole list needs to be seen, and back up as they go. The place the field
 /// was dragged to stays as it is.
 struct SearchListDrop: Sendable {
+    /// The highest in view a list may end, in radians above eye level: the top of the band the
+    /// off-screen indicators stack in, 27° up. The very edge of the view, at about 30°, cuts it off.
+    static let highestListElevation = PeripheralIndicatorLayout.stackReach + PeripheralIndicatorLayout.indicatorHalfAngles.y
+
     /// How far the matches reach above the field's center, in meters: `0` with none.
     var listReach: Float = 0
     /// How far down the field is now, in radians at the head.
@@ -70,12 +74,12 @@ struct SearchListDrop: Sendable {
 
     init() { pickUp() }
 
-    /// How far down a field at `offset` from the head must come for its list to end in view.
+    /// How far down a field at `offset` from the head must come for its whole list to be seen.
     static func needed(at offset: SIMD3<Float>, listReach: Float) -> Float {
         guard listReach > 0 else { return 0 }
         // The field faces the head, so its list rises square to the line of sight.
         let list = atan(listReach / simd_length(offset))
-        return max(HeadSpace.angles(of: offset).y + list - PeripheralIndicatorLayout.viewHalfAngles.y, 0)
+        return max(HeadSpace.angles(of: offset).y + list - highestListElevation, 0)
     }
 
     mutating func step(from offset: SIMD3<Float>, stiffness: Float, deltaTime: Float) {

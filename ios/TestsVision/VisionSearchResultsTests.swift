@@ -147,11 +147,12 @@ final class VisionSearchResultsTests: XCTestCase {
         }
     }
 
-    /// Wherever the field was dragged, the whole list ends inside the top of the view once it has
+    /// Wherever the field was dragged, the whole list ends inside the view once it has
     /// settled, the field has come down no further than that, and it goes back when the list goes.
     func testTheFieldComesDownOnlyAsFarAsItsListNeeds() {
         let reach = Float(ImmersiveSpotlightHUD.listReach(lines: 11)) / ImmersiveSpotlightHUD.pointsPerMeter
-        let top = PeripheralIndicatorLayout.viewHalfAngles.y
+        let top = SearchListDrop.highestListElevation
+        XCTAssertLessThan(top, PeripheralIndicatorLayout.viewHalfAngles.y)
         /// How high in view the list's top edge is above a field at `place`.
         func listTop(_ place: SIMD3<Float>) -> Float {
             let up = HeadSpace.levelOrientationFacingHead(from: place, in: matrix_identity_float4x4).act(SIMD3(0, reach, 0))
