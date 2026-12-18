@@ -2,9 +2,10 @@ import XCTest
 
 /// Fisting in the Immersive Space: while a fist gathers the off-screen indicators into a ring
 /// round it, everything else fades to a quarter and a thin white circle is drawn round the fist
-/// where the indicators sit. The simulator tracks no hands, so the app is launched holding a fist
-/// in front of the head. The Immersive Space's panels are not exposed to UI tests, so the result
-/// is seen in the screenshots attached to the test, one without the fist and one with it.
+/// where the indicators sit, with an agent name badge over each window in view. The simulator
+/// tracks no hands, so the app is launched holding a fist in front of the head. The Immersive
+/// Space's panels are not exposed to UI tests, so the result is seen in the screenshots attached
+/// to the test, one without the fist and one with it.
 @MainActor
 final class VisionGatherLookUITests: XCTestCase {
     private var server: PageServer!

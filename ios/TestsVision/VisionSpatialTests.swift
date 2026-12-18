@@ -1026,6 +1026,39 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertEqual(away.distance, simd_length(fist), accuracy: 1e-5)
     }
 
+    func testGatherBadgesShowOnWindowsInViewAsTheHeadTurns() {
+        let windows = [
+            window("ahead", at: 0), window("edge", at: 50), window("right", at: 60),
+            window("far right", at: 90), window("behind", at: 180), window("left", at: -50),
+            window("above", at: 0, elevation: 45),
+        ]
+        func badged(yaw degrees: Float, pitch: Float = 0) -> Set<String> {
+            let turn = simd_quatf(angle: -degrees * .pi / 180, axis: SIMD3(0, 1, 0))
+                * simd_quatf(angle: pitch * .pi / 180, axis: SIMD3(1, 0, 0))
+            var head = simd_float4x4(turn)
+            head.columns.3 = SIMD4(0, 0, 0, 1)
+            return Set(windows.filter { GatherBadges.isInView($0.panel, headTransform: head) }.map(\.agentID))
+        }
+        // By the window's whole rectangle, not its center: "edge" is centered outside the view
+        // but its near side is in it; "right" is wholly outside.
+        XCTAssertEqual(badged(yaw: 0), ["ahead", "edge", "left"])
+        XCTAssertEqual(badged(yaw: 40), ["ahead", "edge", "right", "far right"])
+        XCTAssertEqual(badged(yaw: 180), ["behind"])
+        XCTAssertEqual(badged(yaw: 0, pitch: 20), ["ahead", "edge", "left", "above"])
+
+        // Badges fade in as windows come into view and out as they leave or the fist opens.
+        var fades = GatherBadgeFades()
+        fades.step(shown: badged(yaw: 0), deltaTime: GatherLook.fadeDuration / 2)
+        XCTAssertEqual(fades.amount(for: "edge"), 0.5, accuracy: 1e-5)
+        XCTAssertEqual(fades.amount(for: "right"), 0)
+        fades.step(shown: badged(yaw: 40), deltaTime: GatherLook.fadeDuration / 2)
+        XCTAssertEqual(fades.amount(for: "edge"), 1, accuracy: 1e-5)
+        XCTAssertEqual(fades.amount(for: "left"), 0, accuracy: 1e-5)
+        XCTAssertEqual(fades.amount(for: "right"), 0.5, accuracy: 1e-5)
+        fades.step(shown: [], deltaTime: GatherLook.fadeDuration)
+        for id in windows.map(\.agentID) { XCTAssertEqual(fades.amount(for: id), 0) }
+    }
+
     func testFistingSpreadMovesCollidingIndicatorsTheLeast() {
         let spacing: Float = 0.5
         // Already apart: unchanged.
