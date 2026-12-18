@@ -8,7 +8,9 @@ import UniformTypeIdentifiers
 /// a rounded field with the agent name and reported model as placeholder, beside Send.
 /// An add button beside the status dot offers Paste, Photo Library and Camera when Chat accepts
 /// photos, and Files when Chat accepts files. It is always shown and greyed out when Chat accepts
-/// neither. Photos and files wait above the field until they are sent.
+/// neither. Photos and files wait above the field until they are sent. When Chat can ask the Gateway,
+/// a staged file the Gateway says it will not deliver is marked "Won't reach the agent"; the person
+/// can remove it or keep it, and Send posts as usual.
 struct NativeChatComposer: View {
     @Binding var draft: String
     @Binding var attachments: [ChatHostBridge.Attachment]
@@ -143,7 +145,22 @@ struct NativeChatComposer: View {
         TunerGlassContainer(spacing: Self.glassMergeSpacing) {
             VStack(alignment: .leading, spacing: 8) {
                 if !attachments.isEmpty || loadingPhotos > 0 || loadingPaste {
-                    DraftAttachmentStrip(attachments: $attachments, loading: loadingPhotos + (loadingPaste ? 1 : 0))
+                    DraftAttachmentStrip(attachments: $attachments, loading: loadingPhotos + (loadingPaste ? 1 : 0),
+                                         wontReach: { bridge.wontReachReason(for: $0) })
+                }
+                ForEach(attachments.filter { bridge.wontReachReason(for: $0.id) != nil }) { attachment in
+                    let reason = bridge.wontReachReason(for: attachment.id) ?? ""
+                    Label {
+                        Text("\(attachment.filename) won't reach the agent" + (reason.isEmpty ? "" : ": \(reason)"))
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle")
+                    }
+                    .font(TunerTypography.supporting)
+                    .foregroundStyle(Color.chatDanger)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .tunerGlass(in: .capsule)
+                    .accessibilityIdentifier("wont-reach")
                 }
                 if let issue = pasteState.issue, !loadingPaste,
                    pasteIssueAffectsDraft || issue.stillTargets(draft, attachments: attachments) {
@@ -253,6 +270,11 @@ struct NativeChatComposer: View {
         .tint(Color.chatAccent)
         .animation(.default, value: notice)
         .onChange(of: attachments) { clearEditedDraftNotices() }
+        // Ask again whenever the selection, the Chat page or its capability changes.
+        .onChange(of: AssessmentTrigger(ids: attachments.map(\.id), phase: bridge.phase,
+                                        enabled: bridge.attachmentAssessmentEnabled), initial: true) {
+            bridge.assess(attachments)
+        }
         .onChange(of: draft) { clearEditedDraftNotices() }
         .onChange(of: focused, initial: true) { wasFocused, focused in
             bridge.nativeComposerFocused = focused
@@ -558,15 +580,18 @@ struct NativeChatComposer: View {
         loadingPhotos += urls.count
         Task { @MainActor in
             var failed = dropped
+            var picked: [ChatHostBridge.Attachment] = []
             for url in urls {
                 let attachment = await ComposerPasteItem.file(at: url, maxBytes: fileByteAllowance)
-                if let attachment, offersFiles, bridge.acceptsAttachments(attachments + [attachment]) {
-                    attachments.append(attachment)
+                if let attachment, offersFiles, bridge.acceptsAttachments(attachments + picked + [attachment]) {
+                    picked.append(attachment)
                 } else {
                     failed += 1
                 }
-                loadingPhotos -= 1
             }
+            // Stage the whole pick at once, so Chat is asked about one selection rather than each step.
+            attachments.append(contentsOf: picked)
+            loadingPhotos -= urls.count
             if failed > 0 { attachmentProblem = failed == 1 ? "Could not add a file" : "Could not add \(failed) files" }
         }
     }
@@ -773,16 +798,23 @@ private struct ConnectionDetails: View {
     }
 }
 
-/// Photos waiting to be sent with the message, each removable before Send.
+private struct AssessmentTrigger: Equatable {
+    let ids: [UUID]
+    let phase: ChatHostBridge.Phase
+    let enabled: Bool
+}
+
+/// Photos and files waiting to be sent with the message, each removable before Send.
 private struct DraftAttachmentStrip: View {
     @Binding var attachments: [ChatHostBridge.Attachment]
     let loading: Int
+    var wontReach: (UUID) -> String? = { _ in nil }
 
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(attachments) { attachment in
-                    DraftAttachmentThumbnail(attachment: attachment) {
+                    DraftAttachmentThumbnail(attachment: attachment, wontReach: wontReach(attachment.id) != nil) {
                         attachments.removeAll { $0.id == attachment.id }
                     }
                 }
@@ -804,6 +836,7 @@ private struct DraftAttachmentStrip: View {
 private struct DraftAttachmentThumbnail: View {
     static let size: CGFloat = 56
     let attachment: ChatHostBridge.Attachment
+    var wontReach = false
     let remove: () -> Void
     @State private var image: UIImage?
     @Environment(\.displayScale) private var displayScale
@@ -830,6 +863,20 @@ private struct DraftAttachmentThumbnail: View {
             }
             .frame(width: Self.size, height: Self.size)
             .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            .overlay {
+                if wontReach {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.chatDanger, lineWidth: 2)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if wontReach {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color.chatDanger)
+                        .padding(4)
+                        .accessibilityLabel("Won't reach the agent")
+                }
+            }
 
             Button(action: remove) {
                 Image(systemName: "xmark.circle.fill")

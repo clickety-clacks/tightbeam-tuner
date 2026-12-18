@@ -10,6 +10,11 @@ import WebKit
 /// require `capabilities.fileAttachments == 1`. Chat prepares and uploads these bytes as it does
 /// for its own composer. A retry resends the same text and ordered attachments.
 ///
+/// When `ready` also advertises `capabilities.attachmentAssessment`, Tuner asks Chat with
+/// `assess-attachments` whether each staged attachment will reach the agent, on every change of
+/// the selection, and marks the ones the Gateway says it will not deliver. The later send carries
+/// the assessment's `assessmentId`. No assessment, or an unknown one, changes nothing.
+///
 /// Tuner also opts into Chat's optional `restore-requested` event. When the person taps Edit and
 /// resend on a prompt whose turn failed, Chat hands Tuner that prompt's words (and attachments it still
 /// holds); Tuner puts them in the native composer for editing and sends them only when the person
@@ -158,6 +163,20 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
         let attachmentsUnavailable: Bool
     }
 
+    /// Chat's answer about one ordered selection of staged attachments.
+    struct AttachmentAssessment: Equatable {
+        let selectionId: String
+        /// The logical message ID a send of this selection uses.
+        let correlationId: String
+        let lifetimeId: String
+        /// The assessed attachments, in order.
+        let attachmentIDs: [UUID]
+        var answered = false
+        var assessmentId: String?
+        /// The Gateway's message for each attachment it reported it will not deliver.
+        var wontReach: [UUID: String] = [:]
+    }
+
     typealias OutgoingObserver = @MainActor (Outgoing) -> Void
 
     @ObservationIgnored private let outgoingObserver: OutgoingObserver?
@@ -193,6 +212,10 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
     private(set) var attachmentCapabilities: AttachmentCapabilities?
     /// File support is separately negotiated and scoped to the current Chat lifetime.
     private(set) var fileAttachmentsEnabled = false
+    /// Chat can ask the Gateway, before sending, whether staged attachments will reach the agent.
+    private(set) var attachmentAssessmentEnabled = false
+    /// The latest assessment asked for the composer's current selection.
+    private(set) var assessment: AttachmentAssessment?
     private var reconnectSupported = false
     private var reportedConnection: Connection?
     /// True once Chat has reported `reconnecting` for `stalledReconnectDelay` without a change.
@@ -375,6 +398,8 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
         overlayOpen = false
         reconnectSupported = false
         fileAttachmentsEnabled = false
+        attachmentAssessmentEnabled = false
+        assessment = nil
         reportedConnection = nil
         attachmentCapabilities = nil
         clearReconnectStall()
@@ -493,6 +518,15 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             default: break
             }
         }
+        // An answered assessment of exactly these attachments lets Chat reuse what it already
+        // prepared and uploaded; Chat ignores it if anything differs.
+        var assessmentId: String?
+        if !retry, localFailure == nil, let assessment, assessment.lifetimeId == lifetimeId,
+           let id = assessment.assessmentId, assessment.attachmentIDs == attachments.map(\.id) {
+            correlationId = assessment.correlationId
+            assessmentId = id
+        }
+        self.assessment = nil
         if let previous = outgoing, previous.status == .accepted { earlier.append(previous) }
         outgoing = Outgoing(correlationId: correlationId, sessionKey: sessionKey, content: text,
                             attachments: attachments, lifetimeId: lifetimeId,
@@ -514,6 +548,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             }
         }
         if retry { command["retry"] = true }
+        if let assessmentId { command["assessmentId"] = assessmentId }
         guard let data = try? JSONSerialization.data(withJSONObject: command),
               let json = String(data: data, encoding: .utf8) else { return }
         lastCommandJSON = json
@@ -522,6 +557,44 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             guard error != nil else { return }
             Task { @MainActor in self?.commandFailed(correlationId) }
         }
+    }
+
+    /// Asks Chat whether each staged attachment will reach the agent. Called on every change of the
+    /// staged selection; a new selection replaces the previous question and its answer.
+    func assess(_ attachments: [Attachment]) {
+        guard attachmentAssessmentEnabled, case let .ready(lifetimeId, sessionKey) = phase,
+              !attachments.isEmpty, attachmentValidationFailure(for: attachments) == nil else {
+            assessment = nil
+            return
+        }
+        if let assessment, assessment.lifetimeId == lifetimeId, assessment.attachmentIDs == attachments.map(\.id) {
+            return
+        }
+        // Keep the reserved message ID for this draft; only the selection changes.
+        let correlationId = assessment?.lifetimeId == lifetimeId ? assessment!.correlationId
+            : "c_" + UUID().uuidString.lowercased()
+        let next = AttachmentAssessment(selectionId: "sel-" + UUID().uuidString.lowercased(),
+                                        correlationId: correlationId, lifetimeId: lifetimeId,
+                                        attachmentIDs: attachments.map(\.id))
+        assessment = next
+        let command: [String: Any] = [
+            "type": "assess-attachments",
+            "lifetimeId": lifetimeId,
+            "sessionKey": sessionKey,
+            "correlationId": correlationId,
+            "selectionId": next.selectionId,
+            "attachments": attachments.map {
+                ["filename": $0.filename, "mimeType": $0.mimeType, "data": $0.data.base64EncodedString()]
+            }
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: command),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webView?.evaluateJavaScript("window.\(Self.commandEntryName)(\(json))")
+    }
+
+    /// The Gateway's reason when it reported this staged attachment will not reach the agent.
+    func wontReachReason(for attachmentID: UUID) -> String? {
+        assessment?.wontReach[attachmentID]
     }
 
     private func commandFailed(_ correlationId: String) {
@@ -577,6 +650,8 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             reconnectSupported = capabilities?["reconnect"] as? Bool ?? false
             attachmentCapabilities = AttachmentCapabilities(capabilities?["attachments"])
             fileAttachmentsEnabled = Self.supportsFileAttachments(capabilities?["fileAttachments"])
+            attachmentAssessmentEnabled = fileAttachmentsEnabled && capabilities?["attachmentAssessment"] as? Bool == true
+            if !attachmentAssessmentEnabled || assessment?.lifetimeId != lifetimeId { assessment = nil }
             hostComposerActive = true
             recoveryStateObserver?()
         case "unavailable":
@@ -585,6 +660,8 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
                 reportedAgentModel = nil
                 phase = .unavailable(lifetimeId: lifetimeId)
                 fileAttachmentsEnabled = false
+                attachmentAssessmentEnabled = false
+                assessment = nil
                 recoveryStateObserver?()
             }
         case "lifetime-ended":
@@ -594,6 +671,8 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
                 phase = .unavailable(lifetimeId: lifetimeId)
                 reconnectSupported = false
                 fileAttachmentsEnabled = false
+                attachmentAssessmentEnabled = false
+                assessment = nil
                 reportedConnection = nil
                 clearReconnectStall()
                 recoveryStateObserver?()
@@ -647,6 +726,27 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
                     outgoing = current
                 }
             }
+        case "attachment-assessment":
+            // Only the answer for the current selection counts; an earlier selection's is stale.
+            guard case let .ready(current, sessionKey) = phase, lifetimeId == current,
+                  event["sessionKey"] as? String == sessionKey, var pending = assessment,
+                  pending.lifetimeId == current,
+                  event["correlationId"] as? String == pending.correlationId,
+                  event["selectionId"] as? String == pending.selectionId else { return }
+            pending.answered = true
+            pending.wontReach = [:]
+            pending.assessmentId = nil
+            if event["available"] as? Bool == true {
+                pending.assessmentId = event["assessmentId"] as? String
+                for result in event["results"] as? [[String: Any]] ?? [] {
+                    guard result["assessment"] as? String == "will-not-deliver",
+                          let index = result["attachmentIndex"] as? Int,
+                          pending.attachmentIDs.indices.contains(index) else { continue }
+                    let reason = (result["reason"] as? [String: Any])?["message"] as? String
+                    pending.wontReach[pending.attachmentIDs[index]] = reason ?? ""
+                }
+            }
+            assessment = pending
         case "declined":
             phase = .waiting
             hostModeDeclined = true
