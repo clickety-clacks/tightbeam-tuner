@@ -26,16 +26,13 @@ enum ListItemSwoosh {
             timingFunction: .easeOut
         )
         let playing = engine.play(sound, on: source)
-        // The source is only there to carry the sound: it goes when the sound has finished.
+        // The source is only there to carry the sound. RealityKit may never report the end of a
+        // sound whose list has left the scene, so the source goes once the sound must be over:
+        // twice its length leaves room for a longer take and a late start.
         Task {
-            guard let playback = await playing.value else {
-                source.removeFromParent()
-                return
-            }
-            // RealityKit does not say which thread it calls this on.
-            playback.completionHandler = { @Sendable in
-                Task { @MainActor in source.removeFromParent() }
-            }
+            _ = await playing.value
+            try? await Task.sleep(for: .seconds(sound.patch.duration * 2))
+            source.removeFromParent()
         }
     }
 }
