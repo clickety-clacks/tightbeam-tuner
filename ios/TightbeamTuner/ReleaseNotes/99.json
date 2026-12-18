@@ -1,0 +1,78 @@
+{
+  "version": "1.0",
+  "build": 99,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "hand.raised",
+      "title": "Fisting and the Recent list",
+      "detail": "On Apple Vision Pro in Immersive, close one hand into a fist and the off-screen indicators gather in a ring around it, each on its own side: look at one and pinch to bring its window in front of you. They go back when you open the hand; two fists are still the turntable. The open-hand list now shows only Recent, turns with your hand and has bigger text.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "arrow.up.and.down.and.arrow.left.and.right",
+      "title": "Pick a window up from its indicator",
+      "detail": "Pinch an indicator and hold for half a second: it grows smoothly into its window, which follows your hand until you let go and stays where you put it.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "flag",
+      "title": "Pointer-flag indicators",
+      "detail": "Off-screen indicators are now pointer flags aimed at their windows, stacked at the sides of view. They draw over windows farther away and move aside only for a window in front of them. They and the search field stay level when you tilt your head.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "flame",
+      "title": "Looser flames with a whoosh",
+      "detail": "Flames now lick up and out unevenly, tall in some places and low in others, drifting round the window. A window catching fire in Immersive makes a whoosh from where it is in the room.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "rotate.3d",
+      "title": "Springier turntable",
+      "detail": "The two-fist turntable follows your fists on a spring and coasts from that speed when you let go. Settings has a slider for its tightness.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "safari",
+      "title": "Browser windows in Immersive",
+      "detail": "In Immersive, browser windows behave like chat windows: same bar, turntable, tilt and resize, with their place remembered by address. Page menus can't open in Immersive, so the bar has Copy and Paste buttons; Open in Safari leaves Immersive.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "textformat.size",
+      "title": "Bigger titles, zoom and window controls",
+      "detail": "Window titles are twice the size and inset from the corners. Command-plus and Command-minus zoom every chat at once; Command-0 resets. The window bar matches the resize curves, and close and reload are small white dots that grow when you look at them. Search matches appear above the search field, which now remembers where you dragged it.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "On Vision Pro in Immersive: make one fist with windows out of view, pick from the ring, and long-pinch a flag to carry a window. Tilt your head and check the search field and flags stay level. Open a web address and turn it with two fists. Leave and re-enter Immersive and check the search field's spot.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "On iPhone and iPad, check chats, sending and Files work as before.",
+      "platforms": ["iphone", "ipad"]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; the Vision Pro changes don't change how Tuner talks to Tightbeam or Chat."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "On Vision Pro, the open-hand list in Immersive no longer shows Replies; replies are on the indicators and in the main window. In Immersive, Open in Safari now ends Immersive.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None.",
+      "platforms": ["iphone", "ipad"]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "version": "1.0",
+  "build": 93,
+  "date": "December 9, 2026",
+  "items": [
+    {
+      "symbol": "person.2",
+      "title": "See who makes each agent's harness",
+      "detail": "Each agent's caption in Replies, Recent and Agents starts with the logo of the company that makes the harness it runs on: Anthropic for Claude, OpenAI for Codex, Google for Antigravity and Earendil for Pi. The same logo appears beside Harness when you tap the connection dot. It changes when an agent switches harness."
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Look at the agent list and check that each agent's caption begins with the logo for its harness, followed by its archetype, model and effort as before. Tap the connection dot in a chat and check the same logo appears beside Harness. Switch an agent to another harness and check its logo changes."
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.17 or Chat v0.1.127."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
