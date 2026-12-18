@@ -1,6 +1,5 @@
 import Foundation
 import RealityKit
-import SwiftUI
 import os
 
 /// The whoosh a chat window makes as it catches fire, played from the window's own entity so it
@@ -111,31 +110,5 @@ final class FlameWhoosh {
         loading = task
         loaded = await task.value
         return loaded
-    }
-}
-
-/// Sounds the whoosh from a Shared Space chat window as it catches fire, from a point at the
-/// window's center, wherever the window has been put.
-struct FlameWhooshWindowSource: View {
-    let agentID: String
-    let state: ChatFlameState
-
-    @State private var source = Entity()
-    /// Entering the Immersive Space only moves the window to the background, where the panel
-    /// standing in for it sounds instead.
-    @Environment(\.scenePhase) private var scenePhase
-
-    var body: some View {
-        RealityView { content in
-            source.name = "chat-window-whoosh-\(agentID)"
-            content.add(source)
-            await FlameWhoosh.shared.prepare()
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .onChange(of: state) { old, new in
-            guard scenePhase != .background, FlameWhoosh.ignites(from: old, to: new) else { return }
-            FlameWhoosh.shared.play(on: source)
-        }
     }
 }
