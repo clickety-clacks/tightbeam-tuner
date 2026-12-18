@@ -75,7 +75,8 @@ final class VisionPlanUsageTests: XCTestCase {
     func testReadsUsageOverSSHAndStaysCurrent() async throws {
         let gateway = GatewayHost(accounts: Self.accounts, capacity: Self.capacity(weeklyUsed: 30))
         let hostKey = NIOSSHPrivateKey(ed25519Key: .init())
-        let server = try await SSHServer.host(host: "127.0.0.1", port: 0, hostKeys: [hostKey],
+        let port = try freePort()
+        let server = try await SSHServer.host(host: "127.0.0.1", port: port, hostKeys: [hostKey],
                                               authenticationDelegate: AcceptEveryone())
         server.enableExec(withDelegate: gateway)
 
@@ -83,7 +84,7 @@ final class VisionPlanUsageTests: XCTestCase {
         connection.chatServer = "https://chat.invalid"
         connection.gateway = "http://127.0.0.1:9"
         connection.sshHost = "127.0.0.1"
-        connection.sshPort = try XCTUnwrap(server.channel.localAddress?.port)
+        connection.sshPort = port
         connection.sshUser = "tester"
         connection.sshHostKey = String(openSSHPublicKey: hostKey.publicKey)
         connection.tightbeamUser = "it's me"
@@ -137,6 +138,23 @@ final class VisionPlanUsageTests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+    }
+
+    /// A loopback port nothing is using: Citadel's server does not say which one it was given.
+    private func freePort() throws -> Int {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(descriptor) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let found = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
+                bind(descriptor, address, length) == 0 && getsockname(descriptor, address, &length) == 0
+            }
+        }
+        XCTAssertTrue(found, "No free port")
+        return Int(UInt16(bigEndian: address.sin_port))
     }
 
     private func waitUntil(timeout: TimeInterval = 20, _ condition: () -> Bool) async throws {
