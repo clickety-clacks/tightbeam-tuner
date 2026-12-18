@@ -625,7 +625,7 @@ struct ImmersiveWorkspaceView: View {
         }
         // Each indicator in sight sounds from itself as it is pulled to the fist and as it goes back.
         rig.fistingSound.update(
-            isGathered: fist != nil,
+            isGathered: fistInHead != nil,
             indicators: rig.indicatorAnimator.items.compactMap { agentID, item in
                 let shown = item.opacity * (rig.indicatorOpacityOverride[agentID] ?? 1)
                 return shown > FistingSound.audibleOpacity ? rig.indicatorEntities[agentID]?.entity : nil

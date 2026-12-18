@@ -110,8 +110,12 @@ final class SoundEngineTests: XCTestCase {
                 let take = render(sound, seed: seed)
                 // -14 dBFS, give or take the level variation.
                 XCTAssertLessThan(SoundMeasure.peak(take), 0.23, "\(sound)")
-                XCTAssertLessThan(SoundMeasure.centroid(take[...]), 400, "\(sound) sits too high")
-                XCTAssertLessThan(SoundMeasure.share(above: 1000, of: take[...]), 0.05, "\(sound) hisses")
+                let power = SoundMeasure.spectrum(take[...], at: SoundMeasure.bins)
+                let total = power.reduce(0, +)
+                let centroid = zip(SoundMeasure.bins, power).reduce(0) { $0 + $1.0 * $1.1 } / total
+                let above1k = zip(SoundMeasure.bins, power).reduce(0) { $0 + ($1.0 > 1000 ? $1.1 : 0) } / total
+                XCTAssertLessThan(centroid, 400, "\(sound) sits too high")
+                XCTAssertLessThan(above1k, 0.05, "\(sound) hisses")
                 XCTAssertLessThan(abs(take[0]), 0.002, "\(sound) starts with a click")
                 XCTAssertLessThan(abs(take[take.count - 1]), 0.0005, "\(sound) ends with a click")
             }
@@ -230,12 +234,6 @@ enum SoundMeasure {
     static func centroid(_ samples: ArraySlice<Float>) -> Double {
         let power = spectrum(samples, at: bins)
         return zip(bins, power).reduce(0) { $0 + $1.0 * $1.1 } / power.reduce(0, +)
-    }
-
-    /// The share of the sound's energy above `hertz`.
-    static func share(above hertz: Double, of samples: ArraySlice<Float>) -> Double {
-        let power = spectrum(samples, at: bins)
-        return zip(bins, power).reduce(0) { $0 + ($1.0 > hertz ? $1.1 : 0) } / power.reduce(0, +)
     }
 
     /// How loud the sound is in each of `count` equal stretches of its length.
