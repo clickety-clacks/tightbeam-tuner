@@ -35,6 +35,20 @@
                ReferencedContainer = "container:TightbeamTuner.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "0BE606A3EFA45DD54B2E1778"
+               BuildableName = "TightbeamTunerUITests.xctest"
+               BlueprintName = "TightbeamTunerUITests"
+               ReferencedContainer = "container:TightbeamTuner.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -61,6 +75,17 @@
                BlueprintIdentifier = "91E3958714714D63C66D7754"
                BuildableName = "TightbeamTunerTests.xctest"
                BlueprintName = "TightbeamTunerTests"
+               ReferencedContainer = "container:TightbeamTuner.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "0BE606A3EFA45DD54B2E1778"
+               BuildableName = "TightbeamTunerUITests.xctest"
+               BlueprintName = "TightbeamTunerUITests"
                ReferencedContainer = "container:TightbeamTuner.xcodeproj">
             </BuildableReference>
          </TestableReference>
