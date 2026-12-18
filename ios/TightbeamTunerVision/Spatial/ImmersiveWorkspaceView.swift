@@ -199,16 +199,15 @@ struct ImmersiveWorkspaceView: View {
         .gesture(spatialDragGesture)
         .onAppear {
             model.isImmersiveActive = true
-            trackingCoordinator.onTurntableYawDelta = { deltaYaw in
-                turntableController.isTurntableGrabbed = trackingCoordinator.isTwoHandFistEngaged
-                rotateTurntable(by: deltaYaw)
+            trackingCoordinator.onTwoHandGrab = { event in
+                handleTwoHandGrab(event)
             }
             trackingCoordinator.start()
         }
         .onDisappear {
             saveChatLayout()
             trackingCoordinator.stop()
-            trackingCoordinator.onTurntableYawDelta = nil
+            trackingCoordinator.onTwoHandGrab = nil
             turntableController.windows = []
             rig.tearDown()
             model.isImmersiveActive = false
@@ -305,10 +304,6 @@ struct ImmersiveWorkspaceView: View {
         }
         followHead(deltaTime: deltaTime)
         updatePalmPanel(deltaTime: deltaTime)
-        if turntableController.isTurntableGrabbed != trackingCoordinator.isTwoHandFistEngaged {
-            turntableController.isTurntableGrabbed = trackingCoordinator.isTwoHandFistEngaged
-        }
-
         turntableController.step(deltaTime: deltaTime)
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
@@ -316,6 +311,24 @@ struct ImmersiveWorkspaceView: View {
         let turntableMoving = turntableController.isTurntableGrabbed || turntableController.isAnimatingFocus
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
         rig.wasTurntableMoving = turntableMoving
+    }
+
+    private func handleTwoHandGrab(_ event: TwoHandGrabEvent) {
+        let head = trackingCoordinator.headTransform
+        switch event {
+        case .began:
+            // A grab already held while the space opens would undo the first layout.
+            guard rig.hasArrangedWindows else { return }
+            turntableController.beginTwoHandGrab(headTransform: head)
+        case .changed(let rotation, let separationScale):
+            turntableController.updateTwoHandGrab(
+                rotation: rotation,
+                separationScale: separationScale,
+                headTransform: head
+            )
+        case .ended(let releaseAngularVelocity):
+            turntableController.endTwoHandGrab(releaseAngularVelocity: releaseAngularVelocity)
+        }
     }
 
     /// Springs the HUD's and the indicators' heads toward the tracked head, each as tight as set.
