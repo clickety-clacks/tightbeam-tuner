@@ -184,7 +184,7 @@ struct ImmersiveWorkspaceView: View {
     /// UI tests hold a fist closed in front of the head, since the simulator tracks no hands.
     private static let uiTestGatherFist: SIMD3<Float>? =
         ProcessInfo.processInfo.environment["TUNER_UITEST_FORCE_GATHER"] == nil ? nil : SIMD3(0.06, -0.12, -0.42)
-    /// A browser window opens at the size it opens at in the Shared Space.
+    /// A browser window opens at this size.
     private static let browserWindowSize = CGSize(width: 1040, height: 780)
     /// Smallest a chat window can be resized to, still wide enough for the message field.
     private static let minimumChatWindowSize = CGSize(width: 360, height: 420)

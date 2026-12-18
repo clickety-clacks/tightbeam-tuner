@@ -9,7 +9,7 @@ import os
 /// spatial audio (`AudioBufferResource`). RealityKit can also stream from a render callback
 /// (`AudioGeneratorController`), but that callback runs on the real-time audio thread, where Swift
 /// may not allocate or lock, and what it produced could not be rendered again for a test or a
-/// listening file. The sounds are a second or less and take about a millisecond to render, so a
+/// listening file. The sounds are a second or less and take a few milliseconds to render, so a
 /// buffer costs nothing a listener can notice, and the same seed always renders the same take.
 @MainActor
 final class SoundEngine {
@@ -17,22 +17,11 @@ final class SoundEngine {
 
     private static let log = Logger(subsystem: "co.clicketyclacks.tightbeam-tuner", category: "SoundEngine")
 
-    /// Stands in for playing a sound, in tests. The entity is nil for a sound played from the
-    /// app's window.
-    private let output: ((TunerSound, Entity?, Double) -> Void)?
+    /// Stands in for playing a sound, in tests.
+    private let output: ((TunerSound, Entity, Double) -> Void)?
     private var seeds = SystemRandomNumberGenerator()
-    /// Sounds playing from the app's window, kept until they finish.
-    private var windowPlayers: [AVAudioPlayer] = []
-    /// Window sounds play over the user's music. The system's default category would stop it.
-    private lazy var mixesWithOtherAudio: Void = {
-        do {
-            try AVAudioSession.sharedInstance().setCategory(.ambient)
-        } catch {
-            Self.log.error("Could not mix with other audio: \(error.localizedDescription, privacy: .public)")
-        }
-    }()
 
-    init(output: ((TunerSound, Entity?, Double) -> Void)? = nil) {
+    init(output: ((TunerSound, Entity, Double) -> Void)? = nil) {
         self.output = output
     }
 
@@ -51,33 +40,6 @@ final class SoundEngine {
                 SoundSynth.render(sound.patch, seed: seed, gain: gain)
             }.value
             return start(samples, of: sound, on: entity)
-        }
-    }
-
-    /// Plays a new take of `sound` once with no entity to play it from, as in the Shared Space:
-    /// the system places it at the app's window.
-    @discardableResult
-    func playFromWindow(_ sound: TunerSound, gain: Double = 1) -> Task<AVAudioPlayer?, Never> {
-        if let output {
-            output(sound, nil, gain)
-            return Task { nil }
-        }
-        let seed = seeds.next()
-        return Task {
-            let file = await Task.detached(priority: .userInitiated) {
-                SoundSynth.wav(SoundSynth.render(sound.patch, seed: seed, gain: gain))
-            }.value
-            _ = mixesWithOtherAudio
-            do {
-                let player = try AVAudioPlayer(data: file, fileTypeHint: AVFileType.wav.rawValue)
-                windowPlayers.removeAll { !$0.isPlaying }
-                windowPlayers.append(player)
-                player.play()
-                return player
-            } catch {
-                Self.log.error("\(sound.rawValue, privacy: .public) did not play: \(error.localizedDescription, privacy: .public)")
-                return nil
-            }
         }
     }
 

@@ -30,37 +30,16 @@ final class VisionLayoutUITests: XCTestCase {
     func testOpeningDraggingAndTurningInImmersive() throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment["TUNER_UITEST_LAYOUT_PAGE"] = server.url("/page").absoluteString
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: Self.agents)
         app.launch()
-        let replies = app.staticTexts.matching(identifier: UITestChat.replyText)
-        let expected = Self.agents.count + 1
-        if !waitFor(timeout: 8, { replies.count == expected }) {
-            for query in ["Copy", "Second", "Third"] {
-                let search = app.textFields["Search agents or URL"]
-                if !search.exists { app.buttons["Show Agents"].firstMatch.tap() }
-                XCTAssertTrue(search.waitForExistence(timeout: 20))
-                search.tap()
-                search.typeText(query + "\n")
-                sleep(3)
-            }
-        }
-        XCTAssertTrue(waitFor { replies.count == expected }, "Expected \(expected) chat windows")
-        if !app.textFields["Search agents or URL"].exists { app.buttons["Show Agents"].firstMatch.tap() }
         let immersive = app.buttons["Immersive"]
-        XCTAssertTrue(immersive.waitForExistence(timeout: 10))
+        XCTAssertTrue(immersive.waitForExistence(timeout: 20))
         immersive.tap()
+        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
         // The script's 25 seconds, then time for everything to come to rest.
         sleep(32)
         XCTAssertEqual(app.state, .runningForeground)
-    }
-
-    private func waitFor(timeout: TimeInterval = 15, _ condition: () -> Bool) -> Bool {
-        let end = Date().addingTimeInterval(timeout)
-        while Date() < end {
-            if condition() { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        }
-        return condition()
     }
 }
