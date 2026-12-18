@@ -41,6 +41,36 @@ inline float sdRoundedBox(float2 p, float2 halfSize, float radius) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+/// Signed distance to a convex polygon given in order around its outline.
+inline float sdConvexPolygon(float2 p, thread const float2 *v, int count) {
+    float d = dot(p - v[0], p - v[0]);
+    float s = 1.0;
+    for (int i = 0, j = count - 1; i < count; j = i, i++) {
+        float2 e = v[j] - v[i];
+        float2 w = p - v[i];
+        float2 b = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+        d = min(d, dot(b, b));
+        bool3 c = bool3(p.y >= v[i].y, p.y < v[j].y, e.x * w.y > e.y * w.x);
+        if (all(c) || all(!c)) { s *= -1.0; }
+    }
+    return s * sqrt(d);
+}
+
+/// Signed distance to a pointer flag filling `halfSize`: rounded at its right end, with a
+/// triangular point `pointLength` long at its left end. Mirror `p.x` for a flag pointing right.
+inline float sdPointerFlag(float2 p, float2 halfSize, float pointLength) {
+    float w = halfSize.x;
+    float h = halfSize.y;
+    float roundCenter = max(w - h, -w + pointLength);
+    float shoulder = min(-w + pointLength, roundCenter);
+    float2 body[5] = {
+        float2(-w, 0.0), float2(shoulder, -h), float2(roundCenter, -h),
+        float2(roundCenter, h), float2(shoulder, h)
+    };
+    float roundEnd = length(p - float2(roundCenter, 0.0)) - h;
+    return min(sdConvexPolygon(p, body, 5), roundEnd);
+}
+
 /// Where a point lies around the window's outline, measured from the middle of the bottom edge
 /// (`0`) up either side to the middle of the top edge (`1`). In SwiftUI coordinates +Y is down.
 inline float outlineFraction(float2 p, float2 innerHalf) {
@@ -90,7 +120,9 @@ inline half4 evaluateFlameHalo(
     float mode,
     float ignition,
     float noiseScale,
-    float flowSpeed
+    float flowSpeed,
+    float flagDirection = 0.0,
+    float pointLength = 0.0
 ) {
     if (intensity <= 0.001 || size.x <= 1.0 || size.y <= 1.0 || haloWidth <= 0.5) {
         return half4(0.0);
@@ -102,7 +134,11 @@ inline half4 evaluateFlameHalo(
     // Inner boundary sits inset by haloWidth so upward-licking tongues stay unclipped.
     float2 innerHalf = max(halfSize - float2(haloWidth), float2(2.0));
     float innerRadius = min(cornerRadius, min(innerHalf.x, innerHalf.y));
-    float sd = sdRoundedBox(p, innerHalf, innerRadius);
+    // A pointer flag (`flagDirection` -1 points left, 1 right) or a rounded box.
+    float2 flagPoint = float2(-flagDirection * p.x, p.y);
+    float sd = flagDirection != 0.0
+        ? sdPointerFlag(flagPoint, innerHalf, pointLength)
+        : sdRoundedBox(p, innerHalf, innerRadius);
 
     // Distance outside the border normalized to [0, 1] across the halo band.
     float band = max(haloWidth, 1.0);
@@ -118,6 +154,19 @@ inline half4 evaluateFlameHalo(
     float2 outward = p - clamped;
     float outLen = length(outward);
     float2 normalDir = outLen > 1e-4 ? (outward / outLen) : normalize(p + float2(1e-4));
+    if (flagDirection != 0.0) {
+        // The flag's outline is not a box: take the outward direction from its distance field.
+        const float e = 0.5;
+        float2 gradient = float2(
+            sdPointerFlag(flagPoint + float2(e, 0.0), innerHalf, pointLength)
+                - sdPointerFlag(flagPoint - float2(e, 0.0), innerHalf, pointLength),
+            sdPointerFlag(flagPoint + float2(0.0, e), innerHalf, pointLength)
+                - sdPointerFlag(flagPoint - float2(0.0, e), innerHalf, pointLength)
+        );
+        gradient.x *= -flagDirection;
+        float gradientLength = length(gradient);
+        if (gradientLength > 1e-4) { normalDir = gradient / gradientLength; }
+    }
 
     // Upward buoyancy: in SwiftUI coordinates, -Y is upward on screen.
     // Flames lick slightly higher along the top edge and curl upward along the sides.
@@ -230,30 +279,34 @@ inline half4 evaluateFlameHalo(
     );
 }
 
-/// Animated multi-octave Metal flame halo around a capsule or circular indicator pill.
+/// Animated multi-octave Metal flame halo around an off-screen indicator's pointer flag.
+/// - `direction`: `-1` for a flag pointing left, `1` for one pointing right.
+/// - `pointLength`: how far the flag's triangular point reaches, in points.
 /// - `mode`: `0.0` for `.working` (yellow/amber) through `1.0` for `.answered` (emerald/green).
-[[ stitchable ]] half4 flameHaloCapsule(
+[[ stitchable ]] half4 flameHaloPointerFlag(
     float2 position,
     half4 currentColor,
     float2 size,
+    float direction,
+    float pointLength,
     float haloWidth,
     float time,
     float intensity,
     float mode
 ) {
     (void)currentColor;
-    float2 innerHalf = max(size * 0.5 - float2(haloWidth), float2(2.0));
-    float capsuleRadius = min(innerHalf.x, innerHalf.y);
     return evaluateFlameHalo(
         position,
         size,
-        capsuleRadius,
+        0.0,
         haloWidth,
         time,
         intensity,
         mode,
         1.0,
         0.052,
-        1.45
+        1.45,
+        direction,
+        pointLength
     );
 }
