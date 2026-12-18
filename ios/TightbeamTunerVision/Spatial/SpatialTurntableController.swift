@@ -138,7 +138,7 @@ final class SpatialTurntableController {
         let origin: SIMD3<Float>
         /// The user's head in world space at the grab: the turn and the push and pull are about it.
         let head: SIMD3<Float>
-        let windowPositions: [String: SIMD3<Float>]
+        var windowPositions: [String: SIMD3<Float>]
     }
 
     /// The turn (radians) and the scale of every window's distance from the head, each chasing
@@ -255,6 +255,19 @@ final class SpatialTurntableController {
         }
 
         windows = orderedWindows
+
+        // A window opened while the fists hold the turntable is pushed and pulled with the others
+        // from where it opened, without a jump.
+        if var start = grabStart {
+            let grabHead = Self.localPoint(start.head, in: Self.worldTransform(yaw: start.yaw, origin: start.origin))
+            let scale = grabSpring.scale
+            for window in windows where start.windowPositions[window.agentID] == nil {
+                start.windowPositions[window.agentID] = scale > 0
+                    ? grabHead + (window.localPosition - grabHead) / scale
+                    : window.localPosition
+            }
+            grabStart = start
+        }
     }
 
     /// Lays out the windows around the user's head for a new visit to the Immersive Space: the
@@ -368,6 +381,14 @@ final class SpatialTurntableController {
         updateCarry(agentID) { carry in
             if carry.phase == .carrying { carry.phase = .returning }
         }
+    }
+
+    /// Of the indicators that have faded from the layout, the ones to take out of the scene: all
+    /// but the one whose pinch is carrying its window, which stays (hidden) until that pinch opens
+    /// or is cancelled, so the pinch can still end.
+    func indicatorsToRemove(_ faded: some Sequence<String>) -> [String] {
+        let held = windows.first { $0.activity.carry?.phase == .carrying }?.agentID
+        return faded.filter { $0 != held }
     }
 
     /// Indicators no longer shown take their pinches with them, and no pinch will open on them:

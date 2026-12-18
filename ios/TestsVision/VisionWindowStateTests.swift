@@ -192,6 +192,47 @@ final class VisionWindowStateTests: XCTestCase {
         try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
     }
 
+    func testTheIndicatorHoldingACarryStaysInTheSceneUntilThePinchEnds() throws {
+        let (controller, _) = openWorkspace(["a", "b", "c"])
+        try pickUp(controller, "b", head: startHead)
+        // The window's old spot comes into view, so its indicator and another fade from the layout.
+        XCTAssertEqual(controller.indicatorsToRemove(["a", "b"]), ["a"], "the pinch on b's indicator can still end")
+        controller.releaseCarry(agentID: "b", hand: handPoint(startHead))
+        XCTAssertEqual(Set(controller.indicatorsToRemove(["a", "b"])), ["a", "b"])
+    }
+
+    func testADragTheSystemCancelsLetsTheWindowGoWhereItIs() throws {
+        let (controller, entities) = openWorkspace(["a", "b"])
+        controller.beginDrag(agentID: "a")
+        XCTAssertTrue(controller.isHoldingWindowByHand, "the fists wait while a bar is held")
+        let target = try XCTUnwrap(controller.window(for: "a")).localPosition + SIMD3(0.2, 0, 0)
+        controller.moveWindow(agentID: "a", toLocalPosition: target, headTransform: startHead)
+        // No onEnded: the workspace sees the drag's state reset and lets go the same way.
+        controller.endHandMove(agentID: "a")
+        XCTAssertFalse(controller.isHoldingWindowByHand)
+        XCTAssertEqual(simd_distance(try XCTUnwrap(controller.window(for: "a")).localPosition, target), 0, accuracy: 1e-5)
+        try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
+    }
+
+    func testAWindowOpenedWhileTheFistsHoldTheTurntableIsPushedWithTheOthers() throws {
+        let (controller, entities) = openWorkspace(["a"])
+        let headPoint = SIMD3<Float>(0, 1.4, 0)
+        controller.beginTwoHandGrab(headTransform: startHead)
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 1.5, headTransform: startHead)
+        settle(controller, seconds: 2, head: startHead)
+        controller.syncOpenWindows(agentIDs: ["a", "new"], headTransform: startHead)
+        let opened = try world(controller, "new")
+        controller.step(deltaTime: 1.0 / 90)
+        XCTAssertEqual(simd_distance(try world(controller, "new"), opened), 0, accuracy: 1e-3, "no jump as it joins")
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 1.0, headTransform: startHead)
+        settle(controller, seconds: 2, head: startHead)
+        XCTAssertEqual(simd_distance(try world(controller, "new"), headPoint),
+                       simd_distance(opened, headPoint) / 1.5, accuracy: 1e-3, "pulled in with the others")
+        controller.endTwoHandGrab()
+        settle(controller, head: startHead)
+        try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
+    }
+
     // MARK: - Every Path
 
     func testEveryWayAWindowIsOpenedMovedAndClosedEndsOnTheTurntable() throws {
