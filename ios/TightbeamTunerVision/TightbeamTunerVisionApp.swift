@@ -131,6 +131,21 @@ private struct VisionSpotlightSceneView: View {
     }
 }
 
+/// Command-plus, Command-minus and Command-0 zoom every chat page at once, Shared Space and
+/// Immersive alike, as they zoom a page in Safari. They work whichever window or field has focus.
+private struct ChatZoomCommands: Commands {
+    var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Button("Zoom In") { ChatWebView.Coordinator.changePageZoom(.zoomIn) }
+                .keyboardShortcut("+", modifiers: .command)
+            Button("Zoom Out") { ChatWebView.Coordinator.changePageZoom(.zoomOut) }
+                .keyboardShortcut("-", modifiers: .command)
+            Button("Actual Size") { ChatWebView.Coordinator.changePageZoom(.actualSize) }
+                .keyboardShortcut("0", modifiers: .command)
+        }
+    }
+}
+
 /// One agent's chat window in the Shared Space.
 private struct VisionChatSceneView: View {
     let model: VisionAppModel

@@ -67,21 +67,6 @@ enum ChatPageZoomChange {
     case zoomIn, zoomOut, actualSize
 }
 
-/// Command-plus, Command-minus and Command-0 zoom every chat page at once, as they zoom a page in
-/// Safari. They work whichever window or field has focus.
-struct ChatZoomCommands: Commands {
-    var body: some Commands {
-        CommandGroup(after: .toolbar) {
-            Button("Zoom In") { ChatWebView.Coordinator.changePageZoom(.zoomIn) }
-                .keyboardShortcut("+", modifiers: .command)
-            Button("Zoom Out") { ChatWebView.Coordinator.changePageZoom(.zoomOut) }
-                .keyboardShortcut("-", modifiers: .command)
-            Button("Actual Size") { ChatWebView.Coordinator.changePageZoom(.actualSize) }
-                .keyboardShortcut("0", modifiers: .command)
-        }
-    }
-}
-
 /// Hosts Chat in a web view. The page reads its safe area as `env(safe-area-inset-*)`.
 /// SwiftUI's own safe areas reach the web view through UIKit, but a SwiftUI `safeAreaInset`
 /// does not, so the floating composer's height is added to the page's bottom safe area here.
@@ -153,9 +138,13 @@ struct ChatWebView: UIViewControllerRepresentable {
           const viewport = document.querySelector('meta[name=viewport]');
           if (viewport && !/user-scalable/.test(viewport.content)) viewport.content += ', maximum-scale=1, user-scalable=no';
           let zoom = Number(window.__tunerTextZoom) || 1;
+          // The keyboard's page zoom: the web view scales the page, and the text size set here
+          // includes it, since a set text size otherwise holds text at that size through it.
+          let page = Number(window.__tunerPageZoom) || 1;
           let start = zoom;
-          const apply = () => { document.documentElement.style.webkitTextSizeAdjust = Math.round(zoom * 100) + '%'; };
+          const apply = () => { document.documentElement.style.webkitTextSizeAdjust = Math.round(zoom * page * 100) + '%'; };
           window.__tunerSetTextZoom = (value) => { zoom = value; apply(); };
+          window.__tunerSetPageZoom = (value) => { page = value; apply(); };
           apply();
           document.addEventListener('gesturestart', (event) => { event.preventDefault(); start = zoom; }, { passive: false });
           document.addEventListener('gesturechange', (event) => {
@@ -191,7 +180,8 @@ struct ChatWebView: UIViewControllerRepresentable {
         configuration.userContentController.addUserScript(bridge.declarationScript)
         configuration.userContentController.add(bridge, name: ChatHostBridge.messageHandlerName)
         let zoomRange = Coordinator.zoomRange
-        let pinchScript = "window.__tunerTextZoom = \(context.coordinator.savedZoom);\n" + Self.pinchScript
+        let pinchScript = "window.__tunerTextZoom = \(context.coordinator.savedZoom);\n"
+            + "window.__tunerPageZoom = \(Coordinator.savedPageZoom);\n" + Self.pinchScript
             .replacingOccurrences(of: "MIN_ZOOM", with: "\(zoomRange.lowerBound)")
             .replacingOccurrences(of: "MAX_ZOOM", with: "\(zoomRange.upperBound)")
         configuration.userContentController.addUserScript(WKUserScript(
@@ -326,7 +316,9 @@ struct ChatWebView: UIViewControllerRepresentable {
         }
 
         @objc private func pageZoomChanged() {
-            webView?.pageZoom = Self.savedPageZoom
+            guard let webView else { return }
+            webView.pageZoom = Self.savedPageZoom
+            webView.evaluateJavaScript("window.__tunerSetPageZoom?.(\(Self.savedPageZoom))")
         }
 
         @objc func handleScrollPan(_ recognizer: UIPanGestureRecognizer) {
@@ -443,6 +435,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             // A reload starts from the size chosen when this view opened; reapply the latest.
             webView.evaluateJavaScript("window.__tunerSetTextZoom?.(\(savedZoom))")
+            webView.evaluateJavaScript("window.__tunerSetPageZoom?.(\(Self.savedPageZoom))")
             if isReadyAndConnected {
                 cancelRecovery(resetBackoff: true)
             } else if bridge?.hostModeDeclined != true {
