@@ -12,6 +12,13 @@ struct SpatialPanel: Equatable, Sendable {
     var center: SIMD3<Float> {
         SIMD3(transform.columns.3.x, transform.columns.3.y, transform.columns.3.z)
     }
+
+    /// How far the nearest part of the panel is from the head.
+    func nearestDistance(from headTransform: simd_float4x4) -> Float {
+        let headInPanel = transform.inverse * headTransform.columns.3
+        let nearest = simd_clamp(SIMD2(headInPanel.x, headInPanel.y), lower, upper)
+        return simd_length(SIMD3(headInPanel.x - nearest.x, headInPanel.y - nearest.y, headInPanel.z))
+    }
 }
 
 /// One open chat window, as the indicator layout needs to see it.
@@ -23,8 +30,6 @@ struct PeripheralWindowInput: Equatable, Sendable {
 enum PeripheralEdgeSide: String, Equatable, Hashable, Sendable {
     case left
     case right
-    case top
-    case bottom
 }
 
 /// A region of the view in head space, in radians. Azimuth grows to the right, elevation upward.
@@ -93,16 +98,22 @@ struct PeripheralIndicatorTarget: Equatable, Sendable {
     let opacity: Float
 }
 
-/// Places an indicator at the edge of the field of view for each chat window outside it, clear of
-/// the agent list and of the chat windows that are in view.
+/// Places an indicator at the left or right side of the field of view for each chat window
+/// outside it. Indicators stack up and down their side clear of each other and of the agent list.
+/// They draw over chat windows behind them and move aside only for a chat window in front of them,
+/// nearer the user than they are.
 enum PeripheralIndicatorLayout {
     /// Half of the headset's field of view.
     static let viewHalfAngles = SIMD2<Float>(45, 30) * (.pi / 180)
-    /// Where indicator centers sit: well inside the edge of the view, toward its center, so they
-    /// are seen without looking into the periphery.
-    static let edgeAngles = SIMD2<Float>(30, 19) * (.pi / 180)
-    /// How far up or down the left and right edges indicators spread.
+    /// How far from the head indicators are drawn, in meters.
+    static let distance: Float = 1.0
+    /// Where indicator centers sit left and right: well inside the edge of the view, toward its
+    /// center, so they are seen without looking into the periphery.
+    static let edgeAzimuth: Float = 30 * .pi / 180
+    /// How far up or down its side an indicator goes toward a window above or below the view.
     static let sideReach: Float = 15 * .pi / 180
+    /// How far up or down its side an indicator may be stacked to stay clear of the others.
+    static let stackReach: Float = 25 * .pi / 180
     /// Half the angular size of an indicator with a long name, including its flame.
     static let indicatorHalfAngles = SIMD2<Float>(6, 2) * (.pi / 180)
     /// How far past straight behind a window must swing before its indicator changes sides.
@@ -118,7 +129,11 @@ enum PeripheralIndicatorLayout {
         if let agentList, let rect = AngularRect(panel: agentList, headTransform: headTransform) {
             occupied.append(rect)
         }
-        occupied += windows.compactMap { AngularRect(panel: $0.panel, headTransform: headTransform) }
+        // Windows behind the indicators are drawn over; only those in front are kept clear of.
+        occupied += windows.compactMap { window in
+            guard window.panel.nearestDistance(from: headTransform) < distance else { return nil }
+            return AngularRect(panel: window.panel, headTransform: headTransform)
+        }
 
         var wanted: [(agentID: String, side: PeripheralEdgeSide, along: Float, opacity: Float)] = []
         for window in windows {
@@ -126,17 +141,15 @@ enum PeripheralIndicatorLayout {
             let center = SIMD3(local.x, local.y, local.z)
             let angles = HeadSpace.angles(of: center)
             let extent = window.panel.upper - window.panel.lower
-            let distance = max(simd_length(center), 0.01)
-            let halfSize = SIMD2(atan(extent.x / 2 / distance), atan(extent.y / 2 / distance))
+            let windowDistance = max(simd_length(center), 0.01)
+            let halfSize = SIMD2(atan(extent.x / 2 / windowDistance), atan(extent.y / 2 / windowDistance))
             // 0 when the window's center is at the edge of the view, 1 when its near side is.
             let outside = (simd_abs(angles) - viewHalfAngles) / halfSize
             let opacity = smoothstep(max(outside.x, outside.y))
             guard opacity > 0 else { continue }
 
-            let side = side(angles: angles, outside: outside, previous: previous[window.agentID]?.side)
-            let along = side == .left || side == .right
-                ? min(max(angles.y, -sideReach), sideReach)
-                : min(max(angles.x, -edgeAngles.x), edgeAngles.x)
+            let side = side(azimuth: angles.x, previous: previous[window.agentID]?.side)
+            let along = min(max(angles.y, -sideReach), sideReach)
             wanted.append((window.agentID, side, along, opacity))
         }
         wanted.sort { ($0.along, $0.agentID) < ($1.along, $1.agentID) }
@@ -160,22 +173,15 @@ enum PeripheralIndicatorLayout {
         return t * t * (3 - 2 * t)
     }
 
-    private static func side(
-        angles: SIMD2<Float>,
-        outside: SIMD2<Float>,
-        previous: PeripheralEdgeSide?
-    ) -> PeripheralEdgeSide {
-        guard outside.x >= outside.y else { return angles.y >= 0 ? .top : .bottom }
+    private static func side(azimuth: Float, previous: PeripheralEdgeSide?) -> PeripheralEdgeSide {
         // Straight behind, left and right are equally near: keep the side until clearly past it.
-        if let previous, previous == .left || previous == .right,
-           abs(angles.x) > .pi - sideSwitchMargin {
+        if let previous, abs(azimuth) > .pi - sideSwitchMargin {
             return previous
         }
-        return angles.x >= 0 ? .right : .left
+        return azimuth >= 0 ? .right : .left
     }
 
-    /// The free spot on an edge nearest to where the indicator would like to be. When a side edge
-    /// is full, further indicators stand next to it, one column in.
+    /// The free spot up or down its side nearest to where the indicator would like to be.
     private static func freePosition(
         side: PeripheralEdgeSide,
         along wanted: Float,
@@ -183,35 +189,22 @@ enum PeripheralIndicatorLayout {
         occupied: [AngularRect]
     ) -> SIMD2<Float> {
         let step: Float = 0.5 * .pi / 180
-        let vertical = side == .left || side == .right
-        let limit = vertical ? sideReach : edgeAngles.x
-        let count = Int((2 * limit / step).rounded())
+        let count = Int((2 * stackReach / step).rounded())
+        let azimuth = side == .left ? -edgeAzimuth : edgeAzimuth
 
-        func angles(_ along: Float, column: Int) -> SIMD2<Float> {
-            let x = edgeAngles.x - Float(column) * indicatorHalfAngles.x * 2.1
-            return switch side {
-            case .left: SIMD2(-x, along)
-            case .right: SIMD2(x, along)
-            case .top: SIMD2(along, edgeAngles.y)
-            case .bottom: SIMD2(along, -edgeAngles.y)
-            }
-        }
-
-        var best = angles(wanted, column: 0)
+        var best = SIMD2(azimuth, wanted)
         var bestCost = Float.infinity
-        for column in 0..<(vertical ? 3 : 1) {
-            for candidate in [wanted] + (0...count).map({ -limit + Float($0) * step }) {
-                let position = angles(candidate, column: column)
-                let rect = AngularRect(center: position, halfSize: indicatorHalfAngles)
-                let overlap = occupied.reduce(Float(0)) { $0 + $1.overlapArea(with: rect) }
-                // Overlap outweighs any distance. A slight pull toward the current spot stops an
-                // indicator from hopping between two equally good gaps.
-                var cost = overlap * 10_000 + abs(candidate - wanted) + Float(column)
-                if let previous { cost += simd_distance(position, previous) * 0.25 }
-                if cost < bestCost {
-                    bestCost = cost
-                    best = position
-                }
+        for candidate in [wanted] + (0...count).map({ -stackReach + Float($0) * step }) {
+            let position = SIMD2(azimuth, candidate)
+            let rect = AngularRect(center: position, halfSize: indicatorHalfAngles)
+            let overlap = occupied.reduce(Float(0)) { $0 + $1.overlapArea(with: rect) }
+            // Overlap outweighs any distance. A slight pull toward the current spot stops an
+            // indicator from hopping between two equally good gaps.
+            var cost = overlap * 10_000 + abs(candidate - wanted)
+            if let previous { cost += simd_distance(position, previous) * 0.25 }
+            if cost < bestCost {
+                bestCost = cost
+                best = position
             }
         }
         return best
@@ -231,8 +224,6 @@ struct PeripheralIndicatorAnimator: Sendable {
             return switch side {
             case .left: angles - SIMD2(slide, 0)
             case .right: angles + SIMD2(slide, 0)
-            case .top: angles + SIMD2(0, slide)
-            case .bottom: angles - SIMD2(0, slide)
             }
         }
     }
