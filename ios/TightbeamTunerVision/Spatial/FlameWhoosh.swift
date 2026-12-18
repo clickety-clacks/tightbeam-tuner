@@ -2,7 +2,7 @@ import Foundation
 import RealityKit
 import os
 
-/// The whoosh a chat window makes as it catches fire, played from the window's own entity so it
+/// The whump a chat window makes as it catches fire or its flame turns green, played from the window's own entity so it
 /// is heard from where the window is, behind the user included.
 ///
 /// The sound is `Sounds/FlameWhoosh.wav`, synthesized by `scripts/make_flame_whoosh.py`.
@@ -22,10 +22,10 @@ final class FlameWhoosh {
         self.player = player
     }
 
-    /// Whether a window going from `old` to `new` catches fire: its flame turns on from nothing,
-    /// as its halo does. A burning flame changing color is not a new fire.
+    /// Whether a window going from `old` to `new` sounds: its flame turns on from nothing, as its
+    /// halo does, or its working flame turns green as the agent answers.
     static func ignites(from old: ChatFlameState, to new: ChatFlameState) -> Bool {
-        old == .none && new != .none
+        (old == .none && new != .none) || (old == .working && new == .answered)
     }
 
     /// The windows that caught fire between two readings of the open windows' flames. A window

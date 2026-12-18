@@ -278,17 +278,17 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertEqual(pages.map(\.pageZoom), [1, 1])
 
         ChatWebView.Coordinator.changePageZoom(.zoomIn)
-        XCTAssertEqual(pages.map(\.pageZoom), [1.15, 1.15])
+        XCTAssertEqual(pages.map(\.pageZoom), [1.05, 1.05])
         ChatWebView.Coordinator.changePageZoom(.zoomOut)
         ChatWebView.Coordinator.changePageZoom(.zoomOut)
-        XCTAssertEqual(pages.map(\.pageZoom), [0.85, 0.85])
+        XCTAssertEqual(pages.map(\.pageZoom), [0.95, 0.95])
         ChatWebView.Coordinator.changePageZoom(.actualSize)
         XCTAssertEqual(pages.map(\.pageZoom), [1, 1])
 
         // The steps stop at the pinch's range.
-        for _ in 0..<12 { ChatWebView.Coordinator.changePageZoom(.zoomIn) }
+        for _ in 0..<30 { ChatWebView.Coordinator.changePageZoom(.zoomIn) }
         XCTAssertEqual(pages.map(\.pageZoom), [2, 2])
-        for _ in 0..<12 { ChatWebView.Coordinator.changePageZoom(.zoomOut) }
+        for _ in 0..<30 { ChatWebView.Coordinator.changePageZoom(.zoomOut) }
         XCTAssertEqual(pages.map(\.pageZoom), [0.7, 0.7])
 
         // A chat opened later starts at the kept size.
