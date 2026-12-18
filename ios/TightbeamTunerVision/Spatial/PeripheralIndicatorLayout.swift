@@ -38,7 +38,7 @@ extension WindowQuad {
     }
 }
 
-/// One open chat window, as the indicator layout needs to see it.
+/// One open window, chat or browser, by its key, as the indicator layout needs to see it.
 struct PeripheralWindowInput: Equatable, Sendable {
     let agentID: String
     let panel: SpatialPanel
@@ -171,18 +171,15 @@ enum PeripheralIndicatorLayout {
     /// How far past straight behind a window must swing before its indicator changes sides.
     static let sideSwitchMargin: Float = 8 * .pi / 180
 
-    /// `otherWindows` are windows with no indicator of their own, such as browser windows, which
-    /// indicators keep clear of in the same way when they are in front.
     static func layout(
         windows: [PeripheralWindowInput],
-        otherWindows: [SpatialPanel] = [],
         agentList: SpatialPanel?,
         headTransform: simd_float4x4,
         previous: [String: PeripheralIndicatorTarget] = [:]
     ) -> [PeripheralIndicatorTarget] {
         // Windows behind the indicators are drawn over; only what is in front hides them, worked
         // out in true 3D from the eye: each panel's shadow on the indicator (see `WindowOcclusion`).
-        let panels = (windows.map(\.panel) + otherWindows).map { WindowQuad($0, inHead: headTransform) }
+        let panels = windows.map { WindowQuad($0.panel, inHead: headTransform) }
         // The agent list is kept clear of whichever is in front.
         let list = agentList.map { WindowQuad($0, inHead: headTransform) }
 
@@ -364,7 +361,7 @@ struct ImmersiveIndicatorModel: Sendable {
 
     var items: [String: PeripheralIndicatorAnimator.Item] { animator.items }
 
-    /// `head` is the level head; `windows` and `otherWindows` are in world space. `flags` is half
+    /// `head` is the level head; `windows` are in world space. `flags` is half
     /// the angular size of each flag as drawn, so gathered flags sit on the circle. `fist` is the
     /// hand, in world space, of a fist gathering the indicators, if any; `forcedFistInHead` stands
     /// in for one, in head space, where no hands are tracked.
@@ -373,7 +370,6 @@ struct ImmersiveIndicatorModel: Sendable {
         head: simd_float4x4,
         stiffness: Float,
         windows: [PeripheralWindowInput],
-        otherWindows: [SpatialPanel],
         agentList: SpatialPanel?,
         flags: [String: SIMD2<Float>] = [:],
         fist: HandJointSample?,
@@ -384,7 +380,6 @@ struct ImmersiveIndicatorModel: Sendable {
         let indicatorHead = follower.step(toward: head, deltaTime: deltaTime)
         let natural = PeripheralIndicatorLayout.layout(
             windows: windows,
-            otherWindows: otherWindows,
             agentList: agentList,
             headTransform: indicatorHead,
             previous: targets

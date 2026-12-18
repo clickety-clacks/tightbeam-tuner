@@ -84,12 +84,21 @@ final class PageServer: @unchecked Sendable {
     struct Response: Sendable {
         var status = "200 OK"
         var headers: [String] = []
-        var body: String
+        var contentType = "text/html; charset=utf-8"
+        var body: Data
+        /// How long the server takes to answer.
+        var delay: TimeInterval = 0
 
-        init(status: String = "200 OK", headers: [String] = [], body: String) {
+        init(status: String = "200 OK", headers: [String] = [], body: String, delay: TimeInterval = 0) {
             self.status = status
             self.headers = headers
-            self.body = body
+            self.body = Data(body.utf8)
+            self.delay = delay
+        }
+
+        init(png: Data) {
+            contentType = "image/png"
+            body = png
         }
     }
 
@@ -141,7 +150,7 @@ final class PageServer: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [pages, routes] data, _, _, _ in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [queue, pages, routes] data, _, _, _ in
             let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             let lines = request.components(separatedBy: "\r\n")
             let target = lines.first?.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
@@ -160,15 +169,22 @@ final class PageServer: @unchecked Sendable {
             } else {
                 response = Response(status: "404 Not Found", body: "Not found")
             }
-            let payload = Data(response.body.utf8)
+            let payload = response.body
             let head = (["HTTP/1.1 \(response.status)",
-                         "Content-Type: text/html; charset=utf-8",
+                         "Content-Type: \(response.contentType)",
                          "Content-Length: \(payload.count)",
                          "Cache-Control: no-store",
                          "Connection: close"] + response.headers).joined(separator: "\r\n") + "\r\n\r\n"
-            connection.send(content: Data(head.utf8) + payload, completion: .contentProcessed { _ in
-                connection.cancel()
-            })
+            let send: @Sendable () -> Void = {
+                connection.send(content: Data(head.utf8) + payload, completion: .contentProcessed { _ in
+                    connection.cancel()
+                })
+            }
+            if response.delay > 0 {
+                queue.asyncAfter(deadline: .now() + response.delay, execute: send)
+            } else {
+                send()
+            }
         }
     }
 }

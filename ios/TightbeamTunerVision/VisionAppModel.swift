@@ -222,6 +222,15 @@ final class VisionAppModel {
         return page
     }
 
+    /// The name an open window goes by: its agent's, or its site's for a browser window.
+    func windowName(forKey key: String) -> String {
+        browserPage(forWindowKey: key)?.siteName ?? displayName(for: key)
+    }
+
+    func browserPage(forWindowKey key: String) -> BrowserPage? {
+        browserRequest(forWindowKey: key).map(browserPage(for:))
+    }
+
     func browserRequest(forWindowKey key: String) -> BrowserWindowRequest? {
         openBrowsers.first { $0.windowKey == key }
     }

@@ -376,7 +376,7 @@ final class VisionLayoutModelTests: XCTestCase {
             for _ in 0..<360 {
                 model.step(
                     deltaTime: 1.0 / 90, head: head(), stiffness: ImmersiveFollowSpring.indicators.defaultStiffness,
-                    windows: windows, otherWindows: [], agentList: nil, flags: flags, fist: nil, forcedFistInHead: fist
+                    windows: windows, agentList: nil, flags: flags, fist: nil, forcedFistInHead: fist
                 )
             }
         }
