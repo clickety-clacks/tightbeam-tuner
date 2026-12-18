@@ -2,12 +2,12 @@ import SwiftUI
 
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
 /// the field outlined in white and a button beside it that leaves Immersive. While something is
-/// typed, up to five matching agents float below it in white text. Replies and recent agents are
-/// on the arm list instead (`ImmersivePalmPanel`).
+/// typed, up to five matching agents float above it in white text, the best match nearest the
+/// field. Replies and recent agents are on the arm list instead (`ImmersivePalmPanel`).
 ///
 /// The field sits at the center of the view, so the HUD's entity marks where the field is. The
-/// space above it holds the rotate buttons when they are needed, and the space below holds the
-/// grab handle and then any matches.
+/// space above it holds any matches, and the space below holds the grab handle and then the
+/// rotate buttons when they are needed.
 struct ImmersiveSpotlightHUD: View {
     let model: VisionAppModel
     let trackingCoordinator: SpatialTrackingCoordinator
@@ -21,11 +21,14 @@ struct ImmersiveSpotlightHUD: View {
 
     static let fieldHeight: CGFloat = 44
     static let width: CGFloat = 340
-    /// Room under the field for the grab handle, before the list starts.
+    /// Room under the field for the grab handle, before the rotate buttons.
     static let handleGap: CGFloat = 40
     static let rowHeight: CGFloat = 44
     static let rowLimit = 5
-    static let listHeight: CGFloat = handleGap + rowHeight * CGFloat(rowLimit)
+    /// Between the field and the nearest match above it.
+    static let listGap: CGFloat = 8
+    /// The matches above the field: a typed web address's row and up to `rowLimit` agents.
+    static let listHeight: CGFloat = listGap + rowHeight * CGFloat(rowLimit + 1)
     static let size = CGSize(width: width, height: fieldHeight + listHeight * 2)
     /// How many view points make a meter in the space.
     nonisolated static let pointsPerMeter: Float = 1360
@@ -48,27 +51,28 @@ struct ImmersiveSpotlightHUD: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack {
-                Spacer(minLength: 0)
-                if trackingCoordinator.isHandTrackingUnavailable {
-                    rotateButtons
-                        .padding(.bottom, 10)
-                }
-            }
-            .frame(height: Self.listHeight)
-
-            fieldRow
-                .frame(height: Self.fieldHeight)
-
+            // Listed upward from the field: what Return opens sits just above it.
             VStack(alignment: .leading, spacing: 0) {
-                if let queryURL {
-                    ImmersiveAddressRow(url: queryURL) { openAddress(queryURL) }
-                }
-                ForEach(rows) { agent in
+                Spacer(minLength: 0)
+                ForEach(rows.reversed()) { agent in
                     ImmersiveAgentRow(agent: agent) {
                         query = ""
                         onOpenAgent(agent)
                     }
+                }
+                if let queryURL {
+                    ImmersiveAddressRow(url: queryURL) { openAddress(queryURL) }
+                }
+            }
+            .padding(.bottom, Self.listGap)
+            .frame(height: Self.listHeight, alignment: .bottom)
+
+            fieldRow
+                .frame(height: Self.fieldHeight)
+
+            VStack {
+                if trackingCoordinator.isHandTrackingUnavailable {
+                    rotateButtons
                 }
                 Spacer(minLength: 0)
             }
