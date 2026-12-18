@@ -1,0 +1,52 @@
+{
+  "version": "1.0",
+  "build": 106,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "sparkles",
+      "title": "Notes for your device",
+      "detail": "What's New and Settings > Release Notes now show only what applies to the device you're using: iPhone, iPad or Vision Pro."
+    },
+    {
+      "symbol": "clock.arrow.circlepath",
+      "title": "Every release is listed again",
+      "detail": "Settings > Release Notes skipped every release after build 85. They are all back.",
+      "platforms": ["iphone", "ipad"]
+    },
+    {
+      "symbol": "clock.arrow.circlepath",
+      "title": "Every release is listed",
+      "detail": "Settings > Release Notes now lists every Vision Pro release, starting with build 95, Tuner's first on Vision Pro.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "ipad",
+      "title": "Release Notes no longer crashes on iPad",
+      "detail": "In the iPad simulator on iPadOS 27.0, Tuner crashed while scrolling through Settings > Release Notes. It now scrolls to the end and back there.",
+      "platforms": ["ipad"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open Settings > Release Notes and scroll down: every build from 86 on should be there except 103, which never shipped, and nothing should be only about Vision Pro. The What's New list you saw after updating should follow the same rule.",
+      "platforms": ["iphone", "ipad"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open Settings > Release Notes and scroll down: every build from 95 on should be there except 103, which never shipped, and nothing should be only about iPhone or iPad. The What's New list you saw after updating should follow the same rule.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only the release notes."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

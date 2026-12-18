@@ -21,11 +21,34 @@ final class ReleaseNotesTests: XCTestCase {
         XCTAssertNil(ReleaseNotes.compatibilityStatement(in: nil))
     }
 
+    func testEachPlatformSeesOnlyItsOwnAndCommonItems() throws {
+        let note = try JSONDecoder().decode(ReleaseNote.self, from: Data("""
+            {"version": "1.0", "build": 987654, "date": "January 1, 2027", "items": [
+              {"symbol": "star", "title": "Common", "detail": "All."},
+              {"symbol": "star", "title": "Phone", "detail": "One.", "platforms": ["iphone"]},
+              {"symbol": "star", "title": "Tablet", "detail": "One.", "platforms": ["ipad"]},
+              {"symbol": "star", "title": "Both", "detail": "Two.", "platforms": ["iphone", "ipad"]},
+              {"symbol": "star", "title": "Headset", "detail": "One.", "platforms": ["vision"]}
+            ]}
+            """.utf8))
+        func titles(_ platform: ReleaseNote.Platform) -> [String]? {
+            ReleaseNotes.notes(including: [note], for: platform).first?.items.map(\.title)
+        }
+
+        XCTAssertEqual(titles(.iphone), ["Common", "Phone", "Both"])
+        XCTAssertEqual(titles(.ipad), ["Common", "Tablet", "Both"])
+        XCTAssertEqual(titles(.vision), ["Common", "Headset"])
+        // Vision Pro's list starts at its first build.
+        let builds = [94, 95].map { ReleaseNote(version: "1.0", build: $0, date: "", items: []) }
+        XCTAssertEqual(ReleaseNotes.notes(including: builds, for: .vision).map(\.build), [95])
+        XCTAssertEqual(ReleaseNotes.notes(including: [note], for: .ipad).count, ReleaseNotes.history.count + 1)
+    }
+
     func testBoundCurrentBuildNoteParticipatesInFirstLaunchSelection() {
         let current = ReleaseNote(version: "1.0", build: 987654, date: "November 11, 2026", items: [
             .init(symbol: "text.bubble", title: "Current release", detail: "Current details.")
         ])
-        let notes = ReleaseNotes.notes(including: current)
+        let notes = ReleaseNotes.notes(including: [current], for: .iphone)
 
         let unseen = ReleaseNotes.unseenNotes(
             in: notes,
@@ -39,7 +62,7 @@ final class ReleaseNotesTests: XCTestCase {
         XCTAssertEqual(unseen.first?.items.map(\.detail), ["Current details."])
     }
 
-    func testCanonicalNoteAppearsOnFirstLaunchAfterAnUpgrade() throws {
+    @MainActor func testCanonicalNoteAppearsOnFirstLaunchAfterAnUpgrade() throws {
         let latest = try XCTUnwrap(ReleaseNotes.all.first)
 
         let unseen = ReleaseNotes.unseenNotes(

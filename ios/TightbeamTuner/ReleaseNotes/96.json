@@ -1,0 +1,40 @@
+{
+  "version": "1.0",
+  "build": 96,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "folder",
+      "title": "Send files from the Files app",
+      "detail": "Choose + and then Files to pick one or more files of any type. They wait above the message field, each with an x to remove it, and go to the agent as their original bytes when you tap Send. Files is greyed out when the open Chat can't take files, and + is greyed out when it takes neither photos nor files."
+    },
+    {
+      "symbol": "square.and.arrow.down",
+      "title": "Share files to Tuner",
+      "detail": "Tuner now appears in the share sheet for files in other apps, such as Files and Mail. A shared file is added to the message field of the chat on screen, ready to send. If no chat is open yet, it is added to the next chat you choose.",
+      "platforms": ["iphone", "ipad"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Pick a zip and a log file from Files and send them with and without words. Remove a staged file before sending.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Pick a zip and a log file from Files and send them with and without words. Share a file from the Files app to Tuner with a chat open, and again with no chat open, then choose an agent. Remove a staged file before sending. Check the message field, keyboard gap and scroll button look as before, unfolded and folded, in landscape and portrait.",
+      "platforms": ["iphone", "ipad"]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: 0.1.18 with Chat v0.1.151, verified end to end for Files and the share sheet. Not verified against Tightbeam 0.1.17. Files need a Chat version that accepts files from Tuner; with earlier Chat versions Files stays greyed out."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

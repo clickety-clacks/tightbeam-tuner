@@ -1,0 +1,27 @@
+{
+  "version": "1.0",
+  "build": 98,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "See which files won't reach the agent",
+      "detail": "When you add a file, Tuner asks Chat whether the Gateway will deliver it. A file it won't deliver gets a red warning badge and a note naming the reason, such as being over the delivery limit. Remove it, or keep it and send: the message posts straight away and Chat shows that file as not delivered. With Chat versions that can't check, files send as before."
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Add a small file and a file over 25 MB from Files or the share sheet. The large one should show the badge and the note; the small one shouldn't. Send and check the message posts at once, the agent gets the small file, and Chat marks the large one as not delivered."
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: 0.1.18 with Chat v0.1.153, verified end to end for the won't-reach warning, Files and sending. Not verified against Tightbeam 0.1.17. With Chat v0.1.152 or earlier there is no warning and files send as before."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

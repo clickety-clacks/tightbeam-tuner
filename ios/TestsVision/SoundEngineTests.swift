@@ -39,8 +39,9 @@ final class SoundEngineTests: XCTestCase {
                 XCTAssertEqual(seconds, patch.duration, accuracy: patch.duration * variation.time + 0.001, "\(sound)")
                 let peakChange = 20 * log10(SoundMeasure.peak(take) / patch.peak)
                 XCTAssertLessThanOrEqual(abs(peakChange), variation.level + 0.01, "\(sound)")
+                // A flurry's grains fall a little differently each time, so its shape moves more.
                 XCTAssertGreaterThan(
-                    SoundMeasure.likeness(SoundMeasure.loudness(take), SoundMeasure.loudness(previous)), 0.85,
+                    SoundMeasure.likeness(SoundMeasure.loudness(take), SoundMeasure.loudness(previous)), 0.7,
                     "\(sound) take \(seed) is shaped unlike the take before it"
                 )
                 let centroid = SoundMeasure.centroid(take[...])
@@ -57,8 +58,9 @@ final class SoundEngineTests: XCTestCase {
     }
 
     /// What a seed draws stays inside the patch's variation, and uses it: pitch, timing, filter,
-    /// level and the balance of the layers all move from take to take.
-    func testATakeVariesPitchTimingFilterLevelAndBalanceWithinThePatch() {
+    /// level, the balance of the layers and, in a sound of grains, when each grain falls all move
+    /// from take to take.
+    func testATakeVariesPitchTimingFilterLevelBalanceAndScatterWithinThePatch() {
         for sound in TunerSound.allCases {
             let patch = sound.patch
             let variation = patch.variation
@@ -74,6 +76,10 @@ final class SoundEngineTests: XCTestCase {
                 for balance in take.balance {
                     XCTAssertLessThanOrEqual(abs(20 * log10(balance)), variation.balance + 1e-9)
                 }
+                XCTAssertEqual(take.shifts.count, patch.layers.count)
+                for shift in take.shifts {
+                    XCTAssertLessThanOrEqual(abs(shift), variation.scatter + 1e-9)
+                }
             }
             func spread(_ value: (SoundSynth.Take) -> Double) -> Double {
                 let values = takes.map(value)
@@ -84,6 +90,9 @@ final class SoundEngineTests: XCTestCase {
             XCTAssertGreaterThan(spread { 12 * log2($0.filter) }, variation.filter, "\(sound)")
             XCTAssertGreaterThan(spread { 20 * log10($0.level) }, variation.level, "\(sound)")
             XCTAssertGreaterThan(spread { 20 * log10($0.balance[0]) }, variation.balance, "\(sound)")
+            if variation.scatter > 0 {
+                XCTAssertGreaterThan(spread { $0.shifts[0] }, variation.scatter, "\(sound)")
+            }
             XCTAssertEqual(Set(takes.map(\.noiseSeeds)).count, takes.count, "\(sound)")
         }
     }
@@ -104,46 +113,97 @@ final class SoundEngineTests: XCTestCase {
     /// Every sound is low and quiet, starts from silence and ends in it.
     func testEverySoundIsLowAndQuietAndStartsAndEndsSilent() {
         for sound in TunerSound.allCases {
-            // The list swooshes sound several at a time, so each is quieter and a little higher.
+            // The list swooshes sound several at a time, so each is far quieter. They are small
+            // things, so they sit higher.
             let subtle = sound == .listIn || sound == .listOut
-            XCTAssertEqual(sound.patch.peak, subtle ? TunerSound.subtlePeak : TunerSound.peak)
-            XCTAssertEqual(sound.patch.variation, TunerSound.variation)
+            let grains = sound == .flameWhump || subtle
+            XCTAssertLessThanOrEqual(sound.patch.peak, subtle ? 0.07 : 0.2, "\(sound)")
+            XCTAssertEqual(sound.patch.variation, grains ? TunerSound.grainVariation : TunerSound.variation, "\(sound)")
             for seed in UInt64(1)...6 {
                 let take = render(sound, seed: seed)
-                // -14 dBFS, or -24 for the swooshes, give or take the level variation.
+                // -14 dBFS at most, or -23 for the swooshes, give or take the level variation.
                 XCTAssertLessThan(SoundMeasure.peak(take), sound.patch.peak * 1.13, "\(sound)")
                 let power = SoundMeasure.spectrum(take[...], at: SoundMeasure.bins)
                 let total = power.reduce(0, +)
                 let centroid = zip(SoundMeasure.bins, power).reduce(0) { $0 + $1.0 * $1.1 } / total
                 let above1k = zip(SoundMeasure.bins, power).reduce(0) { $0 + ($1.0 > 1000 ? $1.1 : 0) } / total
-                XCTAssertLessThan(centroid, subtle ? 600 : 400, "\(sound) sits too high")
-                XCTAssertLessThan(above1k, 0.05, "\(sound) hisses")
+                XCTAssertLessThan(centroid, subtle ? 1000 : 500, "\(sound) sits too high")
+                XCTAssertLessThan(above1k, subtle ? 0.3 : 0.05, "\(sound) hisses")
                 XCTAssertLessThan(abs(take[0]), 0.002, "\(sound) starts with a click")
                 XCTAssertLessThan(abs(take[take.count - 1]), 0.0005, "\(sound) ends with a click")
             }
         }
     }
 
-    /// The gather is wind drawn in: it swells and climbs. The release is the same wind let go: it
-    /// starts at once and falls, and lasts longer. Neither has the whump's thud at its start.
-    func testGatherSwellsAndClimbsAndReleaseStartsAtOnceAndFalls() {
-        func climb(_ take: [Float]) -> Double {
-            SoundMeasure.centroid(take[(take.count * 2 / 5)..<(take.count * 4 / 5)]) / SoundMeasure.centroid(take[..<(take.count / 5)])
+    /// Every sound is tuned to the one scale: notes a fourth apart, upward from the root.
+    func testEverySoundIsTunedToTheOneScale() {
+        XCTAssertEqual(TunerSound.note(0), TunerSound.root)
+        XCTAssertEqual(TunerSound.note(1) / TunerSound.note(0), pow(2, 5.0 / 12), accuracy: 1e-9)
+        let scale = (0...5).map(TunerSound.note)
+        for sound in TunerSound.allCases {
+            for layer in sound.patch.layers {
+                switch layer.source {
+                case .tone(let pitch, _):
+                    // A grain sounds a note of the scale; a crackle the fourth under one.
+                    XCTAssertEqual(pitch, .steady(pitch.start), "\(sound) \(layer.name) slides")
+                    XCTAssertTrue(
+                        scale.contains { abs(pitch.start / $0 - 1) < 1e-9 || abs(pitch.start / $0 - 0.75) < 1e-9 },
+                        "\(sound) \(layer.name) is off the scale"
+                    )
+                case .noise(.bandPass(let resonance, _), let frequency, _) where resonance > 4:
+                    // Air through a band this narrow sounds a note: it holds one of the scale's.
+                    XCTAssertEqual(frequency, .steady(frequency.start), "\(sound) \(layer.name) slides")
+                    XCTAssertTrue(scale.contains { abs(frequency.start / $0 - 1) < 1e-9 }, "\(sound) \(layer.name) is off the scale")
+                case .noise:
+                    break
+                }
+            }
         }
+    }
+
+    /// Only the tap has a crisp front: it is at its loudest as it starts. Every other sound
+    /// swells in, so none of them thumps.
+    func testOnlyTheTapHasACrispFront() {
         func loudestStretch(_ take: [Float]) -> Int {
             let loudness = SoundMeasure.loudness(take)
             return loudness.indices.max { loudness[$0] < loudness[$1] } ?? 0
         }
+        for seed in UInt64(1)...8 {
+            let tap = render(.indicatorBonk, seed: seed)
+            XCTAssertEqual(loudestStretch(tap), 0, "tap take \(seed)")
+            XCTAssertLessThan(SoundMeasure.rise(tap), 0.02, "tap take \(seed)")
+            for sound in TunerSound.allCases where sound != .indicatorBonk {
+                XCTAssertGreaterThanOrEqual(loudestStretch(render(sound, seed: seed)), 2, "\(sound) take \(seed) starts at its loudest")
+            }
+            XCTAssertGreaterThan(SoundMeasure.rise(render(.flameWhump, seed: seed)), 0.04, "flame take \(seed)")
+            XCTAssertGreaterThan(SoundMeasure.rise(render(.gather, seed: seed)), 0.1, "gather take \(seed)")
+            XCTAssertGreaterThan(SoundMeasure.rise(render(.release, seed: seed)), 0.1, "release take \(seed)")
+        }
+    }
+
+    /// The gather is wind drawn in: its notes enter from the bottom up, so it climbs. The release
+    /// is the same wind let go: the same notes from the top down, so it falls, and it lasts
+    /// longer. The list swooshes are the same two gestures made small.
+    func testGatherClimbsAndReleaseFallsAndTheListSwooshesDoTheSameSmaller() {
+        func climb(_ take: [Float]) -> Double {
+            SoundMeasure.centroid(take[(take.count * 2 / 5)..<(take.count * 4 / 5)]) / SoundMeasure.centroid(take[..<(take.count / 5)])
+        }
+        func notes(_ sound: TunerSound) -> [Double] {
+            sound.patch.layers.compactMap { layer in
+                if case .noise(.bandPass(let resonance, _), let frequency, _) = layer.source, resonance > 4 { return frequency.start }
+                return nil
+            }
+        }
+        XCTAssertEqual(notes(.gather), (0...3).map(TunerSound.note))
+        XCTAssertEqual(notes(.release), notes(.gather).reversed())
         XCTAssertGreaterThan(TunerSound.release.patch.duration, TunerSound.gather.patch.duration)
         for seed in UInt64(1)...8 {
             let gather = render(.gather, seed: seed)
             let release = render(.release, seed: seed)
-            let whump = render(.flameWhump, seed: seed)
+            let flame = render(.flameWhump, seed: seed)
             XCTAssertGreaterThan(climb(gather), 1.4, "gather take \(seed) does not climb")
             XCTAssertLessThan(climb(release), 0.9, "release take \(seed) does not fall")
-            XCTAssertGreaterThan(loudestStretch(gather), loudestStretch(release), "take \(seed)")
-            // The list swooshes are the same two gestures made small: in climbs, out falls, both
-            // shorter, quieter and higher than the wind they come from.
+            // In climbs, out falls, both shorter, quieter and higher than the wind.
             let listIn = render(.listIn, seed: seed)
             let listOut = render(.listOut, seed: seed)
             XCTAssertGreaterThan(climb(listIn), 1.15, "list in take \(seed) does not climb")
@@ -154,9 +214,62 @@ final class SoundEngineTests: XCTestCase {
             XCTAssertLessThan(SoundMeasure.peak(listOut), SoundMeasure.peak(release) / 2)
             XCTAssertGreaterThan(SoundMeasure.centroid(listIn[...]), SoundMeasure.centroid(gather[...]))
             XCTAssertGreaterThan(SoundMeasure.centroid(listOut[...]), SoundMeasure.centroid(release[...]))
-            XCTAssertLessThanOrEqual(loudestStretch(whump), 1, "take \(seed)")
-            // The wind is air from end to end: higher than the whump, whose weight is its thud.
-            XCTAssertGreaterThan(SoundMeasure.centroid(gather[...]), SoundMeasure.centroid(whump[...]), "take \(seed)")
+            // The wind sits above the flame, whose weight is its low whump.
+            XCTAssertGreaterThan(SoundMeasure.centroid(gather[...]), SoundMeasure.centroid(flame[...]), "take \(seed)")
+        }
+    }
+
+    /// A layer that starts late is moved by the take's scatter, and an overtone fades from when
+    /// its layer starts, so a late grain rings as an early one does.
+    func testALateGrainIsScatteredAndRingsLikeAnEarlyOne() {
+        func grain(at delay: Double) -> SoundPatch {
+            SoundPatch(
+                name: "grain", duration: 0.3, peak: 0.2, contour: nil, fade: 0.02,
+                layers: [SoundLayer(
+                    name: "grain",
+                    source: .tone(pitch: .steady(400), harmonics: [.init(multiple: 2.32, level: 1, decay: 0.01)]),
+                    level: 1,
+                    envelope: SoundEnvelope(delay: delay, attack: 0.005, decay: 0.03)
+                )],
+                variation: .none
+            )
+        }
+        func overtoneShare(_ take: [Float]) -> Double {
+            let power = SoundMeasure.spectrum(take[...], at: [400, 928])
+            return power[1] / power[0]
+        }
+        func start(_ take: [Float]) -> Double {
+            Double(take.firstIndex { abs($0) > 0.002 } ?? 0) / SoundSynth.sampleRate
+        }
+        // Late or early, the overtone is as strong against the note.
+        let early = SoundSynth.render(grain(at: 0), seed: 1)
+        let late = SoundSynth.render(grain(at: 0.15), seed: 1)
+        XCTAssertEqual(overtoneShare(late) / overtoneShare(early), 1, accuracy: 0.25)
+
+        // With scatter, the late grain starts at a different moment on each take, within the
+        // scatter; the grain that starts with the sound stays where it is.
+        var scattered = grain(at: 0.15)
+        scattered.variation.scatter = 0.02
+        let starts = (UInt64(1)...12).map { start(SoundSynth.render(scattered, seed: $0)) }
+        XCTAssertGreaterThan((starts.max() ?? 0) - (starts.min() ?? 0), 0.01)
+        for moment in starts { XCTAssertEqual(moment, 0.15, accuracy: 0.022) }
+        var unmoved = grain(at: 0)
+        unmoved.variation.scatter = 0.02
+        for seed in UInt64(1)...6 {
+            XCTAssertLessThan(start(SoundSynth.render(unmoved, seed: seed)), 0.004)
+        }
+    }
+
+    /// A take's pitch moves the notes of air with the notes of tone: a sound stays in tune with
+    /// itself.
+    func testATakesPitchMovesAirAndToneTogether() {
+        var wind = TunerSound.gather.patch
+        wind.layers = [wind.layers[0]]
+        wind.variation = SoundVariation(pitch: 12, time: 0, filter: 0, level: 0, balance: 0)
+        for seed in UInt64(1)...6 {
+            let pitch = SoundSynth.take(of: wind, seed: seed).pitch
+            let centroid = SoundMeasure.centroid(SoundSynth.render(wind, seed: seed)[...])
+            XCTAssertEqual(centroid / (TunerSound.root * pitch), 1, accuracy: 0.12, "take \(seed)")
         }
     }
 
@@ -176,24 +289,6 @@ final class SoundEngineTests: XCTestCase {
         // A source that is one of several is quieter by its gain.
         let quiet = try samples(try XCTUnwrap(engine.take(of: .gather, gain: 0.5)))
         XCTAssertLessThan(SoundMeasure.peak(quiet), 0.23 * 0.5)
-    }
-
-    /// With no entity to play from, as in the Shared Space, a take plays from the app's window: a
-    /// new mono take each time.
-    func testAPlayWithNoEntityPlaysANewTakeFromTheWindow() async throws {
-        let engine = SoundEngine()
-        var lengths: Set<TimeInterval> = []
-        for sound in [TunerSound.listIn, .listOut, .listIn, .listOut] {
-            let played = await engine.playFromWindow(sound).value
-            let player = try XCTUnwrap(played, "\(sound)")
-            XCTAssertEqual(player.numberOfChannels, 1)
-            XCTAssertEqual(player.format.sampleRate, SoundSynth.sampleRate)
-            let patch = sound.patch
-            XCTAssertEqual(player.duration, patch.duration, accuracy: patch.duration * patch.variation.time + 0.001)
-            lengths.insert(player.duration)
-            player.stop()
-        }
-        XCTAssertGreaterThan(lengths.count, 2)
     }
 
     /// A play is a spatial point source on its entity: a take just synthesized, heard from where
@@ -285,5 +380,24 @@ enum SoundMeasure {
 
     static func peak(_ samples: [Float]) -> Double {
         Double(samples.reduce(0) { max($0, abs($1)) })
+    }
+
+    /// How long the sound takes to arrive, in seconds: from a tenth of its loudest to nine
+    /// tenths, its loudness taken over the 20 ms before each moment. A crack arrives in a few
+    /// thousandths of a second, a swell in many.
+    static func rise(_ samples: [Float]) -> Double {
+        let window = Int(0.02 * SoundSynth.sampleRate)
+        let hop = Int(0.001 * SoundSynth.sampleRate)
+        var levels: [Double] = []
+        var sum = 0.0
+        for index in samples.indices {
+            sum += Double(samples[index]) * Double(samples[index])
+            if index >= window { sum -= Double(samples[index - window]) * Double(samples[index - window]) }
+            if index % hop == 0 { levels.append(max(sum, 0).squareRoot()) }
+        }
+        let loudest = levels.max() ?? 0
+        let low = levels.firstIndex { $0 >= 0.1 * loudest } ?? 0
+        let high = levels.firstIndex { $0 >= 0.9 * loudest } ?? 0
+        return Double(high - low) * 0.001
     }
 }

@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// What changed in each release, newest first. Each build number identifies the app build
-/// associated with that entry.
+/// associated with that entry. From build 86 on, each build's note is its own file in the
+/// ReleaseNotes folder; `history` holds the builds before that.
 enum ReleaseNotes {
     static let history: [ReleaseNote] = [
         ReleaseNote(version: "1.0", build: 85, date: "November 26, 2026", items: [
@@ -366,41 +367,40 @@ enum ReleaseNotes {
 
     private static let lastSeenKey = "releaseNotesLastSeenBuild"
 
-    /// The bundled author-written note is included only when it names this exact build.
-    /// Local development keeps an unnumbered draft out of the release list.
-    static var all: [ReleaseNote] {
-        notes(including: currentBuildNote())
+    /// The notes for the device Tuner runs on: every build's own file up to the installed build,
+    /// then the history above.
+    @MainActor static var all: [ReleaseNote] {
+        notes(including: bundled.filter { $0.build <= currentBuild }, for: .current)
     }
 
-    static func notes(including currentBuildNote: ReleaseNote?) -> [ReleaseNote] {
-        ([currentBuildNote].compactMap { $0 } + history).sorted { $0.build > $1.build }
+    static func notes(including bundled: [ReleaseNote], for platform: ReleaseNote.Platform) -> [ReleaseNote] {
+        (bundled + history)
+            .filter { platform != .vision || $0.build >= 95 } // The first build with a Vision Pro app.
+            .map { $0.items(for: platform) }
+            .sorted { $0.build > $1.build }
     }
 
     static func compatibilityStatement(in note: ReleaseNote?) -> String? {
         note?.items.first(where: { $0.title.caseInsensitiveCompare("Compatibility") == .orderedSame })?.detail
     }
 
-    static var currentCompatibilityStatement: String? {
-        compatibilityStatement(in: currentBuildNote())
+    @MainActor static var currentCompatibilityStatement: String? {
+        compatibilityStatement(in: all.first { $0.build == currentBuild })
     }
 
-    private static func currentBuildNote(bundle: Bundle = .main) -> ReleaseNote? {
-        guard
-            let url = bundle.url(forResource: "CurrentBuildReleaseNote", withExtension: "json"),
-            let data = try? Data(contentsOf: url),
-            let note = try? JSONDecoder().decode(ReleaseNote.self, from: data),
-            note.build > 0,
-            note.build == (Int(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0),
-            note.build > (history.map(\.build).max() ?? 0),
-            !note.items.isEmpty
-        else {
-            return nil
+    /// The ReleaseNotes folder: one file per build, added by the release that ships it.
+    private static let bundled: [ReleaseNote] =
+        (Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: "ReleaseNotes") ?? []).compactMap {
+            guard let data = try? Data(contentsOf: $0) else { return nil }
+            return try? JSONDecoder().decode(ReleaseNote.self, from: data)
         }
-        return note
-    }
 
     static var currentBuild: Int {
-        Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+#if DEBUG
+        // A local build is numbered 1, which no note names; UI tests choose the build to show.
+        if let build = ProcessInfo.processInfo.environment["TUNER_UITEST_BUILD"].flatMap(Int.init) { return build }
+#endif
+        return Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
     }
 
     static var currentVersion: String {
@@ -410,7 +410,7 @@ enum ReleaseNotes {
 
     /// Notes for builds released since this device last opened Tuner, then marks them seen,
     /// so each one shows once. A first install starts with nothing to show.
-    static func takeUnseen(firstInstall: Bool) -> [ReleaseNote] {
+    @MainActor static func takeUnseen(firstInstall: Bool) -> [ReleaseNote] {
         let defaults = UserDefaults.standard
         let current = currentBuild
         let lastSeen: Int?
@@ -447,10 +447,24 @@ enum ReleaseNotes {
 }
 
 struct ReleaseNote: Identifiable, Decodable {
+    enum Platform: String, Decodable {
+        case iphone, ipad, vision
+
+        @MainActor static var current: Platform {
+#if os(visionOS)
+            .vision
+#else
+            UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone
+#endif
+        }
+    }
+
     struct Item: Identifiable, Decodable {
         let symbol: String
         let title: String
         let detail: String
+        /// The platforms this item is for. Without any, it is for everyone.
+        var platforms: [Platform]?
         var id: String { title }
     }
 
@@ -460,6 +474,12 @@ struct ReleaseNote: Identifiable, Decodable {
     let items: [Item]
     var id: Int { build }
     var label: String { "\(version) (\(build))" }
+
+    func items(for platform: Platform) -> ReleaseNote {
+        ReleaseNote(version: version, build: build, date: date, items: items.filter {
+            $0.platforms?.contains(platform) ?? true
+        })
+    }
 }
 
 private struct ReleaseNoteRow: View {
@@ -524,6 +544,13 @@ struct WhatsNewView: View {
 /// Every release's notes, from Settings.
 struct ReleaseNotesView: View {
     var body: some View {
+        list
+            .nordicListStyle()
+            .navigationTitle("Release Notes")
+    }
+
+#if os(visionOS)
+    private var list: some View {
         List {
             ForEach(ReleaseNotes.all) { note in
                 Section {
@@ -534,7 +561,45 @@ struct ReleaseNotesView: View {
                 .listRowBackground(Color.nordicSurface)
             }
         }
-        .nordicListStyle()
-        .navigationTitle("Release Notes")
     }
+#else
+    /// Laid out like an inset grouped List, but not one: on iPadOS 27.0, scrolling this page as a
+    /// List crashes in UIKit's focus system, with or without focusable rows.
+    private var list: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(ReleaseNotes.all) { note in
+                    // Each note has its own stack: titles such as Compatibility repeat from note to
+                    // note, and one lazy stack leaves the repeats blank.
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("\(note.label) · \(note.date)")
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(EdgeInsets(top: note.id == ReleaseNotes.all.first?.id ? 10 : 27,
+                                                leading: 32, bottom: 10, trailing: 32))
+                        ForEach(note.items) { item in
+                            ReleaseNoteRow(item: item)
+                                .labelStyle(ListRowLabelStyle())
+                                .padding(EdgeInsets(top: 15, leading: 26, bottom: 15, trailing: 32))
+                            if item.id != note.items.last?.id {
+                                Color.primary.opacity(0.09).frame(height: 1)
+                                    .padding(EdgeInsets(top: 0, leading: 72, bottom: 0, trailing: 32))
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    /// A List centers a row's icon beside its text.
+    private struct ListRowLabelStyle: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 10) {
+                configuration.icon.imageScale(.large)
+                configuration.title
+            }
+        }
+    }
+#endif
 }

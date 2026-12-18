@@ -23,7 +23,6 @@ struct ListItemMotionEvent {
     enum List: Equatable, Sendable {
         case immersiveSearch
         case armRecents
-        case sharedSpaceSearch
     }
 
     enum Direction: Equatable, Sendable {
@@ -33,14 +32,14 @@ struct ListItemMotionEvent {
 
     let list: List
     let direction: Direction
-    /// The list's own entity in the Immersive Space (the search field or the arm list, which moves
-    /// with the head or hand), or nil in the Shared Space.
-    let entity: Entity?
-    /// Where the item starts and ends, in meters in `entity`'s space (x right, y up); in the
-    /// Shared Space, in meters from the center of the agent list window.
+    /// The list's own entity: the search field or the arm list, which moves with the head or hand.
+    let entity: Entity
+    /// Where the item starts and ends, in meters in `entity`'s space (x right, y up).
     let from: SIMD3<Float>
     let to: SIMD3<Float>
     let duration: TimeInterval
+    /// Scales the swoosh, for an item that is one of many sounding together.
+    var gain: Double = 1
 }
 
 /// The call point for the swooshes: called once for each item at the moment its motion starts.
@@ -57,10 +56,11 @@ struct ListItemMotionPoints {
     let direction: ListItemMotionEvent.Direction
     let from: CGPoint
     let to: CGPoint
+    var gain: Double = 1
 
     func event(
         list: ListItemMotionEvent.List,
-        entity: Entity?,
+        entity: Entity,
         pointsPerMeter: Float = ImmersiveSpotlightHUD.pointsPerMeter
     ) -> ListItemMotionEvent {
         func meters(_ point: CGPoint) -> SIMD3<Float> {
@@ -72,7 +72,8 @@ struct ListItemMotionPoints {
             entity: entity,
             from: meters(from),
             to: meters(to),
-            duration: ListItemMotion.duration
+            duration: ListItemMotion.duration,
+            gain: gain
         )
     }
 }
