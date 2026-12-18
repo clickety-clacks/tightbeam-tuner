@@ -29,13 +29,13 @@
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Open Settings > Release Notes and scroll down: every build should be there with no gaps, and nothing should be only about Vision Pro. The What's New list you saw after updating should follow the same rule.",
+      "detail": "Open Settings > Release Notes and scroll down: every build from 86 on should be there except 103, which never shipped, and nothing should be only about Vision Pro. The What's New list you saw after updating should follow the same rule.",
       "platforms": ["iphone", "ipad"]
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Open Settings > Release Notes and scroll down: every build from 95 on should be there, and nothing should be only about iPhone or iPad. The What's New list you saw after updating should follow the same rule.",
+      "detail": "Open Settings > Release Notes and scroll down: every build from 95 on should be there except 103, which never shipped, and nothing should be only about iPhone or iPad. The What's New list you saw after updating should follow the same rule.",
       "platforms": ["vision"]
     },
     {
