@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// The agent's name in large white text on an opaque badge, shown over its window while a fist
-/// gathers the indicators.
+/// A window's name in large white text on an opaque badge, the agent's or a browser window's site's,
+/// shown over the window while a fist gathers the indicators.
 struct GatherBadgeView: View {
     let model: VisionAppModel
-    let agentID: String
+    let windowKey: String
 
     var body: some View {
-        Text(model.displayName(for: agentID))
+        Text(model.windowName(forKey: windowKey))
             .font(.system(size: 80, weight: .bold))
             .foregroundStyle(.white)
             .lineLimit(1)
