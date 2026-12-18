@@ -309,6 +309,7 @@ struct ImmersiveWorkspaceView: View {
         updatePeripheralIndicators(deltaTime: deltaTime)
 
         let turntableMoving = turntableController.isTurntableGrabbed || turntableController.isAnimatingFocus
+            || turntableController.coastAngularVelocity != 0
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
         rig.wasTurntableMoving = turntableMoving
     }
