@@ -91,8 +91,10 @@ final class ReleaseNotesUITests: XCTestCase {
     private func scroll(_ app: XCUIApplication, to element: XCUIElement) {
         for _ in 0..<12 where !element.exists {
 #if os(visionOS)
-            // The app has no one window to swipe on visionOS; its topmost list does.
-            app.collectionViews.allElementsBoundByIndex.last?.swipeUp(velocity: .slow)
+            // The app has no one window to swipe on visionOS; the sheet's topmost list does. The agent
+            // list stays on screen behind the sheet.
+            app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+                .allElementsBoundByIndex.last?.swipeUp(velocity: .slow)
 #else
             app.swipeUp(velocity: .slow)
 #endif
