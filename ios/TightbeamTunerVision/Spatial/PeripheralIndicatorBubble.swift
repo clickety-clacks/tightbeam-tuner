@@ -6,6 +6,8 @@ import SwiftUI
 @Observable
 final class PeripheralIndicatorModel {
     var side: PeripheralEdgeSide
+    /// The drawn flag's size in points, without its flame; zero until it is first laid out.
+    @ObservationIgnored var flagSize: CGSize = .zero
 
     init(side: PeripheralEdgeSide) {
         self.side = side
@@ -131,7 +133,10 @@ struct PeripheralIndicatorBubble: View {
                 flag.fill(Color.black.opacity(0.62))
                 flag.stroke(accentColor.opacity(flameState == .none ? 0.3 : 0.75), lineWidth: 1.25)
             }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { flagSize = $0 }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                flagSize = $0
+                indicator.flagSize = $0
+            }
             .contentShape(flag)
             .contentShape(.hoverEffect, flag)
             .hoverEffect()

@@ -2,8 +2,8 @@ import Foundation
 
 // The Vision Pro app's sound engine: every sound is a `SoundPatch`, a set of parameters, and is
 // synthesized afresh each time it plays. A play draws a seed, and the seed draws a take: the patch
-// nudged a little in pitch, timing, filter and level, over new noise. So a sound is always itself
-// and never the same samples twice.
+// nudged a little in pitch, timing, resonance and level, wavering its own way over new noise. So a
+// sound is always itself and never the same samples twice.
 //
 // This file and `TunerSounds.swift` use Foundation alone, so `scripts/render_tuner_sounds.sh` can
 // compile them on a Mac and write takes to WAV files to listen to.
@@ -63,7 +63,8 @@ struct SoundEnvelope: Sendable, Equatable {
     }
 }
 
-/// One voice of a sound: a tone or filtered noise, at its own level, on its own envelope.
+/// One voice of a sound: a tone, or noise filtered until it rings, at its own level, on its own
+/// envelope.
 struct SoundLayer: Sendable, Equatable {
     /// An overtone of a tone, at `multiple` times its pitch. It fades with the time constant
     /// `decay`, or lasts as long as the tone when `decay` is nil.
@@ -76,25 +77,25 @@ struct SoundLayer: Sendable, Equatable {
     enum Filter: Sendable, Equatable {
         /// Everything under the frequency, rolling off gently above it: a soft rumble.
         case lowPass
-        /// A band around the frequency. Higher `resonance` narrows it toward a hollow, pitched
-        /// whistle; near 1 it is broad and breathy. `steep` filters twice, leaving almost nothing
-        /// far above or below the band: no hiss over a low wind.
+        /// A band around the frequency. Near 1, `resonance` leaves it broad and breathy; from
+        /// about 10 up the band rings at the frequency, a note blown across a bottle. `steep`
+        /// filters twice, leaving almost nothing far above or below the band.
         case bandPass(resonance: Double, steep: Bool = false)
     }
 
-    /// A slow random wobble: a new aim `rate` times a second, approached with the time constant
-    /// `smoothing`. It moves the layer's loudness by up to `depth` and its filter by up to
-    /// `filterDepth`, both as fractions.
+    /// A slow random waver: a new aim `rate` times a second, approached with the time constant
+    /// `smoothing`. It moves the layer's loudness by up to `depth`, and its pitch or its filter's
+    /// frequency by up to `drift`, both as fractions.
     struct Flutter: Sendable, Equatable {
         var rate: Double
         var smoothing: Double
         var depth: Double
-        var filterDepth: Double = 0
+        var drift: Double = 0
     }
 
     enum Source: Sendable, Equatable {
         /// A sine at `pitch` hertz with overtones.
-        case tone(pitch: SoundSweep, harmonics: [Harmonic] = [])
+        case tone(pitch: SoundSweep, harmonics: [Harmonic] = [], flutter: Flutter? = nil)
         /// White noise through `filter` at `frequency` hertz.
         case noise(filter: Filter, frequency: SoundSweep, flutter: Flutter? = nil)
     }
@@ -108,20 +109,22 @@ struct SoundLayer: Sendable, Equatable {
 }
 
 /// How far one play of a sound may stray from its patch. Each play draws its own amounts within
-/// these, and its own noise.
+/// these, and its own noise and waver.
 struct SoundVariation: Sendable, Equatable {
-    /// Every tone's pitch, up or down by as much as this many semitones.
+    /// The whole sound's pitch, tones and noise filters together, up or down by as much as this
+    /// many semitones.
     var pitch: Double
     /// Every length and time in the sound, longer or shorter by as much as this fraction.
     var time: Double
-    /// Every noise filter's frequency, up or down by as much as this many semitones.
+    /// Every noise filter's frequency against the tones, up or down by as much as this many
+    /// semitones.
     var filter: Double
     /// The whole sound, louder or quieter by as much as this many decibels.
     var level: Double
     /// Each layer against the others, by as much as this many decibels.
     var balance: Double
 
-    /// The patch exactly as written. The noise still differs from seed to seed.
+    /// The patch exactly as written. The noise and waver still differ from seed to seed.
     static let none = SoundVariation(pitch: 0, time: 0, filter: 0, level: 0, balance: 0)
 }
 
@@ -173,17 +176,17 @@ enum SoundSynth {
 
     /// What one play does to a patch: the amounts drawn for it within the patch's variation.
     struct Take: Sendable, Equatable {
-        /// Multiplies every tone's pitch.
+        /// Multiplies every tone's pitch and every noise filter's frequency.
         var pitch: Double
         /// Multiplies every length and time.
         var time: Double
-        /// Multiplies every noise filter's frequency.
+        /// Multiplies every noise filter's frequency again.
         var filter: Double
         /// Multiplies the finished sound's peak.
         var level: Double
         /// Multiplies each layer's level, in the patch's layer order.
         var balance: [Double]
-        /// Starts each layer's noise, in the patch's layer order.
+        /// Starts each layer's noise and waver, in the patch's layer order.
         var noiseSeeds: [UInt64]
         /// Where in its cycle each layer's tone starts, in radians. Takes sounding together from
         /// several sources then add like separate voices, not like one voice made louder.
@@ -285,28 +288,27 @@ enum SoundSynth {
     ) {
         let envelope = layer.envelope.scaled(time: take.time)
         switch layer.source {
-        case .tone(let pitch, let harmonics):
+        case .tone(let pitch, let harmonics, let flutter):
             let pitch = pitch.scaled(value: take.pitch, time: take.time)
+            var waver = Waver(flutter, seed: noiseSeed)
             var phase = startPhase
             for index in voice.indices {
                 let time = Double(index) / sampleRate
-                phase += 2 * .pi * pitch.value(at: time) / sampleRate
+                let wobble = waver.next()
+                phase += 2 * .pi * pitch.value(at: time) * (1 + (flutter?.drift ?? 0) * wobble) / sampleRate
                 var sample = sin(phase)
                 for harmonic in harmonics {
                     let fading = harmonic.decay.map { exp(-time / ($0 * take.time)) } ?? 1
                     sample += harmonic.level * fading * sin(harmonic.multiple * phase)
                 }
-                voice[index] = sample * envelope.value(at: time) * shape[index]
+                let loudness = 1 + (flutter?.depth ?? 0) * wobble
+                voice[index] = sample * loudness * envelope.value(at: time) * shape[index]
             }
 
         case .noise(let filter, let frequency, let flutter):
-            let frequency = frequency.scaled(value: take.filter, time: take.time)
+            let frequency = frequency.scaled(value: take.pitch * take.filter, time: take.time)
             var noise = SoundRandom(seed: noiseSeed)
-            var wobbleRandom = SoundRandom(seed: noiseSeed ^ 0x5DEE_CE66_D1CE_4E5B)
-            var wobble = 0.0
-            var wobbleAim = 0.0
-            let wobbleStep = flutter.map { max(1, Int(sampleRate / $0.rate)) } ?? 1
-            let wobbleBlend = flutter.map { 1 - exp(-1 / ($0.smoothing * sampleRate)) } ?? 0
+            var waver = Waver(flutter, seed: noiseSeed)
             // Low-pass: two one-pole stages. Band-pass: a state-variable filter, twice when steep.
             var first = 0.0
             var second = 0.0
@@ -314,11 +316,8 @@ enum SoundSynth {
             var fourth = 0.0
             for index in voice.indices {
                 let time = Double(index) / sampleRate
-                if flutter != nil {
-                    if index % wobbleStep == 0 { wobbleAim = wobbleRandom.bipolar() }
-                    wobble += (wobbleAim - wobble) * wobbleBlend
-                }
-                let hertz = frequency.value(at: time) * (1 + (flutter?.filterDepth ?? 0) * wobble)
+                let wobble = waver.next()
+                let hertz = frequency.value(at: time) * (1 + (flutter?.drift ?? 0) * wobble)
                 let input = noise.bipolar()
                 let output: Double
                 switch filter {
@@ -342,6 +341,30 @@ enum SoundSynth {
                 let loudness = 1 + (flutter?.depth ?? 0) * wobble
                 voice[index] = output * loudness * envelope.value(at: time) * shape[index]
             }
+        }
+    }
+
+    /// A layer's flutter as it runs: a value between -1 and 1 for each sample, or 0 without one.
+    private struct Waver {
+        private var random: SoundRandom
+        private let step: Int
+        private let blend: Double
+        private var index = 0
+        private var aim = 0.0
+        private var value = 0.0
+
+        init(_ flutter: SoundLayer.Flutter?, seed: UInt64) {
+            random = SoundRandom(seed: seed ^ 0x5DEE_CE66_D1CE_4E5B)
+            step = flutter.map { max(1, Int(SoundSynth.sampleRate / $0.rate)) } ?? 0
+            blend = flutter.map { 1 - exp(-1 / ($0.smoothing * SoundSynth.sampleRate)) } ?? 0
+        }
+
+        mutating func next() -> Double {
+            guard step > 0 else { return 0 }
+            if index % step == 0 { aim = random.bipolar() }
+            index += 1
+            value += (aim - value) * blend
+            return value
         }
     }
 }

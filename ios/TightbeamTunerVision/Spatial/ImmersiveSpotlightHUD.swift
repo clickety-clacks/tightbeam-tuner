@@ -3,8 +3,9 @@ import SwiftUI
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
 /// the field outlined in white and a button beside it that leaves Immersive. While something is
 /// typed, up to five matching agents float above it in white text, the best match nearest the
-/// field. Each match rises out of the field to its row as it arrives and sinks back into the
-/// field as it goes. Recent agents are on the arm list instead (`ImmersivePalmPanel`).
+/// field, and past web pages matching it fill any rows left above them. Each match rises out of
+/// the field to its row as it arrives and sinks back into the field as it goes. Recent agents are
+/// on the arm list instead (`ImmersivePalmPanel`).
 ///
 /// The field sits at the center of the view, so the HUD's entity marks where the field is. The
 /// space above it holds any matches, and the space below holds the grab handle and then the
@@ -67,22 +68,32 @@ struct ImmersiveSpotlightHUD: View {
         return Array(model.searchAgents(matching: query).prefix(Self.rowLimit))
     }
 
-    /// One line above the field: a typed web address, or a matching agent.
+    /// Past pages whose title or address matches, other than a typed address, in the lines the
+    /// typed address and the agents leave free.
+    private var pages: [BrowserHistory.Entry] {
+        let free = Self.rowLimit + 1 - rows.count - (queryURL == nil ? 0 : 1)
+        guard free > 0 else { return [] }
+        return Array(model.browserHistory.matching(trimmedQuery).filter { $0.url != queryURL }.prefix(free))
+    }
+
+    /// One line above the field: a typed web address, a matching agent, or a past page.
     private enum Match: Identifiable {
         case address(URL)
         case agent(Agent)
+        case page(BrowserHistory.Entry)
 
         var id: String {
             switch self {
             case .address: "address"
             case .agent(let agent): "agent:" + agent.id
+            case .page(let entry): "page:" + entry.url.absoluteString
             }
         }
     }
 
     /// Nearest the field first: what Return opens, then the rest upward.
     private var matches: [Match] {
-        (queryURL.map { [Match.address($0)] } ?? []) + rows.map(Match.agent)
+        (queryURL.map { [Match.address($0)] } ?? []) + rows.map(Match.agent) + pages.map(Match.page)
     }
 
     /// How far above the field's center the match `index` lines from the field rests, in points.
@@ -154,7 +165,13 @@ struct ImmersiveSpotlightHUD: View {
     private func matchRow(_ match: Match) -> some View {
         switch match {
         case .address(let url):
-            ImmersiveAddressRow(url: url) { openAddress(url) }
+            ImmersiveWebRow(title: "Open in Browser", url: url) { openAddress(url) }
+                .accessibilityIdentifier("OpenAddress")
+        case .page(let entry):
+            ImmersiveWebRow(title: entry.title ?? entry.url.host() ?? entry.url.absoluteString, url: entry.url) {
+                openAddress(entry.url)
+            }
+            .accessibilityIdentifier("HistorySuggestion")
         case .agent(let agent):
             ImmersiveAgentRow(
                 agent: agent,
@@ -227,6 +244,8 @@ struct ImmersiveSpotlightHUD: View {
                 } else if let top = rows.first {
                     query = ""
                     onOpenAgent(top)
+                } else if let top = pages.first {
+                    openAddress(top.url)
                 }
             }
 
@@ -300,15 +319,16 @@ private struct HUDIconButton: View {
     }
 }
 
-/// A typed web address, offered in white text like the agent rows.
-private struct ImmersiveAddressRow: View {
+/// A typed web address, or a past page, offered in white text like the agent rows.
+private struct ImmersiveWebRow: View {
+    let title: String
     let url: URL
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("Open in Browser")
+                Text(title)
                     .font(.system(size: ImmersiveSpotlightHUD.nameSize, weight: .semibold))
                 Text(url.absoluteString)
                     .font(.system(size: ImmersiveSpotlightHUD.detailsSize))
@@ -323,7 +343,6 @@ private struct ImmersiveAddressRow: View {
             .hoverEffect(.highlight)
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("OpenAddress")
     }
 }
 

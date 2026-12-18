@@ -1,11 +1,10 @@
 import XCTest
 
-/// Fisting in the Immersive Space: while a fist gathers the off-screen indicators into a ring
-/// round it, everything else fades to a quarter and a thin white circle is drawn round the fist
-/// where the indicators sit, with an agent name badge over each window in view. The simulator
-/// tracks no hands, so the app is launched holding a fist in front of the head. The Immersive
-/// Space's panels are not exposed to UI tests, so the result is seen in the screenshots attached
-/// to the test, one without the fist and one with it.
+/// Opens five chat windows and taps Immersive, first with no fist and then holding one in front of
+/// the head, which the app does when launched for this test since the simulator tracks no hands.
+/// It checks nothing after the tap: the Immersive Space's panels are not exposed to UI tests, and a
+/// UI test's screenshots are blank on visionOS. To see the fade, the white circle and the name
+/// badges, capture the simulator with `xcrun simctl io <device> screenshot` while this test runs.
 @MainActor
 final class VisionGatherLookUITests: XCTestCase {
     private var server: PageServer!
@@ -23,13 +22,10 @@ final class VisionGatherLookUITests: XCTestCase {
         server?.stop()
     }
 
-    func testGatherDimsTheSceneAndDrawsTheRing() throws {
+    func testTapsImmersiveWithAndWithoutAHeldFist() throws {
         try openImmersive(gathering: false)
-        attachScreenshot("immersive-no-fist")
         app.terminate()
-
         try openImmersive(gathering: true)
-        attachScreenshot("immersive-fist-gathered")
     }
 
     /// Opens a chat window for every agent, then enters the Immersive Space.
@@ -57,15 +53,8 @@ final class VisionGatherLookUITests: XCTestCase {
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 10))
         immersive.tap()
-        // The windows are arranged, and the dimming and ring eased in.
+        // Time for the windows to be arranged and the gather to ease in, for captures.
         sleep(10)
-    }
-
-    private func attachScreenshot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 
     private func waitFor(timeout: TimeInterval = 15, _ condition: () -> Bool) -> Bool {

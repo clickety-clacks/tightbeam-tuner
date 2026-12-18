@@ -592,7 +592,14 @@ struct ImmersiveWorkspaceView: View {
                 PeripheralIndicatorRing.ArmBall(center: inHead($0.center), radius: $0.radius)
             }
         } ?? []
-        let ring = fistInHead.map { PeripheralIndicatorRing.arrange(natural: targets, fist: $0, arm: arm) }
+        // The flags as drawn, so each sits on the circle round the fist.
+        let flags = rig.indicatorEntities.compactMapValues { indicator -> SIMD2<Float>? in
+            let size = indicator.model.flagSize
+            guard size.width > 0 else { return nil }
+            let half = SIMD2(Float(size.width), Float(size.height)) / 2 / Self.pointsPerMeter / PeripheralIndicatorLayout.distance
+            return SIMD2(atan(half.x), atan(half.y))
+        }
+        let ring = fistInHead.map { PeripheralIndicatorRing.arrange(natural: targets, fist: $0, arm: arm, flags: flags) }
         let shown = ring?.targets ?? targets
         rig.indicatorAnimator.step(toward: shown, deltaTime: deltaTime)
         if let fistInHead, let ring {

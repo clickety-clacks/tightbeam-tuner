@@ -1127,6 +1127,37 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertTrue(PeripheralIndicatorRing.layout(natural: [], fist: fist).isEmpty)
     }
 
+    func testFistingRingFlagsTouchTheCircleWhateverTheirNames() {
+        let natural = [
+            naturalTarget("short", .left, elevation: 3), naturalTarget("long", .left, elevation: -12),
+            naturalTarget("medium", .right, elevation: 8), naturalTarget("low", .right, elevation: -10)
+        ]
+        let degree = Float.pi / 180
+        let flags: [String: SIMD2<Float>] = [
+            "short": SIMD2(1.6, 0.8) * degree, "long": SIMD2(4.8, 0.8) * degree,
+            "medium": SIMD2(3.5, 0.8) * degree, "low": SIMD2(2.5, 0.8) * degree
+        ]
+        let fist = SIMD3<Float>(0.06, -0.12, -0.42)
+        let ring = PeripheralIndicatorRing.arrange(natural: natural, fist: fist, flags: flags)
+        XCTAssertEqual(ring.targets.count, natural.count)
+        for target in ring.targets {
+            // From the fist to the flag's nearest point; its ends are round.
+            let half = flags[target.agentID]!
+            let away = simd_abs(target.angles - HeadSpace.angles(of: fist))
+            let spine = SIMD2(half.x - half.y, 0)
+            let gap = simd_length(simd_max(away - spine, .zero)) - half.y
+            XCTAssertEqual(gap, ring.radius, accuracy: 0.05 * degree, target.agentID)
+        }
+        // The flags, with their flames, stay clear of each other.
+        for (index, one) in ring.targets.enumerated() {
+            for other in ring.targets.dropFirst(index + 1) {
+                let apart = simd_abs(one.angles - other.angles)
+                let room = flags[one.agentID]! + flags[other.agentID]! + 2 * PeripheralIndicatorRing.flameAngle
+                XCTAssertTrue(apart.x >= room.x - 1e-5 || apart.y >= room.y - 1e-5, "\(one.agentID) \(other.agentID)")
+            }
+        }
+    }
+
     func testFistingRingSitsBetweenTheFistAndTheHeadClearOfTheArm() {
         let natural = [
             naturalTarget("l-low", .left, elevation: -12), naturalTarget("l-high", .left, elevation: 12),
