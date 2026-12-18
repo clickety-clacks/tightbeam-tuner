@@ -24,6 +24,10 @@ struct NativeChatComposer: View {
     @State private var showingLibrary = false
 #if !os(visionOS)
     @State private var showingCamera = false
+#else
+    @Environment(\.composerPopoverHost) private var popoverHost
+    @State private var statusButtonFrame: CGRect = .zero
+    @State private var addButtonFrame: CGRect = .zero
 #endif
     @State private var libraryPicks: [PhotosPickerItem] = []
     @State private var loadingPhotos = 0
@@ -148,7 +152,7 @@ struct NativeChatComposer: View {
                     HStack(alignment: .bottom, spacing: 0) {
                         // Connection status, the same dot Chat's own composer shows at its left.
                         Button {
-                            showingStatus = true
+                            showConnectionDetails()
                         } label: {
                             Circle()
                                 .fill(bridge.connection.color)
@@ -166,8 +170,13 @@ struct NativeChatComposer: View {
                             ConnectionDetails(bridge: bridge, agent: agent) { showingStatus = false }
                                 .presentationCompactAdaptation(.popover)
                         }
+#if os(visionOS)
+                        .onGeometryChange(for: CGRect.self) {
+                            $0.frame(in: .named(ComposerPopoverHost.coordinateSpace))
+                        } action: { statusButtonFrame = $0 }
+#endif
 
-                        addAttachmentMenu
+                        addAttachmentButton
                             .padding(.vertical, statusVerticalGap)
 
                         ComposerPasteInput(
@@ -257,6 +266,9 @@ struct NativeChatComposer: View {
         .onChange(of: libraryPicks) { _, picks in
             guard !picks.isEmpty else { return }
             libraryPicks = []
+#if os(visionOS)
+            popoverHost?.dismiss()
+#endif
             onUserInteraction?()
             addLibraryPhotos(picks)
         }
@@ -282,6 +294,69 @@ struct NativeChatComposer: View {
         }
     }
 
+    private func showConnectionDetails() {
+#if os(visionOS)
+        if let popoverHost {
+            popoverHost.present(
+                AnyView(ConnectionDetails(bridge: bridge, agent: agent) { popoverHost.dismiss() }),
+                statusButtonFrame
+            )
+            return
+        }
+#endif
+        showingStatus = true
+    }
+
+    @ViewBuilder
+    private var addAttachmentButton: some View {
+#if os(visionOS)
+        if let popoverHost {
+            // The same choices as the menu, in a popover the host can open.
+            Button {
+                showAttachmentOptions(in: popoverHost)
+            } label: {
+                addAttachmentLabel
+            }
+            .buttonStyle(.plain)
+            .disabled(!canAddAttachment)
+            .accessibilityLabel("Add attachment")
+            .onGeometryChange(for: CGRect.self) {
+                $0.frame(in: .named(ComposerPopoverHost.coordinateSpace))
+            } action: { addButtonFrame = $0 }
+        } else {
+            addAttachmentMenu
+        }
+#else
+        addAttachmentMenu
+#endif
+    }
+
+#if os(visionOS)
+    private func showAttachmentOptions(in popoverHost: ComposerPopoverHost) {
+        popoverHost.present(
+            AnyView(
+                AttachmentOptions(
+                    libraryPicks: $libraryPicks,
+                    maxSelectionCount: remainingAttachments,
+                    onPaste: { providers in
+                        popoverHost.dismiss()
+                        addPastedPhotos(providers)
+                    }
+                )
+            ),
+            addButtonFrame
+        )
+    }
+#endif
+
+    private var addAttachmentLabel: some View {
+        Image(systemName: "plus")
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(canAddAttachment ? Color.nordicText : Color.nordicSecondaryText.opacity(0.5))
+            .frame(width: Self.statusButtonSize, height: Self.statusButtonSize)
+            .contentShape(.circle)
+    }
+
     private var addAttachmentMenu: some View {
         Menu {
             PasteButton(supportedContentTypes: [.image], payloadAction: addPastedPhotos)
@@ -291,11 +366,7 @@ struct NativeChatComposer: View {
                 .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
 #endif
         } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(canAddAttachment ? Color.nordicText : Color.nordicSecondaryText.opacity(0.5))
-                .frame(width: Self.statusButtonSize, height: Self.statusButtonSize)
-                .contentShape(.circle)
+            addAttachmentLabel
         }
 #if os(visionOS)
         // A menu's default button there is a tinted capsule wider than its slot in the composer.
@@ -539,6 +610,56 @@ extension ChatHostBridge.Connection {
         }
     }
 }
+
+#if os(visionOS)
+/// Shows the message field's popovers where SwiftUI cannot present them: in an Immersive Space.
+/// `present` gets the popover and the frame of the button it belongs to, in the coordinate space
+/// named `coordinateSpace` that the host sets up.
+struct ComposerPopoverHost {
+    static let coordinateSpace = "composer-popover-host"
+
+    let present: (_ content: AnyView, _ source: CGRect) -> Void
+    let dismiss: () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var composerPopoverHost: ComposerPopoverHost?
+    /// The most room a popover from the host can take.
+    @Entry var composerPopoverRoom = CGSize(width: CGFloat.infinity, height: .infinity)
+}
+
+/// The add button's menu choices, for a popover: Paste and the Photo Library. The system photo
+/// picker cannot be presented there either, so Photo Library shows it in the popover.
+private struct AttachmentOptions: View {
+    @Binding var libraryPicks: [PhotosPickerItem]
+    let maxSelectionCount: Int?
+    let onPaste: ([NSItemProvider]) -> Void
+    @State private var showingLibrary = false
+    @Environment(\.composerPopoverRoom) private var room
+
+    var body: some View {
+        if showingLibrary {
+            PhotosPicker(
+                selection: $libraryPicks,
+                maxSelectionCount: maxSelectionCount,
+                selectionBehavior: .ordered,
+                matching: .images,
+                preferredItemEncoding: .compatible
+            ) {
+                Label("Photo Library", systemImage: "photo.on.rectangle")
+            }
+            .photosPickerStyle(.inline)
+            .frame(width: min(560, room.width), height: min(520, room.height))
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                PasteButton(supportedContentTypes: [.image], payloadAction: onPaste)
+                Button("Photo Library", systemImage: "photo.on.rectangle") { showingLibrary = true }
+            }
+            .padding()
+        }
+    }
+}
+#endif
 
 /// The details Chat's status popup shows, as far as Chat shares them with Tuner.
 private struct ConnectionDetails: View {
