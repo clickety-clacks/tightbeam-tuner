@@ -169,7 +169,6 @@ struct ImmersiveWorkspaceView: View {
     private static let spotlightHandleYOffset = -Float(
         ImmersiveSpotlightHUD.fieldHeight / 2 + ImmersiveSpotlightHUD.handleGap / 2
     ) / ImmersiveSpotlightHUD.pointsPerMeter
-    private static let indicatorDistance: Float = 1.0
     /// What a chat window of `size` covers around its center in meters, with its halo and the
     /// window bar under it.
     private static func chatPanelExtents(for size: CGSize) -> (lower: SIMD2<Float>, upper: SIMD2<Float>) {
@@ -486,7 +485,7 @@ struct ImmersiveWorkspaceView: View {
         for (agentID, item) in rig.indicatorAnimator.items {
             let indicator = rig.indicatorEntities[agentID] ?? makeIndicatorEntity(for: agentID, side: item.side)
             if indicator.model.side != item.side { indicator.model.side = item.side }
-            let position = HeadSpace.point(at: item.drawnAngles, distance: Self.indicatorDistance)
+            let position = HeadSpace.point(at: item.drawnAngles, distance: PeripheralIndicatorLayout.distance)
             indicator.entity.position = position
             indicator.entity.orientation = Self.orientationFacingHead(from: position)
             indicator.entity.components.set(OpacityComponent(opacity: item.opacity))
