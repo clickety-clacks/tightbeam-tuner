@@ -399,7 +399,8 @@ final class VisionSpatialTests: XCTestCase {
         let azimuth = degrees * .pi / 180
         var transform = simd_float4x4(simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0)))
         transform.columns.3 = SIMD4(HeadSpace.point(at: SIMD2(azimuth, 0), distance: 1.17), 1)
-        return SpatialPanel(transform: transform, lower: SIMD2(-0.16, -0.25), upper: SIMD2(0.16, 0.21))
+        // The immersive agent finder: its field, with the list under it.
+        return SpatialPanel(transform: transform, lower: SIMD2(-0.125, -0.206), upper: SIMD2(0.125, 0.016))
     }
 
     func testIndicatorAppearsGraduallyAsItsWindowLeavesTheView() {
@@ -414,6 +415,19 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertEqual(opacity(60), 1)
         XCTAssertEqual(opacity(180), 1)
         XCTAssertEqual(opacity(-60), 1)
+    }
+
+    func testIndicatorsSitWellInsideTheEdgeOfView() {
+        let edge = PeripheralIndicatorLayout.edgeAngles
+        let view = PeripheralIndicatorLayout.viewHalfAngles
+        let half = PeripheralIndicatorLayout.indicatorHalfAngles
+        // A whole indicator, and the slide it makes while fading, stays inside the view with room
+        // to spare toward its edge.
+        let slide: Float = 6 * .pi / 180
+        XCTAssertLessThan(edge.x + half.x + slide, view.x - 2 * .pi / 180)
+        XCTAssertLessThan(edge.y + half.y + slide, view.y - 2 * .pi / 180)
+        XCTAssertLessThanOrEqual(edge.x, 30 * .pi / 180 + 1e-5)
+        XCTAssertLessThanOrEqual(edge.y, 19 * .pi / 180 + 1e-5)
     }
 
     func testIndicatorsSitAtTheEdgeOnTheSideOfTheirWindow() {
@@ -440,7 +454,7 @@ final class VisionSpatialTests: XCTestCase {
             window("r1", at: 72), window("r2", at: 108), window("r3", at: 144), window("l1", at: -72)
         ]
         // The agent list dragged out to the left edge, right where an indicator would go.
-        let list = agentList(atAzimuth: -38)
+        let list = agentList(atAzimuth: -PeripheralIndicatorLayout.edgeAngles.x * 180 / .pi)
         let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: list, headTransform: head)
         XCTAssertEqual(Set(targets.map(\.agentID)), ["r1", "r2", "r3", "l1"])
 
@@ -502,5 +516,69 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertEqual(sides, [.right, .left])
         for _ in 0..<60 { animator.step(toward: [], deltaTime: 1.0 / 60.0) }
         XCTAssertTrue(animator.items.isEmpty)
+    }
+
+    // MARK: - Lazy Head Follow
+
+    private func yaw(of transform: simd_float4x4) -> Float {
+        atan2(transform.columns.2.x, transform.columns.2.z)
+    }
+
+    func testLazyHeadStartsWhereTheHeadIs() {
+        var follower = LazyHeadFollower()
+        XCTAssertNil(follower.transform)
+        let head = makeHeadTransform(position: SIMD3(0.4, 1.6, -0.2), yawRadians: 0.7)
+        let first = follower.step(toward: head, deltaTime: 1.0 / 90.0)
+        for column in 0..<4 {
+            XCTAssertLessThan(simd_distance(first[column], head[column]), 1e-5)
+        }
+    }
+
+    func testLazyHeadBarelyMovesForQuickHeadJitter() {
+        var follower = LazyHeadFollower()
+        follower.step(toward: makeHeadTransform(position: SIMD3(0, 1.6, 0)), deltaTime: 1.0 / 90.0)
+        // The head shakes 10 degrees and 3 cm each way, four times a second, for two seconds.
+        var largestYaw: Float = 0
+        var largestShift: Float = 0
+        for frame in 0..<180 {
+            let phase = sin(Float(frame) / 90.0 * 4 * 2 * .pi)
+            let head = makeHeadTransform(position: SIMD3(0.03 * phase, 1.6, 0), yawRadians: 10 * .pi / 180 * phase)
+            let lazy = follower.step(toward: head, deltaTime: 1.0 / 90.0)
+            largestYaw = max(largestYaw, abs(yaw(of: lazy)))
+            largestShift = max(largestShift, abs(lazy.columns.3.x))
+        }
+        XCTAssertLessThan(largestYaw, 1.5 * .pi / 180)
+        XCTAssertLessThan(largestShift, 0.005)
+    }
+
+    func testLazyHeadEasesToWhereTheUserTurnedAndWalked() {
+        var follower = LazyHeadFollower()
+        follower.step(toward: makeHeadTransform(position: SIMD3(0, 1.6, 0)), deltaTime: 1.0 / 90.0)
+        let turned = makeHeadTransform(position: SIMD3(1, 1.6, -0.5), yawRadians: 90 * .pi / 180)
+        var yaws: [Float] = []
+        for _ in 0..<180 {
+            yaws.append(yaw(of: follower.step(toward: turned, deltaTime: 1.0 / 90.0)))
+        }
+        // It starts gently, never overshoots, keeps moving, and has caught up after two seconds.
+        XCTAssertLessThan(abs(yaws[0]), 1 * .pi / 180)
+        XCTAssertEqual(abs(yaws[89]), 90 * .pi / 180, accuracy: 6 * .pi / 180)
+        for (earlier, later) in zip(yaws, yaws.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(abs(later), abs(earlier) - 1e-5)
+        }
+        XCTAssertLessThanOrEqual(yaws.map(abs).max() ?? 0, 90 * .pi / 180 + 1e-4)
+        let settled = follower.transform ?? matrix_identity_float4x4
+        XCTAssertEqual(abs(yaw(of: settled)), 90 * .pi / 180, accuracy: 0.5 * .pi / 180)
+        XCTAssertLessThan(simd_distance(settled.columns.3, turned.columns.3), 0.01)
+    }
+
+    func testLazyHeadFollowsTheSameWayAtAnyFrameRate() {
+        func yawAfterHalfASecond(fps: Float) -> Float {
+            var follower = LazyHeadFollower()
+            follower.step(toward: makeHeadTransform(), deltaTime: 1 / fps)
+            let turned = makeHeadTransform(yawRadians: 60 * .pi / 180)
+            for _ in 0..<Int(fps / 2) { follower.step(toward: turned, deltaTime: 1 / fps) }
+            return yaw(of: follower.transform ?? matrix_identity_float4x4)
+        }
+        XCTAssertEqual(yawAfterHalfASecond(fps: 90), yawAfterHalfASecond(fps: 60), accuracy: 2 * .pi / 180)
     }
 }
