@@ -252,6 +252,17 @@ final class SpatialTurntableController {
         savedCustomPlacements[agentID] = (placed, yaw)
     }
 
+    /// Puts a window back exactly as it was, as a carry that was cancelled leaves it.
+    func restoreWindow(_ window: SpatialChatWindow) {
+        guard let index = windows.firstIndex(where: { $0.agentID == window.agentID }) else { return }
+        windows[index] = window
+        if window.hasCustomPlacement {
+            savedCustomPlacements[window.agentID] = (window.localPosition, window.localYaw)
+        } else {
+            savedCustomPlacements[window.agentID] = nil
+        }
+    }
+
     // MARK: - Turntable Rotation & Shortest-Path Focus
 
     /// Swings `agentID`'s window straight ahead of the user's gaze by the shortest way round, and

@@ -190,17 +190,21 @@ struct FlameHaloFrameView<Content: View>: View {
     let state: ChatFlameState
     let cornerRadius: CGFloat
     let haloWidth: CGFloat
+    /// Lets the flame fade while a window grows out of its off-screen indicator.
+    let haloOpacity: Double
     private let content: Content
 
     init(
         state: ChatFlameState,
         cornerRadius: CGFloat = 28,
         haloWidth: CGFloat = 38,
+        haloOpacity: Double = 1,
         @ViewBuilder content: () -> Content
     ) {
         self.state = state
         self.cornerRadius = cornerRadius
         self.haloWidth = haloWidth
+        self.haloOpacity = haloOpacity
         self.content = content()
     }
 
@@ -211,6 +215,7 @@ struct FlameHaloFrameView<Content: View>: View {
                 shape: .roundedRect(cornerRadius: cornerRadius),
                 haloWidth: haloWidth
             )
+            .opacity(haloOpacity)
             content
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .padding(haloWidth)
