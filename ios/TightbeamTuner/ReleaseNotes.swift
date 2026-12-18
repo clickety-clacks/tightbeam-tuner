@@ -366,22 +366,26 @@ enum ReleaseNotes {
 
     private static let lastSeenKey = "releaseNotesLastSeenBuild"
 
+    /// The notes for the device Tuner runs on.
     /// The bundled author-written note is included only when it names this exact build.
     /// Local development keeps an unnumbered draft out of the release list.
-    static var all: [ReleaseNote] {
-        notes(including: currentBuildNote())
+    @MainActor static var all: [ReleaseNote] {
+        notes(including: currentBuildNote(), for: .current)
     }
 
-    static func notes(including currentBuildNote: ReleaseNote?) -> [ReleaseNote] {
-        ([currentBuildNote].compactMap { $0 } + history).sorted { $0.build > $1.build }
+    static func notes(including currentBuildNote: ReleaseNote?, for platform: ReleaseNote.Platform) -> [ReleaseNote] {
+        ([currentBuildNote].compactMap { $0 } + history)
+            .filter { platform != .vision || $0.build > 85 } // Earlier builds had no Vision Pro app.
+            .map { $0.items(for: platform) }
+            .sorted { $0.build > $1.build }
     }
 
     static func compatibilityStatement(in note: ReleaseNote?) -> String? {
         note?.items.first(where: { $0.title.caseInsensitiveCompare("Compatibility") == .orderedSame })?.detail
     }
 
-    static var currentCompatibilityStatement: String? {
-        compatibilityStatement(in: currentBuildNote())
+    @MainActor static var currentCompatibilityStatement: String? {
+        compatibilityStatement(in: currentBuildNote()?.items(for: .current))
     }
 
     private static func currentBuildNote(bundle: Bundle = .main) -> ReleaseNote? {
@@ -390,7 +394,7 @@ enum ReleaseNotes {
             let data = try? Data(contentsOf: url),
             let note = try? JSONDecoder().decode(ReleaseNote.self, from: data),
             note.build > 0,
-            note.build == (Int(bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0),
+            note.build == currentBuild,
             note.build > (history.map(\.build).max() ?? 0),
             !note.items.isEmpty
         else {
@@ -400,7 +404,11 @@ enum ReleaseNotes {
     }
 
     static var currentBuild: Int {
-        Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
+#if DEBUG
+        // A local build is numbered 1, which no note names; UI tests choose the build to show.
+        if let build = ProcessInfo.processInfo.environment["TUNER_UITEST_BUILD"].flatMap(Int.init) { return build }
+#endif
+        return Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
     }
 
     static var currentVersion: String {
@@ -410,7 +418,7 @@ enum ReleaseNotes {
 
     /// Notes for builds released since this device last opened Tuner, then marks them seen,
     /// so each one shows once. A first install starts with nothing to show.
-    static func takeUnseen(firstInstall: Bool) -> [ReleaseNote] {
+    @MainActor static func takeUnseen(firstInstall: Bool) -> [ReleaseNote] {
         let defaults = UserDefaults.standard
         let current = currentBuild
         let lastSeen: Int?
@@ -447,10 +455,24 @@ enum ReleaseNotes {
 }
 
 struct ReleaseNote: Identifiable, Decodable {
+    enum Platform: String, Decodable {
+        case iphone, ipad, vision
+
+        @MainActor static var current: Platform {
+#if os(visionOS)
+            .vision
+#else
+            UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone
+#endif
+        }
+    }
+
     struct Item: Identifiable, Decodable {
         let symbol: String
         let title: String
         let detail: String
+        /// The platforms this item is for. Without any, it is for everyone.
+        var platforms: [Platform]?
         var id: String { title }
     }
 
@@ -460,6 +482,12 @@ struct ReleaseNote: Identifiable, Decodable {
     let items: [Item]
     var id: Int { build }
     var label: String { "\(version) (\(build))" }
+
+    func items(for platform: Platform) -> ReleaseNote {
+        ReleaseNote(version: version, build: build, date: date, items: items.filter {
+            $0.platforms?.contains(platform) ?? true
+        })
+    }
 }
 
 private struct ReleaseNoteRow: View {
