@@ -18,6 +18,8 @@ struct HandJointSample: Equatable, Sendable {
     let ringTip: SIMD3<Float>
     let littleKnuckle: SIMD3<Float>
     let littleTip: SIMD3<Float>
+    /// A point partway up the forearm from the wrist, when tracked.
+    let forearm: SIMD3<Float>?
 
     init(
         wrist: SIMD3<Float>,
@@ -29,7 +31,8 @@ struct HandJointSample: Equatable, Sendable {
         ringKnuckle: SIMD3<Float>,
         ringTip: SIMD3<Float>,
         littleKnuckle: SIMD3<Float>,
-        littleTip: SIMD3<Float>
+        littleTip: SIMD3<Float>,
+        forearm: SIMD3<Float>? = nil
     ) {
         self.wrist = wrist
         self.palmCenter = palmCenter
@@ -41,6 +44,7 @@ struct HandJointSample: Equatable, Sendable {
         self.ringTip = ringTip
         self.littleKnuckle = littleKnuckle
         self.littleTip = littleTip
+        self.forearm = forearm
     }
 
     #if os(visionOS) && canImport(ARKit)
@@ -75,7 +79,8 @@ struct HandJointSample: Equatable, Sendable {
             ringKnuckle: worldPosition(.ringFingerKnuckle),
             ringTip: worldPosition(.ringFingerTip),
             littleKnuckle: worldPosition(.littleFingerKnuckle),
-            littleTip: worldPosition(.littleFingerTip)
+            littleTip: worldPosition(.littleFingerTip),
+            forearm: worldPosition(.forearmArm)
         )
     }
     #endif
@@ -164,14 +169,17 @@ struct TurntableGestureUpdate: Equatable, Sendable {
     let rotation: Float
     /// The distance between the fists now, divided by the distance at the grab.
     let separationScale: Float
+    /// How far up the point between the fists has moved since the grab, in meters.
+    let lift: Float
     /// On the frame the grab lets go: how fast the fists were turning just before, in radians per
     /// second about +Y. Zero otherwise.
     let releaseAngularVelocity: Float
 
-    init(isEngaged: Bool, rotation: Float, separationScale: Float, releaseAngularVelocity: Float = 0) {
+    init(isEngaged: Bool, rotation: Float, separationScale: Float, lift: Float = 0, releaseAngularVelocity: Float = 0) {
         self.isEngaged = isEngaged
         self.rotation = rotation
         self.separationScale = separationScale
+        self.lift = lift
         self.releaseAngularVelocity = releaseAngularVelocity
     }
 
@@ -180,7 +188,8 @@ struct TurntableGestureUpdate: Equatable, Sendable {
 
 /// Two closed fists grip handles on opposite sides of a small turntable whose spindle is the
 /// point between them. Turning the pair about that point turns the world turntable by the same
-/// angle; moving them apart or together scales how far the windows are from the user.
+/// angle; moving them apart or together scales how far the windows are from the user; raising or
+/// lowering both moves the windows up or down with them.
 /// Pure and deterministic: engages only when both hands are closed fists and no single window is
 /// being dragged, and lets go when either hand opens or tracking drops.
 struct TwoHandTurntableGesture: Sendable {
@@ -196,6 +205,7 @@ struct TwoHandTurntableGesture: Sendable {
     private var previousLineYaw: Float?
     private var rotation: Float = 0
     private var separationAtGrab: Float = 0
+    private var heightAtGrab: Float = 0
     /// The turn over the last `velocityWindow`, oldest first.
     private var recentTurn: [(time: TimeInterval, rotation: Float)] = []
 
@@ -209,6 +219,7 @@ struct TwoHandTurntableGesture: Sendable {
         previousLineYaw = nil
         rotation = 0
         separationAtGrab = 0
+        heightAtGrab = 0
         recentTurn = []
     }
 
@@ -237,12 +248,14 @@ struct TwoHandTurntableGesture: Sendable {
         let line = right.palmCenter - left.palmCenter
         let separation = simd_length(line)
         let lineYaw = Self.horizontalYaw(of: line)
+        let height = (left.palmCenter.y + right.palmCenter.y) / 2
 
         if !isEngaged {
             isEngaged = true
             previousLineYaw = lineYaw
             rotation = 0
             separationAtGrab = separation
+            heightAtGrab = height
             recentTurn = [(input.timestamp, 0)]
             return TurntableGestureUpdate(isEngaged: true, rotation: 0, separationScale: 1)
         }
@@ -261,7 +274,7 @@ struct TwoHandTurntableGesture: Sendable {
         }
 
         let scale = separationAtGrab > 0 ? separation / separationAtGrab : 1
-        return TurntableGestureUpdate(isEngaged: true, rotation: rotation, separationScale: scale)
+        return TurntableGestureUpdate(isEngaged: true, rotation: rotation, separationScale: scale, lift: height - heightAtGrab)
     }
 
     /// Direction of the line from the left fist to the right one, as an angle about +Y; `nil`
@@ -276,7 +289,7 @@ struct TwoHandTurntableGesture: Sendable {
 /// What the two-fist grab is doing, reported once per frame while it lasts.
 enum TwoHandGrabEvent: Equatable, Sendable {
     case began
-    case changed(rotation: Float, separationScale: Float)
+    case changed(rotation: Float, separationScale: Float, lift: Float)
     /// The grab let go while the fists turned at `releaseAngularVelocity` radians per second.
     case ended(releaseAngularVelocity: Float)
 }
@@ -408,6 +421,14 @@ final class SpatialTrackingCoordinator {
         gestureMachine.reset()
     }
 
+    #if DEBUG
+    /// Hands from `UITestLayoutScript`, where none are tracked.
+    func setUITestHands(left: HandJointSample?, right: HandJointSample?) {
+        latestLeftHand = left
+        latestRightHand = right
+    }
+    #endif
+
     /// Polls the current head pose and steps the two-hand fist gesture.
     func pollFrame(atTimestamp timestamp: TimeInterval) {
         #if os(visionOS) && canImport(ARKit)
@@ -438,7 +459,7 @@ final class SpatialTrackingCoordinator {
         case (false, true):
             onTwoHandGrab?(.began)
         case (true, true):
-            onTwoHandGrab?(.changed(rotation: update.rotation, separationScale: update.separationScale))
+            onTwoHandGrab?(.changed(rotation: update.rotation, separationScale: update.separationScale, lift: update.lift))
         case (true, false):
             onTwoHandGrab?(.ended(releaseAngularVelocity: update.releaseAngularVelocity))
         case (false, false):

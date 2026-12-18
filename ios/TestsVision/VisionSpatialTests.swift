@@ -476,10 +476,13 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertLessThan(seconds, 5)
         // A coast covers about half a second's worth of its release speed, in the turn's direction.
         XCTAssertEqual(controller.turntableYaw - yawAtRelease, 0.75, accuracy: 0.05)
-        // The push settled where the fists left it, and the windows kept moving together.
-        XCTAssertFalse(controller.isSettlingPushPull)
-        for (window, distance) in zip(controller.windows, startDistances) {
-            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), headPoint), distance * 1.4, accuracy: 1e-3)
+        // The push had all but caught up with the still spread, so it hardly coasts, and the
+        // windows kept moving together.
+        XCTAssertEqual(controller.coast, .zero)
+        let scales = zip(controller.windows, startDistances).map { simd_distance(controller.worldPosition(for: $0), headPoint) / $1 }
+        for scale in scales {
+            XCTAssertEqual(scale, 1.4, accuracy: 0.02)
+            XCTAssertEqual(scale, scales[0], accuracy: 1e-4)
         }
     }
 
@@ -572,7 +575,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testArcPlacementAlternatesRightAndLeftAndFacesCenter() {
         let controller = SpatialTurntableController()
-        controller.syncOpenWindows(agentIDs: ["a0", "a1", "a2", "a3", "a4"])
+        controller.arrangeAroundHead(agentIDs: ["a0", "a1", "a2", "a3", "a4"], headTransform: matrix_identity_float4x4)
 
         XCTAssertEqual(controller.windows.count, 5)
         let expectedDegrees: [Float] = [0, 36, -36, 72, -72]
@@ -598,7 +601,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testIndividualPlacementPreservedAcrossSyncAndMovesWithTurntableRotation() throws {
         let controller = SpatialTurntableController()
-        controller.syncOpenWindows(agentIDs: ["alpha", "beta"])
+        controller.arrangeAroundHead(agentIDs: ["alpha", "beta"], headTransform: matrix_identity_float4x4)
 
         let originalBeta = try XCTUnwrap(controller.window(for: "beta"))
         let customPos = SIMD3<Float>(1.20, 1.62, -0.95)
@@ -627,7 +630,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testFocusWindowUsesShortestPathWraparoundAndCentersInFrontOfGaze() throws {
         let controller = SpatialTurntableController()
-        controller.syncOpenWindows(agentIDs: ["target"])
+        controller.arrangeAroundHead(agentIDs: ["target"], headTransform: matrix_identity_float4x4)
 
         // Place target at -170 degrees local azimuth while turntable is currently at +170 degrees.
         let targetAzimuth: Float = -170.0 * .pi / 180.0
@@ -670,11 +673,13 @@ final class VisionSpatialTests: XCTestCase {
     func testPanelsGoWhereverTheyAreDraggedExceptOntoTheHead() throws {
         let controller = SpatialTurntableController()
         let head = makeHeadTransform(position: SIMD3<Float>(0, 1.35, 0))
-        controller.syncOpenWindows(agentIDs: ["a"])
+        controller.arrangeAroundHead(agentIDs: ["a"], headTransform: matrix_identity_float4x4)
 
         for far in [SIMD3<Float>(7, 4, -9), SIMD3<Float>(-0.4, -1, 0.6)] {
             controller.moveWindow(agentID: "a", toLocalPosition: far, headTransform: head)
             XCTAssertEqual(controller.window(for: "a")?.localPosition, far)
+        }
+        for far in [SIMD3<Float>(7, 4, -9), SIMD3<Float>(-0.4, 0.3, 0.6)] {
             controller.setSpotlightHUDOffset(far)
             XCTAssertEqual(controller.spotlightHUDOffset, far)
         }
@@ -807,22 +812,20 @@ final class VisionSpatialTests: XCTestCase {
     }
 
     @MainActor
-    func testNewWindowsOpenAroundTheHeadFacingItAfterTheUserMoves() throws {
+    func testANewWindowAppearsAFixedDistanceStraightWhereTheHeadPoints() throws {
         let (controller, head) = turntableLeftBesideTheUser(agentIDs: ["a"])
-        // Take "a" out of the way of the slots ahead.
-        let behind = eye(of: head) - forward(of: head) * 1.5
-        let local = controller.turntableWorldTransform.inverse * SIMD4(behind, 1)
-        controller.moveWindow(agentID: "a", toLocalPosition: SIMD3(local.x, local.y, local.z), headTransform: head)
-
-        controller.syncOpenWindows(agentIDs: ["a", "new", "next"], headTransform: head)
-        for (agentID, expected) in [("new", Float(0)), ("next", 36)] {
-            let window = try XCTUnwrap(controller.window(for: agentID))
-            let inHead = head.inverse * SIMD4(controller.worldPosition(for: window), 1)
-            let angles = HeadSpace.angles(of: SIMD3(inHead.x, inHead.y, inHead.z))
-            XCTAssertEqual(angles.x * 180 / .pi, expected, accuracy: 0.1)
-            XCTAssertEqual(simd_length(SIMD2(inHead.x, inHead.z)), SpatialTurntableController.defaultArcRadius, accuracy: 1e-3)
-            try assertFaces(controller, agentID, eye: eye(of: head))
-        }
+        // Looking somewhat down, too, from well off the turntable's center.
+        let tilted = head * simd_float4x4(simd_quatf(angle: -0.35, axis: SIMD3(1, 0, 0)))
+        controller.syncOpenWindows(agentIDs: ["a", "new"], headTransform: tilted)
+        // Asking for it in front as it opens, as opening does, does not move it or the turntable.
+        let yaw = controller.turntableYaw
+        controller.focusWindow(agentID: "new", headTransform: tilted)
+        settle(controller)
+        XCTAssertEqual(controller.turntableYaw, yaw)
+        let window = try XCTUnwrap(controller.window(for: "new"))
+        let inHead = tilted.inverse * SIMD4(controller.worldPosition(for: window), 1)
+        XCTAssertEqual(simd_distance(SIMD3(inHead.x, inHead.y, inHead.z), SIMD3(0, 0, -SpatialTurntableController.defaultArcRadius)), 0, accuracy: 1e-3)
+        try assertFaces(controller, "new", eye: eye(of: tilted))
     }
 
     @MainActor
@@ -853,7 +856,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testRestoredWindowsFaceTheHeadWhereverTheUserNowIs() throws {
         let (controller, head) = turntableLeftBesideTheUser(agentIDs: ["a", "b"])
-        // A window closed and opened again goes back where it was dragged to, facing the user.
+        // A window dragged somewhere, closed, and opened again appears in front like any new one.
         let spot = eye(of: head) + forward(of: head) * 1.2 + SIMD3(0.4, -0.2, 0)
         let local = controller.turntableWorldTransform.inverse * SIMD4(spot, 1)
         controller.moveWindow(agentID: "b", toLocalPosition: SIMD3(local.x, local.y, local.z), headTransform: head)
@@ -861,7 +864,7 @@ final class VisionSpatialTests: XCTestCase {
         let movedHead = makeHeadTransform(position: SIMD3(0.1, 1.45, 0.5), yawRadians: 0.2)
         controller.syncOpenWindows(agentIDs: ["a", "b"], headTransform: movedHead)
         let restored = try XCTUnwrap(controller.window(for: "b"))
-        XCTAssertEqual(simd_distance(controller.worldPosition(for: restored), spot), 0, accuracy: 1e-4)
+        XCTAssertEqual(simd_distance(controller.worldPosition(for: restored), eye(of: movedHead) + forward(of: movedHead) * SpatialTurntableController.defaultArcRadius), 0, accuracy: 1e-4)
         try assertFaces(controller, "b", eye: eye(of: movedHead))
 
         // A window left on an earlier visit goes back to its saved place in the space, facing the
@@ -1125,6 +1128,99 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertTrue(PeripheralIndicatorRing.layout(natural: [], fist: fist).isEmpty)
     }
 
+    func testFistingRingSitsBetweenTheFistAndTheHeadClearOfTheArm() {
+        let natural = [
+            naturalTarget("l-low", .left, elevation: -12), naturalTarget("l-high", .left, elevation: 12),
+            naturalTarget("r-low", .right, elevation: -8), naturalTarget("r-high", .right, elevation: 8)
+        ]
+        // A fist raised in front of the head (at the origin, facing -z), the forearm running down
+        // from the wrist toward the body.
+        let wrist = SIMD3<Float>(0.05, -0.25, -0.4)
+        let upright = makeClosedFist(wrist: wrist)
+        let hand = HandJointSample(
+            wrist: upright.wrist, palmCenter: upright.palmCenter,
+            indexKnuckle: upright.indexKnuckle, indexTip: upright.indexTip,
+            middleKnuckle: upright.middleKnuckle, middleTip: upright.middleTip,
+            ringKnuckle: upright.ringKnuckle, ringTip: upright.ringTip,
+            littleKnuckle: upright.littleKnuckle, littleTip: upright.littleTip,
+            forearm: wrist + SIMD3(0, -0.12, 0.08)
+        )
+        let fist = hand.palmCenter
+        let arm = PeripheralIndicatorRing.armBalls(hand)
+        let atFist = PeripheralIndicatorRing.arrange(natural: natural, fist: fist)
+        let ring = PeripheralIndicatorRing.arrange(natural: natural, fist: fist, arm: arm)
+
+        // Between the fist and the head.
+        XCTAssertEqual(atFist.distance, simd_length(fist), accuracy: 1e-5)
+        XCTAssertLessThan(ring.distance, simd_length(fist))
+        XCTAssertGreaterThan(ring.distance, 0.1)
+        XCTAssertTrue(ring.targets.allSatisfy { $0.distance == ring.distance })
+        // Seen from the head it is the same ring round the fist.
+        XCTAssertEqual(ring.radius, atFist.radius)
+        XCTAssertEqual(ring.targets.map(\.angles), atFist.targets.map(\.angles))
+        assertNoIndicatorsOverlap(ring.targets)
+
+        // Every ray to the circle or an indicator meets the arm, if at all, behind the ring; at the
+        // fist's distance some would have been covered; and the ring is no nearer than it needs to be.
+        let center = HeadSpace.angles(of: fist)
+        let half = PeripheralIndicatorLayout.indicatorHalfAngles
+        var directions = (0..<48).map { step -> SIMD2<Float> in
+            let angle = 2 * Float.pi * Float(step) / 48
+            return center + SIMD2(cos(angle), sin(angle)) * ring.radius
+        }
+        for target in ring.targets {
+            for x in [-1, 0, 1] as [Float] {
+                for y in [-1, 0, 1] as [Float] { directions.append(target.angles + SIMD2(x, y) * half) }
+            }
+        }
+        let hits = directions.compactMap {
+            PeripheralIndicatorRing.nearestHit(along: HeadSpace.point(at: $0, distance: 1), arm: arm)
+        }
+        XCTAssertTrue(hits.allSatisfy { $0 > ring.distance })
+        XCTAssertTrue(hits.contains { $0 < simd_length(fist) })
+        XCTAssertEqual(hits.min() ?? 0, ring.distance + PeripheralIndicatorRing.armClearance, accuracy: 1e-4)
+
+        // With no arm in the way the ring stays at the fist.
+        let away = PeripheralIndicatorRing.arrange(
+            natural: natural, fist: fist,
+            arm: [PeripheralIndicatorRing.ArmBall(center: SIMD3(0.5, 0.5, 0.5), radius: 0.05)]
+        )
+        XCTAssertEqual(away.distance, simd_length(fist), accuracy: 1e-5)
+    }
+
+    func testGatherBadgesShowOnWindowsInViewAsTheHeadTurns() {
+        let windows = [
+            window("ahead", at: 0), window("edge", at: 50), window("right", at: 60),
+            window("far right", at: 90), window("behind", at: 180), window("left", at: -50),
+            window("above", at: 0, elevation: 45),
+        ]
+        func badged(yaw degrees: Float, pitch: Float = 0) -> Set<String> {
+            let turn = simd_quatf(angle: -degrees * .pi / 180, axis: SIMD3(0, 1, 0))
+                * simd_quatf(angle: pitch * .pi / 180, axis: SIMD3(1, 0, 0))
+            var head = simd_float4x4(turn)
+            head.columns.3 = SIMD4(0, 0, 0, 1)
+            return Set(windows.filter { GatherBadges.isInView($0.panel, headTransform: head) }.map(\.agentID))
+        }
+        // By the window's whole rectangle, not its center: "edge" is centered outside the view
+        // but its near side is in it; "right" is wholly outside.
+        XCTAssertEqual(badged(yaw: 0), ["ahead", "edge", "left"])
+        XCTAssertEqual(badged(yaw: 40), ["ahead", "edge", "right", "far right"])
+        XCTAssertEqual(badged(yaw: 180), ["behind"])
+        XCTAssertEqual(badged(yaw: 0, pitch: 20), ["ahead", "edge", "left", "above"])
+
+        // Badges fade in as windows come into view and out as they leave or the fist opens.
+        var fades = GatherBadgeFades()
+        fades.step(shown: badged(yaw: 0), deltaTime: GatherLook.fadeDuration / 2)
+        XCTAssertEqual(fades.amount(for: "edge"), 0.5, accuracy: 1e-5)
+        XCTAssertEqual(fades.amount(for: "right"), 0)
+        fades.step(shown: badged(yaw: 40), deltaTime: GatherLook.fadeDuration / 2)
+        XCTAssertEqual(fades.amount(for: "edge"), 1, accuracy: 1e-5)
+        XCTAssertEqual(fades.amount(for: "left"), 0, accuracy: 1e-5)
+        XCTAssertEqual(fades.amount(for: "right"), 0.5, accuracy: 1e-5)
+        fades.step(shown: [], deltaTime: GatherLook.fadeDuration)
+        for id in windows.map(\.agentID) { XCTAssertEqual(fades.amount(for: id), 0) }
+    }
+
     func testFistingSpreadMovesCollidingIndicatorsTheLeast() {
         let spacing: Float = 0.5
         // Already apart: unchanged.
@@ -1348,6 +1444,34 @@ final class VisionSpatialTests: XCTestCase {
         defaults.set(14.0, forKey: ImmersiveFollowSpring.indicators.defaultsKey)
         XCTAssertEqual(ImmersiveFollowSpring.indicators.stiffness(in: defaults), 14)
         XCTAssertEqual(ImmersiveFollowSpring.hud.stiffness(in: defaults), ImmersiveFollowSpring.hud.defaultStiffness)
+    }
+
+    @MainActor
+    func testHUDStartsLowInFrontAndCannotBeDraggedBelowTheIndicatorBand() {
+        let controller = SpatialTurntableController()
+        let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
+        func bottomElevation(_ offset: SIMD3<Float>) -> Float {
+            HeadSpace.angles(of: offset - SIMD3(0, fieldHalfHeight, 0)).y
+        }
+        let lowest = SpatialTurntableController.lowestSpotlightHUDElevation
+        XCTAssertEqual(lowest, -27 * .pi / 180, accuracy: 1e-5)
+
+        // The default spot, straight ahead and 22 degrees down, is inside the limit.
+        let start = SpatialTurntableController.defaultSpotlightHUDOffset
+        XCTAssertEqual(start.x, 0)
+        XCTAssertEqual(HeadSpace.angles(of: start).y, -22 * .pi / 180, accuracy: 1e-5)
+        controller.setSpotlightHUDOffset(start)
+        XCTAssertLessThan(simd_distance(controller.spotlightHUDOffset, start), 1e-6)
+        XCTAssertGreaterThan(bottomElevation(start), lowest)
+
+        // Dragged far down, ahead or off to a side, it stops with the field's bottom on the band's.
+        for low in [SIMD3<Float>(0, -1.2, -1.0), SIMD3<Float>(0.5, -0.9, -0.6), SIMD3<Float>(-0.3, -2, 0.4)] {
+            controller.setSpotlightHUDOffset(low)
+            let placed = controller.spotlightHUDOffset
+            XCTAssertEqual(bottomElevation(placed), lowest, accuracy: 1e-3)
+            XCTAssertEqual(placed.x, low.x, accuracy: 1e-5)
+            XCTAssertEqual(placed.z, low.z, accuracy: 1e-5)
+        }
     }
 
     @MainActor

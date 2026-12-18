@@ -1,10 +1,9 @@
-import AVFoundation
 import Foundation
 import RealityKit
 import XCTest
 @testable import TightbeamTunerVision
 
-/// A chat window catching fire whooshes once, from that window's own entity.
+/// A chat window catching fire whumps once, from that window's own entity.
 @MainActor
 final class FlameWhooshTests: XCTestCase {
     private var suite = ""
@@ -48,7 +47,7 @@ final class FlameWhooshTests: XCTestCase {
     }
 
     /// Drives the windows' flames as the Immersive Space sees them, through each way a flame can
-    /// change, and checks which window entities the whoosh played from.
+    /// change, and checks which window entities the whump played from.
     func testIgnitionWhooshesExactlyOnceFromTheIgnitingWindowsEntity() throws {
         let model = try makeModel(agentIDs: ["agent:a", "agent:b", "agent:c"])
         model.openAgent(id: "agent:a")
@@ -64,13 +63,17 @@ final class FlameWhooshTests: XCTestCase {
         var windows = ["agent:a": front, "agent:b": behind]
 
         var played: [Entity] = []
-        let whoosh = FlameWhoosh(player: { played.append($0) })
+        let engine = SoundEngine(output: { sound, entity, gain in
+            XCTAssertEqual(sound, .flameWhump)
+            XCTAssertEqual(gain, 1)
+            if let entity { played.append(entity) }
+        })
         var states = model.openChatFlameStates
         func step(_ change: () throws -> Void) rethrows -> [Entity] {
             played = []
             try change()
             let next = model.openChatFlameStates
-            whoosh.soundIgnitions(from: states, to: next, windows: windows)
+            FlameWhoosh.soundIgnitions(from: states, to: next, windows: windows, engine: engine)
             states = next
             return played
         }
@@ -85,8 +88,10 @@ final class FlameWhooshTests: XCTestCase {
         // Reading the flames again changes nothing, so nothing sounds.
         XCTAssertTrue(step {}.isEmpty)
 
-        // A burning flame turning from yellow to green is not a new fire.
-        XCTAssertTrue(try step { try reply(to: "agent:b", prompt: "b1", seq: 1, in: model) }.isEmpty)
+        // A working flame turning green as the agent answers sounds again, from that window.
+        sounded = try step { try reply(to: "agent:b", prompt: "b1", seq: 1, in: model) }
+        XCTAssertEqual(sounded.count, 1)
+        XCTAssertTrue(sounded.first === behind)
         XCTAssertEqual(states["agent:b"], .answered)
 
         // Going out is silent.
@@ -114,11 +119,11 @@ final class FlameWhooshTests: XCTestCase {
     }
 
     /// A green flame lighting a window that was not burning, as when a reply arrives from
-    /// elsewhere, is a fire too.
+    /// elsewhere, is a fire too; and a working flame turning green sounds as well.
     func testAnyFlameAppearingFromNothingIsAnIgnition() {
         XCTAssertTrue(FlameWhoosh.ignites(from: .none, to: .working))
         XCTAssertTrue(FlameWhoosh.ignites(from: .none, to: .answered))
-        XCTAssertFalse(FlameWhoosh.ignites(from: .working, to: .answered))
+        XCTAssertTrue(FlameWhoosh.ignites(from: .working, to: .answered))
         XCTAssertFalse(FlameWhoosh.ignites(from: .answered, to: .working))
         XCTAssertFalse(FlameWhoosh.ignites(from: .working, to: .none))
         XCTAssertFalse(FlameWhoosh.ignites(from: .none, to: .none))
@@ -127,29 +132,22 @@ final class FlameWhooshTests: XCTestCase {
                 from: ["a": .none, "b": .working, "c": .none],
                 to: ["a": .answered, "b": .answered, "c": .none, "d": .working]
             ),
-            ["a"]
+            ["a", "b"]
         )
     }
 
-    /// The real whoosh plays from the window's entity itself, as a spatial point source.
-    func testWhooshPlaysAsASpatialSourceOnTheWindowEntity() async throws {
+    /// The whump itself plays from the window's entity, as a spatial point source: a take just
+    /// synthesized, not a file.
+    func testWhumpPlaysAsASpatialSourceOnTheWindowEntity() async throws {
         let window = Entity()
         window.name = "chat-panel-agent:behind"
         window.position = [0, 1.5, 1]
 
-        let played = await FlameWhoosh().playFromEntity(window)
+        let played = await SoundEngine().play(.flameWhump, on: window).value
         let playback = try XCTUnwrap(played)
         XCTAssertTrue(playback.entity === window)
         XCTAssertTrue(window.components.has(SpatialAudioComponent.self))
+        XCTAssertTrue(playback.resource is AudioBufferResource)
         playback.stop()
-    }
-
-    /// The shipped sound is a one-second mono clip, as spatial audio needs.
-    func testWhooshSoundIsAShortMonoClipInTheApp() throws {
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "FlameWhoosh", withExtension: "wav"))
-        let file = try AVAudioFile(forReading: url)
-        XCTAssertEqual(file.fileFormat.channelCount, 1)
-        let seconds = Double(file.length) / file.fileFormat.sampleRate
-        XCTAssertEqual(seconds, 1.0, accuracy: 0.01)
     }
 }

@@ -132,7 +132,8 @@ enum WindowOcclusion {
 
     /// The smallest turn (radians, `direction` +1 right or -1 left) around the vertical line
     /// through `eye` after which `holds` is true, or nil if no turn short of half a circle does.
-    /// Steps out until it holds, then halves the last step down to float precision.
+    /// Steps out until it holds, in steps finer than any window is wide, then halves the last step
+    /// down to float precision.
     static func smallestTurn(direction: Float, _ holds: (Float) -> Bool) -> Float? {
         if holds(0) { return 0 }
         var cleared: Float?
@@ -142,7 +143,7 @@ enum WindowOcclusion {
             let next = min(blocked + step, .pi)
             if holds(direction * next) { cleared = next; break }
             blocked = next
-            step *= 2
+            step = min(step * 2, 0.04)
         }
         guard var high = cleared else { return nil }
         var low = blocked

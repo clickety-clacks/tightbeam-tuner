@@ -1,57 +1,47 @@
 {
   "version": "1.0",
-  "build": 99,
-  "date": "December 18, 2026",
+  "build": 101,
+  "date": "December 19, 2026",
   "items": [
     {
-      "symbol": "hand.raised",
-      "title": "Fisting and the Recent list",
-      "detail": "On Apple Vision Pro in Immersive, close one hand into a fist and the off-screen indicators gather in a ring around it, each on its own side: look at one and pinch to bring its window in front of you. They go back when you open the hand; two fists are still the turntable. The open-hand list now shows only Recent, turns with your hand and has bigger text."
+      "symbol": "person.crop.circle",
+      "title": "Windows face you",
+      "detail": "On Apple Vision Pro, immersive windows now turn to face your head wherever you stand, instead of a point off to one side. New windows open around you, and swinging the windows to the front turns them all toward you."
     },
     {
-      "symbol": "arrow.up.and.down.and.arrow.left.and.right",
-      "title": "Pick a window up from its indicator",
-      "detail": "Pinch an indicator and hold for half a second: it grows smoothly into its window, which follows your hand until you let go and stays where you put it."
-    },
-    {
-      "symbol": "flag",
-      "title": "Pointer-flag indicators",
-      "detail": "Off-screen indicators are now pointer flags aimed at their windows, stacked at the sides of view. They draw over windows farther away and move aside only for a window in front of them. They and the search field stay level when you tilt your head."
+      "symbol": "magnifyingglass",
+      "title": "Agent bar in easy reach",
+      "detail": "The agent bar now starts straight ahead, low in your view. A spot you drag it to is still remembered. It is wider, the immersive controls are about a quarter smaller, and the field reads \"Search agents or URL\"."
     },
     {
       "symbol": "flame",
-      "title": "Looser flames with a whoosh",
-      "detail": "Flames now lick up and out unevenly, tall in some places and low in others, drifting round the window. A window catching fire in Immersive makes a whoosh from where it is in the room."
-    },
-    {
-      "symbol": "rotate.3d",
-      "title": "Springier turntable",
-      "detail": "The two-fist turntable follows your fists on a spring and coasts from that speed when you let go. Settings has a slider for its tightness."
-    },
-    {
-      "symbol": "safari",
-      "title": "Browser windows in Immersive",
-      "detail": "In Immersive, browser windows behave like chat windows: same bar, turntable, tilt and resize, with their place remembered by address. Page menus can't open in Immersive, so the bar has Copy and Paste buttons; Open in Safari leaves Immersive."
+      "title": "Gas-grill flame sound",
+      "detail": "The catch-fire sound is now a lower, quieter whump, like a gas grill lighting. It also plays when a flame turns from orange to green."
     },
     {
       "symbol": "textformat.size",
-      "title": "Bigger titles, zoom and window controls",
-      "detail": "Window titles are twice the size and inset from the corners. Command-plus and Command-minus zoom every chat at once; Command-0 resets. The window bar matches the resize curves, and close and reload are small white dots that grow when you look at them. Search matches appear above the search field, which now remembers where you dragged it."
+      "title": "Smaller zoom steps",
+      "detail": "Command-plus and Command-minus now change the page size by 5% per press, from 70% to 200%."
+    },
+    {
+      "symbol": "hand.tap",
+      "title": "Indicator tap sound",
+      "detail": "Tapping an agent indicator plays a low, flat holographic bonk from where the indicator is."
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "On Vision Pro in Immersive: make one fist with windows out of view, pick from the ring, and long-pinch a flag to carry a window. Tilt your head and check the search field and flags stay level. Open a web address and turn it with two fists. Leave and re-enter Immersive and check the search field's spot. On iPhone and iPad, check chats, sending and Files work as before."
+      "detail": "On Vision Pro, enter the immersive space and walk around: windows should face you. Check that the agent bar starts low and straight ahead and is easy to read. Let a window catch fire and turn green, listening for the whump. Press Command-plus and Command-minus in a chat window. Tap an indicator to hear the bonk. On iPhone and iPad, Command-plus and Command-minus should also change size in 5% steps."
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; the Vision Pro changes don't change how Tuner talks to Tightbeam or Chat."
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Vision Pro placement, sounds and page zoom steps."
     },
     {
       "symbol": "exclamationmark.triangle",
       "title": "Breaking changes",
-      "detail": "On Vision Pro, the open-hand list in Immersive no longer shows Replies; replies are on the indicators and in the main window. In Immersive, Open in Safari now ends Immersive."
+      "detail": "Command-plus and Command-minus now take more presses to reach the same page size. On Vision Pro, the agent bar starts in a new place unless you had already dragged it."
     }
   ]
 }

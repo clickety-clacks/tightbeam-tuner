@@ -84,6 +84,12 @@ private final class ImmersiveSceneRig {
     let palmPanel = Entity()
     var palmFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.palmPanel.defaultStiffness)
     var palmDetector = PalmPanelDetector()
+    /// The arm list's own view, scaled down to arm's-length size, where its rows move.
+    let palmList = Entity()
+    /// Whether the arm list's rows are out, and from which arm.
+    let armList = ArmListPresence()
+    /// While the rows fly back into the arm, how long until the list is hidden, in seconds.
+    var palmHideRemaining: Float?
     /// The turntable root and a container for each chat and browser window on it.
     let windowEntities = TurntableWindowEntities()
     var turntableRoot: Entity { windowEntities.root }
@@ -92,10 +98,22 @@ private final class ImmersiveSceneRig {
     /// Windows drawn as coming out of their indicator at the last frame.
     var windowsWithCarryLook: Set<String> = []
     let spotlightContainer = Entity()
+    #if DEBUG
+    var uiTestScript = UITestLayoutScript()
+    #endif
     /// Kept after a window closes, so a chat reopened in the same visit keeps its size.
     var chatPanelStates: [String: ImmersiveChatPanelState] = [:]
     var indicatorEntities: [String: IndicatorEntity] = [:]
     var fisting = FistingGesture()
+    /// The wind the indicators make as the ring forms and lets go.
+    var fistingSound = FistingSound()
+    /// The rest of the scene fading back, and the white circle round the fist, while it gathers.
+    var gatherLook = GatherLook()
+    let gatherRing = GatherRingEntity()
+    /// Agent name badges over the windows in view during a gather, by agent ID.
+    let gatherBadgeRoot = Entity()
+    var gatherBadges: [String: Entity] = [:]
+    var gatherBadgeFades = GatherBadgeFades()
     /// Pinches on indicators, telling short from long.
     var pinchHolds: [String: IndicatorPinchHold] = [:]
     /// The latest pinch on each indicator, until it is picked up or let go.
@@ -117,7 +135,7 @@ private final class ImmersiveSceneRig {
     func tearDown() {
         updateSubscription?.cancel()
         updateSubscription = nil
-        for root in [hudHead, indicatorHead, palmPanel, turntableRoot, spotlightContainer] {
+        for root in [hudHead, indicatorHead, palmPanel, turntableRoot, spotlightContainer, gatherBadgeRoot] {
             for child in Array(root.children) { release(child) }
             root.removeFromParent()
         }
@@ -126,6 +144,10 @@ private final class ImmersiveSceneRig {
         chatPanelStates = [:]
         indicatorEntities = [:]
         fisting.reset()
+        fistingSound.reset()
+        gatherLook.reset()
+        gatherBadges = [:]
+        gatherBadgeFades.reset()
         pinchHolds = [:]
         pinchLocations = [:]
         indicatorOpacityOverride = [:]
@@ -159,6 +181,9 @@ struct ImmersiveWorkspaceView: View {
     @GestureState private var isSpatialDragging = false
 
     private static let chatWindowSize = CGSize(width: 680, height: 760)
+    /// UI tests hold a fist closed in front of the head, since the simulator tracks no hands.
+    private static let uiTestGatherFist: SIMD3<Float>? =
+        ProcessInfo.processInfo.environment["TUNER_UITEST_FORCE_GATHER"] == nil ? nil : SIMD3(0.06, -0.12, -0.42)
     /// A browser window opens at the size it opens at in the Shared Space.
     private static let browserWindowSize = CGSize(width: 1040, height: 780)
     /// Smallest a chat window can be resized to, still wide enough for the message field.
@@ -229,11 +254,10 @@ struct ImmersiveWorkspaceView: View {
         .onChange(of: model.pendingFocusAgentID) { _, _ in
             consumePendingFocusIfNeeded()
         }
-        // A window catching fire whooshes from where it is in the room.
+        // A window catching fire whumps from where it is in the room.
         .onChange(of: model.openChatFlameStates) { old, new in
-            FlameWhoosh.shared.soundIgnitions(from: old, to: new, windows: rig.chatPanelEntities)
+            FlameWhoosh.soundIgnitions(from: old, to: new, windows: rig.chatPanelEntities)
         }
-        .task { await FlameWhoosh.shared.prepare() }
     }
 
     // MARK: - Scene Assembly
@@ -247,18 +271,25 @@ struct ImmersiveWorkspaceView: View {
             entity.isEnabled = false
             content.add(entity)
         }
+        rig.indicatorHead.addChild(rig.gatherRing.entity)
+        rig.gatherBadgeRoot.name = "gather-badges"
+        content.add(rig.gatherBadgeRoot)
 
         rig.palmPanel.name = "palm-panel"
         rig.palmPanel.isEnabled = false
-        let palmList = Entity()
+        let palmList = rig.palmList
         palmList.name = "palm-list"
         palmList.scale = SIMD3(repeating: PalmPanelDetector.panelScale)
         palmList.components.set(
             ViewAttachmentComponent(
                 rootView: ImmersivePalmPanel(
                     model: model,
+                    presence: rig.armList,
                     onOpenAgent: { agent in
                         handleSpotlightSelect(agent)
+                    },
+                    onItemMotion: { motion in
+                        ListItemMotionSound.itemMotionStarted(motion.event(list: .armRecents, entity: palmList))
                     }
                 )
             )
@@ -280,7 +311,10 @@ struct ImmersiveWorkspaceView: View {
                         handleSpotlightSelect(agent)
                     },
                     onExitImmersive: onExitImmersive,
-                    onRotateTurntableStep: { rotateTurntable(by: $0) }
+                    onRotateTurntableStep: { rotateTurntable(by: $0) },
+                    onItemMotion: { motion in
+                        ListItemMotionSound.itemMotionStarted(motion.event(list: .immersiveSearch, entity: spotlightPanel))
+                    }
                 )
             )
         )
@@ -310,6 +344,11 @@ struct ImmersiveWorkspaceView: View {
     // MARK: - Frame Update Loop
 
     private func handleFrameUpdate(deltaTime: Float) {
+        #if DEBUG
+        if rig.hasArrangedWindows {
+            rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
+        }
+        #endif
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand
         trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
 
@@ -331,8 +370,7 @@ struct ImmersiveWorkspaceView: View {
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
 
-        let turntableMoving = turntableController.isTurntableGrabbed || turntableController.isAnimatingFocus
-            || turntableController.coastAngularVelocity != 0 || turntableController.isSettlingPushPull
+        let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
         rig.wasTurntableMoving = turntableMoving
     }
@@ -344,10 +382,11 @@ struct ImmersiveWorkspaceView: View {
             // A grab already held while the space opens would undo the first layout.
             guard rig.hasArrangedWindows else { return }
             turntableController.beginTwoHandGrab(headTransform: head)
-        case .changed(let rotation, let separationScale):
+        case .changed(let rotation, let separationScale, let lift):
             turntableController.updateTwoHandGrab(
                 rotation: rotation,
                 separationScale: separationScale,
+                lift: lift,
                 headTransform: head
             )
         case .ended:
@@ -372,7 +411,8 @@ struct ImmersiveWorkspaceView: View {
     }
 
     /// Shows the arm list beside a hand held open with its palm toward the face, following the
-    /// hand's position and orientation on a spring, and hides it when the palm turns away.
+    /// hand's position and orientation on a spring, and hides it when the palm turns away. Its
+    /// rows fly out from the arm as it shows, and back into the arm before it hides, where it was.
     private func updatePalmPanel(deltaTime: Float) {
         let head = trackingCoordinator.headTransform
         let headPosition = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
@@ -383,7 +423,16 @@ struct ImmersiveWorkspaceView: View {
                 right: trackingCoordinator.latestRightHand,
                 headPosition: headPosition
               ) else {
-            rig.palmPanel.isEnabled = false
+            if rig.armList.shown {
+                rig.armList.shown = false
+                rig.palmHideRemaining = Float(ImmersivePalmPanel.flightTime)
+            }
+            if let remaining = rig.palmHideRemaining {
+                rig.palmHideRemaining = remaining - deltaTime > 0 ? remaining - deltaTime : nil
+            }
+            if rig.palmHideRemaining == nil {
+                rig.palmPanel.isEnabled = false
+            }
             return
         }
         let target = PalmPanelDetector.panelTransform(beside: shown.hand, side: shown.side, headPosition: headPosition)
@@ -394,6 +443,18 @@ struct ImmersiveWorkspaceView: View {
         rig.palmFollower.stiffness = ImmersiveFollowSpring.palmPanel.stiffness()
         rig.palmPanel.transform = Transform(matrix: rig.palmFollower.step(toward: target, deltaTime: deltaTime))
         rig.palmPanel.isEnabled = true
+        rig.palmHideRemaining = nil
+        showArmList(beside: shown.side)
+    }
+
+    /// Flies the arm list's rows out from the arm. On another arm than last time, the hidden rows
+    /// move to that arm's side first, and fly out from it on the next frame.
+    private func showArmList(beside side: HandSide) {
+        if rig.armList.side != side {
+            rig.armList.side = side
+        } else {
+            rig.armList.shown = true
+        }
     }
 
     private func rotateTurntable(by deltaYaw: Float) {
@@ -434,17 +495,12 @@ struct ImmersiveWorkspaceView: View {
                 setChromeOpacity(1, in: entity, agentID: window.agentID)
             }
             if window.activity.carry == nil {
-                // A window popping in grows and fades in on its spring.
+                // A window popping in grows on its spring.
                 entity.scale = SIMD3(repeating: turntableController.drawnScale(window.agentID))
-                let opacity = turntableController.drawnOpacity(window.agentID)
-                if opacity < 1 {
-                    entity.components.set(OpacityComponent(opacity: opacity))
-                } else if entity.components.has(OpacityComponent.self) {
-                    entity.components.remove(OpacityComponent.self)
-                }
             }
         }
         rig.windowsWithCarryLook.formIntersection(rig.chatPanelEntities.keys)
+        applyWindowOpacity()
     }
 
     /// A chat window turned and tilted to face the user's head as it was when the window was last
@@ -530,11 +586,16 @@ struct ImmersiveWorkspaceView: View {
             windows: windows,
             otherWindows: browserWindows,
             agentList: agentList,
-            fist: fist?.hand.palmCenter
+            fist: fist?.hand,
+            forcedFistInHead: Self.uiTestGatherFist
         )
         let indicators = turntableController.indicators
         let head = indicators.follower.transform ?? leveledHead
         rig.indicatorHead.transform = Transform(matrix: head)
+        // A gather begins when the ring forms and ends when the fist lets it go.
+        rig.gatherLook.step(gathering: indicators.isGathering, deltaTime: deltaTime)
+        applyGatherLook(head: head)
+        updateGatherBadges(deltaTime: deltaTime)
 
         var removed: [String] = []
         let faded = rig.indicatorEntities.keys.filter { indicators.items[$0] == nil }
@@ -560,6 +621,96 @@ struct ImmersiveWorkspaceView: View {
             let hidden = rig.indicatorOpacityOverride[agentID] ?? 1
             indicator.entity.components.set(OpacityComponent(opacity: item.opacity * hidden))
         }
+        // Each indicator in sight sounds from itself as it is pulled to the fist and as it goes back.
+        rig.fistingSound.update(
+            isGathered: rig.gatherLook.isGathering,
+            indicators: indicators.items.compactMap { agentID, item in
+                let shown = item.opacity * (rig.indicatorOpacityOverride[agentID] ?? 1)
+                return shown > FistingSound.audibleOpacity ? rig.indicatorEntities[agentID]?.entity : nil
+            }
+        )
+    }
+
+    private func dim(_ entity: Entity, to opacity: Float) {
+        if opacity < 1 {
+            entity.components.set(OpacityComponent(opacity: opacity))
+        } else if entity.components.has(OpacityComponent.self) {
+            entity.components.remove(OpacityComponent.self)
+        }
+    }
+
+    /// Every window's opacity: how far its pop-in has faded it in, dimmed with the scene during a
+    /// gather, except for a window being carried out of the ring.
+    private func applyWindowOpacity() {
+        for (key, entity) in rig.chatPanelEntities {
+            let scene = turntableController.carriedWindow?.agentID == key ? 1 : rig.gatherLook.sceneOpacity
+            dim(entity, to: turntableController.drawnOpacity(key) * scene)
+        }
+    }
+
+    /// While a fist gathers the indicators, everything else fades to a quarter: the chat and
+    /// browser windows with their titles, bars and flames, the search field and the arm list. A
+    /// window being carried out of the ring stays as it is. The circle the indicators sit on is
+    /// drawn round the fist.
+    private func applyGatherLook(head: simd_float4x4) {
+        let opacity = rig.gatherLook.sceneOpacity
+        applyWindowOpacity()
+        dim(rig.hudHead, to: opacity)
+        dim(rig.palmPanel, to: opacity)
+        if let placement = turntableController.indicators.ring {
+            rig.gatherRing.update(
+                center: placement.center,
+                radius: placement.radius,
+                distance: placement.distance,
+                opacity: rig.gatherLook.amount,
+                head: head
+            )
+        }
+    }
+
+    /// During a gather, an opaque badge with the agent's name over each chat window in view from
+    /// the head, facing it and level with the floor. Not over a window being carried out of the ring.
+    private func updateGatherBadges(deltaTime: Float) {
+        let head = trackingCoordinator.headTransform
+        var shown: Set<String> = []
+        if rig.gatherLook.isGathering {
+            for (key, entity) in rig.chatPanelEntities
+            where !BrowserWindowRequest.isWindowKey(key) && turntableController.carriedWindow?.agentID != key {
+                let extents = Self.chatPanelExtents(for: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize)
+                let panel = SpatialPanel(
+                    transform: entity.transformMatrix(relativeTo: nil), lower: extents.lower, upper: extents.upper
+                )
+                if GatherBadges.isInView(panel, headTransform: head) { shown.insert(key) }
+            }
+        }
+        rig.gatherBadgeFades.step(shown: shown, deltaTime: deltaTime)
+
+        let headPosition = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
+        for (key, badge) in rig.gatherBadges {
+            let amount = rig.gatherBadgeFades.amount(for: key)
+            guard amount > 0, let window = rig.chatPanelEntities[key] else {
+                badge.removeFromParent()
+                badge.components.remove(ViewAttachmentComponent.self)
+                rig.gatherBadges[key] = nil
+                continue
+            }
+            // Just in front of the window's center, toward the head.
+            let center = window.position(relativeTo: nil)
+            let position = center + simd_normalize(headPosition - center) * 0.03
+            badge.position = position
+            badge.orientation = HeadSpace.levelOrientationFacingHead(
+                from: position - headPosition, in: Transform(translation: headPosition).matrix
+            )
+            badge.components.set(OpacityComponent(opacity: amount))
+        }
+        for key in shown where rig.gatherBadges[key] == nil {
+            let badge = Entity()
+            badge.name = "gather-badge-\(key)"
+            badge.components.set(ViewAttachmentComponent(rootView: GatherBadgeView(model: model, agentID: key)))
+            badge.components.set(OpacityComponent(opacity: 0))
+            rig.gatherBadgeRoot.addChild(badge)
+            rig.gatherBadges[key] = badge
+        }
     }
 
     private func makeIndicatorEntity(for agentID: String, side: PeripheralEdgeSide) -> IndicatorEntity {
@@ -572,6 +723,7 @@ struct ImmersiveWorkspaceView: View {
                     agentID: agentID,
                     indicator: indicator.model,
                     onTap: {
+                        SoundEngine.shared.play(.indicatorBonk, on: indicator.entity)
                         turntableController.focusWindow(
                             agentID: agentID,
                             headTransform: trackingCoordinator.headTransform
@@ -614,6 +766,7 @@ struct ImmersiveWorkspaceView: View {
             rig.pinchHolds[agentID] = nil
             switch outcome {
             case .tap:
+                if let indicator = rig.indicatorEntities[agentID] { SoundEngine.shared.play(.indicatorBonk, on: indicator.entity) }
                 turntableController.focusWindow(agentID: agentID, headTransform: trackingCoordinator.headTransform)
             case .place:
                 if turntableController.carriedWindow?.agentID != agentID { beginCarry(agentID: agentID) }

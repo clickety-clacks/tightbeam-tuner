@@ -352,11 +352,22 @@ struct ImmersiveIndicatorModel: Sendable {
     /// Last frame's places along the sides, so an indicator keeps its side and its gap.
     private(set) var targets: [String: PeripheralIndicatorTarget] = [:]
     private(set) var animator = PeripheralIndicatorAnimator()
+    private(set) var isGathering = false
+    /// The circle round the fist that gathered indicators sit on, springing with them so they
+    /// move together: center (head-space angles), angular radius, distance. Kept after the fist
+    /// opens, so it can fade out where it was.
+    private var ringState: SIMD4<Float>?
+    private var ringVelocity: SIMD4<Float> = .zero
+
+    var ring: (center: SIMD2<Float>, radius: Float, distance: Float)? {
+        ringState.map { (SIMD2($0.x, $0.y), $0.z, $0.w) }
+    }
 
     var items: [String: PeripheralIndicatorAnimator.Item] { animator.items }
 
     /// `head` is the level head; `windows` and `otherWindows` are in world space. `fist` is the
-    /// palm center, in world space, of a fist gathering the indicators, if any.
+    /// hand, in world space, of a fist gathering the indicators, if any; `forcedFistInHead` stands
+    /// in for one, in head space, where no hands are tracked.
     mutating func step(
         deltaTime: Float,
         head: simd_float4x4,
@@ -364,7 +375,8 @@ struct ImmersiveIndicatorModel: Sendable {
         windows: [PeripheralWindowInput],
         otherWindows: [SpatialPanel],
         agentList: SpatialPanel?,
-        fist: SIMD3<Float>?
+        fist: HandJointSample?,
+        forcedFistInHead: SIMD3<Float>? = nil
     ) {
         follower.stiffness = stiffness
         animator.stiffness = stiffness
@@ -377,10 +389,34 @@ struct ImmersiveIndicatorModel: Sendable {
             previous: targets
         )
         targets = Dictionary(uniqueKeysWithValues: natural.map { ($0.agentID, $0) })
-        let shown = fist.map { fist in
-            let local = indicatorHead.inverse * SIMD4(fist, 1)
-            return PeripheralIndicatorRing.layout(natural: natural, fist: SIMD3(local.x, local.y, local.z))
-        } ?? natural
+        let fromWorld = indicatorHead.inverse
+        func inHead(_ point: SIMD3<Float>) -> SIMD3<Float> {
+            let local = fromWorld * SIMD4(point, 1)
+            return SIMD3(local.x, local.y, local.z)
+        }
+        var shown = natural
+        let wasGathering = isGathering
+        let fistInHead = fist.map { inHead($0.palmCenter) } ?? forcedFistInHead
+        isGathering = fistInHead != nil
+        if let fistInHead {
+            // The hand and forearm, so the ring is drawn in front of them.
+            let arm = fist.map(PeripheralIndicatorRing.armBalls) ?? []
+            let gathered = PeripheralIndicatorRing.arrange(
+                natural: natural,
+                fist: fistInHead,
+                arm: arm.map { PeripheralIndicatorRing.ArmBall(center: inHead($0.center), radius: $0.radius) }
+            )
+            shown = gathered.targets
+            let center = HeadSpace.angles(of: fistInHead)
+            let target = SIMD4(center.x, center.y, gathered.radius, gathered.distance)
+            if wasGathering, var state = ringState {
+                LayoutSpring.step(&state, &ringVelocity, toward: target, omega: stiffness, deltaTime: deltaTime)
+                ringState = state
+            } else {
+                ringState = target
+                ringVelocity = .zero
+            }
+        }
         animator.step(toward: shown, deltaTime: deltaTime)
     }
 

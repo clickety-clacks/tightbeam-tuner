@@ -56,6 +56,13 @@ final class VisionArmPanelRenderTests: XCTestCase {
         return model
     }
 
+    /// The list with its rows out, as it is once a hand has opened toward the face.
+    private func shownArmList() -> ArmListPresence {
+        let presence = ArmListPresence()
+        presence.shown = true
+        return presence
+    }
+
     private func attach(_ image: UIImage?, _ name: String) throws {
         let png = try XCTUnwrap(image?.pngData(), "\(name) did not render")
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
@@ -65,7 +72,7 @@ final class VisionArmPanelRenderTests: XCTestCase {
     }
 
     private func renderPanel(_ model: VisionAppModel) -> UIImage? {
-        let renderer = ImageRenderer(content: ImmersivePalmPanel(model: model, onOpenAgent: { _ in }))
+        let renderer = ImageRenderer(content: ImmersivePalmPanel(model: model, presence: shownArmList(), onOpenAgent: { _ in }))
         renderer.scale = 2
         return renderer.uiImage
     }
@@ -77,7 +84,7 @@ final class VisionArmPanelRenderTests: XCTestCase {
         XCTAssertEqual(model.repliesAgents.count, 3)
         XCTAssertEqual(model.store.recentAgents.count, 5)
         let renderer = ImageRenderer(
-            content: ImmersivePalmPanel(model: model, onOpenAgent: { _ in })
+            content: ImmersivePalmPanel(model: model, presence: shownArmList(), onOpenAgent: { _ in })
                 .padding(24)
                 .background(Color(white: 0.22))
         )

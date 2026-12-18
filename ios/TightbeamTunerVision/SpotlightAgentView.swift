@@ -9,6 +9,14 @@ struct SpotlightAgentView: View {
 
     @State private var query = ""
     @State private var showingRosterError = false
+    /// Measured in the window, to fly results between the search field and their rows.
+    @State private var windowSize: CGSize = .zero
+    @State private var fieldCenterY: CGFloat = 0
+    @State private var resultsSectionTop: CGFloat = 0
+    @State private var resultsHeaderHeight: CGFloat = 22
+    @State private var resultRowHeight: CGFloat = 52
+    /// Where each listed result rests, so one that goes flies back from where it was.
+    @State private var resultCenters: [String: CGFloat] = [:]
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
@@ -38,6 +46,20 @@ struct SpotlightAgentView: View {
         model.searchAgents(matching: query)
     }
 
+    /// Whether the Results section shows: something other than a web address is typed.
+    private var showingResults: Bool {
+        queryURL == nil && !trimmedQuery.isEmpty
+    }
+
+    /// The results listed under the field; none when the section is not showing, so each row
+    /// flies back up into the field as it closes.
+    private var listedResults: [Agent] {
+        showingResults ? searchResults : []
+    }
+
+    private nonisolated static let space = "spotlight-window"
+    private static let resultRowSpacing: CGFloat = 4
+
     private var replies: [Agent] {
         model.repliesAgents
     }
@@ -57,19 +79,27 @@ struct SpotlightAgentView: View {
                 .opacity(0.25)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     if let queryURL {
                         openAddressSection(queryURL)
-                    } else if !trimmedQuery.isEmpty {
-                        searchResultsSection
+                            .padding(.bottom, 14)
                     }
+                    // Always here, so its rows can fly in and out of the field.
+                    searchResultsSection
+                        .padding(.bottom, showingResults ? 14 : 0)
                     if trimmedQuery.isEmpty || !replies.isEmpty {
                         repliesSection
+                            .padding(.bottom, 14)
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 14)
+                .padding(.top, 14)
             }
+        }
+        .coordinateSpace(.named(Self.space))
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { windowSize = $0 }
+        .onChange(of: listedResults.map(\.id)) { old, new in
+            announceResultMotion(from: old, to: new)
         }
         .font(TunerTypography.body)
         .foregroundStyle(Color.nordicText)
@@ -175,7 +205,7 @@ struct SpotlightAgentView: View {
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(Color.nordicSecondaryText)
 
-            TextField("Search agents...", text: $query)
+            TextField("Search agents or URL", text: $query)
                 .font(TunerTypography.title)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -202,6 +232,7 @@ struct SpotlightAgentView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).midY } action: { fieldCenterY = $0 }
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -209,29 +240,80 @@ struct SpotlightAgentView: View {
         )
     }
 
-    @ViewBuilder
+    /// Each result fades in while flying down from the search field to its row, top row first,
+    /// and flies back up into the field as it goes, bottom row first.
     private var searchResultsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            sectionHeader("Results", count: searchResults.count)
+        let results = listedResults
+        return VStack(alignment: .leading, spacing: 6) {
+            if showingResults {
+                sectionHeader("Results", count: searchResults.count)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { resultsHeaderHeight = $0 }
 
-            if searchResults.isEmpty {
-                Text("No matching agents")
-                    .font(TunerTypography.compactBody)
-                    .foregroundStyle(Color.nordicSecondaryText)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-            } else {
-                VStack(spacing: 4) {
-                    ForEach(searchResults) { agent in
-                        SpotlightAgentRow(
-                            agent: agent,
-                            flameState: model.flameState(for: agent.id),
-                            isOpen: model.openChatIDs.contains(agent.id)
-                        ) {
-                            selectAgent(agent)
-                        }
-                    }
+                if searchResults.isEmpty {
+                    Text("No matching agents")
+                        .font(TunerTypography.compactBody)
+                        .foregroundStyle(Color.nordicSecondaryText)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                 }
+            }
+            VStack(spacing: Self.resultRowSpacing) {
+                ForEach(Array(results.enumerated()), id: \.element.id) { index, agent in
+                    SpotlightAgentRow(
+                        agent: agent,
+                        flameState: model.flameState(for: agent.id),
+                        isOpen: model.openChatIDs.contains(agent.id)
+                    ) {
+                        selectAgent(agent)
+                    }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frame in
+                        resultRowHeight = frame.height
+                        resultCenters[agent.id] = frame.midY
+                    }
+                    .transition(resultFlight(index: index, count: results.count))
+                }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).minY } action: { resultsSectionTop = $0 }
+        .animation(ListItemMotion.animation, value: results.map(\.id))
+    }
+
+    /// Where result `index` rests, in the window's points, under the Results header.
+    private func resultCenterY(index: Int) -> CGFloat {
+        resultsSectionTop + resultsHeaderHeight + 6
+            + CGFloat(index) * (resultRowHeight + Self.resultRowSpacing) + resultRowHeight / 2
+    }
+
+    private func resultFlight(index: Int, count: Int) -> some Transition {
+        let offset = CGSize(width: 0, height: fieldCenterY - resultCenterY(index: index))
+        return AsymmetricTransition(
+            insertion: ListItemFlyTransition(offset: offset, delay: ListItemMotion.delay(forItemAt: index)),
+            removal: ListItemFlyTransition(offset: offset, delay: ListItemMotion.delay(forItemAt: count - 1 - index))
+        )
+    }
+
+    /// Reports each result that starts to fly in or out, as its motion starts, in meters from the
+    /// window's center.
+    private func announceResultMotion(from old: [String], to new: [String]) {
+        let inserted = new.enumerated().filter { !old.contains($0.element) }
+        let removed = old.enumerated().filter { !new.contains($0.element) }
+        let motions = inserted.map { (id: $0.element, index: $0.offset, appear: true, delay: ListItemMotion.delay(forItemAt: $0.offset)) }
+            + removed.map { (id: $0.element, index: $0.offset, appear: false, delay: ListItemMotion.delay(forItemAt: old.count - 1 - $0.offset)) }
+        func centered(_ y: CGFloat) -> CGPoint {
+            CGPoint(x: 0, y: windowSize.height / 2 - y)
+        }
+        for motion in motions {
+            let field = centered(fieldCenterY)
+            let restY = motion.appear ? resultCenterY(index: motion.index) : (resultCenters[motion.id] ?? resultCenterY(index: motion.index))
+            let place = centered(restY)
+            let points = ListItemMotionPoints(
+                direction: motion.appear ? .appear : .disappear,
+                from: motion.appear ? field : place,
+                to: motion.appear ? place : field
+            )
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(motion.delay))
+                ListItemMotionSound.itemMotionStarted(points.event(list: .sharedSpaceSearch, entity: nil))
             }
         }
     }

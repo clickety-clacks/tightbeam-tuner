@@ -82,6 +82,7 @@ extension SpatialTurntableController {
     }
 
     func drawnScale(_ agentID: String) -> Float { max(drawn[agentID]?.appearance.x ?? 1, 0) }
+    func isPoppingIn(_ agentID: String) -> Bool { drawn[agentID].map { $0.appearance != .one } ?? false }
     func drawnOpacity(_ agentID: String) -> Float { min(max(drawn[agentID]?.appearance.y ?? 1, 0), 1) }
 
     /// The window's panel as the eye sees it, in turntable space.
@@ -191,8 +192,9 @@ extension SpatialTurntableController {
     /// Makes room for each window opened since the last frame: every resting window it overlaps,
     /// seen from the eye, turns aside around the eye toward its own side just until it is clear,
     /// pushing on any neighbour it then overlaps; windows not in the way stay put. If the two sides
-    /// meet behind the user, every resting window moves out from the eye in proportion, just
-    /// enough for the sweep to fit. These are real moves: homes change and are saved.
+    /// meet behind the user, the turntable grows: every resting window but the new one, which stays
+    /// where it opened, moves out from the eye in proportion, just enough for the sweep to fit.
+    /// These are real moves: homes change and are saved.
     /// Measured from where the head will be once any swing to the front has ended.
     func makeRoomForOpenedWindows() {
         guard !newlyOpenedAgentIDs.isEmpty else { return }
@@ -203,6 +205,7 @@ extension SpatialTurntableController {
         for agentID in windows.map(\.agentID) where opened.contains(agentID) {
             makeRoom(for: agentID, eye: eye)
         }
+        layoutChangedByModel = true
     }
 
     private func makeRoom(for agentID: String, eye: SIMD3<Float>) {
@@ -220,6 +223,9 @@ extension SpatialTurntableController {
             while sweep(around: agentID, eye: eye, scale: high) == nil {
                 low = high
                 high *= 2
+                // Straight above or below the eye, turning aside parts nothing at any distance:
+                // leave the windows where they are.
+                guard high < 1024 else { return }
             }
             for _ in 0..<24 {
                 let middle = (low + high) / 2
@@ -229,7 +235,7 @@ extension SpatialTurntableController {
             turns = sweep(around: agentID, eye: eye, scale: scale)
         }
         guard let turns else { return }
-        for index in windows.indices where windows[index].activity == .resting {
+        for index in windows.indices where windows[index].activity == .resting && windows[index].agentID != agentID {
             let id = windows[index].agentID
             let turn = turns[id] ?? 0
             guard turn != 0 || scale != 1 else { continue }
@@ -241,7 +247,7 @@ extension SpatialTurntableController {
             windows[index].hasCustomPlacement = true
             savedCustomPlacements[id] = moved.localPosition
         }
-        layoutChangedByModel = true
+        rebaseGrab(windows.map(\.agentID))
     }
 
     /// A window moved out from (or in toward) the eye in proportion, still facing the same way.
@@ -252,43 +258,46 @@ extension SpatialTurntableController {
         return scaled
     }
 
-    /// The turns that clear the opened window with every resting window at `scale`, sweeping
-    /// outward on each side; nil if the two sides meet behind the user.
+    /// The turns that clear the opened window when the other resting windows are `scale` times as
+    /// far away, sweeping outward on each side. Only a window the opened one, or one already
+    /// pushed, overlaps is moved; windows that overlapped each other before are left to it. Nil if
+    /// the two sides meet behind the user.
     private func sweep(around agentID: String, eye: SIMD3<Float>, scale: Float) -> [String: Float]? {
         guard let opened = window(for: agentID) else { return nil }
-        let openedQuad = Self.quad(of: Self.scaled(opened, by: scale, about: eye))
-        let held = windows.filter { $0.activity != .resting }.map(Self.quad(of:))
+        let openedQuad = Self.quad(of: opened)
         let others = windows.filter { $0.activity == .resting && $0.agentID != agentID }.map {
             (window: Self.scaled($0, by: scale, about: eye),
              azimuth: Self.relativeAzimuth(of: $0.localPosition, from: opened.localPosition, eye: eye))
         }
+        func overlapsAny(_ quad: WindowQuad, _ quads: [WindowQuad]) -> Bool {
+            quads.contains { Self.overlap(quad, $0, from: eye) }
+        }
         var turns: [String: Float] = [:]
-        var sides: [[WindowQuad]] = []
+        var sides: [(all: [WindowQuad], pushed: [WindowQuad])] = []
         for side: Float in [1, -1] {
             let list = others.filter { side > 0 ? $0.azimuth >= 0 : $0.azimuth < 0 }
-                .sorted { abs($0.azimuth) < abs($1.azimuth) }
-            var settled = [openedQuad] + held
-            var placedOnSide: [WindowQuad] = []
+                .sorted { (abs($0.azimuth), $0.window.agentID) < (abs($1.azimuth), $1.window.agentID) }
+            var settled = [openedQuad]
+            var pushed: [WindowQuad] = []
             for item in list {
                 let quad = Self.quad(of: item.window)
-                var final = quad
-                if settled.contains(where: { Self.overlap(quad, $0, from: eye) }) {
-                    guard let turn = WindowOcclusion.smallestTurn(direction: side, { turn in
-                        let moved = quad.turned(by: turn, around: eye)
-                        return !settled.contains { Self.overlap(moved, $0, from: eye) }
-                    }), abs(item.azimuth + turn) < .pi else { return nil }
-                    turns[item.window.agentID] = turn
-                    final = quad.turned(by: turn, around: eye)
+                guard overlapsAny(quad, [openedQuad] + pushed) else {
+                    settled.append(quad)
+                    continue
                 }
-                settled.append(final)
-                placedOnSide.append(final)
+                guard let turn = WindowOcclusion.smallestTurn(direction: side, {
+                    !overlapsAny(quad.turned(by: $0, around: eye), settled)
+                }), abs(item.azimuth + turn) < .pi else { return nil }
+                turns[item.window.agentID] = turn
+                let moved = quad.turned(by: turn, around: eye)
+                settled.append(moved)
+                pushed.append(moved)
             }
-            sides.append(placedOnSide)
+            sides.append((Array(settled.dropFirst()), pushed))
         }
-        // The two sides met behind the user.
-        for right in sides[0] where sides[1].contains(where: { Self.overlap(right, $0, from: eye) }) {
-            return nil
-        }
+        // A window pushed round into the other side: the two sides met.
+        if sides[0].pushed.contains(where: { overlapsAny($0, sides[1].all) })
+            || sides[1].pushed.contains(where: { overlapsAny($0, sides[0].all) }) { return nil }
         return turns
     }
 
