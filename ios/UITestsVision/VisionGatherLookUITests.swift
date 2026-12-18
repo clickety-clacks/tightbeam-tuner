@@ -42,7 +42,7 @@ final class VisionGatherLookUITests: XCTestCase {
         let expected = Self.agents.count + 1
         if !waitFor(timeout: 8, { replies.count == expected }) {
             for query in ["Copy"] + Self.agents.map({ String($0.split(separator: " ")[1]) }) {
-                let search = app.textFields["Search agents..."]
+                let search = app.textFields["Search agents or URL"]
                 if !search.exists { app.buttons["Show Agents"].firstMatch.tap() }
                 XCTAssertTrue(search.waitForExistence(timeout: 20))
                 search.tap()
@@ -51,7 +51,7 @@ final class VisionGatherLookUITests: XCTestCase {
             }
         }
         XCTAssertTrue(waitFor { replies.count == expected }, "Expected \(expected) chat windows")
-        let search = app.textFields["Search agents..."]
+        let search = app.textFields["Search agents or URL"]
         if !search.exists { app.buttons["Show Agents"].firstMatch.tap() }
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 10))
