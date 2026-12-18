@@ -1,5 +1,6 @@
 import Foundation
 import QuartzCore
+import RealityKit
 import SwiftUI
 import XCTest
 import simd
@@ -129,6 +130,51 @@ final class VisionArmPanelRenderTests: XCTestCase {
         }
     }
 
+    /// With fewer than ten recents the list is centered beside the hand, not hung from the top.
+    func testAShorterArmListIsCentered() throws {
+        let model = try makeModel()
+        model.store.recentIDs = Array(model.store.recentIDs.prefix(3))
+        let picture = try pixels(of: renderPanel(model))
+        let drawn = (0..<picture.height).filter { picture.row($0).contains { $0 != 0 } }
+        let above = try XCTUnwrap(drawn.first)
+        let below = picture.height - 1 - (try XCTUnwrap(drawn.last))
+        // Seven rows' room is left over, half of it on each side.
+        XCTAssertEqual(Double(above), Double(ImmersivePalmPanel.rowHeight) * 3.5 * 2, accuracy: 12)
+        XCTAssertEqual(Double(above), Double(below), accuracy: 4)
+    }
+
+    /// Ten rows swoosh together no louder than five do, and five sound as each row does alone.
+    func testTenRowsSwooshAsLoudAsFive() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for (recents, gain) in [(11, 0.5.squareRoot()), (5, 1.0), (2, 1.0)] {
+            let model = try makeModel()
+            model.store.recentIDs = Array(model.store.recentIDs.prefix(recents))
+            let rows = min(recents, 10)
+            let presence = ArmListPresence()
+            let list = Entity()
+            var gains: [TunerSound: [Double]] = [:]
+            let engine = SoundEngine(output: { sound, _, gain in gains[sound, default: []].append(gain) })
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: ImmersivePalmPanel(
+                model: model, presence: presence, onOpenAgent: { _ in },
+                onItemMotion: { ListItemSwoosh.play($0.event(list: .armRecents, entity: list), engine: engine) }
+            ))
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            for (shown, sound) in [(true, TunerSound.listIn), (false, .listOut)] {
+                try await Task.sleep(for: .milliseconds(200))
+                presence.shown = shown
+                let deadline = Date().addingTimeInterval(10)
+                while gains[sound, default: []].count < rows, Date() < deadline {
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                let heard = gains[sound, default: []]
+                XCTAssertEqual(heard.count, rows, "\(recents) recents, \(sound)")
+                for each in heard { XCTAssertEqual(each, gain, accuracy: 1e-9, "\(recents) recents, \(sound)") }
+            }
+        }
+    }
+
     /// A rendered picture's pixels, read line by line.
     private struct Pixels {
         let data: [UInt8]
@@ -141,11 +187,14 @@ final class VisionArmPanelRenderTests: XCTestCase {
         let image = try XCTUnwrap(image?.cgImage)
         let bytesPerRow = image.width * 4
         var data = [UInt8](repeating: 0, count: bytesPerRow * image.height)
-        let context = try XCTUnwrap(CGContext(
-            data: &data, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: bytesPerRow,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        try data.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(
+                data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
         return Pixels(data: data, bytesPerRow: bytesPerRow, height: image.height)
     }
 

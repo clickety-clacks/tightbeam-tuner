@@ -12,7 +12,7 @@ enum ListItemSwoosh {
     static func play(_ event: ListItemMotionEvent, engine: SoundEngine = .shared) {
         let sound: TunerSound = event.direction == .appear ? .listIn : .listOut
         guard let list = event.entity else {
-            engine.playFromWindow(sound)
+            engine.playFromWindow(sound, gain: event.gain)
             return
         }
         let source = Entity()
@@ -25,7 +25,7 @@ enum ListItemSwoosh {
             duration: event.duration,
             timingFunction: .easeOut
         )
-        let playing = engine.play(sound, on: source)
+        let playing = engine.play(sound, on: source, gain: event.gain)
         // The source is only there to carry the sound. RealityKit may never report the end of a
         // sound whose list has left the scene, so the source goes once the sound must be over:
         // twice its length leaves room for a longer take and a late start.
