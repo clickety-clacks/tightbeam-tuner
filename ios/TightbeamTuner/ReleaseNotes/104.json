@@ -21,6 +21,12 @@
       "platforms": ["vision"]
     },
     {
+      "symbol": "ipad",
+      "title": "Release Notes no longer crashes on iPad",
+      "detail": "In the iPad simulator on iPadOS 27.0, Tuner crashed while scrolling through Settings > Release Notes. It now scrolls to the end and back there.",
+      "platforms": ["ipad"]
+    },
+    {
       "symbol": "checklist",
       "title": "What to Test",
       "detail": "Open Settings > Release Notes and scroll down: every build should be there with no gaps, and nothing should be only about Vision Pro. The What's New list you saw after updating should follow the same rule.",

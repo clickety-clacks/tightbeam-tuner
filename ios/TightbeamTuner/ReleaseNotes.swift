@@ -544,6 +544,13 @@ struct WhatsNewView: View {
 /// Every release's notes, from Settings.
 struct ReleaseNotesView: View {
     var body: some View {
+        list
+            .nordicListStyle()
+            .navigationTitle("Release Notes")
+    }
+
+#if os(visionOS)
+    private var list: some View {
         List {
             ForEach(ReleaseNotes.all) { note in
                 Section {
@@ -554,7 +561,45 @@ struct ReleaseNotesView: View {
                 .listRowBackground(Color.nordicSurface)
             }
         }
-        .nordicListStyle()
-        .navigationTitle("Release Notes")
     }
+#else
+    /// Laid out like an inset grouped List, but not one: on iPadOS 27.0, scrolling this page as a
+    /// List crashes in UIKit's focus system, with or without focusable rows.
+    private var list: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(ReleaseNotes.all) { note in
+                    // Each note has its own stack: titles such as Compatibility repeat from note to
+                    // note, and one lazy stack leaves the repeats blank.
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("\(note.label) · \(note.date)")
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(EdgeInsets(top: note.id == ReleaseNotes.all.first?.id ? 10 : 27,
+                                                leading: 32, bottom: 10, trailing: 32))
+                        ForEach(note.items) { item in
+                            ReleaseNoteRow(item: item)
+                                .labelStyle(ListRowLabelStyle())
+                                .padding(EdgeInsets(top: 15, leading: 26, bottom: 15, trailing: 32))
+                            if item.id != note.items.last?.id {
+                                Color.primary.opacity(0.09).frame(height: 1)
+                                    .padding(EdgeInsets(top: 0, leading: 72, bottom: 0, trailing: 32))
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    /// A List centers a row's icon beside its text.
+    private struct ListRowLabelStyle: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 10) {
+                configuration.icon.imageScale(.large)
+                configuration.title
+            }
+        }
+    }
+#endif
 }
