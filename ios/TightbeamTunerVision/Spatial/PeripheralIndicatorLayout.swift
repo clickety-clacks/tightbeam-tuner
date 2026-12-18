@@ -128,6 +128,9 @@ struct PeripheralIndicatorTarget: Equatable, Sendable {
     let angles: SIMD2<Float>
     /// `0` while the window is in view, `1` once all of it has left the view.
     let opacity: Float
+    /// How far from the head, in meters. Nearer than usual in a fisting ring, where the indicator
+    /// is scaled to keep its apparent size.
+    var distance: Float = PeripheralIndicatorLayout.distance
 }
 
 /// Places an indicator at the left or right side of the field of view for each chat window
@@ -255,6 +258,7 @@ struct PeripheralIndicatorAnimator: Sendable {
         var side: PeripheralEdgeSide
         var angles: SIMD2<Float>
         var opacity: Float
+        var distance: Float = PeripheralIndicatorLayout.distance
 
         /// The drawn position: a fading indicator slides out past the edge of the view.
         var drawnAngles: SIMD2<Float> {
@@ -275,19 +279,20 @@ struct PeripheralIndicatorAnimator: Sendable {
         let byID = Dictionary(targets.map { ($0.agentID, $0) }, uniquingKeysWith: { first, _ in first })
 
         for target in targets where items[target.agentID] == nil {
-            items[target.agentID] = Item(side: target.side, angles: target.angles, opacity: 0)
+            items[target.agentID] = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance)
         }
         for (agentID, current) in items {
             var item = current
             if let target = byID[agentID], target.side == item.side {
                 item.angles += (target.angles - item.angles) * blend
                 item.opacity += (target.opacity - item.opacity) * blend
+                item.distance += (target.distance - item.distance) * blend
             } else {
                 // Back in view, closed, or moving to another edge: leave this edge first.
                 item.opacity -= item.opacity * blend
                 if item.opacity < Self.hidden {
                     if let target = byID[agentID] {
-                        item = Item(side: target.side, angles: target.angles, opacity: 0)
+                        item = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance)
                     } else {
                         items[agentID] = nil
                         continue

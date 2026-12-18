@@ -106,6 +106,7 @@ private final class ImmersiveSceneRig {
     var indicatorEntities: [String: IndicatorEntity] = [:]
     var indicatorAnimator = PeripheralIndicatorAnimator()
     var indicatorTargets: [String: PeripheralIndicatorTarget] = [:]
+    var fisting = FistingGesture()
     var updateSubscription: EventSubscription?
     var hasArrangedWindows = false
     var activeDrag: ActiveSpatialDrag?
@@ -131,6 +132,7 @@ private final class ImmersiveSceneRig {
         indicatorEntities = [:]
         indicatorTargets = [:]
         indicatorAnimator = PeripheralIndicatorAnimator()
+        fisting.reset()
         hudFollower.reset()
         indicatorFollower.reset()
         palmFollower.reset()
@@ -477,7 +479,21 @@ struct ImmersiveWorkspaceView: View {
             previous: rig.indicatorTargets
         )
         rig.indicatorTargets = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
-        rig.indicatorAnimator.step(toward: targets, deltaTime: deltaTime)
+        // Fisting: one fist pulls the indicators into a ring around it until it opens.
+        let fist = rig.fisting.update(
+            left: trackingCoordinator.latestLeftHand,
+            right: trackingCoordinator.latestRightHand,
+            armListHand: rig.palmDetector.shownHand,
+            isTurntableGrabbed: trackingCoordinator.isTwoHandFistEngaged,
+            isDraggingWindow: turntableController.draggingWindowAgentID != nil,
+            timestamp: CACurrentMediaTime()
+        )
+        let fistInHead: SIMD3<Float>? = fist.map { fist in
+            let local = head.inverse * SIMD4(fist.hand.palmCenter, 1)
+            return SIMD3(local.x, local.y, local.z)
+        }
+        let shown = fistInHead.map { PeripheralIndicatorRing.layout(natural: targets, fist: $0) } ?? targets
+        rig.indicatorAnimator.step(toward: shown, deltaTime: deltaTime)
 
         for (agentID, indicator) in rig.indicatorEntities where rig.indicatorAnimator.items[agentID] == nil {
             indicator.entity.removeFromParent()
@@ -486,8 +502,10 @@ struct ImmersiveWorkspaceView: View {
         for (agentID, item) in rig.indicatorAnimator.items {
             let indicator = rig.indicatorEntities[agentID] ?? makeIndicatorEntity(for: agentID, side: item.side)
             if indicator.model.side != item.side { indicator.model.side = item.side }
-            let position = HeadSpace.point(at: item.drawnAngles, distance: PeripheralIndicatorLayout.distance)
+            let position = HeadSpace.point(at: item.drawnAngles, distance: item.distance)
             indicator.entity.position = position
+            // Nearer in a fisting ring, and smaller in proportion, so it looks the same size.
+            indicator.entity.scale = SIMD3(repeating: item.distance / PeripheralIndicatorLayout.distance)
             indicator.entity.orientation = HeadSpace.levelOrientationFacingHead(from: position, in: head)
             indicator.entity.components.set(OpacityComponent(opacity: item.opacity))
         }

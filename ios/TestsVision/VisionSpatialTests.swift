@@ -794,6 +794,154 @@ final class VisionSpatialTests: XCTestCase {
         assertNoIndicatorsOverlap(targets)
     }
 
+    // MARK: - Fisting
+
+    private func naturalTarget(_ id: String, _ side: PeripheralEdgeSide, elevation degrees: Float) -> PeripheralIndicatorTarget {
+        let x = PeripheralIndicatorLayout.edgeAzimuth * (side == .left ? -1 : 1)
+        return PeripheralIndicatorTarget(agentID: id, side: side, angles: SIMD2(x, degrees * .pi / 180), opacity: 1)
+    }
+
+    /// Checks a ring around `fist`: everything at the fist's distance, each indicator on its own
+    /// side of the fist and in the same up-and-down order there, none overlapping another or the fist.
+    private func assertRing(
+        _ ring: [PeripheralIndicatorTarget], from natural: [PeripheralIndicatorTarget], fist: SIMD3<Float>,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertEqual(Set(ring.map(\.agentID)), Set(natural.map(\.agentID)), file: file, line: line)
+        let center = HeadSpace.angles(of: fist)
+        let half = PeripheralIndicatorLayout.indicatorHalfAngles
+        let fistHalf = atan(PeripheralIndicatorRing.fistRadius / simd_length(fist))
+        for target in ring {
+            XCTAssertEqual(target.distance, simd_length(fist), accuracy: 1e-5, file: file, line: line)
+            XCTAssertEqual(target.side == .right, target.angles.x > center.x, "\(target.agentID) changed sides", file: file, line: line)
+            // The fist stays clear: the nearest point of the indicator is outside the fist.
+            let nearest = simd_clamp(center, target.angles - half, target.angles + half)
+            XCTAssertGreaterThanOrEqual(simd_distance(nearest, center), fistHalf - 1e-5, file: file, line: line)
+        }
+        assertNoIndicatorsOverlap(ring, file: file, line: line)
+        let byID = Dictionary(uniqueKeysWithValues: ring.map { ($0.agentID, $0) })
+        for side in [PeripheralEdgeSide.left, .right] {
+            let order = natural.filter { $0.side == side }.sorted { $0.angles.y < $1.angles.y }.map(\.agentID)
+            let ringOrder = order.sorted { byID[$0]!.angles.y < byID[$1]!.angles.y }
+            XCTAssertEqual(ringOrder, order, "\(side) order", file: file, line: line)
+        }
+    }
+
+    func testFistingRingSurroundsTheFistKeepingSidesAndOrder() {
+        let natural = [
+            naturalTarget("l-low", .left, elevation: -12), naturalTarget("l-mid", .left, elevation: 0),
+            naturalTarget("l-high", .left, elevation: 12),
+            naturalTarget("r-low", .right, elevation: -8), naturalTarget("r-high", .right, elevation: 8)
+        ]
+        // A fist held low and a little right, 45 cm away.
+        let fist = SIMD3<Float>(0.08, -0.22, -0.38)
+        let ring = PeripheralIndicatorRing.layout(natural: natural, fist: fist)
+        assertRing(ring, from: natural, fist: fist)
+
+        // Moving the fist carries the ring with it.
+        let moved = SIMD3<Float>(-0.12, -0.1, -0.4)
+        let movedRing = PeripheralIndicatorRing.layout(natural: natural, fist: moved)
+        assertRing(movedRing, from: natural, fist: moved)
+        for (ring, fist) in [(ring, fist), (movedRing, moved)] {
+            for target in ring {
+                XCTAssertLessThan(simd_distance(target.angles, HeadSpace.angles(of: fist)), 22 * .pi / 180)
+            }
+        }
+    }
+
+    func testFistingRingGrowsWithMoreIndicatorsAndKeepsThemApart() {
+        let fist = SIMD3<Float>(0, -0.2, -0.42)
+        func radius(_ ring: [PeripheralIndicatorTarget]) -> Float {
+            ring.map { simd_distance($0.angles, HeadSpace.angles(of: fist)) }.max() ?? 0
+        }
+        let few = [naturalTarget("l", .left, elevation: 0), naturalTarget("r", .right, elevation: 0)]
+        // Ten on the right, several at exactly the same place, and two on the left.
+        let many = (0..<10).map { naturalTarget("r\($0)", .right, elevation: Float($0 % 4) * 5 - 7) }
+            + [naturalTarget("l0", .left, elevation: -3), naturalTarget("l1", .left, elevation: 3)]
+        let fewRing = PeripheralIndicatorRing.layout(natural: few, fist: fist)
+        let manyRing = PeripheralIndicatorRing.layout(natural: many, fist: fist)
+        assertRing(fewRing, from: few, fist: fist)
+        XCTAssertEqual(manyRing.count, 12)
+        XCTAssertTrue(manyRing.allSatisfy { ($0.side == .right) == ($0.angles.x > HeadSpace.angles(of: fist).x) })
+        assertNoIndicatorsOverlap(manyRing)
+        XCTAssertGreaterThan(radius(manyRing), radius(fewRing))
+        XCTAssertTrue(PeripheralIndicatorRing.layout(natural: [], fist: fist).isEmpty)
+    }
+
+    func testFistingSpreadMovesCollidingIndicatorsTheLeast() {
+        let spacing: Float = 0.5
+        // Already apart: unchanged.
+        XCTAssertEqual(PeripheralIndicatorRing.spread([-1, 0, 1], spacing: spacing, within: -1.4...1.4), [-1, 0, 1])
+        // Two on the same spot part evenly about it.
+        let pair = PeripheralIndicatorRing.spread([0.2, 0.2], spacing: spacing, within: -1.4...1.4)
+        XCTAssertEqual(pair[0], -0.05, accuracy: 1e-6)
+        XCTAssertEqual(pair[1], 0.45, accuracy: 1e-6)
+        // Pushed against the end of the half ring, they stack back from it.
+        let atEnd = PeripheralIndicatorRing.spread([1.4, 1.4, 1.4], spacing: spacing, within: -1.4...1.4)
+        for (value, expected) in zip(atEnd, [Float(0.4), 0.9, 1.4]) { XCTAssertEqual(value, expected, accuracy: 1e-6) }
+    }
+
+    func testFistingNeedsOneFistHeldAndLetsGoWhenItOpens() {
+        var gesture = FistingGesture()
+        let fist = makeClosedFist(wrist: SIMD3(0.15, 1.1, -0.4))
+        let open = makeOpenPalm(wrist: SIMD3(-0.15, 1.1, -0.4))
+        func step(_ left: HandJointSample?, _ right: HandJointSample?, at time: TimeInterval,
+                  armList: HandSide? = nil, turntable: Bool = false) -> HandSide? {
+            gesture.update(left: left, right: right, armListHand: armList, isTurntableGrabbed: turntable,
+                           isDraggingWindow: false, timestamp: time)?.side
+        }
+        XCTAssertNil(step(open, fist, at: 0))
+        XCTAssertNil(step(open, fist, at: 0.1))
+        XCTAssertEqual(step(open, fist, at: FistingGesture.holdDuration + 0.01), .right)
+        XCTAssertEqual(step(nil, fist, at: 1), .right)
+        // Opening the fist lets the ring go.
+        XCTAssertNil(step(open, open, at: 1.1))
+        XCTAssertNil(step(open, open, at: 2))
+
+        // Either hand.
+        XCTAssertNil(step(fist, open, at: 3))
+        XCTAssertEqual(step(fist, open, at: 3.3), .left)
+    }
+
+    func testFistingGivesWayToTheTurntableAndTheArmList() {
+        var gesture = FistingGesture()
+        let fist = makeClosedFist(wrist: SIMD3(0.15, 1.1, -0.4))
+        let open = makeOpenPalm(wrist: SIMD3(-0.15, 1.1, -0.4))
+        func step(_ left: HandSample, _ right: HandSample, at time: TimeInterval,
+                  armList: HandSide? = nil, turntable: Bool = false) -> HandSide? {
+            gesture.update(left: left == .fist ? fist : open, right: right == .fist ? fist : open,
+                           armListHand: armList, isTurntableGrabbed: turntable,
+                           isDraggingWindow: false, timestamp: time)?.side
+        }
+
+        // Two fists closing a moment apart are the turntable: no ring on the way.
+        XCTAssertNil(step(.open, .fist, at: 0))
+        XCTAssertNil(step(.fist, .fist, at: 0.1, turntable: true))
+        XCTAssertNil(step(.fist, .fist, at: 1, turntable: true))
+        // The turntable lets go as the left opens; the right fist still closed forms no ring...
+        XCTAssertNil(step(.open, .fist, at: 1.1))
+        XCTAssertNil(step(.open, .fist, at: 2))
+        // ...until it opens and closes again.
+        XCTAssertNil(step(.open, .open, at: 2.1))
+        XCTAssertNil(step(.open, .fist, at: 2.2))
+        XCTAssertEqual(step(.open, .fist, at: 2.5), .right)
+
+        // A second fist arriving hands over to the turntable at once.
+        XCTAssertNil(step(.fist, .fist, at: 2.6))
+        XCTAssertNil(step(.open, .open, at: 3))
+
+        // Closing the hand that was showing the arm list puts the list away; no ring.
+        XCTAssertNil(step(.open, .open, at: 4, armList: .right))
+        XCTAssertNil(step(.open, .fist, at: 4.2))
+        XCTAssertNil(step(.open, .fist, at: 5))
+        // Opened and closed again, it is fisting.
+        XCTAssertNil(step(.open, .open, at: 5.5))
+        XCTAssertNil(step(.open, .fist, at: 6.2))
+        XCTAssertEqual(step(.open, .fist, at: 6.5), .right)
+    }
+
+    private enum HandSample { case open, fist }
+
     func testIndicatorMovesSmoothlyAndChangesSidesOnlyWhileInvisible() {
         var animator = PeripheralIndicatorAnimator()
         var previous: [String: PeripheralIndicatorTarget] = [:]
