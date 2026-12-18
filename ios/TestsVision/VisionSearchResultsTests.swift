@@ -8,18 +8,18 @@ import simd
 /// list stays in view. Pictures of the field with its list are attached to the test result.
 @MainActor
 final class VisionSearchResultsTests: XCTestCase {
-    private var defaultsSuite: String?
-    private var historyFile: URL?
+    private var defaultsSuites: [String] = []
+    private var historyFiles: [URL] = []
 
     override func tearDown() async throws {
-        if let defaultsSuite { UserDefaults().removePersistentDomain(forName: defaultsSuite) }
-        if let historyFile { try? FileManager.default.removeItem(at: historyFile) }
+        for suite in defaultsSuites { UserDefaults().removePersistentDomain(forName: suite) }
+        for file in historyFiles { try? FileManager.default.removeItem(at: file) }
     }
 
     /// `count` agents and eight past pages, all matching "example" and "example.com".
     private func makeModel(agents count: Int) throws -> VisionAppModel {
         let suite = "SearchResults-\(UUID().uuidString)"
-        defaultsSuite = suite
+        defaultsSuites.append(suite)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let store = TunerStore(defaults: defaults)
         store.agents = try (0..<count).map { index in
@@ -30,7 +30,7 @@ final class VisionSearchResultsTests: XCTestCase {
             return try JSONDecoder().decode(Agent.self, from: JSONSerialization.data(withJSONObject: payload))
         }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(suite).json")
-        historyFile = file
+        historyFiles.append(file)
         let history = BrowserHistory(fileURL: file)
         for page in 1...8 {
             history.record(try XCTUnwrap(URL(string: "https://example.com/\(page)")), title: "Example page \(page)")
@@ -187,5 +187,42 @@ final class VisionSearchResultsTests: XCTestCase {
             settle(&drop, offset)
             XCTAssertLessThan(simd_distance(drop.place(offset), offset), 1e-3)
         }
+    }
+
+    /// Typing on narrows the list without moving the field, until the list is gone.
+    func testTheFieldStaysPutWhileItsListShortens() {
+        func reach(_ lines: Int) -> Float {
+            Float(ImmersiveSpotlightHUD.listReach(lines: lines)) / ImmersiveSpotlightHUD.pointsPerMeter
+        }
+        let offset = SIMD3<Float>(0, 0.45, -1)
+        var drop = SearchListDrop()
+        func settled(_ lines: Int) -> SIMD3<Float> {
+            drop.listReach = reach(lines)
+            for _ in 0..<360 { drop.step(from: offset, stiffness: 6, deltaTime: 1 / 90) }
+            return drop.place(offset)
+        }
+        let six = settled(6)
+        XCTAssertLessThan(six.y, offset.y)
+        let eleven = settled(11)
+        XCTAssertLessThan(eleven.y, six.y - 0.01, "A longer list")
+        XCTAssertEqual(simd_distance(settled(3), eleven), 0, accuracy: 1e-4, "A shorter list")
+        XCTAssertEqual(simd_distance(settled(1), eleven), 0, accuracy: 1e-4, "A shorter list")
+        XCTAssertEqual(simd_distance(settled(0), offset), 0, accuracy: 1e-3, "No list")
+        XCTAssertEqual(simd_distance(settled(6), six), 0, accuracy: 1e-3, "The next list starts afresh")
+    }
+
+    /// A pinch on a lowered field that does not move leaves it and its place alone; a hand that moves
+    /// takes it. A field at its own place is taken at once.
+    func testOnlyAHandThatMovesTakesALoweredField() {
+        let offset = SIMD3<Float>(0, 0.45, -1)
+        var drop = SearchListDrop()
+        XCTAssertTrue(drop.pickUp(handMoved: 0))
+        drop.listReach = Float(ImmersiveSpotlightHUD.listReach(lines: 11)) / ImmersiveSpotlightHUD.pointsPerMeter
+        for _ in 0..<360 { drop.step(from: offset, stiffness: 6, deltaTime: 1 / 90) }
+        let lowered = drop.place(offset)
+        XCTAssertFalse(drop.pickUp(handMoved: 0.002))
+        XCTAssertEqual(drop.place(offset), lowered)
+        XCTAssertTrue(drop.pickUp(handMoved: 0.02))
+        XCTAssertEqual(drop.place(lowered), lowered, "Where it was drawn is its place")
     }
 }

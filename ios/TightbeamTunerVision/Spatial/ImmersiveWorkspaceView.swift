@@ -88,7 +88,7 @@ private final class ImmersiveSceneRig {
     var palmFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.palmPanel.defaultStiffness)
     var palmDetector = PalmPanelDetector()
     /// The arm list's own view, scaled down to arm's-length size, where its rows move.
-    let palmList = Entity()
+    var palmList = Entity()
     /// Whether the arm list's rows are out, and from which arm.
     let armList = ArmListPresence()
     /// While the rows fly back into the arm, how long until the list is hidden, in seconds.
@@ -143,6 +143,8 @@ private final class ImmersiveSceneRig {
             for child in Array(root.children) { release(child) }
             root.removeFromParent()
         }
+        // Its view holds the workspace, and so this rig, which would keep both alive.
+        palmList = Entity()
         windowEntities.removeAll()
         windowsWithCarryLook = []
         chatPanelStates = [:]
@@ -1345,12 +1347,12 @@ struct ImmersiveWorkspaceView: View {
             value.convert(point, from: .local, to: rig.hudHead)
         }
         if case .spotlightHUD = rig.activeDrag {} else {
-            rig.activeDrag = .spotlightHUD(
-                startOffset: shownSpotlightHUDOffset,
-                startGesturePoint: headPoint(value.startLocation3D)
-            )
             // Picked up where it is drawn, it moves with the hand from there.
-            rig.searchListDrop.pickUp()
+            let shown = shownSpotlightHUDOffset
+            let hand = headPoint(value.location3D)
+            let moved = simd_distance(hand, headPoint(value.startLocation3D))
+            guard rig.searchListDrop.pickUp(handMoved: moved) else { return }
+            rig.activeDrag = .spotlightHUD(startOffset: shown, startGesturePoint: hand)
         }
         guard case .spotlightHUD(let startOffset, let startGesturePoint) = rig.activeDrag else { return }
         turntableController.setSpotlightHUDOffset(
