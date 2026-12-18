@@ -5,8 +5,8 @@ enum HandSide: String, Equatable, Sendable {
     case right
 }
 
-/// Decides when the arm list shows and where it goes: beside a hand that is open with its palm
-/// turned toward the user's face, on the little-finger side, facing the user.
+/// Decides when the arm list shows and where it goes: beside a hand that is open, its index finger
+/// free to pinch, with its palm turned toward the user's face, on the little-finger side, facing the user.
 struct PalmPanelDetector: Sendable {
     /// Fingertips farther from the palm than this, in hand lengths (wrist to middle knuckle), count
     /// as extended. A closed fist's are about half a hand length away; an open hand's well over one.
@@ -62,12 +62,14 @@ struct PalmPanelDetector: Sendable {
         shownHand = nil
     }
 
-    /// All four fingers extended.
+    /// The middle, ring and little fingers extended. The index finger is left out on purpose: it
+    /// and the thumb pinch to tap a row, so the hand holding the list may tap it without the list
+    /// vanishing mid-pinch. A fist still curls all three, so it never counts as open.
     static func isOpen(_ hand: HandJointSample, wasOpen: Bool) -> Bool {
         let handLength = simd_distance(hand.wrist, hand.middleKnuckle)
         guard handLength > 0.03 else { return false }
         let limit = wasOpen ? stayOpenTipRatio : openTipRatio
-        return [hand.indexTip, hand.middleTip, hand.ringTip, hand.littleTip].allSatisfy {
+        return [hand.middleTip, hand.ringTip, hand.littleTip].allSatisfy {
             simd_distance($0, hand.palmCenter) / handLength > limit
         }
     }

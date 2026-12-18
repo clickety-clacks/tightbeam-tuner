@@ -84,7 +84,7 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
           UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
-        NSHandsTrackingUsageDescription: Detect a two-hand grab gesture to rotate your chat space like a turntable.
+        NSHandsTrackingUsageDescription: Show your agent list beside your hand when you turn an open palm toward you, and detect a two-hand grab gesture to rotate your chat space like a turntable.
     dependencies:
       - package: Citadel
       - package: Crypto

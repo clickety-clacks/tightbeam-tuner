@@ -926,6 +926,45 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertNil(detector.update(left: nil, right: turned(50), headPosition: .zero))
     }
 
+    func testPinchingWithTheHandHoldingTheArmListKeepsTheListShown() {
+        // The shared fixtures are left hands with the palm toward +Z; the head is ahead of the palm
+        // there. Mirroring across X gives the right hand.
+        func mirrored(_ hand: HandJointSample) -> HandJointSample {
+            func m(_ p: SIMD3<Float>) -> SIMD3<Float> { SIMD3(-p.x, p.y, p.z) }
+            return HandJointSample(
+                wrist: m(hand.wrist), palmCenter: m(hand.palmCenter),
+                indexKnuckle: m(hand.indexKnuckle), indexTip: m(hand.indexTip),
+                middleKnuckle: m(hand.middleKnuckle), middleTip: m(hand.middleTip),
+                ringKnuckle: m(hand.ringKnuckle), ringTip: m(hand.ringTip),
+                littleKnuckle: m(hand.littleKnuckle), littleTip: m(hand.littleTip)
+            )
+        }
+        let wrist = SIMD3<Float>(0.05, -0.3, -0.4)
+        let pinch = makePinch(wrist: wrist)
+        // A firmer pinch, the index tip pulled in to 0.6 hand lengths from the palm's center.
+        let handLength = simd_distance(pinch.wrist, pinch.middleKnuckle)
+        let firm = HandJointSample(
+            wrist: pinch.wrist, palmCenter: pinch.palmCenter,
+            indexKnuckle: pinch.indexKnuckle,
+            indexTip: pinch.palmCenter + simd_normalize(pinch.indexTip - pinch.palmCenter) * handLength * 0.6,
+            middleKnuckle: pinch.middleKnuckle, middleTip: pinch.middleTip,
+            ringKnuckle: pinch.ringKnuckle, ringTip: pinch.ringTip,
+            littleKnuckle: pinch.littleKnuckle, littleTip: pinch.littleTip
+        )
+        for side in [HandSide.left, .right] {
+            func onSide(_ hand: HandJointSample) -> HandJointSample { side == .left ? hand : mirrored(hand) }
+            func update(_ detector: inout PalmPanelDetector, _ hand: HandJointSample) -> HandSide? {
+                detector.update(left: side == .left ? hand : nil, right: side == .right ? hand : nil, headPosition: .zero)?.side
+            }
+            var detector = PalmPanelDetector()
+            XCTAssertEqual(update(&detector, onSide(makeOpenPalm(wrist: wrist))), side, "Open palm shows the list")
+            XCTAssertEqual(update(&detector, onSide(pinch)), side, "Pinching with the list's own hand keeps it")
+            XCTAssertEqual(update(&detector, onSide(firm)), side, "A firm pinch keeps it too")
+            XCTAssertEqual(update(&detector, onSide(makeOpenPalm(wrist: wrist))), side, "Releasing the pinch keeps it")
+            XCTAssertNil(update(&detector, onSide(makeClosedFist(wrist: wrist))), "Closing the hand still hides it")
+        }
+    }
+
     func testArmListSitsBesideTheHandOnTheLittleFingerSideFacingTheUser() {
         for side in [HandSide.left, .right] {
             let hand = makeHand(side, open: true, towardFace: true, x: side == .left ? -0.15 : 0.15)
