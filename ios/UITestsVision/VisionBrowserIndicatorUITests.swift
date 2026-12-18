@@ -4,8 +4,8 @@ import XCTest
 /// holding one low in front of the head and then off to the left, which the app does when launched
 /// for this test since the simulator tracks no hands. The space's panels are not exposed to UI
 /// tests, so during the gather the app measures what it has drawn and reports it: every name badge
-/// must be clear of the ring, its flags and the other badges, and one nothing is in front of must
-/// be where it belongs. To see it, with the browser windows' tabs beside the chats' flags, capture
+/// must be clear of the ring, its flags, the windows and the other badges, and one nothing is in
+/// front of must be where it belongs. To see it, with the browser windows' tabs beside the chats' flags, capture
 /// the simulator with `xcrun simctl io <device> screenshot` while this test runs; a UI test's
 /// own screenshots are blank on visionOS.
 @MainActor

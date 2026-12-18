@@ -32,7 +32,7 @@ struct UITestGather {
     struct Report: Codable {
         struct Badge: Codable {
             var name: String
-            /// How much of the badge the ring, the indicators or another badge hides, `0` to `1`.
+            /// How much of the badge the ring, the indicators, a window or another badge hides, `0` to `1`.
             var covered: Float
             /// How far it is from where it belongs, in meters.
             var moved: Float
@@ -56,16 +56,17 @@ struct UITestGather {
         return Self.fists[index]
     }
 
-    /// Measures the drawn badges against the drawn ring and flags, by rays from the eye.
+    /// Measures the drawn badges against the drawn ring, flags and windows, by rays from the eye.
     mutating func report(
-        deltaTime: Float, eye: SIMD3<Float>, badges: [(panel: Panel, moved: Float)], flags: [Panel], ring: [SIMD3<Float>]
+        deltaTime: Float, eye: SIMD3<Float>, badges: [(panel: Panel, moved: Float)], flags: [Panel], ring: [SIMD3<Float>],
+        windows: [Panel]
     ) {
         guard let address = Self.address, !Self.fists.isEmpty else { return }
         untilReport -= deltaTime
         guard untilReport <= 0 else { return }
         untilReport = 0.5
         let measured = badges.map { badge, moved in
-            let inTheWay = flags + badges.map(\.panel).filter { $0.name != badge.name }
+            let inTheWay = flags + windows + badges.map(\.panel).filter { $0.name != badge.name }
             let hidden = inTheWay.reduce(Float(0)) { $0 + GatherBadgeClearance.hiddenArea(of: badge.quad, by: $1.quad.corners, from: eye) }
                 + GatherBadgeClearance.hiddenArea(of: badge.quad, by: ring, from: eye)
             return Report.Badge(

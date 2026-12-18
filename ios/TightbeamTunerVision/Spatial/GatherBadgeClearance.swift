@@ -75,6 +75,8 @@ enum GatherBadgeClearance {
 
     /// Space left outside the ring's line, as an angle seen from the head.
     static let ringGap: Float = 0.3 * .pi / 180
+    /// How far in front of its window's face all of a badge is, at least, in meters.
+    static let windowGap: Float = 0.01
     /// Space left between two badges, in meters.
     static let badgeGap: Float = 0.01
     /// A badge with two ways round that are about as short keeps to the one it took. It changes
@@ -144,6 +146,21 @@ enum GatherBadgeClearance {
             if (here >= 0) != (there >= 0) { result.append(point + (next - point) * (here / (here - there))) }
         }
         return result
+    }
+
+    /// How much nearer the eye to draw `badge` so all of it is in front of its window's face,
+    /// from `1` for where it is toward `0` at the eye. A badge faces the head and its window may
+    /// not, so moved far enough it would pass behind the window. Drawn smaller by the same factor,
+    /// it looks the same size in the same place.
+    static func nearness(of badge: Quad, inFrontOf window: Quad, from eye: SIMD3<Float>) -> Float {
+        let towardEye = simd_dot(eye - window.center, window.normal)
+        let normal = towardEye < 0 ? -window.normal : window.normal
+        let eyeDistance = abs(towardEye)
+        guard eyeDistance > windowGap else { return 1 }
+        return badge.corners.reduce(1) { nearest, corner in
+            let distance = simd_dot(corner - window.center, normal)
+            return distance < windowGap ? min(nearest, (eyeDistance - windowGap) / (eyeDistance - distance)) : nearest
+        }
     }
 
     // MARK: - Where each badge goes

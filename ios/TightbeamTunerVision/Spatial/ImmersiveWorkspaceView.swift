@@ -700,8 +700,7 @@ struct ImmersiveWorkspaceView: View {
 
         let headPosition = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
         // Where each badge belongs: just in front of its window's center, toward the head.
-        var places: [String: (position: SIMD3<Float>, orientation: simd_quatf)] = [:]
-        var clearing: [GatherBadgeClearance.Badge] = []
+        var places: [String: GatherBadgeClearance.Badge] = [:]
         for (key, badge) in rig.gatherBadges {
             guard rig.gatherBadgeFades.amount(for: key) > 0, let window = rig.chatPanelEntities[key] else {
                 badge.removeFromParent()
@@ -716,18 +715,21 @@ struct ImmersiveWorkspaceView: View {
             let orientation = HeadSpace.levelOrientationFacingHead(
                 from: position - headPosition, in: Transform(translation: headPosition).matrix
             )
-            places[key] = (position, orientation)
-            if shown.contains(key), let size = rig.gatherBadgeSizes[key], let panel = rig.chatPanelStates[key]?.size {
-                clearing.append(GatherBadgeClearance.Badge(
-                    key: key,
-                    quad: GatherBadgeClearance.Quad(position: position, orientation: orientation, size: size),
-                    window: GatherBadgeClearance.Quad(position: center, orientation: window.orientation(relativeTo: nil), size: panel)
-                ))
-            }
+            // Not seen until it has been measured and placed, so it never starts in the way.
+            guard let size = rig.gatherBadgeSizes[key] else { continue }
+            badge.orientation = orientation
+            places[key] = GatherBadgeClearance.Badge(
+                key: key,
+                quad: GatherBadgeClearance.Quad(position: position, orientation: orientation, size: size),
+                window: GatherBadgeClearance.Quad(
+                    position: center, orientation: window.orientation(relativeTo: nil),
+                    size: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize
+                )
+            )
         }
         // Out of the way of the ring and the indicators on it, as the wearer sees them.
         rig.gatherBadgeOffsets.step(
-            clearing,
+            places.values.filter { shown.contains($0.key) },
             past: GatherBadgeClearance.blockers(
                 ring: rig.gatherRing.outline ?? [], flags: Array(drawnFlags.values), from: headPosition
             ),
@@ -736,12 +738,12 @@ struct ImmersiveWorkspaceView: View {
             deltaTime: deltaTime
         )
         for (key, place) in places {
-            guard let badge = rig.gatherBadges[key] else { continue }
-            // Not seen until it has been measured and placed, so it never starts in the way.
-            let offset = rig.gatherBadgeOffsets[key]
-            badge.position = place.position + place.orientation.act(SIMD3(offset ?? .zero, 0))
-            badge.orientation = place.orientation
-            badge.components.set(OpacityComponent(opacity: offset == nil ? 0 : rig.gatherBadgeFades.amount(for: key)))
+            guard let badge = rig.gatherBadges[key], let offset = rig.gatherBadgeOffsets[key] else { continue }
+            let moved = place.quad.moved(by: offset)
+            let nearness = GatherBadgeClearance.nearness(of: moved, inFrontOf: place.window, from: headPosition)
+            badge.position = headPosition + (moved.center - headPosition) * nearness
+            badge.scale = SIMD3(repeating: nearness)
+            badge.components.set(OpacityComponent(opacity: rig.gatherBadgeFades.amount(for: key)))
         }
         for key in shown where rig.gatherBadges[key] == nil {
             let badge = Entity()
@@ -776,9 +778,12 @@ struct ImmersiveWorkspaceView: View {
                 simd_length(rig.gatherBadgeOffsets[key] ?? .zero)
             )
         }
+        let windows = rig.chatPanelEntities.map { key, entity in
+            UITestGather.Panel(name: key, quad: GatherBadgeClearance.Quad(entity, size: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize))
+        }
         rig.uiTestGather.report(
             deltaTime: deltaTime, eye: SIMD3(head.x, head.y, head.z), badges: badges,
-            flags: drawnFlags.map { UITestGather.Panel(name: $0, quad: $1) }, ring: rig.gatherRing.outline ?? []
+            flags: drawnFlags.map { UITestGather.Panel(name: $0, quad: $1) }, ring: rig.gatherRing.outline ?? [], windows: windows
         )
     }
     #endif
