@@ -793,8 +793,9 @@ struct ImmersiveWorkspaceView: View {
     private func makeIndicatorEntity(for agentID: String, side: PeripheralEdgeSide) -> IndicatorEntity {
         let indicator = IndicatorEntity(entity: Entity(), model: PeripheralIndicatorModel(side: side))
         indicator.entity.name = "indicator-\(agentID)"
-        let onTap = {
-            SoundEngine.shared.play(.indicatorBonk, on: indicator.entity)
+        // Not the entity itself: its view holds this, and would keep both, and a tab's web page, for good.
+        let onTap = { [weak entity = indicator.entity] in
+            if let entity { SoundEngine.shared.play(.indicatorBonk, on: entity) }
             turntableController.focusWindow(
                 agentID: agentID,
                 headTransform: trackingCoordinator.headTransform
