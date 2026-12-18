@@ -518,14 +518,14 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertTrue(animator.items.isEmpty)
     }
 
-    // MARK: - Lazy Head Follow
+    // MARK: - Spring Follow
 
     private func yaw(of transform: simd_float4x4) -> Float {
         atan2(transform.columns.2.x, transform.columns.2.z)
     }
 
-    func testLazyHeadStartsWhereTheHeadIs() {
-        var follower = LazyHeadFollower()
+    func testSpringStartsWhereItsTargetIs() {
+        var follower = SpringPoseFollower(stiffness: 6)
         XCTAssertNil(follower.transform)
         let head = makeHeadTransform(position: SIMD3(0.4, 1.6, -0.2), yawRadians: 0.7)
         let first = follower.step(toward: head, deltaTime: 1.0 / 90.0)
@@ -534,8 +534,8 @@ final class VisionSpatialTests: XCTestCase {
         }
     }
 
-    func testLazyHeadBarelyMovesForQuickHeadJitter() {
-        var follower = LazyHeadFollower()
+    func testSpringBarelyMovesForQuickHeadJitter() {
+        var follower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.hud.defaultStiffness)
         follower.step(toward: makeHeadTransform(position: SIMD3(0, 1.6, 0)), deltaTime: 1.0 / 90.0)
         // The head shakes 10 degrees and 3 cm each way, four times a second, for two seconds.
         var largestYaw: Float = 0
@@ -547,38 +547,151 @@ final class VisionSpatialTests: XCTestCase {
             largestYaw = max(largestYaw, abs(yaw(of: lazy)))
             largestShift = max(largestShift, abs(lazy.columns.3.x))
         }
-        XCTAssertLessThan(largestYaw, 1.5 * .pi / 180)
-        XCTAssertLessThan(largestShift, 0.005)
+        XCTAssertLessThan(largestYaw, 2.5 * .pi / 180)
+        XCTAssertLessThan(largestShift, 0.008)
     }
 
-    func testLazyHeadEasesToWhereTheUserTurnedAndWalked() {
-        var follower = LazyHeadFollower()
+    func testSpringSwingsAfterATurnAndSettlesWithASlightOvershoot() {
+        var follower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.hud.defaultStiffness)
         follower.step(toward: makeHeadTransform(position: SIMD3(0, 1.6, 0)), deltaTime: 1.0 / 90.0)
-        let turned = makeHeadTransform(position: SIMD3(1, 1.6, -0.5), yawRadians: 90 * .pi / 180)
+        let turned = makeHeadTransform(position: SIMD3(1, 1.6, -0.5), yawRadians: 60 * .pi / 180)
         var yaws: [Float] = []
-        for _ in 0..<180 {
-            yaws.append(yaw(of: follower.step(toward: turned, deltaTime: 1.0 / 90.0)))
+        var xs: [Float] = []
+        for _ in 0..<270 {
+            let pose = follower.step(toward: turned, deltaTime: 1.0 / 90.0)
+            yaws.append(yaw(of: pose))
+            xs.append(pose.columns.3.x)
         }
-        // It starts gently, never overshoots, keeps moving, and has caught up after two seconds.
+        // It starts gently, swings a little past the target, and comes to rest on it.
         XCTAssertLessThan(abs(yaws[0]), 1 * .pi / 180)
-        XCTAssertEqual(abs(yaws[89]), 90 * .pi / 180, accuracy: 6 * .pi / 180)
-        for (earlier, later) in zip(yaws, yaws.dropFirst()) {
-            XCTAssertGreaterThanOrEqual(abs(later), abs(earlier) - 1e-5)
-        }
-        XCTAssertLessThanOrEqual(yaws.map(abs).max() ?? 0, 90 * .pi / 180 + 1e-4)
+        let peakYaw = yaws.max() ?? 0
+        XCTAssertGreaterThan(peakYaw, 60.5 * .pi / 180)
+        XCTAssertLessThan(peakYaw, 66 * .pi / 180)
+        XCTAssertGreaterThan(xs.max() ?? 0, 1.005)
+        XCTAssertLessThan(xs.max() ?? 0, 1.1)
         let settled = follower.transform ?? matrix_identity_float4x4
-        XCTAssertEqual(abs(yaw(of: settled)), 90 * .pi / 180, accuracy: 0.5 * .pi / 180)
+        XCTAssertEqual(yaw(of: settled), 60 * .pi / 180, accuracy: 0.5 * .pi / 180)
         XCTAssertLessThan(simd_distance(settled.columns.3, turned.columns.3), 0.01)
     }
 
-    func testLazyHeadFollowsTheSameWayAtAnyFrameRate() {
-        func yawAfterHalfASecond(fps: Float) -> Float {
-            var follower = LazyHeadFollower()
+    func testTighterSpringCatchesUpSooner() {
+        func yawAfter(_ seconds: Float, stiffness: Float, fps: Float = 90) -> Float {
+            var follower = SpringPoseFollower(stiffness: stiffness)
             follower.step(toward: makeHeadTransform(), deltaTime: 1 / fps)
             let turned = makeHeadTransform(yawRadians: 60 * .pi / 180)
-            for _ in 0..<Int(fps / 2) { follower.step(toward: turned, deltaTime: 1 / fps) }
+            for _ in 0..<Int(fps * seconds) { follower.step(toward: turned, deltaTime: 1 / fps) }
             return yaw(of: follower.transform ?? matrix_identity_float4x4)
         }
-        XCTAssertEqual(yawAfterHalfASecond(fps: 90), yawAfterHalfASecond(fps: 60), accuracy: 2 * .pi / 180)
+        XCTAssertGreaterThan(
+            yawAfter(0.2, stiffness: ImmersiveFollowSpring.palmPanel.defaultStiffness),
+            yawAfter(0.2, stiffness: ImmersiveFollowSpring.hud.defaultStiffness) + 5 * .pi / 180
+        )
+        // The same at any frame rate.
+        XCTAssertEqual(yawAfter(0.5, stiffness: 6, fps: 90), yawAfter(0.5, stiffness: 6, fps: 60), accuracy: 1 * .pi / 180)
+    }
+
+    func testFollowSpringSettingsDefaultAndAreRemembered() throws {
+        let suite = "spring-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertLessThan(ImmersiveFollowSpring.hud.stiffness(in: defaults), ImmersiveFollowSpring.palmPanel.stiffness(in: defaults))
+        for spring in ImmersiveFollowSpring.allCases {
+            XCTAssertTrue(ImmersiveFollowSpring.stiffnessRange.contains(spring.defaultStiffness))
+        }
+        defaults.set(14.0, forKey: ImmersiveFollowSpring.indicators.defaultsKey)
+        XCTAssertEqual(ImmersiveFollowSpring.indicators.stiffness(in: defaults), 14)
+        XCTAssertEqual(ImmersiveFollowSpring.hud.stiffness(in: defaults), ImmersiveFollowSpring.hud.defaultStiffness)
+    }
+
+    // MARK: - Palm Arm List
+
+    /// A hand 40 cm ahead of a head at the origin and 25 cm down, fingers up. `open` spreads the
+    /// fingers; `towardFace` turns the palm to the head, otherwise it faces away.
+    private func makeHand(_ side: HandSide, open: Bool, towardFace: Bool, x: Float = 0) -> HandJointSample {
+        let center = SIMD3<Float>(x, -0.25, -0.4)
+        // Palm toward the face means toward +Z. Looking at a right palm, the thumb is on the
+        // right; flip for the left hand, and again when the palm faces away.
+        var thumbSide: Float = side == .right ? 1 : -1
+        if !towardFace { thumbSide = -thumbSide }
+        let wrist = center + SIMD3(0, -0.09, 0)
+        func knuckle(_ across: Float) -> SIMD3<Float> { center + SIMD3(across * thumbSide, 0, 0) }
+        func tip(_ across: Float) -> SIMD3<Float> {
+            open ? knuckle(across) + SIMD3(0, 0.08, 0) : knuckle(across) + SIMD3(0, -0.035, towardFace ? 0.03 : -0.03)
+        }
+        let middleKnuckle = knuckle(0.005)
+        return HandJointSample(
+            wrist: wrist,
+            palmCenter: wrist * 0.4 + middleKnuckle * 0.6,
+            indexKnuckle: knuckle(0.025), indexTip: tip(0.025),
+            middleKnuckle: middleKnuckle, middleTip: tip(0.005),
+            ringKnuckle: knuckle(-0.015), ringTip: tip(-0.015),
+            littleKnuckle: knuckle(-0.035), littleTip: tip(-0.035)
+        )
+    }
+
+    func testArmListShowsOnlyForAnOpenPalmTurnedToTheFace() {
+        var detector = PalmPanelDetector()
+        for side in [HandSide.left, .right] {
+            detector.reset()
+            let open = makeHand(side, open: true, towardFace: true)
+            let shown = detector.update(left: side == .left ? open : nil, right: side == .right ? open : nil, headPosition: .zero)
+            XCTAssertEqual(shown?.side, side)
+
+            detector.reset()
+            let away = makeHand(side, open: true, towardFace: false)
+            XCTAssertNil(detector.update(left: side == .left ? away : nil, right: side == .right ? away : nil, headPosition: .zero))
+
+            detector.reset()
+            let fist = makeHand(side, open: false, towardFace: true)
+            XCTAssertFalse(PalmPanelDetector.isOpen(fist, wasOpen: false))
+            XCTAssertNil(detector.update(left: side == .left ? fist : nil, right: side == .right ? fist : nil, headPosition: .zero))
+        }
+        XCTAssertNil(detector.update(left: nil, right: nil, headPosition: .zero))
+    }
+
+    func testAnOpenPalmIsNeverAFist() {
+        let detector = FistDetector()
+        for side in [HandSide.left, .right] {
+            XCTAssertFalse(detector.isClosedFist(makeHand(side, open: true, towardFace: true)))
+            XCTAssertTrue(detector.isClosedFist(makeHand(side, open: false, towardFace: true)))
+        }
+    }
+
+    func testArmListHidesWhenThePalmTurnsAwayAndStaysThroughSmallTurns() {
+        var detector = PalmPanelDetector()
+        let hand = makeHand(.right, open: true, towardFace: true)
+        XCTAssertNotNil(detector.update(left: nil, right: hand, headPosition: .zero))
+        // Turning the hand 50 degrees about its own upright axis: still shown, as it already was.
+        func turned(_ degrees: Float) -> HandJointSample {
+            let rotation = simd_quatf(angle: degrees * .pi / 180, axis: SIMD3(0, 1, 0))
+            let pivot = hand.palmCenter
+            func r(_ point: SIMD3<Float>) -> SIMD3<Float> { pivot + rotation.act(point - pivot) }
+            return HandJointSample(
+                wrist: r(hand.wrist), palmCenter: r(hand.palmCenter),
+                indexKnuckle: r(hand.indexKnuckle), indexTip: r(hand.indexTip),
+                middleKnuckle: r(hand.middleKnuckle), middleTip: r(hand.middleTip),
+                ringKnuckle: r(hand.ringKnuckle), ringTip: r(hand.ringTip),
+                littleKnuckle: r(hand.littleKnuckle), littleTip: r(hand.littleTip)
+            )
+        }
+        XCTAssertNotNil(detector.update(left: nil, right: turned(50), headPosition: .zero))
+        XCTAssertNil(detector.update(left: nil, right: turned(80), headPosition: .zero))
+        // From hidden, 50 degrees is not yet enough to show it.
+        XCTAssertNil(detector.update(left: nil, right: turned(50), headPosition: .zero))
+    }
+
+    func testArmListSitsBesideTheHandOnTheLittleFingerSideFacingTheUser() {
+        for side in [HandSide.left, .right] {
+            let hand = makeHand(side, open: true, towardFace: true, x: side == .left ? -0.15 : 0.15)
+            let transform = PalmPanelDetector.panelTransform(beside: hand, headPosition: .zero)
+            let center = SIMD3(transform.columns.3.x, transform.columns.3.y, transform.columns.3.z)
+            // Toward the middle of the view: right of a left hand, left of a right hand.
+            let sideways = center.x - hand.palmCenter.x
+            XCTAssertEqual(sideways, side == .left ? PalmPanelDetector.sideOffset : -PalmPanelDetector.sideOffset, accuracy: 1e-4)
+            XCTAssertEqual(center.y, hand.palmCenter.y, accuracy: 1e-4)
+            let facing = SIMD3(transform.columns.2.x, transform.columns.2.y, transform.columns.2.z)
+            XCTAssertGreaterThan(simd_dot(facing, simd_normalize(-center)), 0.999)
+            XCTAssertEqual(transform.columns.0.y, 0, accuracy: 1e-5)
+        }
     }
 }

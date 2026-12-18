@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// The agent finder in the Immersive Space: a small holographic HUD with no panel behind it. A
-/// search field outlined in white, a button beside it that leaves Immersive, and below it up to
-/// five agents in white text floating in space. Replies are listed while the field is empty, and
-/// matching agents while something is typed.
+/// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
+/// the field outlined in white and a button beside it that leaves Immersive. While something is
+/// typed, up to five matching agents float below it in white text. Replies and recent agents are
+/// on the arm list instead (`ImmersivePalmPanel`).
 ///
 /// The field sits at the center of the view, so the HUD's entity marks where the field is. The
 /// space above it holds the rotate buttons when they are needed, and the space below holds the
-/// grab handle and then the list.
+/// grab handle and then any matches.
 struct ImmersiveSpotlightHUD: View {
     let model: VisionAppModel
     let trackingCoordinator: SpatialTrackingCoordinator
@@ -27,7 +27,7 @@ struct ImmersiveSpotlightHUD: View {
     static let listHeight: CGFloat = handleGap + rowHeight * CGFloat(rowLimit)
     static let size = CGSize(width: width, height: fieldHeight + listHeight * 2)
     /// How many view points make a meter in the space.
-    static let pointsPerMeter: Float = 1360
+    nonisolated static let pointsPerMeter: Float = 1360
 
     private static let rotateStepRadians: Float = 30.0 * .pi / 180.0
 
@@ -36,8 +36,8 @@ struct ImmersiveSpotlightHUD: View {
     }
 
     private var rows: [Agent] {
-        let agents = trimmedQuery.isEmpty ? model.repliesAgents : model.searchAgents(matching: query)
-        return Array(agents.prefix(Self.rowLimit))
+        guard !trimmedQuery.isEmpty else { return [] }
+        return Array(model.searchAgents(matching: query).prefix(Self.rowLimit))
     }
 
     var body: some View {
@@ -56,7 +56,7 @@ struct ImmersiveSpotlightHUD: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(rows) { agent in
-                    ImmersiveHUDAgentRow(agent: agent) {
+                    ImmersiveAgentRow(agent: agent) {
                         query = ""
                         onOpenAgent(agent)
                     }
@@ -104,7 +104,7 @@ struct ImmersiveSpotlightHUD: View {
             .autocorrectionDisabled()
             .submitLabel(.go)
             .onSubmit {
-                if let top = rows.first, !trimmedQuery.isEmpty {
+                if let top = rows.first {
                     query = ""
                     onOpenAgent(top)
                 }
@@ -164,9 +164,10 @@ private struct HUDIconButton: View {
     }
 }
 
-/// One agent below the field: its name, and under it what it runs as.
-private struct ImmersiveHUDAgentRow: View {
+/// One agent floating in white text: its name, and under it what it runs as.
+struct ImmersiveAgentRow: View {
     let agent: Agent
+    var rowHeight: CGFloat = ImmersiveSpotlightHUD.rowHeight
     let action: () -> Void
 
     var body: some View {
@@ -183,7 +184,7 @@ private struct ImmersiveHUDAgentRow: View {
             .lineLimit(1)
             .shadow(color: .black.opacity(0.55), radius: 2)
             .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: ImmersiveSpotlightHUD.rowHeight, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .hoverEffect(.highlight)
         }
