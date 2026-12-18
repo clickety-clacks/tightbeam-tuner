@@ -936,6 +936,57 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertLessThan(simd_distance(nextVisit.spotlightHUDOffset, dragged), 1e-6)
     }
 
+    // MARK: - Level With The Floor
+
+    /// A head at eye height, turned `yaw`, tilted `pitch` (positive up) and rolled `roll`
+    /// (positive leaning left), in degrees.
+    private func makeRolledHead(yaw: Float, pitch: Float, roll: Float) -> simd_float4x4 {
+        let radians = Float.pi / 180
+        var head = simd_float4x4(
+            simd_quatf(angle: yaw * radians, axis: SIMD3(0, 1, 0))
+                * simd_quatf(angle: pitch * radians, axis: SIMD3(1, 0, 0))
+                * simd_quatf(angle: roll * radians, axis: SIMD3(0, 0, 1))
+        )
+        head.columns.3 = SIMD4(0.2, 1.5, -0.3, 1)
+        return head
+    }
+
+    /// How far a panel in `frame` with `orientation` leans: the climb of its sideways axis.
+    private func lean(of orientation: simd_quatf, in frame: simd_float4x4) -> Float {
+        let world = frame * SIMD4(orientation.act(SIMD3(1, 0, 0)), 0)
+        return asin(min(max(world.y, -1), 1))
+    }
+
+    func testHUDAndIndicatorsStayLevelWhenTheHeadRolls() {
+        for (yaw, pitch, roll) in [(Float(0), Float(0), Float(25)), (40, -30, -20), (-120, 35, 40), (10, 70, 15)] {
+            let head = makeRolledHead(yaw: yaw, pitch: pitch, roll: roll)
+            let leveled = HeadSpace.leveled(head)
+            // Still where the head is, looking where it looks, but not rolled.
+            XCTAssertEqual(simd_distance(leveled.columns.3, head.columns.3), 0, accuracy: 1e-6)
+            XCTAssertLessThan(simd_distance(leveled.columns.2, head.columns.2), 1e-4)
+            XCTAssertEqual(leveled.columns.0.y, 0, accuracy: 1e-5)
+
+            // Every HUD and indicator position, in the leveled head frame and in the rolled head
+            // frame itself: level, and facing the head.
+            let positions = [
+                SpatialTurntableController.defaultSpotlightHUDOffset,
+                SIMD3<Float>(0.32, 0.12, -0.95),
+                HeadSpace.point(at: SIMD2(-PeripheralIndicatorLayout.edgeAzimuth, 0.2), distance: 1),
+                HeadSpace.point(at: SIMD2(PeripheralIndicatorLayout.edgeAzimuth, -0.3), distance: 1),
+                HeadSpace.point(at: SIMD2(0.1, -0.4), distance: 0.45)
+            ]
+            for frame in [leveled, head] {
+                for position in positions {
+                    let orientation = HeadSpace.levelOrientationFacingHead(from: position, in: frame)
+                    XCTAssertEqual(lean(of: orientation, in: frame), 0, accuracy: 1e-4, "yaw \(yaw) pitch \(pitch) roll \(roll)")
+                    let front = frame * SIMD4(orientation.act(SIMD3(0, 0, 1)), 0)
+                    let toHead = simd_normalize(frame.columns.3 - frame * SIMD4(position, 1))
+                    XCTAssertEqual(simd_dot(front, toHead), 1, accuracy: 1e-4)
+                }
+            }
+        }
+    }
+
     // MARK: - Palm Arm List
 
     /// A hand 40 cm ahead of a head at the origin and 25 cm down, fingers up. `open` spreads the
