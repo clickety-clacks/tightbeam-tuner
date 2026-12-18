@@ -148,7 +148,7 @@ struct PeripheralIndicatorBubble: View {
             )
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction(onTap)
+            .accessibilityAction { onTap() }
             .accessibilityLabel("\(model.displayName(for: agentID)), off-screen \(indicator.side.rawValue)")
             .accessibilityHint("Rotates workspace to center this agent chat window")
     }

@@ -330,13 +330,15 @@ inline half4 evaluateLickingFlames(
     float envelope = smoothstep(0.40, 0.72, envelopeNoise);
 
     // Each tongue's own height, varying tongue to tongue and swelling and shrinking quickly.
-    float tongueHeight = valueNoise(float2(along / 34.0, time * 1.7));
+    // Sampled round the same circle, so it has no seam either.
+    float2 aroundOutline = float2(cos(angle), sin(angle)) * (perimeter / 6.2831853);
+    float tongueHeight = valueNoise(aroundOutline / 34.0 + float2(time * 1.7, time * 1.1));
     float reach = band * envelope * mix(0.55, 1.0, tongueHeight) * mix(0.6, 1.0, upwardBias);
 
     // Tongues: noise stretched along the outward direction and rising out of the edge, so it
     // forms separate columns that climb and break off. Each leans with distance from the edge,
     // swaying over time, and on the sides they lean upward.
-    float sway = (valueNoise(float2(along / 140.0, time * 0.55)) - 0.5) * 1.3;
+    float sway = (valueNoise(aroundOutline / 140.0 + float2(time * 0.55, time * -0.4)) - 0.5) * 1.3;
     float upLean = normalDir.x * 0.55;
     float lean = (sway + upLean * upwardBias) * outDist;
     float rise = time * 115.0;
