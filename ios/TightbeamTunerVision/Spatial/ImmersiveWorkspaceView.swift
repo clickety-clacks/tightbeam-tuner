@@ -186,6 +186,8 @@ struct ImmersiveWorkspaceView: View {
         let head = trackingCoordinator.headTransform
         switch event {
         case .began:
+            // A grab already held while the space opens would undo the first layout.
+            guard rig.hasArrangedWindows else { return }
             turntableController.beginTwoHandGrab(headTransform: head)
         case .changed(let rotation, let separationScale):
             turntableController.updateTwoHandGrab(
