@@ -89,7 +89,14 @@ final class ReleaseNotesUITests: XCTestCase {
     }
 
     private func scroll(_ app: XCUIApplication, to element: XCUIElement) {
-        for _ in 0..<12 where !element.exists { app.swipeUp(velocity: .slow) }
+        for _ in 0..<12 where !element.exists {
+#if os(visionOS)
+            // The app has no one window to swipe on visionOS; its topmost list does.
+            app.collectionViews.allElementsBoundByIndex.last?.swipeUp(velocity: .slow)
+#else
+            app.swipeUp(velocity: .slow)
+#endif
+        }
         XCTAssertTrue(element.exists, "Not found: \(element)")
     }
 
