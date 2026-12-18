@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-/// A flat panel in the scene: the agent list, or one chat window.
+/// A flat panel in the scene: the agent list, or one window.
 struct SpatialPanel: Equatable, Sendable {
     /// Panel-to-world transform. The panel faces its own +Z.
     var transform: simd_float4x4
@@ -38,7 +38,7 @@ extension WindowQuad {
     }
 }
 
-/// One open chat window, as the indicator layout needs to see it.
+/// One open window, chat or browser, by its key, as the indicator layout needs to see it.
 struct PeripheralWindowInput: Equatable, Sendable {
     let agentID: String
     let panel: SpatialPanel
@@ -150,9 +150,9 @@ struct PeripheralIndicatorTarget: Equatable, Sendable {
     var distance: Float = PeripheralIndicatorLayout.distance
 }
 
-/// Places an indicator at the left or right side of the field of view for each chat window
+/// Places an indicator at the left or right side of the field of view for each open window
 /// outside it. Indicators stack up and down their side clear of each other and of the agent list.
-/// They draw over chat windows behind them and move aside only for a chat window in front of them,
+/// They draw over windows behind them and move aside only for a window in front of them,
 /// nearer the user than they are.
 enum PeripheralIndicatorLayout {
     /// Half of the headset's field of view.
@@ -171,11 +171,8 @@ enum PeripheralIndicatorLayout {
     /// How far past straight behind a window must swing before its indicator changes sides.
     static let sideSwitchMargin: Float = 8 * .pi / 180
 
-    /// `otherWindows` are windows with no indicator of their own, such as browser windows, which
-    /// indicators keep clear of in the same way when they are in front.
     static func layout(
         windows: [PeripheralWindowInput],
-        otherWindows: [SpatialPanel] = [],
         agentList: SpatialPanel?,
         headTransform: simd_float4x4,
         previous: [String: PeripheralIndicatorTarget] = [:]
@@ -183,7 +180,7 @@ enum PeripheralIndicatorLayout {
         // Windows behind the indicators are drawn over; only what is in front hides them, worked
         // out in true 3D from the eye: each panel's shadow on the indicator (see `WindowOcclusion`).
         // A panel no nearer than the indicators anywhere can hide none of them.
-        let panels = (windows.map(\.panel) + otherWindows)
+        let panels = windows.map(\.panel)
             .filter { $0.nearestDistance(from: headTransform) < distance }
             .map { WindowQuad($0, inHead: headTransform) }
         // The agent list is kept clear of whichever is in front.
@@ -367,7 +364,7 @@ struct ImmersiveIndicatorModel: Sendable {
 
     var items: [String: PeripheralIndicatorAnimator.Item] { animator.items }
 
-    /// `head` is the level head; `windows` and `otherWindows` are in world space. `flags` is half
+    /// `head` is the level head; `windows` are in world space. `flags` is half
     /// the angular size of each flag as drawn, so gathered flags sit on the circle. `fist` is the
     /// hand, in world space, of a fist gathering the indicators, if any; `forcedFistInHead` stands
     /// in for one, in head space, where no hands are tracked.
@@ -376,7 +373,6 @@ struct ImmersiveIndicatorModel: Sendable {
         head: simd_float4x4,
         stiffness: Float,
         windows: [PeripheralWindowInput],
-        otherWindows: [SpatialPanel],
         agentList: SpatialPanel?,
         flags: [String: SIMD2<Float>] = [:],
         fist: HandJointSample?,
@@ -387,7 +383,6 @@ struct ImmersiveIndicatorModel: Sendable {
         let indicatorHead = follower.step(toward: head, deltaTime: deltaTime)
         let natural = PeripheralIndicatorLayout.layout(
             windows: windows,
-            otherWindows: otherWindows,
             agentList: agentList,
             headTransform: indicatorHead,
             previous: targets

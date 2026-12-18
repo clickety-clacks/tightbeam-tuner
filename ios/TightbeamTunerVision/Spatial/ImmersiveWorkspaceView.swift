@@ -157,7 +157,9 @@ private final class ImmersiveSceneRig {
         activeDrag = nil
     }
 
-    private func release(_ entity: Entity) {
+    /// Takes `entity` out of the scene and lets go of its views. A view's closures can hold its
+    /// entity, which would keep both, and any web page the view shows, for good.
+    func release(_ entity: Entity) {
         for child in Array(entity.children) { release(child) }
         entity.components.remove(ViewAttachmentComponent.self)
         entity.removeFromParent()
@@ -538,10 +540,7 @@ struct ImmersiveWorkspaceView: View {
             lower: Self.spotlightPanelExtents.lower,
             upper: Self.spotlightPanelExtents.upper
         )
-        // Browser windows have no agent to show, so only chat windows get indicators; indicators
-        // keep clear of browser windows in front of them as they do of chat windows.
         var windows: [PeripheralWindowInput] = []
-        var browserWindows: [SpatialPanel] = []
         for current in turntableController.windows {
             // A window being carried out of its indicator keeps its indicator where it was until it
             // is placed, so a cancelled carry can shrink straight back into it. Every other window
@@ -558,11 +557,7 @@ struct ImmersiveWorkspaceView: View {
                 lower: extents.lower,
                 upper: extents.upper
             )
-            if isBrowser {
-                browserWindows.append(panel)
-            } else {
-                windows.append(PeripheralWindowInput(agentID: window.agentID, panel: panel))
-            }
+            windows.append(PeripheralWindowInput(agentID: window.agentID, panel: panel))
         }
         // Fisting: one fist pulls the indicators into a ring around it until it opens.
         let fist = rig.fisting.update(
@@ -586,7 +581,6 @@ struct ImmersiveWorkspaceView: View {
             head: leveledHead,
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
             windows: windows,
-            otherWindows: browserWindows,
             agentList: agentList,
             flags: flags,
             fist: fist?.hand,
@@ -604,7 +598,7 @@ struct ImmersiveWorkspaceView: View {
         let faded = rig.indicatorEntities.keys.filter { indicators.items[$0] == nil }
         for agentID in turntableController.indicatorsToRemove(faded) {
             guard let indicator = rig.indicatorEntities[agentID] else { continue }
-            indicator.entity.removeFromParent()
+            rig.release(indicator.entity)
             rig.indicatorEntities[agentID] = nil
             rig.indicatorOpacityOverride[agentID] = nil
             rig.pinchHolds[agentID] = nil
@@ -671,14 +665,14 @@ struct ImmersiveWorkspaceView: View {
         }
     }
 
-    /// During a gather, an opaque badge with the agent's name over each chat window in view from
-    /// the head, facing it and level with the floor. Not over a window being carried out of the ring.
+    /// During a gather, an opaque badge with the window's name over each window in view from the
+    /// head, facing it and level with the floor. Not over a window being carried out of the ring.
     private func updateGatherBadges(deltaTime: Float) {
         let head = trackingCoordinator.headTransform
         var shown: Set<String> = []
         if rig.gatherLook.isGathering {
             for (key, entity) in rig.chatPanelEntities
-            where !BrowserWindowRequest.isWindowKey(key) && turntableController.carriedWindow?.agentID != key {
+            where turntableController.carriedWindow?.agentID != key {
                 let extents = Self.chatPanelExtents(for: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize)
                 let panel = SpatialPanel(
                     transform: entity.transformMatrix(relativeTo: nil), lower: extents.lower, upper: extents.upper
@@ -709,7 +703,7 @@ struct ImmersiveWorkspaceView: View {
         for key in shown where rig.gatherBadges[key] == nil {
             let badge = Entity()
             badge.name = "gather-badge-\(key)"
-            badge.components.set(ViewAttachmentComponent(rootView: GatherBadgeView(model: model, agentID: key)))
+            badge.components.set(ViewAttachmentComponent(rootView: GatherBadgeView(model: model, windowKey: key)))
             badge.components.set(OpacityComponent(opacity: 0))
             rig.gatherBadgeRoot.addChild(badge)
             rig.gatherBadges[key] = badge
@@ -719,25 +713,28 @@ struct ImmersiveWorkspaceView: View {
     private func makeIndicatorEntity(for agentID: String, side: PeripheralEdgeSide) -> IndicatorEntity {
         let indicator = IndicatorEntity(entity: Entity(), model: PeripheralIndicatorModel(side: side))
         indicator.entity.name = "indicator-\(agentID)"
-        indicator.entity.components.set(
-            ViewAttachmentComponent(
-                rootView: PeripheralIndicatorBubble(
-                    model: model,
-                    agentID: agentID,
-                    indicator: indicator.model,
-                    onTap: {
-                        SoundEngine.shared.play(.indicatorBonk, on: indicator.entity)
-                        turntableController.focusWindow(
-                            agentID: agentID,
-                            headTransform: trackingCoordinator.headTransform
-                        )
-                    },
-                    onPinch: { event in
-                        handleIndicatorPinch(agentID: agentID, event: event)
-                    }
-                )
+        // Not the entity itself: its view holds this, and would keep both, and a tab's web page, for good.
+        let onTap = { [weak entity = indicator.entity] in
+            if let entity { SoundEngine.shared.play(.indicatorBonk, on: entity) }
+            turntableController.focusWindow(
+                agentID: agentID,
+                headTransform: trackingCoordinator.headTransform
             )
-        )
+        }
+        let onPinch = { (event: IndicatorPinchEvent) in
+            handleIndicatorPinch(agentID: agentID, event: event)
+        }
+        if let page = model.browserPage(forWindowKey: agentID) {
+            indicator.entity.components.set(ViewAttachmentComponent(
+                rootView: BrowserTabIndicator(page: page, indicator: indicator.model, onTap: onTap, onPinch: onPinch)
+            ))
+        } else {
+            indicator.entity.components.set(ViewAttachmentComponent(
+                rootView: PeripheralIndicatorBubble(
+                    model: model, agentID: agentID, indicator: indicator.model, onTap: onTap, onPinch: onPinch
+                )
+            ))
+        }
         rig.indicatorHead.addChild(indicator.entity)
         rig.indicatorEntities[agentID] = indicator
         return indicator
@@ -1443,15 +1440,30 @@ private struct ImmersiveBrowserPanelAttachment: View {
     let cornerRadius: CGFloat
 
     var body: some View {
-        BrowserPanelView(page: page)
-            .frame(width: state.size.width, height: state.size.height)
-            .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
-            .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius, style: .continuous))
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    model.recordWindowInteraction(for: windowKey)
-                }
-            )
+        // Coming out of its indicator, the window grows out of the indicator's tab.
+        IndicatorMorphFrame(
+            progress: state.morph,
+            flagSize: state.morphFlagSize,
+            windowSize: state.size,
+            isMorphing: state.morph < 1,
+            outline: { scale in
+                BrowserTabShape(progress: CGFloat(state.morph), scale: scale, cornerRadius: cornerRadius)
+            },
+            look: { shape, scale in
+                BrowserTabBackground(page: page, shape: shape)
+                BrowserTabLabel(page: page, scale: scale)
+            }
+        ) {
+            BrowserPanelView(page: page)
+                .frame(width: state.size.width, height: state.size.height)
+                .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+                .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                model.recordWindowInteraction(for: windowKey)
+            }
+        )
     }
 }
 
