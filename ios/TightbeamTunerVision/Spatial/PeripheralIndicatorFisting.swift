@@ -133,21 +133,33 @@ enum PeripheralIndicatorRing {
     /// distance, or nearer where the hand and forearm in `arm` (head space) would otherwise cover
     /// part of the ring: just in front of them, so the arm never hides it. Seen from the head the
     /// ring is the same either way.
+    ///
+    /// `flags` has half the angular size of each drawn flag, by agent ID, so a flag sits on the
+    /// circle whatever the length of its name. One not in it is given the room of a long name.
     static func arrange(
         natural: [PeripheralIndicatorTarget],
         fist: SIMD3<Float>,
-        arm: [ArmBall] = []
+        arm: [ArmBall] = [],
+        flags: [String: SIMD2<Float>] = [:]
     ) -> (targets: [PeripheralIndicatorTarget], radius: Float, distance: Float) {
         let fistDistance = max(simd_length(fist), 0.1)
         let center = HeadSpace.angles(of: fist)
-        let (placed, radius) = arrangeAtFist(natural: natural, fist: fist)
+        let (placed, radius) = arrangeAtFist(natural: natural, fist: fist, flags: flags)
         let distance = clearDistance(
-            of: placed.map(\.angles), ringCenter: center, ringRadius: radius, from: fistDistance, arm: arm
+            of: placed.map { ($0.angles, room(for: $0.agentID, flags: flags)) }, ringCenter: center, ringRadius: radius, from: fistDistance, arm: arm
         )
         let targets = placed.map {
             PeripheralIndicatorTarget(agentID: $0.agentID, side: $0.side, angles: $0.angles, opacity: $0.opacity, distance: distance)
         }
         return (targets, radius, distance)
+    }
+
+    /// Room left round a flag for its flame.
+    static let flameAngle: Float = 1 * .pi / 180
+
+    /// Half the angular size an indicator takes up with its flame.
+    private static func room(for agentID: String, flags: [String: SIMD2<Float>]) -> SIMD2<Float> {
+        flags[agentID].map { $0 + flameAngle } ?? PeripheralIndicatorLayout.indicatorHalfAngles
     }
 
     /// Part of a hand or arm, as a ball.
@@ -206,15 +218,14 @@ enum PeripheralIndicatorRing {
     /// The distance the ring is drawn at: `from`, or just in front of wherever the arm would
     /// cover the circle or any indicator round it.
     static func clearDistance(
-        of indicators: [SIMD2<Float>], ringCenter: SIMD2<Float>, ringRadius: Float, from distance: Float, arm: [ArmBall]
+        of indicators: [(angles: SIMD2<Float>, half: SIMD2<Float>)], ringCenter: SIMD2<Float>, ringRadius: Float, from distance: Float, arm: [ArmBall]
     ) -> Float {
         guard !arm.isEmpty else { return distance }
-        let half = PeripheralIndicatorLayout.indicatorHalfAngles
         var directions: [SIMD2<Float>] = (0..<48).map { step in
             let angle = 2 * Float.pi * Float(step) / 48
             return ringCenter + SIMD2(cos(angle), sin(angle)) * ringRadius
         }
-        for angles in indicators {
+        for (angles, half) in indicators {
             for x in [-1, 0, 1] as [Float] {
                 for y in [-1, 0, 1] as [Float] { directions.append(angles + SIMD2(x, y) * half) }
             }
@@ -230,12 +241,12 @@ enum PeripheralIndicatorRing {
     /// The ring laid out at the fist's own distance.
     private static func arrangeAtFist(
         natural: [PeripheralIndicatorTarget],
-        fist: SIMD3<Float>
+        fist: SIMD3<Float>,
+        flags: [String: SIMD2<Float>]
     ) -> (targets: [PeripheralIndicatorTarget], radius: Float) {
         let distance = max(simd_length(fist), 0.1)
         guard !natural.isEmpty else { return ([], atan(fistRadius / distance) + gap) }
         let center = HeadSpace.angles(of: fist)
-        let half = PeripheralIndicatorLayout.indicatorHalfAngles
 
         let left = natural.filter { $0.side == .left }
         let right = natural.filter { $0.side == .right }
@@ -259,16 +270,25 @@ enum PeripheralIndicatorRing {
         }
 
         let angles = natural.map { angleByID[$0.agentID] ?? 0 }
+        let rooms = natural.map { room(for: $0.agentID, flags: flags) }
         // Each indicator's nearest edge sits on a circle around the fist. The circle starts just
         // clear of the fist and widens until no two indicators overlap. Neighbours are at least
         // `spacing` apart round the ring, so widening always parts them.
         var radius = atan(fistRadius / distance) + gap
         var offsets: [SIMD2<Float>] = []
         while true {
-            offsets = angles.map { offset(along: $0, clearing: radius, half: half) }
+            offsets = zip(natural, angles).map { item, angle in
+                // A drawn flag's end toward the fist is round.
+                let flag = flags[item.agentID]
+                return offset(
+                    along: angle, clearing: radius,
+                    half: flag ?? PeripheralIndicatorLayout.indicatorHalfAngles, corner: flag?.y ?? 0
+                )
+            }
             let crowded = offsets.indices.contains { i in
                 offsets.indices.contains { j in
-                    j > i && abs(offsets[i].x - offsets[j].x) < 2 * half.x && abs(offsets[i].y - offsets[j].y) < 2 * half.y
+                    let room = rooms[i] + rooms[j]
+                    return j > i && abs(offsets[i].x - offsets[j].x) < room.x && abs(offsets[i].y - offsets[j].y) < room.y
                 }
             }
             guard crowded else { break }
@@ -287,11 +307,13 @@ enum PeripheralIndicatorRing {
     }
 
     /// How far out along `angle` an indicator's center must be for its nearest edge to be
-    /// `radius` from the fist.
-    static func offset(along angle: Float, clearing radius: Float, half: SIMD2<Float>) -> SIMD2<Float> {
+    /// `radius` from the fist. `corner` is the radius its corners are rounded to.
+    static func offset(
+        along angle: Float, clearing radius: Float, half: SIMD2<Float>, corner: Float = 0
+    ) -> SIMD2<Float> {
         let direction = SIMD2(cos(angle), sin(angle))
         func clearance(_ t: Float) -> Float {
-            simd_length(simd_max(simd_abs(t * direction) - half, .zero))
+            simd_length(simd_max(simd_abs(t * direction) - (half - corner), .zero)) - corner
         }
         // Along any direction one component is at least 1/sqrt(2) of the length, so this is far enough.
         var near: Float = 0

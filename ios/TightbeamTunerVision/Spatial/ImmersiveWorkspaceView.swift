@@ -292,6 +292,7 @@ struct ImmersiveWorkspaceView: View {
                         ListItemMotionSound.itemMotionStarted(motion.event(list: .armRecents, entity: palmList))
                     }
                 )
+                .frame(width: ImmersivePalmPanel.flightWidth)
             )
         )
         rig.palmPanel.addChild(palmList)
@@ -579,6 +580,13 @@ struct ImmersiveWorkspaceView: View {
             isCarryingFromIndicator: turntableController.carriedWindow != nil,
             timestamp: CACurrentMediaTime()
         )
+        // The flags as drawn, so each sits on the circle round the fist.
+        let flags = rig.indicatorEntities.compactMapValues { indicator -> SIMD2<Float>? in
+            let size = indicator.model.flagSize
+            guard size.width > 0 else { return nil }
+            let half = SIMD2(Float(size.width), Float(size.height)) / 2 / Self.pointsPerMeter / PeripheralIndicatorLayout.distance
+            return SIMD2(atan(half.x), atan(half.y))
+        }
         turntableController.indicators.step(
             deltaTime: deltaTime,
             head: leveledHead,
@@ -586,6 +594,7 @@ struct ImmersiveWorkspaceView: View {
             windows: windows,
             otherWindows: browserWindows,
             agentList: agentList,
+            flags: flags,
             fist: fist?.hand,
             forcedFistInHead: Self.uiTestGatherFist
         )

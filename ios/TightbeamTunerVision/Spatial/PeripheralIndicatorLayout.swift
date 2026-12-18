@@ -364,7 +364,8 @@ struct ImmersiveIndicatorModel: Sendable {
 
     var items: [String: PeripheralIndicatorAnimator.Item] { animator.items }
 
-    /// `head` is the level head; `windows` and `otherWindows` are in world space. `fist` is the
+    /// `head` is the level head; `windows` and `otherWindows` are in world space. `flags` is half
+    /// the angular size of each flag as drawn, so gathered flags sit on the circle. `fist` is the
     /// hand, in world space, of a fist gathering the indicators, if any; `forcedFistInHead` stands
     /// in for one, in head space, where no hands are tracked.
     mutating func step(
@@ -374,6 +375,7 @@ struct ImmersiveIndicatorModel: Sendable {
         windows: [PeripheralWindowInput],
         otherWindows: [SpatialPanel],
         agentList: SpatialPanel?,
+        flags: [String: SIMD2<Float>] = [:],
         fist: HandJointSample?,
         forcedFistInHead: SIMD3<Float>? = nil
     ) {
@@ -403,7 +405,8 @@ struct ImmersiveIndicatorModel: Sendable {
             let gathered = PeripheralIndicatorRing.arrange(
                 natural: natural,
                 fist: fistInHead,
-                arm: arm.map { PeripheralIndicatorRing.ArmBall(center: inHead($0.center), radius: $0.radius) }
+                arm: arm.map { PeripheralIndicatorRing.ArmBall(center: inHead($0.center), radius: $0.radius) },
+                flags: flags
             )
             shown = gathered.targets
             let center = HeadSpace.angles(of: fistInHead)

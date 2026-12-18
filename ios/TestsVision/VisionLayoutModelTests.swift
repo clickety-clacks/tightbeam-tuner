@@ -359,6 +359,41 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(both.separationScale, 1, accuracy: 1e-5)
     }
 
+    // MARK: - Off-Screen Flags Gathered to a Fist
+
+    func testGatheredFlagsSpringOntoTheCircleAtTheirDrawnSize() throws {
+        let windows = [("l", Float(-110)), ("r", Float(110))].map { id, degrees in
+            let azimuth = degrees * .pi / 180
+            var transform = simd_float4x4(simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0)))
+            transform.columns.3 = SIMD4(1.5 * sin(azimuth), eyeHeight, -1.5 * cos(azimuth), 1)
+            return PeripheralWindowInput(
+                agentID: id, panel: SpatialPanel(transform: transform, lower: SIMD2(-0.3, -0.3), upper: SIMD2(0.3, 0.3))
+            )
+        }
+        let flags = ["l": SIMD2<Float>(1.6, 0.8) * (.pi / 180), "r": SIMD2<Float>(4.8, 0.8) * (.pi / 180)]
+        var model = ImmersiveIndicatorModel()
+        func settle(fist: SIMD3<Float>?) {
+            for _ in 0..<360 {
+                model.step(
+                    deltaTime: 1.0 / 90, head: head(), stiffness: ImmersiveFollowSpring.indicators.defaultStiffness,
+                    windows: windows, otherWindows: [], agentList: nil, flags: flags, fist: nil, forcedFistInHead: fist
+                )
+            }
+        }
+        settle(fist: nil)
+        XCTAssertFalse(model.isGathering)
+        settle(fist: SIMD3(0.06, -0.12, -0.42))
+        XCTAssertTrue(model.isGathering)
+        let ring = try XCTUnwrap(model.ring)
+        for (id, half) in flags {
+            let item = try XCTUnwrap(model.items[id])
+            // From the fist to the flag's nearest point; its ends are round.
+            let away = simd_abs(item.angles - ring.center) - SIMD2(half.x - half.y, 0)
+            XCTAssertEqual(simd_length(simd_max(away, .zero)) - half.y, ring.radius, accuracy: 0.1 * .pi / 180, id)
+            XCTAssertEqual(item.distance, ring.distance, accuracy: 1e-3)
+        }
+    }
+
     // MARK: - Room Among Windows That Already Overlap
 
     func testOpeningAWindowLeavesWindowsThatAlreadyOverlapEachOtherAlone() throws {
