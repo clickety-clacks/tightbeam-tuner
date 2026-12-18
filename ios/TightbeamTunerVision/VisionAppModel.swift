@@ -70,6 +70,8 @@ final class VisionAppModel {
     /// The web page on the right of the window outside the Immersive Space, in place of a chat.
     private(set) var shownPage: BrowserWindowRequest?
     var isImmersiveActive = false
+    /// The system has been asked to open the Immersive Space and has not answered yet.
+    private(set) var isOpeningImmersive = false
     /// The window to bring in front in the Immersive Space: an agent ID, or a browser window's key.
     var pendingFocusAgentID: String?
     var showingSettings = false
@@ -97,6 +99,9 @@ final class VisionAppModel {
     @ObservationIgnored private(set) var immersiveVisit = 0
     /// The last visit that ended, which can be before the system reports that it opened.
     @ObservationIgnored private var endedImmersiveVisit = 0
+    /// The agent chosen in the list when the visit began. Opening an agent in the Immersive Space
+    /// chooses it too.
+    @ObservationIgnored private var selectedIDBeforeImmersive: String?
     /// Each open web page, kept here so the page, its history and anything typed in it carry over
     /// when it moves between the window outside and the Immersive Space.
     @ObservationIgnored private var browserPages: [UUID: BrowserPage] = [:]
@@ -282,11 +287,6 @@ final class VisionAppModel {
         repliedFeed.markOpened(agentID)
     }
 
-    /// The open chats, the most recently used one first.
-    var openChatIDsByRecentUse: [String] {
-        chatUseOrder.filter(openChatIDs.contains)
-    }
-
     private func noteChatUse(_ agentID: String) {
         chatUseOrder.removeAll { $0 == agentID }
         chatUseOrder.insert(agentID, at: 0)
@@ -349,9 +349,13 @@ final class VisionAppModel {
     }
 
     /// The chat or page on the right joins the windows floating in the Immersive Space, in front.
-    /// Windows left open there on earlier visits are still there.
-    func prepareToEnterImmersive() {
+    /// Windows left open there on earlier visits are still there. Gives the new visit's number, or
+    /// nil while a visit is already opening or open, as after a second tap on the button.
+    func prepareToEnterImmersive() -> Int? {
+        guard !isOpeningImmersive, !isImmersiveActive else { return nil }
+        isOpeningImmersive = true
         immersiveVisit += 1
+        selectedIDBeforeImmersive = store.selectedID
 #if DEBUG
         // UI tests of the layout need several chats floating, which take several visits to collect.
         // The pages at the addresses in `TUNER_UITEST_FLOAT_PAGES` go behind them.
@@ -367,35 +371,44 @@ final class VisionAppModel {
         } else if let agent = store.selectedAgent, chatURL(for: agent.id) != nil {
             openAgent(agent)
         }
+        return immersiveVisit
     }
 
-    /// The Immersive Space opened for `visit`, and the window outside closes while it is open.
-    /// False when the visit has ended already, as when the Digital Crown is pressed while the space
-    /// is coming up: the window then stays.
-    func didEnterImmersive(visit: Int) -> Bool {
-        guard visit == immersiveVisit, endedImmersiveVisit != visit else { return false }
+    /// The system answered for `visit`. True when the Immersive Space is open, and the window
+    /// outside closes while it is. The window stays when the space did not open, or when the visit
+    /// has ended already, as when the Digital Crown is pressed while the space is coming up.
+    func didEnterImmersive(visit: Int, opened: Bool) -> Bool {
+        isOpeningImmersive = false
+        guard opened, endedImmersiveVisit != visit else {
+            endedImmersiveVisit = visit
+            isImmersiveActive = false
+            return false
+        }
         isImmersiveActive = true
         isWindowClosedForImmersive = true
+        // No chat is shown outside now, so replies to the one that was are listed again.
+        repliedFeed.updateShownSessionKey(nil)
         return true
     }
 
     /// Ends `visit`, unless it has ended already or the next visit has begun since. True when the
     /// window outside had closed for it, so the window comes back exactly once whether the person
     /// left with the button or the system ended the space. The window then shows what was used last
-    /// in the Immersive Space; with nothing open there, it keeps the chat it had.
+    /// in the Immersive Space; with nothing open there, it keeps the chat or page it had.
     func takeWindowReturn(from visit: Int) -> Bool {
         guard visit == immersiveVisit, endedImmersiveVisit != visit else { return false }
         endedImmersiveVisit = visit
         isImmersiveActive = false
         guard isWindowClosedForImmersive else { return false }
         isWindowClosedForImmersive = false
-        if let key = openWindowKeysByRecentUse.first {
-            if let request = browserRequest(forWindowKey: key) {
-                showPage(request)
-            } else if store.agents.contains(where: { $0.id == key }) {
-                showSelectedChat()
-                store.selectedID = key
-            }
+        let lastUsed = openWindowKeysByRecentUse.first
+        if let lastUsed, let request = browserRequest(forWindowKey: lastUsed) {
+            showPage(request)
+        } else if let lastUsed, store.agents.contains(where: { $0.id == lastUsed }) {
+            showSelectedChat()
+            store.selectedID = lastUsed
+        } else {
+            store.selectedID = selectedIDBeforeImmersive
         }
         return true
     }
