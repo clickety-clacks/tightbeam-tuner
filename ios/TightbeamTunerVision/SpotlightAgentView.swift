@@ -389,7 +389,7 @@ struct SpotlightAgentView: View {
                 .foregroundStyle(Color.nordicSecondaryText)
                 .padding(.horizontal, 8)
 
-            VStack(spacing: 4) {
+            LazyVStack(spacing: 4) {
                 if let queryURL {
                     webRow(title: "Open in Browser", url: queryURL, systemImage: "safari") {
                         openAddress(queryURL)

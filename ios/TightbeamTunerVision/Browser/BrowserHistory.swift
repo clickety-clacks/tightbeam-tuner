@@ -43,16 +43,23 @@ final class BrowserHistory {
         save()
     }
 
-    /// Past pages with every word of `query` in their title or address, the latest first.
+    /// Past pages with every word of `query` in their title or address, the latest first. The
+    /// `https://` that every address starts with doesn't count, typed or not.
     func matching(_ query: String) -> [Entry] {
         let words = query.split(whereSeparator: \.isWhitespace)
+            .map { Self.withoutScheme(String($0)) }.filter { !$0.isEmpty }
         guard !words.isEmpty else { return [] }
         return entries.filter { entry in
-            words.allSatisfy { word in
-                entry.url.absoluteString.localizedCaseInsensitiveContains(word)
+            let address = Self.withoutScheme(entry.url.absoluteString)
+            return words.allSatisfy { word in
+                address.localizedCaseInsensitiveContains(word)
                     || entry.title?.localizedCaseInsensitiveContains(word) == true
             }
         }
+    }
+
+    private static func withoutScheme(_ address: String) -> String {
+        address.replacing(/^https?:\/\//.ignoresCase(), with: "")
     }
 
     private func save() {

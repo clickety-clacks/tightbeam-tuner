@@ -57,7 +57,7 @@ struct BrowserWindowView: View {
 ///
 /// The Immersive Space shows no menus, so selecting text in the page offers no Copy and holding in
 /// a field offers no Paste. The bar's Copy copies the page's selected text, and its Paste pastes
-/// into the page's field being typed in.
+/// into the page's field being typed in. With a pop-up open over the page, both act on the pop-up.
 struct BrowserPanelView: View {
     let page: BrowserPage
 
@@ -71,10 +71,10 @@ struct BrowserPanelView: View {
                 if page.isLoading {
                     BrowserStopButton(page: page)
                 }
-                Button { page.webView.copy(nil) } label: {
+                Button { (page.popup ?? page).webView.copy(nil) } label: {
                     Label("Copy", systemImage: "doc.on.doc")
                 }
-                Button { page.webView.paste(nil) } label: {
+                Button { (page.popup ?? page).webView.paste(nil) } label: {
                     Label("Paste", systemImage: "doc.on.clipboard")
                 }
                 BrowserOpenInSafariButton(page: page)
@@ -345,8 +345,8 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// A window the page opens with script opens over it, keeping its link to the page, which
-    /// sign-ins through Google, Apple and other single sign-on pop-ups need to report back. A link
-    /// that asks for a new window opens in this one.
+    /// sign-ins through a pop-up need to report back. A link that asks for a new window opens in
+    /// this one.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if action.navigationType == .other && opener == nil {
