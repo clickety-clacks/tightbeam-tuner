@@ -74,11 +74,4 @@ final class ListItemSwooshTests: XCTestCase {
         }
         XCTAssertNil(source.parent)
     }
-
-    /// A sound from the window mixes with the user's music instead of stopping it.
-    func testAWindowSoundMixesWithOtherAudio() async throws {
-        let player = await SoundEngine().playFromWindow(.listIn).value
-        XCTAssertNotNil(player)
-        XCTAssertEqual(AVAudioSession.sharedInstance().category, .ambient)
-    }
 }

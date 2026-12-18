@@ -203,8 +203,7 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertTrue(model.openWindowKeys.isEmpty)
         XCTAssertFalse(model.takeWindowReturn(from: model.immersiveVisit), "No visit to come back from")
 
-        model.prepareToEnterImmersive()
-        XCTAssertTrue(model.didEnterImmersive(visit: model.immersiveVisit))
+        XCTAssertTrue(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive()), opened: true))
         XCTAssertEqual(model.openChatIDs, [agentA.id])
         model.openAgent(agentB)
         model.openAgent(agentC)
@@ -219,8 +218,7 @@ final class VisionCoreTests: XCTestCase {
         // Choosing another chat outside closes nothing in Immersive, and it joins them, in front.
         store.selectedID = agentA.id
         model.closeChatWindow(for: agentA.id)
-        model.prepareToEnterImmersive()
-        XCTAssertTrue(model.didEnterImmersive(visit: model.immersiveVisit))
+        XCTAssertTrue(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive()), opened: true))
         XCTAssertEqual(Set(model.openChatIDs), [agentA.id, agentB.id, agentC.id])
         XCTAssertEqual(model.openWindowKeysByRecentUse.first, agentA.id)
 
@@ -235,12 +233,42 @@ final class VisionCoreTests: XCTestCase {
 
         // A visit that ends while the space is still opening, as when the Digital Crown is pressed
         // then, leaves the window open however late the system says the space opened.
-        model.prepareToEnterImmersive()
+        let cut = try XCTUnwrap(model.prepareToEnterImmersive())
         model.isImmersiveActive = true
-        XCTAssertFalse(model.takeWindowReturn(from: model.immersiveVisit), "The window never closed")
-        XCTAssertFalse(model.didEnterImmersive(visit: model.immersiveVisit))
+        XCTAssertFalse(model.takeWindowReturn(from: cut), "The window never closed")
+        XCTAssertFalse(model.didEnterImmersive(visit: cut, opened: true))
         XCTAssertFalse(model.isImmersiveActive)
         XCTAssertFalse(model.isWindowClosedForImmersive)
+
+        // Neither does a space that did not open, and the button works again.
+        XCTAssertFalse(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive()), opened: false))
+        XCTAssertFalse(model.isImmersiveActive)
+
+        // A second tap while the space is opening, before or after it is there, changes nothing.
+        let visit = try XCTUnwrap(model.prepareToEnterImmersive())
+        XCTAssertNil(model.prepareToEnterImmersive())
+        model.isImmersiveActive = true
+        XCTAssertNil(model.prepareToEnterImmersive())
+        XCTAssertTrue(model.didEnterImmersive(visit: visit, opened: true))
+        XCTAssertNil(model.prepareToEnterImmersive())
+        XCTAssertTrue(model.isWindowClosedForImmersive)
+
+        // An agent opened and closed there does not replace the chat the window had.
+        model.openAgent(agentB)
+        for id in model.openChatIDs { model.closeChatWindow(for: id) }
+        XCTAssertTrue(model.takeWindowReturn(from: visit))
+        XCTAssertEqual(store.selectedID, agentA.id)
+
+        // Nor a page it had, and no agent is left chosen in the list, where choosing it again
+        // would do nothing.
+        let page = model.openBrowser(try XCTUnwrap(URL(string: "https://example.com")))
+        XCTAssertTrue(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive()), opened: true))
+        model.openAgent(agentB)
+        for id in model.openChatIDs { model.closeChatWindow(for: id) }
+        model.closeBrowser(page.windowKey)
+        XCTAssertTrue(model.takeWindowReturn(from: model.immersiveVisit))
+        XCTAssertEqual(model.shownPage, page)
+        XCTAssertNil(store.selectedID)
     }
 
     /// A typed address shows on the right outside Immersive, becomes a panel on entering, and comes
@@ -266,8 +294,7 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertFalse(model.browserPage(for: first) === page)
 
         let shown = model.browserPage(for: second)
-        model.prepareToEnterImmersive()
-        XCTAssertTrue(model.didEnterImmersive(visit: model.immersiveVisit))
+        XCTAssertTrue(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive()), opened: true))
         XCTAssertEqual(model.openBrowsers.map(\.id), [second.id])
         XCTAssertTrue(model.browserPage(for: second) === shown)
 

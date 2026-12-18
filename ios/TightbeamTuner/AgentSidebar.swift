@@ -368,6 +368,9 @@ struct AgentSidebar: View {
         // The sidebar placement shows no field on visionOS. Here the field also takes web addresses.
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: "Search agents or URL")
+        // A web address is typed as it is.
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
 #else
         .searchable(text: $query, placement: .sidebar, prompt: "Filter agents")
 #endif

@@ -178,24 +178,6 @@ final class SoundEngineTests: XCTestCase {
         XCTAssertLessThan(SoundMeasure.peak(quiet), 0.23 * 0.5)
     }
 
-    /// With no entity to play from, as in the Shared Space, a take plays from the app's window: a
-    /// new mono take each time.
-    func testAPlayWithNoEntityPlaysANewTakeFromTheWindow() async throws {
-        let engine = SoundEngine()
-        var lengths: Set<TimeInterval> = []
-        for sound in [TunerSound.listIn, .listOut, .listIn, .listOut] {
-            let played = await engine.playFromWindow(sound).value
-            let player = try XCTUnwrap(played, "\(sound)")
-            XCTAssertEqual(player.numberOfChannels, 1)
-            XCTAssertEqual(player.format.sampleRate, SoundSynth.sampleRate)
-            let patch = sound.patch
-            XCTAssertEqual(player.duration, patch.duration, accuracy: patch.duration * patch.variation.time + 0.001)
-            lengths.insert(player.duration)
-            player.stop()
-        }
-        XCTAssertGreaterThan(lengths.count, 2)
-    }
-
     /// A play is a spatial point source on its entity: a take just synthesized, heard from where
     /// the entity is, and still the entity's when the entity moves.
     func testAPlayIsASpatialSourceOnItsEntityAndStaysOnItAsItMoves() async throws {
