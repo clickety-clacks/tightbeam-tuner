@@ -1,7 +1,7 @@
 import XCTest
 
-/// Web links in a chat open in Tuner's own browser windows, never in Safari, and opening one in
-/// Immersive does not leave it. Pages come from a small HTTP server in this runner, so nothing
+/// Web links in a chat open in Tuner's own browser, never in Safari: on the right of the window in
+/// place of the chat, or in Immersive in a window there, without leaving it. Pages come from a small HTTP server in this runner, so nothing
 /// leaves the machine.
 @MainActor
 final class VisionChatLinksUITests: XCTestCase {
@@ -32,10 +32,7 @@ final class VisionChatLinksUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchArguments += UITestChat.seededDefaults()
         app.launch()
-        let search = app.textFields["Search agents or URL"]
-        XCTAssertTrue(search.waitForExistence(timeout: 20))
-        search.tap()
-        search.typeText("Copy\n")
+        chooseAgent()
         XCTAssertTrue(app.staticTexts["Chat with links"].waitForExistence(timeout: 20))
     }
 
@@ -58,13 +55,13 @@ final class VisionChatLinksUITests: XCTestCase {
         XCTAssertTrue(immersive.waitForExistence(timeout: 10))
         immersive.tap()
         XCTAssertTrue(waitFor(timeout: 40) { visits.chatLoads > sharedLoad }, "The chat did not open in Immersive")
-        XCTAssertTrue(waitFor(timeout: 20) { !immersive.exists }, "The agent list did not give way to Immersive")
+        XCTAssertTrue(waitFor(timeout: 20) { !immersive.exists }, "The window did not give way to Immersive")
 
         visits.followLink()
         XCTAssertTrue(waitFor(timeout: 30) { visits.opened == ["plain"] }, "Opened: \(visits.opened)")
         XCTAssertFalse(waitFor(timeout: 5) { safari.state == .runningForeground || app.state != .runningForeground },
                        "The link left Tuner")
-        // Leaving Immersive brings the agent list back.
+        // Leaving Immersive brings the window back.
         XCTAssertFalse(immersive.exists)
     }
 
@@ -83,9 +80,17 @@ final class VisionChatLinksUITests: XCTestCase {
         let address = app.textFields["BrowserAddress"]
         XCTAssertTrue(address.waitForExistence(timeout: 5))
         XCTAssertEqual(address.value as? String, server.url("/linked?kind=\(kind)").absoluteString)
-        // The chat itself stays where it was.
-        XCTAssertTrue(app.staticTexts["Chat with links"].exists)
         XCTAssertNotEqual(safari.state, .runningForeground)
+        // Choosing the agent goes back to its chat.
+        chooseAgent()
+        XCTAssertTrue(app.staticTexts["Chat with links"].waitForExistence(timeout: 20))
+        XCTAssertFalse(address.exists)
+    }
+
+    private func chooseAgent() {
+        let agent = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
+        XCTAssertTrue(agent.waitForExistence(timeout: 20))
+        agent.tap()
     }
 
     private func waitFor(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {

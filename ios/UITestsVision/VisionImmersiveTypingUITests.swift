@@ -35,12 +35,12 @@ final class VisionImmersiveTypingUITests: XCTestCase {
 
             // Everything outside closes for the visit. The system can bring a window back a moment
             // later, which Tuner closes again: one left open takes the keyboard.
-            let list = app.textFields["Search agents or URL"]
+            let list = app.searchFields["Search agents or URL"]
             XCTAssertTrue(waitFor(timeout: 20) { !list.exists }, "Visit \(visit): the list did not close")
             sleep(3)
             XCTAssertFalse(list.exists, "Visit \(visit): the list is open in Immersive")
 
-            // The simulator attaches its keyboard at an app's first key press and can drop that key.
+            // The first key typed into an Immersive field after a launch can be lost, in any app.
             if visit == 1 { app.typeKey(.delete, modifierFlags: []) }
             for key in Self.word + "\n" {
                 app.typeKey(XCUIKeyboardKey(rawValue: String(key)), modifierFlags: [])

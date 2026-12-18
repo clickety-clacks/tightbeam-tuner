@@ -116,7 +116,6 @@ final class VisionCoreTests: XCTestCase {
         // Opening agents does not add idle agents to Replies (no Recent section).
         model.openAgent(idleAgent)
         model.openAgent(openAgent)
-        model.markSharedWindowOpened(openAgent.id)
         XCTAssertNil(model.repliedFeed.shownSessionKey)
         XCTAssertTrue(model.repliesAgents.isEmpty)
 
@@ -184,52 +183,105 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertEqual(model.flameState(for: agent.id), .none)
     }
 
-    func testSharedAndImmersiveWindowTrackingPreservesOpenChatsAcrossTransition() throws {
+    /// Entering Immersive floats the chat on the right beside those left there before; leaving
+    /// brings back one window showing what was used last in Immersive.
+    func testOneWindowAndImmersiveTradeTheChatInUse() throws {
         let (defaults, suite) = try makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let store = TunerStore(defaults: defaults)
-        let feed = RepliedFeed(defaults: defaults)
+        store.connection = makeConnection()
         let agentA = try decodeAgent(id: "agent:a", name: "Agent A")
         let agentB = try decodeAgent(id: "agent:b", name: "Agent B")
-        store.agents = [agentA, agentB]
+        let agentC = try decodeAgent(id: "agent:c", name: "Agent C")
+        store.agents = [agentA, agentB, agentC]
+        let model = VisionAppModel(store: store, repliedFeed: RepliedFeed(defaults: defaults), defaults: defaults)
 
-        let model = VisionAppModel(store: store, repliedFeed: feed, defaults: defaults)
-        model.openAgent(agentA)
+        // Choosing chats outside Immersive floats nothing.
+        store.selectedID = agentA.id
+        model.showSelectedChat()
+        XCTAssertTrue(model.openWindowKeys.isEmpty)
+        XCTAssertFalse(model.takeWindowReturn(from: model.immersiveVisit), "No visit to come back from")
+
+        model.prepareToEnterImmersive()
+        XCTAssertTrue(model.didEnterImmersive(visit: model.immersiveVisit))
+        XCTAssertEqual(model.openChatIDs, [agentA.id])
         model.openAgent(agentB)
-        model.openAgent(agentA) // duplicate open keeps single entry
-        XCTAssertEqual(model.openChatIDs, ["agent:a", "agent:b"])
-        XCTAssertEqual(model.pendingFocusAgentID, "agent:a")
+        model.openAgent(agentC)
+        model.recordWindowInteraction(for: agentB.id)
 
-        // Immersive puts the chat used last in front, whichever was opened last.
-        XCTAssertEqual(model.openChatIDsByRecentUse, ["agent:a", "agent:b"])
-        model.recordWindowInteraction(for: "agent:b")
-        XCTAssertEqual(model.openChatIDsByRecentUse, ["agent:b", "agent:a"])
+        // The window comes back once, showing the chat used last.
+        XCTAssertTrue(model.takeWindowReturn(from: model.immersiveVisit))
+        XCTAssertFalse(model.takeWindowReturn(from: model.immersiveVisit))
+        XCTAssertFalse(model.isImmersiveActive)
+        XCTAssertEqual(store.selectedID, agentB.id)
 
-        // Entering Immersive suppresses shared window disappearance from wiping openChatIDs.
-        model.beginEnteringImmersive()
-        XCTAssertFalse(model.takeSharedWindowRestore())
-        model.finishEnteringImmersive()
-        model.markSharedWindowClosed("agent:a")
-        model.markSharedWindowClosed("agent:b")
-        XCTAssertEqual(model.openChatIDs, ["agent:a", "agent:b"])
+        // Choosing another chat outside closes nothing in Immersive, and it joins them, in front.
+        store.selectedID = agentA.id
+        model.closeChatWindow(for: agentA.id)
+        model.prepareToEnterImmersive()
+        XCTAssertTrue(model.didEnterImmersive(visit: model.immersiveVisit))
+        XCTAssertEqual(Set(model.openChatIDs), [agentA.id, agentB.id, agentC.id])
+        XCTAssertEqual(model.openWindowKeysByRecentUse.first, agentA.id)
 
-        // Closing explicitly inside Immersive removes the window.
-        model.closeChatWindow(for: "agent:b")
-        XCTAssertEqual(model.openChatIDs, ["agent:a"])
+        // The first visit's late end leaves the second one alone.
+        XCTAssertFalse(model.takeWindowReturn(from: model.immersiveVisit - 1))
+        XCTAssertTrue(model.isImmersiveActive)
 
-        // The Shared Space windows are restored once per visit, however the space ended.
-        XCTAssertNil(model.takeNextChatToRestore())
-        XCTAssertTrue(model.takeSharedWindowRestore())
-        XCTAssertFalse(model.takeSharedWindowRestore())
-        XCTAssertEqual(model.takeNextChatToRestore(), "agent:a")
-        XCTAssertNil(model.takeNextChatToRestore())
+        // With nothing left open, the chat chosen before stays.
+        for id in model.openChatIDs { model.closeChatWindow(for: id) }
+        XCTAssertTrue(model.takeWindowReturn(from: model.immersiveVisit))
+        XCTAssertEqual(store.selectedID, agentA.id)
 
-        // Exiting Immersive restores normal Shared Space close tracking.
-        model.beginExitingImmersive()
-        model.finishExitingImmersive(model.immersiveVisit)
-        model.markSharedWindowClosed("agent:a")
-        XCTAssertTrue(model.openChatIDs.isEmpty)
+        // A visit that ends while the space is still opening, as when the Digital Crown is pressed
+        // then, leaves the window open however late the system says the space opened.
+        model.prepareToEnterImmersive()
+        model.isImmersiveActive = true
+        XCTAssertFalse(model.takeWindowReturn(from: model.immersiveVisit), "The window never closed")
+        XCTAssertFalse(model.didEnterImmersive(visit: model.immersiveVisit))
+        XCTAssertFalse(model.isImmersiveActive)
+        XCTAssertFalse(model.isWindowClosedForImmersive)
+    }
+
+    /// A typed address shows on the right outside Immersive, becomes a panel on entering, and comes
+    /// back on the right with its history when it was used last.
+    func testPageMovesBetweenTheWindowAndImmersive() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TunerStore(defaults: defaults)
+        store.connection = makeConnection()
+        let agent = try decodeAgent(id: "agent:a", name: "Agent A")
+        store.agents = [agent]
+        let model = VisionAppModel(store: store, repliedFeed: RepliedFeed(defaults: defaults), defaults: defaults)
+        store.selectedID = agent.id
+
+        let first = model.openBrowser(try XCTUnwrap(URL(string: "https://example.com/one")))
+        XCTAssertEqual(model.shownPage?.id, first.id)
+        XCTAssertNil(store.selectedID)
+        XCTAssertTrue(model.openBrowsers.isEmpty)
+
+        // A second address replaces the page; only the one shown is kept.
+        let page = model.browserPage(for: first)
+        let second = model.openBrowser(try XCTUnwrap(URL(string: "https://example.com/two")))
+        XCTAssertFalse(model.browserPage(for: first) === page)
+
+        let shown = model.browserPage(for: second)
+        model.prepareToEnterImmersive()
+        XCTAssertTrue(model.didEnterImmersive(visit: model.immersiveVisit))
+        XCTAssertEqual(model.openBrowsers.map(\.id), [second.id])
+        XCTAssertTrue(model.browserPage(for: second) === shown)
+
+        XCTAssertTrue(model.takeWindowReturn(from: model.immersiveVisit))
+        XCTAssertEqual(model.shownPage?.id, second.id)
+        XCTAssertTrue(model.browserPage(for: second) === shown)
+
+        // Choosing a chat takes the right side back; the page stays in Immersive.
+        store.selectedID = agent.id
+        model.showSelectedChat()
+        XCTAssertNil(model.shownPage)
+        XCTAssertTrue(model.browserPage(for: second) === shown)
+        model.closeBrowser(second.windowKey)
+        XCTAssertTrue(model.openBrowsers.isEmpty)
     }
 
     func testInteractionLeavesReplyStateAloneUnlessAReplyIsUnread() throws {
@@ -346,44 +398,6 @@ final class VisionCoreTests: XCTestCase {
 
         _ = try? await page.evaluateJavaScript(ChatWebView.releaseReadsScript)
         try await waitUntil { await Self.value("!!settled['read-marker-set']", in: page) }
-    }
-
-    /// A Shared Space browser window that goes to the background and comes back shows the same
-    /// page its controls drive: the page the model hands to the window bar and the Immersive panel.
-    func testBrowserWindowKeepsItsPageThroughTheBackground() async throws {
-        let (defaults, suite) = try makeDefaults()
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let model = VisionAppModel(store: TunerStore(defaults: defaults), repliedFeed: RepliedFeed(defaults: defaults),
-                                   defaults: defaults)
-        let request = model.openBrowser(try XCTUnwrap(URL(string: "https://browser.example.test/")))
-        func scene(_ phase: ScenePhase) -> some View {
-            VisionBrowserSceneView(model: model, request: request).environment(\.scenePhase, phase)
-        }
-        let window = try makeWindow()
-        let host = UIHostingController(rootView: scene(.active))
-        window.rootViewController = host
-        window.isHidden = false
-        defer { window.rootViewController = UIViewController() }
-        func shownWebView() -> WKWebView? {
-            func find(_ view: UIView) -> WKWebView? {
-                (view as? WKWebView) ?? view.subviews.lazy.compactMap(find).first
-            }
-            return find(window)
-        }
-        try await waitUntil { shownWebView() != nil }
-        let shown = try XCTUnwrap(shownWebView())
-        XCTAssertTrue(shown === model.browserPage(for: request).webView)
-
-        // In the background the window counts as closed, as chat windows do.
-        host.rootView = scene(.background)
-        try await waitUntil { model.openBrowsers.isEmpty }
-
-        host.rootView = scene(.active)
-        try await waitUntil { model.openBrowsers.map(\.id) == [request.id] }
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(shownWebView() === shown, "The window kept its page")
-        XCTAssertTrue(model.browserPage(for: request).webView === shown,
-                      "The page the window bar and Immersive panel use is the page on screen")
     }
 
     private static func value(_ script: String, in page: WKWebView) async -> Bool {

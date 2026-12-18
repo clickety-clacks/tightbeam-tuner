@@ -11,7 +11,7 @@ final class ArmListPresence {
 
 /// The arm list: shown beside a hand held open with its palm toward the face. Up to five recently
 /// opened agents, in white text inside a thin rounded border with nothing filled in behind it. Tapping one opens or
-/// focuses its chat window. Replies are in the Shared Space list and the off-screen indicators.
+/// focuses its chat window. Replies are in the list of the window outside and the off-screen indicators.
 ///
 /// As the list shows, its rows fade in while flying out from the arm to their places, top row
 /// first; as it hides, they fly back into the arm, bottom row first.

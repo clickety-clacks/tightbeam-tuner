@@ -1,6 +1,6 @@
 import XCTest
 
-/// The chat zoom scales whole chat pages, text included, in every open chat window. The keys that
+/// The chat zoom scales whole chat pages, text included, in every chat. The keys that
 /// change it (Command-plus, Command-minus, Command-0) cannot be sent here: the visionOS simulator
 /// drops the Command key. So the zoom is set as saved defaults, as the keys save it, and read when
 /// the windows open.
@@ -21,10 +21,10 @@ final class VisionChatZoomUITests: XCTestCase {
         server?.stop()
     }
 
-    func testSavedZoomScalesTextAndLayoutInEveryChatWindow() throws {
-        let normal = try openTwoChats(zoom: "1")
+    func testSavedZoomScalesTextAndLayoutInEveryChat() throws {
+        let normal = try chatFrames(zoom: "1")
         app.terminate()
-        let zoomed = try openTwoChats(zoom: "1.5")
+        let zoomed = try chatFrames(zoom: "1.5")
         for (before, after) in zip(normal, zoomed) {
             XCTAssertEqual(after.height / before.height, 1.5, accuracy: 0.08, "Text: \(before) -> \(after)")
             XCTAssertEqual(after.width / before.width, 1.5, accuracy: 0.08, "Text: \(before) -> \(after)")
@@ -32,26 +32,22 @@ final class VisionChatZoomUITests: XCTestCase {
         }
     }
 
-    /// The reply's frame in each of two chat windows.
-    private func openTwoChats(zoom: String) throws -> [CGRect] {
+    /// The reply's frame in each of two agents' chats, chosen one after the other in the list.
+    private func chatFrames(zoom: String) throws -> [CGRect] {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: [Self.secondAgent])
         app.launchArguments += ["-chatPageZoom", zoom]
         app.launch()
-        let replies = app.staticTexts.matching(identifier: UITestChat.replyText)
-        if !waitFor(timeout: 8, { replies.count == 2 }) {
-            for query in ["Copy", "Zoom"] {
-                let search = app.textFields["Search agents or URL"]
-                XCTAssertTrue(search.waitForExistence(timeout: 20))
-                search.tap()
-                search.typeText(query + "\n")
-                sleep(3)
-            }
+        return try [UITestChat.agentName, Self.secondAgent].map { name in
+            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 20))
+            row.tap()
+            let reply = app.staticTexts[UITestChat.replyText]
+            XCTAssertTrue(waitFor { reply.exists }, "Expected \(name)'s chat")
+            sleep(2)
+            return reply.frame
         }
-        XCTAssertTrue(waitFor { replies.count == 2 }, "Expected two chat windows")
-        sleep(2)
-        return replies.allElementsBoundByIndex.map(\.frame)
     }
 
     private func waitFor(timeout: TimeInterval = 15, _ condition: () -> Bool) -> Bool {

@@ -1,6 +1,6 @@
 import XCTest
 
-/// Pages opened in browser windows come back as suggestions in the agent list's search field, by
+/// Pages opened in the browser come back as suggestions in the agent list's search field, by
 /// title or by address, also after Tuner quits and opens again. Pages come from a small HTTP
 /// server in this runner, so nothing leaves the machine. The simulator does not expose the
 /// Immersive Space's search field to UI tests.
@@ -32,7 +32,7 @@ final class VisionBrowserHistoryUITests: XCTestCase {
 
     func testVisitedPageIsSuggestedByTitleAndAddressAcrossLaunches() throws {
         app.launch()
-        let search = app.textFields["Search agents or URL"]
+        let search = app.searchFields["Search agents or URL"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         search.tap()
 
@@ -44,21 +44,26 @@ final class VisionBrowserHistoryUITests: XCTestCase {
 
         search.typeText(server.url("/visited-\(token)").absoluteString + "\n")
         XCTAssertTrue(app.staticTexts["Page worth finding again"].waitForExistence(timeout: 20))
-        let addresses = app.textFields.matching(identifier: "BrowserAddress")
-        XCTAssertTrue(waitFor { addresses.count == 1 })
 
         // By title: words of it in any order, in any case.
-        app.buttons["Show Agents"].firstMatch.tap()
-        XCTAssertTrue(search.waitForExistence(timeout: 20))
         search.tap()
         search.typeText("page \(token.uppercased())")
         XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
         XCTAssertTrue(suggestion.label.contains("Visited \(token) Page"), suggestion.label)
         attachScreenshot("history-by-title")
 
-        // Choosing it opens the page in a window of its own.
+        // Choosing it opens the page again, in place of the chat chosen meanwhile.
+        clear(search)
+        let agent = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
+        XCTAssertTrue(agent.waitForExistence(timeout: 10))
+        agent.tap()
+        let page = app.staticTexts["Page worth finding again"]
+        XCTAssertTrue(waitFor { !page.exists })
+        search.tap()
+        search.typeText("page \(token)")
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
         suggestion.tap()
-        XCTAssertTrue(waitFor(timeout: 20) { addresses.count == 2 })
+        XCTAssertTrue(page.waitForExistence(timeout: 20))
 
         // By address, after Tuner quits and opens again.
         app.terminate()
@@ -72,7 +77,7 @@ final class VisionBrowserHistoryUITests: XCTestCase {
 
         // Return opens the best suggestion when no agent matches.
         search.typeText("\n")
-        XCTAssertTrue(app.staticTexts["Page worth finding again"].waitForExistence(timeout: 20))
+        XCTAssertTrue(page.waitForExistence(timeout: 20))
     }
 
     private func clear(_ field: XCUIElement) {

@@ -10,7 +10,7 @@ final class ListItemSwooshTests: XCTestCase {
     private func event(
         _ list: ListItemMotionEvent.List,
         _ direction: ListItemMotionEvent.Direction,
-        on entity: Entity?,
+        on entity: Entity,
         from: SIMD3<Float> = [0, -0.04, 0],
         to: SIMD3<Float> = [0, 0.06, 0]
     ) -> ListItemMotionEvent {
@@ -80,15 +80,5 @@ final class ListItemSwooshTests: XCTestCase {
         let player = await SoundEngine().playFromWindow(.listIn).value
         XCTAssertNotNil(player)
         XCTAssertEqual(AVAudioSession.sharedInstance().category, .ambient)
-    }
-
-    /// The Shared Space has no entity to carry the sound, so the swoosh plays from the window.
-    func testASharedSpaceItemSwooshesFromTheWindow() {
-        var played: [(sound: TunerSound, entity: Entity?)] = []
-        let engine = SoundEngine(output: { sound, entity, _ in played.append((sound, entity)) })
-        ListItemSwoosh.play(event(.sharedSpaceSearch, .appear, on: nil), engine: engine)
-        ListItemSwoosh.play(event(.sharedSpaceSearch, .disappear, on: nil), engine: engine)
-        XCTAssertEqual(played.map(\.sound), [.listIn, .listOut])
-        XCTAssertTrue(played.allSatisfy { $0.entity == nil })
     }
 }
