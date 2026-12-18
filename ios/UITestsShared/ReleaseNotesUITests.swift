@@ -94,9 +94,12 @@ final class ReleaseNotesUITests: XCTestCase {
     }
 
     private func attachScreenshot(of app: XCUIApplication, named name: String) {
+        // A UI test cannot take screenshots on visionOS.
+#if !os(visionOS)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+#endif
     }
 }
