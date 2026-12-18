@@ -3,8 +3,10 @@ import XCTest
 /// The Immersive Space's layout in the running app: a page's window opens in front, popping in as
 /// the window it covers moves aside; it is dragged over a neighbour, which peeks out and springs
 /// back; then two fists turn, raise and flick the turntable outward. The app plays the hands
-/// itself (`UITestLayoutScript`), and the Immersive Space's panels are not exposed to UI tests, so
-/// the result is seen in the sequence of screenshots attached to the test.
+/// itself (`UITestLayoutScript`). It checks only that the app is still running afterwards: the
+/// Immersive Space's panels are not exposed to UI tests, and a UI test's screenshots are blank on
+/// visionOS. To see the layout move, record the simulator with
+/// `xcrun simctl io <device> recordVideo` while this test runs.
 @MainActor
 final class VisionLayoutUITests: XCTestCase {
     private var server: PageServer!
@@ -48,14 +50,8 @@ final class VisionLayoutUITests: XCTestCase {
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 10))
         immersive.tap()
-        let start = Date()
-        while Date().timeIntervalSince(start) < 32 {
-            let name = String(format: "layout-%05.2f", Date().timeIntervalSince(start))
-            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot(), quality: .medium)
-            attachment.name = name
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
+        // The script's 21.5 seconds, then time for everything to come to rest.
+        sleep(32)
         XCTAssertEqual(app.state, .runningForeground)
     }
 
