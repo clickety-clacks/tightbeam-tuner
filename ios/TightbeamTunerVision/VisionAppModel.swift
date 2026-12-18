@@ -94,6 +94,8 @@ final class VisionAppModel {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var feedTask: Task<Void, Never>?
     @ObservationIgnored private var planUsageTask: Task<Void, Never>?
+    @ObservationIgnored private var planUsageRead: Task<Void, Never>?
+    @ObservationIgnored private var planUsageExpiry: Task<Void, Never>?
     @ObservationIgnored private let planUsageFetcher: PlanUsageFetcher
     @ObservationIgnored private let planUsageInterval: Duration
     @ObservationIgnored private var activeFeedConnection: Connection?
@@ -151,9 +153,7 @@ final class VisionAppModel {
         guard store.connection.isComplete else {
             feedTask?.cancel()
             feedTask = nil
-            planUsageTask?.cancel()
-            planUsageTask = nil
-            planUsage = nil
+            stopFollowingPlanUsage()
             activeFeedConnection = nil
             return
         }
@@ -175,17 +175,42 @@ final class VisionAppModel {
     }
 
     /// Keeps `planUsage` current. The gateway takes a new reading from each provider about every
-    /// 15 minutes; asking each minute shows it, or a switch to another account, soon after. When
-    /// asking fails the last reading stays.
+    /// 15 minutes; asking each minute shows it, or a switch to another account, soon after. Each
+    /// minute's read goes ahead whether or not the one before it ever returned. When reads fail the
+    /// last one stays for as long as it counts.
     private func followPlanUsage(of connection: Connection) {
-        planUsageTask?.cancel()
-        planUsage = nil
-        planUsageTask = Task { [weak self, planUsageFetcher, planUsageInterval] in
+        stopFollowingPlanUsage()
+        planUsageTask = Task { [weak self, planUsageInterval] in
             while !Task.isCancelled {
-                let reading = try? await planUsageFetcher(connection)
-                guard !Task.isCancelled else { return }
-                if let reading { self?.planUsage = reading }
+                self?.readPlanUsage(of: connection)
                 try? await Task.sleep(for: planUsageInterval)
+            }
+        }
+    }
+
+    private func stopFollowingPlanUsage() {
+        for task in [planUsageTask, planUsageRead, planUsageExpiry] { task?.cancel() }
+        planUsage = nil
+    }
+
+    private func readPlanUsage(of connection: Connection) {
+        planUsageRead?.cancel()
+        planUsageRead = Task { [weak self, planUsageFetcher] in
+            guard let reading = try? await planUsageFetcher(connection), !Task.isCancelled else { return }
+            self?.show(reading)
+        }
+    }
+
+    /// Shows `reading`, and drops each part of it, which redraws the pies, the moment it stops
+    /// counting.
+    private func show(_ reading: PlanUsage) {
+        planUsage = reading.current(at: .now)
+        planUsageExpiry?.cancel()
+        planUsageExpiry = Task { [weak self] in
+            for end in reading.endDates where end > .now {
+                try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))
+                guard !Task.isCancelled else { return }
+                self?.planUsage = reading.current(at: max(end, .now))
             }
         }
     }

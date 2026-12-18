@@ -42,6 +42,8 @@ enum SSHRoster {
             for arguments in commands {
                 let command = ([connection.tightbeamPath] + arguments).map(shellQuote).joined(separator: " ")
                 results.append(try await run(command, on: client))
+                // Cancelling ends a command that never returns, with only part of its output.
+                try Task.checkCancellation()
             }
             try await client.close()
         } catch {
