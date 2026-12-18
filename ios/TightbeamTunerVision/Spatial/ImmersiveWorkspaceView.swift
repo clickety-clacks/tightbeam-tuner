@@ -827,7 +827,7 @@ private struct ImmersiveChatPanelAttachment: View {
             VisionAgentChatContentView(
                 model: model,
                 agentID: agentID,
-                windowBarReloads: state.reloadRequests
+                reloadRequests: state.reloadRequests
             )
             .frame(width: state.size.width, height: state.size.height)
             .coordinateSpace(.named(ComposerPopoverHost.coordinateSpace))
@@ -842,12 +842,20 @@ private struct ImmersiveChatPanelAttachment: View {
                 }
             }
         }
+        // The title floats just above the window, in the band its halo leaves free.
+        .overlay(alignment: .topLeading) {
+            ChatWindowTitle(model: model, agentID: agentID)
+                .frame(width: state.size.width - 2 * Self.titleInset, height: haloWidth - 10, alignment: .bottomLeading)
+                .padding(.leading, haloWidth + Self.titleInset)
+        }
         .simultaneousGesture(
             TapGesture().onEnded {
                 model.recordWindowInteraction(for: agentID)
             }
         )
     }
+
+    private static let titleInset: CGFloat = 8
 }
 
 /// A popover drawn in front of the chat window, above the button it belongs to, as a presented
