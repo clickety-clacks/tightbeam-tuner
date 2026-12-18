@@ -21,7 +21,7 @@ struct ImmersiveSpotlightHUD: View {
     static let fieldHeight: CGFloat = 44
     static let width: CGFloat = 340
     /// Room under the field for the grab handle, before the list starts.
-    static let handleGap: CGFloat = 28
+    static let handleGap: CGFloat = 40
     static let rowHeight: CGFloat = 44
     static let rowLimit = 5
     static let listHeight: CGFloat = handleGap + rowHeight * CGFloat(rowLimit)
