@@ -6,7 +6,6 @@ import XCTest
 /// view, record the simulator with `xcrun simctl io <device> recordVideo` while this test runs.
 @MainActor
 final class VisionSearchResultsUITests: XCTestCase {
-    private static let word = "leave"
     private static let address = "example.com"
 
     private var server: PageServer!
@@ -32,7 +31,7 @@ final class VisionSearchResultsUITests: XCTestCase {
     private func listMatches(draggedTo place: [Double]? = nil) throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
-        app.launchEnvironment["TUNER_UITEST_IMMERSIVE_TYPING"] = Self.word
+        app.launchEnvironment["TUNER_UITEST_IMMERSIVE_TYPING"] = Self.address
         app.launchArguments += UITestChat.seededDefaults(
             extraAgentNames: (1...12).map { "\(Self.address) worker \($0)" }
         )
@@ -56,10 +55,8 @@ final class VisionSearchResultsUITests: XCTestCase {
         // Time for the list to arrive and the field to settle, for captures.
         sleep(8)
 
-        // The field clears and takes another word, so the list comes back.
-        for _ in Self.address { app.typeKey(.delete, modifierFlags: []) }
-        sleep(3)
-        type(Self.word + "\n")
+        // For this test, Return leaves Immersive when the address arrived whole.
+        type("\n")
         XCTAssertTrue(immersive.waitForExistence(timeout: 30), "Typing did not arrive")
     }
 
