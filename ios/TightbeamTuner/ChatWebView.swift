@@ -62,6 +62,26 @@ enum ChatRecoveryPolicy {
     }
 }
 
+/// A keyboard page zoom command, as in Safari's View menu.
+enum ChatPageZoomChange {
+    case zoomIn, zoomOut, actualSize
+}
+
+/// Command-plus, Command-minus and Command-0 zoom every chat page at once, as they zoom a page in
+/// Safari. They work whichever window or field has focus.
+struct ChatZoomCommands: Commands {
+    var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Button("Zoom In") { ChatWebView.Coordinator.changePageZoom(.zoomIn) }
+                .keyboardShortcut("+", modifiers: .command)
+            Button("Zoom Out") { ChatWebView.Coordinator.changePageZoom(.zoomOut) }
+                .keyboardShortcut("-", modifiers: .command)
+            Button("Actual Size") { ChatWebView.Coordinator.changePageZoom(.actualSize) }
+                .keyboardShortcut("0", modifiers: .command)
+        }
+    }
+}
+
 /// Hosts Chat in a web view. The page reads its safe area as `env(safe-area-inset-*)`.
 /// SwiftUI's own safe areas reach the web view through UIKit, but a SwiftUI `safeAreaInset`
 /// does not, so the floating composer's height is added to the page's bottom safe area here.
@@ -207,6 +227,7 @@ struct ChatWebView: UIViewControllerRepresentable {
             )
         }
         bridge.webView = webView
+        webView.pageZoom = Coordinator.savedPageZoom
         context.coordinator.bridge = bridge
         context.coordinator.webView = webView
         context.coordinator.onUserInteraction = onUserInteraction
@@ -278,6 +299,36 @@ struct ChatWebView: UIViewControllerRepresentable {
             return value > 0 ? min(max(value, Self.zoomRange.lowerBound), Self.zoomRange.upperBound) : 1
         }
 
+        // Page zoom set from the keyboard, as Safari's: the whole page scales, text, bubbles and
+        // spacing alike. Shared by every chat and kept across launches. It is separate from the
+        // pinch text size and multiplies with it, so neither undoes the other.
+        private static let pageZoomKey = "chatPageZoom"
+        private static let pageZoomDidChange = Notification.Name("ChatPageZoomDidChange")
+        /// Safari's page zoom steps within the pinch's range, and its ends.
+        static let pageZoomSteps: [Double] = [0.7, 0.75, 0.85, 1, 1.15, 1.25, 1.5, 1.75, 2]
+
+        static var savedPageZoom: Double {
+            let value = UserDefaults.standard.double(forKey: pageZoomKey)
+            return value > 0 ? min(max(value, zoomRange.lowerBound), zoomRange.upperBound) : 1
+        }
+
+        /// Zooms every open chat page and keeps the new size.
+        static func changePageZoom(_ change: ChatPageZoomChange) {
+            let current = savedPageZoom
+            let next: Double? = switch change {
+            case .zoomIn: pageZoomSteps.first { $0 > current + 0.001 }
+            case .zoomOut: pageZoomSteps.last { $0 < current - 0.001 }
+            case .actualSize: 1
+            }
+            guard let next, next != current else { return }
+            UserDefaults.standard.set(next, forKey: pageZoomKey)
+            NotificationCenter.default.post(name: pageZoomDidChange, object: nil)
+        }
+
+        @objc private func pageZoomChanged() {
+            webView?.pageZoom = Self.savedPageZoom
+        }
+
         @objc func handleScrollPan(_ recognizer: UIPanGestureRecognizer) {
             if recognizer.state == .began {
                 onUserInteraction?()
@@ -339,6 +390,8 @@ struct ChatWebView: UIViewControllerRepresentable {
                                                    name: UIApplication.willResignActiveNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(becameActive),
                                                    name: UIApplication.didBecomeActiveNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(pageZoomChanged),
+                                                   name: Self.pageZoomDidChange, object: nil)
         }
 
         @objc private func willResignActive() {

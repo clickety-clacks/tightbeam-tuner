@@ -25,5 +25,6 @@ struct TightbeamTunerApp: App {
                 .tint(Color(.accent))
 #endif
         }
+        .commands { ChatZoomCommands() }
     }
 }
