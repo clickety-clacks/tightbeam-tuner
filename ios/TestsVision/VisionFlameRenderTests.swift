@@ -100,4 +100,115 @@ final class VisionFlameRenderTests: XCTestCase {
         try attach(sheet(drift, columns: 4), "flame-drift-3s")
         try attach(sheet(other, columns: 4), "flame-ignition-and-answered")
     }
+
+    // MARK: - Always Alight Somewhere
+
+    /// Just the flame of a window with `content` inside, on black: what the shader draws.
+    private func flameOnly(content: CGSize, time: Float) -> some View {
+        let size = CGSize(width: content.width + Self.haloWidth * 2, height: content.height + Self.haloWidth * 2)
+        return Rectangle()
+            .fill(.white)
+            .colorEffect(
+                ShaderLibrary.flameHaloRect(
+                    .float2(Float(size.width), Float(size.height)),
+                    .float(Float(Self.cornerRadius)),
+                    .float(Float(Self.haloWidth)),
+                    .float(time),
+                    .float(1),
+                    .float(0),
+                    .float(1)
+                )
+            )
+            .frame(width: size.width, height: size.height)
+            .background(Color.black)
+    }
+
+    /// The share of the flame band's pixels that are visibly alight.
+    private func litFraction(content: CGSize, time: Float) throws -> Double {
+        let renderer = ImageRenderer(content: flameOnly(content: content, time: time))
+        renderer.scale = 0.5
+        let image = try XCTUnwrap(renderer.cgImage)
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let band = Int(Self.haloWidth * renderer.scale)
+        var lit = 0, total = 0
+        for y in 0..<height {
+            for x in 0..<width where x < band || y < band || x >= width - band || y >= height - band {
+                let o = (y * width + x) * 4
+                total += 1
+                if max(pixels[o], pixels[o + 1], pixels[o + 2]) > 90 { lit += 1 }
+            }
+        }
+        return Double(lit) / Double(max(total, 1))
+    }
+
+    /// Uneven, with little or no fire in places, but a burning window always burns somewhere:
+    /// fifteen minutes of flame, a frame each second, at the smallest and the default window
+    /// size, never has the whole outline out. The quietest moment at each size is attached.
+    func testBurningWindowIsAlwaysAlightSomewhereAtEverySize() throws {
+        let sizes: [(name: String, content: CGSize)] = [
+            ("minimum 360x420", CGSize(width: 360, height: 420)),
+            ("default 680x760", CGSize(width: 680, height: 760)),
+        ]
+        // Less than this share of the band alight reads as no flame at all.
+        let outThreshold = 0.005
+        var quietest: [Frame] = []
+        var quietestContent: [CGSize] = []
+        for size in sizes {
+            var outSeconds = 0, run = 0, longestRun = 0
+            var lowest = (fraction: 1.0, time: Self.start)
+            var fractions: [Double] = []
+            for second in 0..<900 {
+                let time = Self.start + Float(second)
+                let fraction = try litFraction(content: size.content, time: time)
+                fractions.append(fraction)
+                if fraction < lowest.fraction { lowest = (fraction, time) }
+                if fraction < outThreshold {
+                    outSeconds += 1
+                    run += 1
+                    longestRun = max(longestRun, run)
+                } else {
+                    run = 0
+                }
+            }
+            let sorted = fractions.sorted()
+            print(String(
+                format: "FLAME %@: out %.2f%% of the time, longest out %d s, band alight min %.1f%% p10 %.1f%% median %.1f%% p90 %.1f%% max %.1f%%",
+                size.name, Double(outSeconds) / 9, longestRun, sorted[0] * 100, sorted[90] * 100,
+                sorted[450] * 100, sorted[810] * 100, sorted[899] * 100
+            ))
+            XCTAssertEqual(outSeconds, 0, "\(size.name): the whole outline went out for \(outSeconds) s (longest \(longestRun) s)")
+            quietest.append(Frame(
+                title: String(format: "%@ quietest (%.1f%% alight)", size.name, lowest.fraction * 100),
+                time: lowest.time
+            ))
+            quietestContent.append(size.content)
+        }
+        for (frame, content) in zip(quietest, quietestContent) {
+            try attach(flameOnly(content: content, time: frame.time).overlay(alignment: .topLeading) {
+                Text(frame.title).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white).padding(10)
+            }, "flame-quietest-\(Int(content.width))x\(Int(content.height))")
+        }
+        // A few seconds apart at each size, to show the unevenness drifting.
+        for (_, content) in sizes {
+            let frames = (0..<4).map { index in
+                (title: "+\(index * 3) s", time: Self.start + Float(index) * 3)
+            }
+            let row = HStack(spacing: 0) {
+                ForEach(0..<frames.count, id: \.self) { index in
+                    self.flameOnly(content: content, time: frames[index].time)
+                        .overlay(alignment: .topLeading) {
+                            Text(frames[index].title).font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(.white).padding(10)
+                        }
+                }
+            }
+            try attach(row, "flame-drift-\(Int(content.width))x\(Int(content.height))")
+        }
+    }
 }

@@ -321,9 +321,11 @@ inline half4 evaluateLickingFlames(
 
     // Envelope: where the fire is big and where it is small or out. Sampled on a circle around
     // the outline so it has no seam, and drifted through the noise field so the big stretches
-    // wander around the window over several seconds.
+    // wander around the window over several seconds. The circle is always at least four noise
+    // cells across, and wider on bigger windows, so it never sits in one quiet patch of noise:
+    // some stretch of a burning window is always alight, at every window size.
     float angle = along / perimeter * 6.2831853;
-    float envelopeRadius = perimeter / 6.2831853 / 520.0;
+    float envelopeRadius = max(perimeter / 6.2831853 / 300.0, 2.0);
     float2 envelopeCoord = float2(cos(angle), sin(angle)) * envelopeRadius
         + float2(time * 0.061, time * -0.047);
     float envelopeNoise = valueNoise(envelopeCoord) * 0.65 + valueNoise(envelopeCoord * 2.3 + 7.1) * 0.35;
