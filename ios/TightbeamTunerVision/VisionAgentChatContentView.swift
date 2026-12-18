@@ -3,8 +3,10 @@ import SwiftUI
 struct VisionAgentChatContentView: View {
     let model: VisionAppModel
     let agentID: String
-    let onClose: (() -> Void)?
     let onShowAgents: (() -> Void)?
+    /// Reload requests from the reload button beside the window bar, where the window has one.
+    /// The header then leaves out its own Reload.
+    let windowBarReloads: Int?
 
     @State private var reloadToken = 0
     @State private var bridge: ChatHostBridge?
@@ -14,13 +16,13 @@ struct VisionAgentChatContentView: View {
     init(
         model: VisionAppModel,
         agentID: String,
-        onClose: (() -> Void)? = nil,
-        onShowAgents: (() -> Void)? = nil
+        onShowAgents: (() -> Void)? = nil,
+        windowBarReloads: Int? = nil
     ) {
         self.model = model
         self.agentID = agentID
-        self.onClose = onClose
         self.onShowAgents = onShowAgents
+        self.windowBarReloads = windowBarReloads
         let initialURL = model.chatURL(for: agentID)
         _bridgeURL = State(initialValue: initialURL)
         _bridge = State(initialValue: initialURL.map { url in
@@ -58,7 +60,7 @@ struct VisionAgentChatContentView: View {
             if let url = chatURL, let activeBridge = resolvedBridge(for: url) {
                 ChatWebView(
                     url: url,
-                    reloadToken: reloadToken,
+                    reloadToken: reloadToken + (windowBarReloads ?? 0),
                     bridge: activeBridge,
                     composerInset: activeBridge.hostComposerActive ? composerHeight : 0,
                     onUserInteraction: {
@@ -155,25 +157,16 @@ struct VisionAgentChatContentView: View {
                 .accessibilityLabel("Show Agents")
             }
 
-            Button {
-                model.recordWindowInteraction(for: agentID)
-                reloadToken += 1
-            } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.circle)
-            .accessibilityLabel("Reload Chat")
-
-            if let onClose {
+            if windowBarReloads == nil {
                 Button {
-                    onClose()
+                    model.recordWindowInteraction(for: agentID)
+                    reloadToken += 1
                 } label: {
-                    Image(systemName: "xmark")
+                    Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.circle)
-                .accessibilityLabel("Close Chat")
+                .accessibilityLabel("Reload Chat")
             }
         }
         .padding(.horizontal, 16)
