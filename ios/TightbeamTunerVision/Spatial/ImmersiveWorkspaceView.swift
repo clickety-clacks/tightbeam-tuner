@@ -664,9 +664,9 @@ struct ImmersiveWorkspaceView: View {
     /// Places the window bar, its buttons and the resize handles around a window of `size`.
     private func layOutChatWindowControls(in container: Entity, agentID: String, size: CGSize) {
         let half = SIMD2(Float(size.width), Float(size.height)) / 2 / Self.pointsPerMeter
-        let barY = -half.y - ChatWindowControlLayout.barGap - ChatWindowControlLayout.buttonDiameter / 2
-        let buttonX = ChatWindowControlLayout.barWidth / 2 + ChatWindowControlLayout.buttonSpacing
-            + ChatWindowControlLayout.buttonDiameter / 2
+        // The bar sits as far below the window as the resize curves sit outside its corners.
+        let barY = -half.y - ChatWindowControlLayout.controlGap
+        let buttonX = ChatWindowControlLayout.barWidth / 2 + ChatWindowControlLayout.buttonOffset
         let front = ChatWindowControlLayout.frontOffset
         let titleY = half.y + ChatWindowControlLayout.titleGap
             + Float(ChatWindowControlLayout.titleHeight) / 2 / Self.pointsPerMeter
@@ -696,7 +696,7 @@ struct ImmersiveWorkspaceView: View {
         width: Float,
         role: SpatialDragTargetComponent.Role
     ) -> ModelEntity {
-        let height = ChatWindowControlLayout.barHeight
+        let height = ChatWindowControlLayout.strokeWidth
         let mesh = MeshResource.generatePlane(width: width, height: height, cornerRadius: height / 2)
         var material = UnlitMaterial(color: .white)
         material.blending = .transparent(opacity: .init(scale: 0.55))
@@ -719,12 +719,12 @@ struct ImmersiveWorkspaceView: View {
     /// looked at, as on standard windows.
     private func makeResizeHandleEntity(agentID: String, corner: ChatResizeCorner) -> ModelEntity {
         let cornerRadius = Float(Self.chatCornerRadius) / Self.pointsPerMeter
-        let radius = cornerRadius + ChatWindowControlLayout.resizeArcGap
+        let radius = cornerRadius + ChatWindowControlLayout.controlGap
         // Bottom to the side, around the corner's center.
         let start: Float = corner == .bottomTrailing ? -.pi / 2 : .pi
         let mesh = Self.arcMesh(
             radius: radius,
-            thickness: ChatWindowControlLayout.resizeArcThickness,
+            thickness: ChatWindowControlLayout.strokeWidth,
             from: start,
             to: start + .pi / 2
         )
@@ -939,14 +939,13 @@ struct ImmersiveWorkspaceView: View {
 /// Sizes of the controls under a chat window, in meters.
 private enum ChatWindowControlLayout {
     static let barWidth: Float = 0.11
-    static let barHeight: Float = 0.011
-    /// Matches `ChatWindowControlButton.diameter`.
-    static let buttonDiameter: Float = 0.026
-    static let buttonSpacing: Float = 0.012
-    /// From the window's bottom edge to the top of the bar's buttons.
-    static let barGap: Float = 0.014
-    static let resizeArcGap: Float = 0.012
-    static let resizeArcThickness: Float = 0.007
+    /// The stroke of the window bar and the corner resize curves, and the diameter of the resting
+    /// button dots.
+    static let strokeWidth: Float = 0.009
+    /// From the window's edge to the middle of the bar's stroke and of the resize curves' stroke.
+    static let controlGap: Float = 0.012
+    /// From the end of the bar to the middle of a button dot.
+    static let buttonOffset: Float = 0.022
     /// In front of the window's halo, so the controls are what the eyes and hands reach.
     static let frontOffset: Float = 0.008
     /// From the window's top edge to the bottom of its floating title.
@@ -1054,9 +1053,15 @@ private struct ImmersiveChatPopoverCard: View {
     }
 }
 
-/// A small round button beside a chat window's bar, like the standard window close button.
+/// A button beside a window's bar, like the standard window close button: a small white dot the
+/// width of the bar's stroke that grows and shows its symbol while it is looked at.
 private struct ChatWindowControlButton: View {
-    static let diameter: CGFloat = 36
+    /// The resting dot, in points.
+    static let dotDiameter = CGFloat(ChatWindowControlLayout.strokeWidth * ImmersiveSpotlightHUD.pointsPerMeter)
+    /// The dot while it is looked at.
+    static let hoverDiameter: CGFloat = 28
+    /// What can be looked at and tapped, larger than the dot so it is easy to hit.
+    static let targetDiameter: CGFloat = 40
 
     let systemImage: String
     let accessibilityLabel: String
@@ -1064,15 +1069,37 @@ private struct ChatWindowControlButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 14, weight: .semibold))
-                .frame(width: Self.diameter, height: Self.diameter)
+            ZStack {
+                Circle()
+                    .fill(.white)
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.black.opacity(0.8))
+                    .hoverEffect { effect, isActive, _ in
+                        effect.opacity(isActive ? 1 : 0)
+                    }
+            }
+            .frame(width: Self.hoverDiameter, height: Self.hoverDiameter)
+            .hoverEffect { effect, isActive, _ in
+                effect
+                    .animation(.easeOut(duration: 0.15)) {
+                        $0.scaleEffect(isActive ? 1 : Self.dotDiameter / Self.hoverDiameter)
+                    }
+            }
+            .frame(width: Self.targetDiameter, height: Self.targetDiameter)
+            .contentShape(.circle)
+            .contentShape(.hoverEffect, .circle)
+            .hoverEffectGroup()
         }
-        .buttonStyle(.plain)
-        .buttonBorderShape(.circle)
-        .contentShape(.hoverEffect, .circle)
-        .hoverEffect()
-        .glassBackgroundEffect(in: .circle)
+        // A style of its own, so the system's button highlight is not drawn around the whole
+        // target; the dot's own effects show the gaze.
+        .buttonStyle(DotButtonStyle())
         .accessibilityLabel(accessibilityLabel)
+    }
+
+    private struct DotButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+        }
     }
 }
