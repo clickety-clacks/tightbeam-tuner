@@ -149,7 +149,6 @@ private struct VisionChatSceneView: View {
     var body: some View {
         VisionAgentChatContentView(model: model, agentID: agentID, reloadRequests: reloadRequests)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
-            .background { FlameWhooshWindowSource(agentID: agentID, state: model.flameState(for: agentID)) }
             // The title floats above the window on its own, with the window's own buttons.
             .ornament(attachmentAnchor: .scene(.top), contentAlignment: .bottom) {
                 HStack(alignment: .center, spacing: 12) {
