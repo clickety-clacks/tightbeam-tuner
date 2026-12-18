@@ -267,13 +267,31 @@ private struct BrowserWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIView {
         let holder = UIView()
+        show(page, in: holder, context: context)
+        return holder
+    }
+
+    /// A different page given to the same view replaces the one it showed, so the view never
+    /// shows a page other than the one its controls drive.
+    func updateUIView(_ holder: UIView, context: Context) {
+        if context.coordinator.page !== page {
+            show(page, in: holder, context: context)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        weak var page: BrowserPage?
+    }
+
+    private func show(_ page: BrowserPage, in holder: UIView, context: Context) {
+        holder.subviews.forEach { $0.removeFromSuperview() }
         let webView = page.webView
         webView.removeFromSuperview()
         webView.frame = holder.bounds
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         holder.addSubview(webView)
-        return holder
+        context.coordinator.page = page
     }
-
-    func updateUIView(_ view: UIView, context: Context) {}
 }

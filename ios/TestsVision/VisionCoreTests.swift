@@ -333,6 +333,44 @@ final class VisionCoreTests: XCTestCase {
         try await waitUntil { await Self.value("!!settled['read-marker-set']", in: page) }
     }
 
+    /// A Shared Space browser window that goes to the background and comes back shows the same
+    /// page its controls drive: the page the model hands to the window bar and the Immersive panel.
+    func testBrowserWindowKeepsItsPageThroughTheBackground() async throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = VisionAppModel(store: TunerStore(defaults: defaults), repliedFeed: RepliedFeed(defaults: defaults),
+                                   defaults: defaults)
+        let request = model.openBrowser(try XCTUnwrap(URL(string: "https://browser.example.test/")))
+        func scene(_ phase: ScenePhase) -> some View {
+            VisionBrowserSceneView(model: model, request: request).environment(\.scenePhase, phase)
+        }
+        let window = try makeWindow()
+        let host = UIHostingController(rootView: scene(.active))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.rootViewController = UIViewController() }
+        func shownWebView() -> WKWebView? {
+            func find(_ view: UIView) -> WKWebView? {
+                (view as? WKWebView) ?? view.subviews.lazy.compactMap(find).first
+            }
+            return find(window)
+        }
+        try await waitUntil { shownWebView() != nil }
+        let shown = try XCTUnwrap(shownWebView())
+        XCTAssertTrue(shown === model.browserPage(for: request).webView)
+
+        // In the background the window counts as closed, as chat windows do.
+        host.rootView = scene(.background)
+        try await waitUntil { model.openBrowsers.isEmpty }
+
+        host.rootView = scene(.active)
+        try await waitUntil { model.openBrowsers.map(\.id) == [request.id] }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(shownWebView() === shown, "The window kept its page")
+        XCTAssertTrue(model.browserPage(for: request).webView === shown,
+                      "The page the window bar and Immersive panel use is the page on screen")
+    }
+
     private static func value(_ script: String, in page: WKWebView) async -> Bool {
         (try? await page.evaluateJavaScript(script)) as? Bool ?? false
     }

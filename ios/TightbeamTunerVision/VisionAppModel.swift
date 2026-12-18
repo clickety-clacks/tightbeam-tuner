@@ -222,8 +222,10 @@ final class VisionAppModel {
         openBrowsers.first { $0.windowKey == key }
     }
 
-    /// A browser window appeared in the Shared Space, perhaps restored by the system at launch.
-    func markSharedBrowserOpened(_ request: BrowserWindowRequest) {
+    /// A browser window appeared in the Shared Space showing `page`, perhaps restored by the
+    /// system at launch or back from the background.
+    func markSharedBrowserOpened(_ request: BrowserWindowRequest, showing page: BrowserPage) {
+        browserPages[request.id] = page
         guard !openBrowsers.contains(where: { $0.id == request.id }) else { return }
         openBrowsers.append(request)
         noteChatUse(request.windowKey)

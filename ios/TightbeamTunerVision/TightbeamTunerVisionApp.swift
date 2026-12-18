@@ -221,15 +221,18 @@ private struct VisionChatSceneView: View {
 }
 
 /// One browser window in the Shared Space.
-private struct VisionBrowserSceneView: View {
+struct VisionBrowserSceneView: View {
     let model: VisionAppModel
     let request: BrowserWindowRequest
     /// As for chat windows, each window reports its own close once.
     @State private var isOpen = false
+    /// The page this window shows, for as long as the window lives. Going to the background
+    /// counts as closing, which drops the page from the model; coming back hands it this one.
+    @State private var page: BrowserPage?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        BrowserWindowView(page: model.browserPage(for: request))
+        BrowserWindowView(page: shownPage)
             .onAppear(perform: markOpened)
             .onDisappear(perform: markClosed)
             .onChange(of: scenePhase) { _, phase in
@@ -237,10 +240,16 @@ private struct VisionBrowserSceneView: View {
             }
     }
 
+    private var shownPage: BrowserPage {
+        page ?? model.browserPage(for: request)
+    }
+
     private func markOpened() {
         guard !isOpen else { return }
         isOpen = true
-        model.markSharedBrowserOpened(request)
+        let shown = shownPage
+        page = shown
+        model.markSharedBrowserOpened(request, showing: shown)
     }
 
     private func markClosed() {
