@@ -125,9 +125,18 @@ enum PeripheralIndicatorRing {
 
     /// `fist` is the fist's position in the head space the indicators ride in.
     static func layout(natural: [PeripheralIndicatorTarget], fist: SIMD3<Float>) -> [PeripheralIndicatorTarget] {
-        guard !natural.isEmpty else { return [] }
-        let center = HeadSpace.angles(of: fist)
+        arrange(natural: natural, fist: fist).targets
+    }
+
+    /// The ring's indicators, and the angular radius of the circle round the fist that each
+    /// one's nearest edge sits on.
+    static func arrange(
+        natural: [PeripheralIndicatorTarget],
+        fist: SIMD3<Float>
+    ) -> (targets: [PeripheralIndicatorTarget], radius: Float) {
         let distance = max(simd_length(fist), 0.1)
+        guard !natural.isEmpty else { return ([], atan(fistRadius / distance) + gap) }
+        let center = HeadSpace.angles(of: fist)
         let half = PeripheralIndicatorLayout.indicatorHalfAngles
 
         let left = natural.filter { $0.side == .left }
@@ -167,7 +176,7 @@ enum PeripheralIndicatorRing {
             guard crowded else { break }
             radius += 0.25 * .pi / 180
         }
-        return zip(natural, offsets).map { item, offset in
+        let targets = zip(natural, offsets).map { item, offset in
             PeripheralIndicatorTarget(
                 agentID: item.agentID,
                 side: item.side,
@@ -176,6 +185,7 @@ enum PeripheralIndicatorRing {
                 distance: distance
             )
         }
+        return (targets, radius)
     }
 
     /// How far out along `angle` an indicator's center must be for its nearest edge to be
