@@ -4,9 +4,10 @@ import simd
 
 /// Stands in for the user's hands in a UI test of the Immersive Space's layout, since the
 /// simulator tracks no hands and does not expose the space's panels to UI tests. Launched with
-/// `TUNER_UITEST_LAYOUT_PAGE` set to a page's address, the space opens that page in a window,
-/// drags the window over a neighbour and back, then turns, raises and flicks the turntable
-/// outward with two fists. The fists go through the same gesture as tracked ones.
+/// `TUNER_UITEST_LAYOUT_PAGE` set to a page's address, the space opens that page in a window, turns,
+/// raises and flicks the turntable outward with two fists, then, with all the windows small enough to
+/// see at once, drags the page over a neighbour and back. The fists go through the same gesture as
+/// tracked ones.
 struct UITestLayoutScript {
     static let page = ProcessInfo.processInfo.environment["TUNER_UITEST_LAYOUT_PAGE"].flatMap(URL.init(string:))
 
@@ -26,15 +27,15 @@ struct UITestLayoutScript {
         switch time {
         case ..<4: return .nothing
         case ..<8: return .open
-        case ..<14:
-            return .drag(over: ramp(8, 9.5) - ramp(11.5, 13))
-        case ..<16: return .letGo
-        case ..<21.5:
-            let turn = 0.5 * ramp(16.5, 18)
-            let spread = 0.2 * exp(1.2 * max(time - 21, 0))
+        case ..<13.5:
+            let turn = 0.5 * ramp(8.5, 10)
+            let spread = 0.2 * exp(1.2 * max(time - 13, 0))
             let line = SIMD3(cos(turn), 0, -sin(turn)) * spread
-            let middle = SIMD3<Float>(0, -0.3 + 0.2 * ramp(19, 20), -0.4)
+            let middle = SIMD3<Float>(0, -0.3 + 0.2 * ramp(11, 12), -0.4)
             return .fists(left: middle - line, right: middle + line)
+        case ..<17: return .nothing
+        case ..<23: return .drag(over: ramp(17, 18.5) - ramp(20.5, 22))
+        case ..<25: return .letGo
         default: return .nothing
         }
     }
