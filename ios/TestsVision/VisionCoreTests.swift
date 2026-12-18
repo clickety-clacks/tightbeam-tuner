@@ -257,6 +257,52 @@ final class VisionCoreTests: XCTestCase {
         try await waitUntil { bridge.webView == nil }
     }
 
+    /// Command-plus, Command-minus and Command-0 change the zoom of every open chat page together
+    /// and keep it for pages opened later. The visionOS simulator drops the Command key, so the
+    /// keys themselves are tested on iPad (ChatZoomKeyUITests).
+    func testKeyboardZoomReachesEveryOpenChatPageAndIsKept() async throws {
+        UserDefaults.standard.removeObject(forKey: "chatPageZoom")
+        defer { UserDefaults.standard.removeObject(forKey: "chatPageZoom") }
+        var pages: [WKWebView] = []
+        var windows: [UIWindow] = []
+        for name in ["one", "two"] {
+            let url = try XCTUnwrap(URL(string: "https://chat.example.test/\(name)"))
+            let bridge = ChatHostBridge(chatURL: url)
+            let window = try makeWindow()
+            window.rootViewController = UIHostingController(rootView: ChatWebView(url: url, reloadToken: 0, bridge: bridge))
+            window.isHidden = false
+            windows.append(window)
+            try await waitUntil { bridge.webView != nil }
+            pages.append(try XCTUnwrap(bridge.webView))
+        }
+        XCTAssertEqual(pages.map(\.pageZoom), [1, 1])
+
+        ChatWebView.Coordinator.changePageZoom(.zoomIn)
+        XCTAssertEqual(pages.map(\.pageZoom), [1.15, 1.15])
+        ChatWebView.Coordinator.changePageZoom(.zoomOut)
+        ChatWebView.Coordinator.changePageZoom(.zoomOut)
+        XCTAssertEqual(pages.map(\.pageZoom), [0.85, 0.85])
+        ChatWebView.Coordinator.changePageZoom(.actualSize)
+        XCTAssertEqual(pages.map(\.pageZoom), [1, 1])
+
+        // The steps stop at the pinch's range.
+        for _ in 0..<12 { ChatWebView.Coordinator.changePageZoom(.zoomIn) }
+        XCTAssertEqual(pages.map(\.pageZoom), [2, 2])
+        for _ in 0..<12 { ChatWebView.Coordinator.changePageZoom(.zoomOut) }
+        XCTAssertEqual(pages.map(\.pageZoom), [0.7, 0.7])
+
+        // A chat opened later starts at the kept size.
+        let url = try XCTUnwrap(URL(string: "https://chat.example.test/three"))
+        let bridge = ChatHostBridge(chatURL: url)
+        let window = try makeWindow()
+        window.rootViewController = UIHostingController(rootView: ChatWebView(url: url, reloadToken: 0, bridge: bridge))
+        window.isHidden = false
+        try await waitUntil { bridge.webView != nil }
+        XCTAssertEqual(bridge.webView?.pageZoom, 0.7)
+        windows.forEach { $0.rootViewController = UIViewController() }
+        window.rootViewController = UIViewController()
+    }
+
     func testPageHoldsChatsOwnReadUntilTheChatIsUsed() async throws {
         let url = try XCTUnwrap(URL(string: "https://chat.example.test/"))
         let bridge = ChatHostBridge(chatURL: url)

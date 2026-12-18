@@ -27,6 +27,7 @@ struct TightbeamTunerVisionApp: App {
             }
         }
         .defaultSize(width: 780, height: 820)
+        .commands { ChatZoomCommands() }
         // Beside the Spotlight window, so its Replies stay in view while a chat is open.
         .defaultWindowPlacement { _, context in
             guard let spotlight = context.windows.first(where: { $0.id == VisionWindowID.spotlight }) else {
