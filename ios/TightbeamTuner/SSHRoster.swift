@@ -10,6 +10,22 @@ enum SSHRoster {
     }
 
     static func fetch(connection: Connection) async throws -> Data {
+        let results = try await run([["list", "--as-user", connection.tightbeamUser]], connection: connection)
+        return try rosterData(from: results[0])
+    }
+
+    /// Runs the Tightbeam CLI once with each of `commands`' arguments, over one SSH connection, and
+    /// returns what each wrote to stdout.
+    static func output(of commands: [[String]], connection: Connection) async throws -> [Data] {
+        try await run(commands, connection: connection).map { result in
+            if let exitCode = result.exitCode, exitCode != 0 {
+                throw RosterCommandError.failed(exitCode: exitCode, stderr: String(decoding: result.stderr, as: UTF8.self))
+            }
+            return result.stdout
+        }
+    }
+
+    private static func run(_ commands: [[String]], connection: Connection) async throws -> [CommandResult] {
         let privateKey = try SSHKeyStore.loadOrCreate()
         let hostKey = try trustedKey(connection.sshHostKey)
         let settings = SSHClientSettings(
@@ -21,17 +37,18 @@ enum SSHRoster {
             hostKeyValidator: .trustedKeys([hostKey])
         )
         let client = try await SSHClient.connect(to: settings)
-        let command = [connection.tightbeamPath, "list", "--as-user", connection.tightbeamUser]
-            .map(shellQuote).joined(separator: " ")
-        let result: CommandResult
+        var results: [CommandResult] = []
         do {
-            result = try await run(command, on: client)
+            for arguments in commands {
+                let command = ([connection.tightbeamPath] + arguments).map(shellQuote).joined(separator: " ")
+                results.append(try await run(command, on: client))
+            }
             try await client.close()
         } catch {
             try? await client.close()
             throw error
         }
-        return try rosterData(from: result)
+        return results
     }
 
     /// What one SSH command produced. A nil exit code means the server closed the channel
