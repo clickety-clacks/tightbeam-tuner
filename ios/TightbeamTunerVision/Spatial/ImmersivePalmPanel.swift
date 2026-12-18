@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The arm list: shown beside a hand held open with its palm toward the face. Replies and recently
-/// opened agents, up to five each, in white text floating in space with no panel behind it.
-/// Tapping one opens or focuses its chat window.
+/// The arm list: shown beside a hand held open with its palm toward the face. Up to five recently
+/// opened agents, in white text floating in space with no panel behind it. Tapping one opens or
+/// focuses its chat window. Replies are in the Shared Space list and the off-screen indicators.
 struct ImmersivePalmPanel: View {
     let model: VisionAppModel
     let onOpenAgent: (Agent) -> Void
@@ -17,26 +17,21 @@ struct ImmersivePalmPanel: View {
     nonisolated static let headerHeight: CGFloat = 28
     nonisolated static let size = CGSize(
         width: 360,
-        height: (headerHeight + rowHeight * CGFloat(rowLimit)) * 2 + 12
+        height: headerHeight + rowHeight * CGFloat(rowLimit)
     )
-
-    private var replies: [Agent] {
-        Array(model.repliesAgents.prefix(Self.rowLimit))
-    }
 
     private var recents: [Agent] {
         Array(model.store.recentAgents.prefix(Self.rowLimit))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if replies.isEmpty && recents.isEmpty {
-                Text("No replies or recent agents")
+        VStack(alignment: .leading, spacing: 0) {
+            if recents.isEmpty {
+                Text("No recent agents")
                     .font(.system(size: 16))
                     .opacity(0.8)
                     .padding(.horizontal, 14)
             }
-            section("Replies", replies)
             section("Recent", recents)
             Spacer(minLength: 0)
         }

@@ -3,7 +3,7 @@ import SwiftUI
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
 /// the field outlined in white and a button beside it that leaves Immersive. While something is
 /// typed, up to five matching agents float above it in white text, the best match nearest the
-/// field. Replies and recent agents are on the arm list instead (`ImmersivePalmPanel`).
+/// field. Recent agents are on the arm list instead (`ImmersivePalmPanel`).
 ///
 /// The field sits at the center of the view, so the HUD's entity marks where the field is. The
 /// space above it holds any matches, and the space below holds the grab handle and then the

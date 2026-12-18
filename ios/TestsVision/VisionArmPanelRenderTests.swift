@@ -72,6 +72,8 @@ final class VisionArmPanelRenderTests: XCTestCase {
 
     func testRenderArmListText() throws {
         let model = try makeModel()
+        // Three agents have replies waiting, one of them (Arm panel coder) not recent: the list
+        // shows only the five recent agents.
         XCTAssertEqual(model.repliesAgents.count, 3)
         XCTAssertEqual(model.store.recentAgents.count, 5)
         let renderer = ImageRenderer(
