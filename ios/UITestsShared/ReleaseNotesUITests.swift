@@ -35,6 +35,8 @@ final class ReleaseNotesUITests: XCTestCase {
         let notes = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }
             .map { try JSONDecoder().decode(Note.self, from: Data(contentsOf: $0)) }
+            // Vision Pro's list starts at its first build.
+            .filter { platform != "vision" || $0.build >= 95 }
             .sorted { $0.build > $1.build }
         let current = try XCTUnwrap(notes.first)
         let lastSeen = current.build - 4

@@ -375,7 +375,7 @@ enum ReleaseNotes {
 
     static func notes(including bundled: [ReleaseNote], for platform: ReleaseNote.Platform) -> [ReleaseNote] {
         (bundled + history)
-            .filter { platform != .vision || $0.build > 85 } // Earlier builds had no Vision Pro app.
+            .filter { platform != .vision || $0.build >= 95 } // The first build with a Vision Pro app.
             .map { $0.items(for: platform) }
             .sorted { $0.build > $1.build }
     }

@@ -38,8 +38,9 @@ final class ReleaseNotesTests: XCTestCase {
         XCTAssertEqual(titles(.iphone), ["Common", "Phone", "Both"])
         XCTAssertEqual(titles(.ipad), ["Common", "Tablet", "Both"])
         XCTAssertEqual(titles(.vision), ["Common", "Headset"])
-        // The history predates the Vision Pro app.
-        XCTAssertEqual(ReleaseNotes.notes(including: [note], for: .vision).map(\.build), [987654])
+        // Vision Pro's list starts at its first build.
+        let builds = [94, 95].map { ReleaseNote(version: "1.0", build: $0, date: "", items: []) }
+        XCTAssertEqual(ReleaseNotes.notes(including: builds, for: .vision).map(\.build), [95])
         XCTAssertEqual(ReleaseNotes.notes(including: [note], for: .ipad).count, ReleaseNotes.history.count + 1)
     }
 
