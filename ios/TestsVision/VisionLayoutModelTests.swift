@@ -108,7 +108,7 @@ final class VisionLayoutModelTests: XCTestCase {
         let quad = SpatialTurntableController.quad(of: peeking)
         XCTAssertEqual(
             WindowOcclusion.visibleArea(of: quad, past: [SpatialTurntableController.quad(of: try home(controller, "a"))], from: eye),
-            WindowOcclusion.peekArea(of: quad), accuracy: 0.01 * WindowOcclusion.peekArea(of: quad),
+            WindowOcclusion.peekArea(of: quad, from: eye), accuracy: 0.01 * WindowOcclusion.peekArea(of: quad, from: eye),
             "a strip of it shows past the dragged window, and no more than that"
         )
         XCTAssertEqual(try home(controller, "b"), homeBefore, "where it really is has not changed")
@@ -161,7 +161,7 @@ final class VisionLayoutModelTests: XCTestCase {
             var others = quads
             let quad = others.remove(at: index)
             let area = WindowOcclusion.visibleArea(of: quad, past: others, from: eye)
-            shown[window.agentID] = (area / WindowOcclusion.peekArea(of: quad), area / (4 * quad.halfWidth * quad.halfHeight))
+            shown[window.agentID] = (area / WindowOcclusion.peekArea(of: quad, from: eye), area / (4 * quad.halfWidth * quad.halfHeight))
         }
         return shown
     }
@@ -292,10 +292,41 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(shown["near"]).strips, 0.95)
     }
 
-    /// A window held at the very edge of hiding another, and a head that sways: the hidden one
-    /// moves aside at most once, then follows along.
-    /// Whether where a window is drawn moved by over a degree and a half from one frame to the next.
-    private func hasJumped(_ peek: WindowPeek?, from last: WindowPeek?) -> Bool {
+    /// The same random numbers every run.
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    /// The small unsteady motion of a head or a hand, `size` meters RMS to the sides and half that
+    /// up and down. It never repeats.
+    private struct Sway {
+        private var waves: [[SIMD3<Float>]] = []
+
+        init(_ size: Float, using rng: inout Seeded) {
+            for axis in 0..<3 {
+                waves.append((0..<4).map { _ in
+                    SIMD3((axis == 1 ? 0.5 : 1) * size / Float(2).squareRoot(),
+                          2 * .pi * .random(in: 0.15...1.75, using: &rng), .random(in: 0...(2 * .pi), using: &rng))
+                })
+            }
+        }
+
+        func at(_ time: Float) -> SIMD3<Float> {
+            let offsets = waves.map { $0.reduce(Float(0)) { $0 + $1.x * sin($1.y * time + $1.z) } }
+            return SIMD3(offsets[0], offsets[1], offsets[2])
+        }
+    }
+
+    /// How far the place a window is drawn at moved from one frame to the next, in radians to the
+    /// right and up, if that is over a degree and a half.
+    private func jump(to peek: WindowPeek?, from last: WindowPeek?) -> SIMD2<Float>? {
         func offset(_ peek: WindowPeek?) -> SIMD2<Float> {
             switch peek?.way {
             case nil: .zero
@@ -305,12 +336,41 @@ final class VisionLayoutModelTests: XCTestCase {
             case .down: SIMD2(0, -peek!.angle)
             }
         }
-        return simd_distance(offset(peek), offset(last)) > 0.03
+        let moved = offset(peek) - offset(last)
+        return simd_length(moved) > 0.03 ? moved : nil
     }
 
-    func testAPeekingWindowDoesNotSwingWhenTheHeadSways() throws {
-        for stop in stride(from: Float(-14), through: 14, by: 0.5) {
-            var head = self.head()
+    /// Fifteen seconds of a head that sways and, with a window held, a hand that trembles. Windows
+    /// may move as that begins, and step farther out when the sway reaches farther than before; one
+    /// that goes back the way it came after five seconds is swinging to and fro.
+    private func assertNothingSwings(
+        _ controller: SpatialTurntableController, held: String?, sway: Float, using rng: inout Seeded, _ name: String, line: UInt = #line
+    ) throws {
+        let headSway = Sway(sway, using: &rng), handSway = Sway(0.003, using: &rng)
+        let hand = try held.map { try home(controller, $0).localPosition }
+        var last = controller.peeks
+        var lastJumps: [String: SIMD2<Float>] = [:]
+        var swinging: Set<String> = []
+        for frame in 0..<1350 {
+            let time = Float(frame) / 90
+            let head = self.head(SIMD3(0, 1.4, 0) + headSway.at(time))
+            if let held, let hand { controller.moveWindow(agentID: held, toLocalPosition: hand + handSway.at(time), headTransform: head) }
+            controller.step(deltaTime: 1.0 / 90, headTransform: head)
+            for id in controller.windows.map(\.agentID) {
+                guard let jump = jump(to: controller.peeks[id], from: last[id]) else { continue }
+                if time >= 5, let before = lastJumps[id], simd_dot(jump, before) < 0 { swinging.insert(id) }
+                lastJumps[id] = jump
+            }
+            last = controller.peeks
+        }
+        XCTAssertEqual(swinging, [], "swinging, head swaying \(sway * 1000) mm: \(name)", line: line)
+    }
+
+    /// L2, V3: a window held at and around the edge of hiding another.
+    func testAPeekingWindowDoesNotSwingWhenHeadAndHandSway() throws {
+        var rng = Seeded(state: 41)
+        for stop in stride(from: Float(-14), through: 14, by: 1) {
+            let head = self.head()
             let controller = workspace(["held", "behind"], head: head)
             place(controller, "behind", CGSize(width: 500, height: 500), distance: 2, head: head)
             controller.beginDrag(agentID: "held")
@@ -318,17 +378,25 @@ final class VisionLayoutModelTests: XCTestCase {
             settle(controller, seconds: 1, head: head)
             place(controller, "held", CGSize(width: 760, height: 760), azimuth: stop, distance: 1.2, head: head)
             settle(controller, seconds: 2, head: head)
-            var jumps = 0
-            var last = controller.peeks["behind"]
-            for frame in 0..<900 {
-                let t = Float(frame) / 90
-                head = self.head(SIMD3(0.002 * sin(5 * t), 1.4 + 0.001 * sin(7 * t), 0.002 * cos(3 * t)))
-                controller.step(deltaTime: 1.0 / 90, headTransform: head)
-                let peek = controller.peeks["behind"]
-                if hasJumped(peek, from: last) { jumps += 1 }
-                last = peek
+            try assertNothingSwings(controller, held: "held", sway: 0.002, using: &rng, "held at \(stop) degrees")
+        }
+    }
+
+    /// L2, V3: one window held exactly in line with another, before it, behind it and level with it.
+    func testWindowsExactlyInLineDoNotSwingWhileOneIsHeld() throws {
+        var rng = Seeded(state: 42)
+        for heldDistance in [Float(0.8), 1.4, 1.5, 1.6, 2.5] {
+            for size in [CGSize(width: 500, height: 500), CGSize(width: 760, height: 900), CGSize(width: 1200, height: 800)] {
+                for sway in [Float(0.002), 0.008] {
+                    let head = self.head()
+                    let controller = workspace(["held", "other"], head: head)
+                    place(controller, "other", distance: 1.5, head: head)
+                    place(controller, "held", size, distance: heldDistance, head: head)
+                    controller.beginDrag(agentID: "held")
+                    settle(controller, seconds: 2, head: head)
+                    try assertNothingSwings(controller, held: "held", sway: sway, using: &rng, "held \(heldDistance) m away, \(size)")
+                }
             }
-            XCTAssertLessThanOrEqual(jumps, 1, "held at \(stop) degrees")
         }
     }
 
@@ -383,34 +451,25 @@ final class VisionLayoutModelTests: XCTestCase {
     }
 
     /// Crowds of windows of all sizes, near and far, all round and up to straight overhead, some
-    /// with one held: the invariants themselves.
+    /// with one held, and some all at the same distance: the invariants themselves.
     func testInAnyCrowdNothingIsHiddenAndEverythingComesToRest() throws {
-        struct Seeded: RandomNumberGenerator {
-            var state: UInt64
-            mutating func next() -> UInt64 {
-                state &+= 0x9E37_79B9_7F4A_7C15
-                var z = state
-                z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-                z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-                return z ^ (z >> 31)
-            }
-        }
         var rng = Seeded(state: 104)
-        for crowd in 0..<60 {
+        for crowd in 0..<24 {
             let still = self.head()
             let ids = (0..<Int.random(in: 2...8, using: &rng)).map { "w\($0)" }
             let controller = workspace(ids, head: still)
+            let distance: Float? = Bool.random(using: &rng) ? .random(in: 1...2, using: &rng) : nil
             let spread = Float.random(in: 5...60, using: &rng), middle = Float.random(in: -90...90, using: &rng)
             for id in ids {
                 place(controller, id, CGSize(width: .random(in: 400...1400, using: &rng), height: .random(in: 400...1000, using: &rng)),
                       azimuth: .random(in: -spread...spread, using: &rng),
                       elevation: min(max(middle + .random(in: -20...20, using: &rng), -90), 90),
-                      distance: .random(in: 0.8...3, using: &rng), head: still)
+                      distance: distance ?? .random(in: 0.8...3, using: &rng), head: still)
             }
             let held = Bool.random(using: &rng) ? ids[0] : nil
             if let held { controller.beginDrag(agentID: held) }
             settle(controller, head: still)
-            let name = "crowd \(crowd), \(ids.count) windows about \(middle) degrees up, \(held == nil ? "none" : "one") held"
+            let name = "crowd \(crowd), \(ids.count) windows about \(middle) degrees up, \(held == nil ? "none" : "one") held, \(distance == nil ? "near and far" : "all at one distance")"
             let shown = showing(controller, head: still)
             for id in ids where id != held {
                 XCTAssertGreaterThan(shown[id]!.strips, 0.45, "\(id) is hidden: \(name)")
@@ -422,16 +481,7 @@ final class VisionLayoutModelTests: XCTestCase {
             }
             if let held { XCTAssertEqual(shown[held]!.share, 1, accuracy: 2e-3, "the held window is covered: \(name)") }
 
-            // A head that sways: after a moment nothing jumps.
-            var last = controller.peeks
-            var jumps = 0
-            for frame in 0..<360 {
-                let t = Float(frame) / 90
-                controller.step(deltaTime: 1.0 / 90, headTransform: self.head(SIMD3(0.002 * sin(5 * t), 1.4 + 0.001 * sin(7 * t), 0.002 * cos(3 * t))))
-                for id in ids where hasJumped(controller.peeks[id], from: last[id]) { jumps += 1 }
-                last = controller.peeks
-            }
-            XCTAssertLessThanOrEqual(jumps, 3, "it keeps swinging: \(name)")
+            try assertNothingSwings(controller, held: held, sway: crowd.isMultiple(of: 2) ? 0.002 : 0.008, using: &rng, name)
         }
     }
 

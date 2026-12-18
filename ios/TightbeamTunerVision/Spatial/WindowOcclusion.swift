@@ -83,12 +83,19 @@ struct WindowPeek: Equatable, Sendable {
 enum WindowOcclusion {
     /// How many points of window content one meter of panel holds.
     nonisolated static let pointsPerMeter: Float = 1360
-    /// How wide a strip of a window's side edge peeking keeps in sight: Scottland's peek strip.
-    nonisolated static let peekStripPoints: Float = 24
+    /// How wide a strip of a window's side edge peeking keeps in sight, as seen from the eye, so it
+    /// looks the same near and far: wide enough to look at and pinch.
+    static let peekStripAngle: Float = 2.5 * .pi / 180
 
-    /// How much of `window` a peek shows, in square meters: as much as a strip of its side edge.
-    static func peekArea(of window: WindowQuad) -> Float {
-        min(peekStripPoints / pointsPerMeter, 2 * window.halfWidth) * 2 * window.halfHeight
+    /// How much of `window` a peek shows, in square meters: as much as a strip of its side edge, or
+    /// all of a window narrower than the strip.
+    static func peekArea(of window: WindowQuad, from eye: SIMD3<Float>) -> Float {
+        min(peekStripWidth(of: window, from: eye), 2 * window.halfWidth) * 2 * window.halfHeight
+    }
+
+    /// How many meters wide a peek strip is as far away as `window`.
+    static func peekStripWidth(of window: WindowQuad, from eye: SIMD3<Float>) -> Float {
+        2 * tan(peekStripAngle / 2) * simd_distance(window.center, eye)
     }
 
     /// The part of `occludee`'s plane the eye cannot see because `occluder` is in the way: the

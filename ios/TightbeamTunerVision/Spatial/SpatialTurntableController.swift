@@ -127,8 +127,10 @@ final class SpatialTurntableController {
     var peeks: [String: WindowPeek] = [:]
     /// Where each window last peeked, kept until it is back home at rest (P11).
     var peekMemory: [String: WindowPeek] = [:]
-    /// How far from the eye each window counts as being when peeks are worked out.
-    var depths: [String: Float] = [:]
+    /// The scenes in which each window's place failed, while things are still about as they were.
+    var peekScenes: [String: [PeekScene]] = [:]
+    /// The resting windows in the order peeks are worked out, nearest the eye first.
+    var peekOrder: [String] = []
     /// The eye point, in turntable space, that this frame's peeks go around.
     var peekEye = SIMD3<Float>(0, SpatialTurntableController.defaultEyeHeight, 0)
     /// True after the model itself moved homes (room for a new window), until the workspace
@@ -313,7 +315,7 @@ final class SpatialTurntableController {
         drawn = drawn.filter { openSet.contains($0.key) }
         peeks = peeks.filter { openSet.contains($0.key) }
         peekMemory = peekMemory.filter { openSet.contains($0.key) }
-        depths = depths.filter { openSet.contains($0.key) }
+        peekScenes = peekScenes.filter { openSet.contains($0.key) }
 
         rebaseGrab(windows.map(\.agentID).filter { existingByID[$0] == nil })
     }
@@ -331,7 +333,8 @@ final class SpatialTurntableController {
         drawn = [:]
         peeks = [:]
         peekMemory = [:]
-        depths = [:]
+        peekScenes = [:]
+        peekOrder = []
         newlyOpenedAgentIDs = []
         setOpenWindows(agentIDs: agentIDs, headTransform: headTransform, duringVisit: false)
     }

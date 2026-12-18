@@ -4,39 +4,51 @@ import simd
 
 /// Stands in for the user's hands in a UI test of the Immersive Space's layout, since the
 /// simulator tracks no hands and does not expose the space's panels to UI tests. Launched with
-/// `TUNER_UITEST_LAYOUT_PAGE` set to a page's address, the space opens that page in a window, turns,
-/// raises and flicks the turntable outward with two fists, then, with all the windows small enough to
-/// see at once, drags the page over a neighbour and back. The fists go through the same gesture as
-/// tracked ones.
+/// `TUNER_UITEST_LAYOUT_PAGE` set to a page's address, the space opens that page in a window, turns
+/// the turntable with two fists, and drags the page over a neighbour, stops there, goes on past it
+/// and back. Then the fists raise and flick the turntable outward, and the page goes over a
+/// neighbour again, far out. The fists go through the same gesture as tracked ones. At the end it
+/// tells the test what the neighbours did, by asking the page's server for `report` with the
+/// measurements in its query.
 struct UITestLayoutScript {
     static let page = ProcessInfo.processInfo.environment["TUNER_UITEST_LAYOUT_PAGE"].flatMap(URL.init(string:))
+    static let report = "/layout-report"
 
     /// What the hands do at a moment, in seconds since the windows were arranged.
     enum Act: Equatable {
         case nothing
         case open
         /// The opened window, dragged this share of the way from where it opened to right in front
-        /// of its nearest neighbour.
-        case drag(over: Float)
+        /// of its nearest neighbour; `isResting` once it has stopped over it for a moment.
+        case drag(over: Float, isResting: Bool)
         case letGo
+        case report
         case fists(left: SIMD3<Float>, right: SIMD3<Float>)
     }
 
     static func act(at time: Float) -> Act {
-        func ramp(_ from: Float, _ to: Float) -> Float { PeripheralIndicatorLayout.smoothstep((time - from) / (to - from)) }
+        func ramp(_ from: Float, _ to: Float, _ time: Float) -> Float { PeripheralIndicatorLayout.smoothstep((time - from) / (to - from)) }
+        func fists(turn: Float, lift: Float, spread: Float) -> Act {
+            let line = SIMD3(cos(turn), 0, -sin(turn)) * 0.2 * spread
+            let middle = SIMD3<Float>(0, -0.3 + lift, -0.4)
+            return .fists(left: middle - line, right: middle + line)
+        }
+        func dragging(_ time: Float) -> Act {
+            let share = ramp(0, 1.5, time) + 0.3 * ramp(4, 5.5, time) - 1.3 * ramp(6, 8, time)
+            return .drag(over: share, isResting: time >= 3 && time < 4)
+        }
         switch time {
         case ..<4: return .nothing
         case ..<8: return .open
-        case ..<13.5:
-            let turn = 0.5 * ramp(8.5, 10)
-            let spread = 0.2 * exp(1.2 * max(time - 13, 0))
-            let line = SIMD3(cos(turn), 0, -sin(turn)) * spread
-            let middle = SIMD3<Float>(0, -0.3 + 0.2 * ramp(11, 12), -0.4)
-            return .fists(left: middle - line, right: middle + line)
-        case ..<17: return .nothing
-        case ..<23: return .drag(over: ramp(17, 18.5) - ramp(20.5, 22))
-        case ..<25: return .letGo
-        default: return .nothing
+        case ..<11: return fists(turn: 0.5 * ramp(8.5, 10, time), lift: 0, spread: 1)
+        case ..<12.5: return .nothing
+        case ..<21: return dragging(time - 12.5)
+        case ..<23: return .letGo
+        case ..<26.5: return fists(turn: 0, lift: 0.2 * ramp(24, 25, time), spread: exp(1.2 * max(time - 26, 0)))
+        case ..<30: return .nothing
+        case ..<38.5: return dragging(time - 30)
+        case ..<40.5: return .letGo
+        default: return .report
         }
     }
 
@@ -50,10 +62,74 @@ struct UITestLayoutScript {
         )
     }
 
+    /// What the neighbour did while the page was dragged over it. Distances are in meters.
+    private struct Pass {
+        let pageAt: SIMD3<Float>
+        let neighbour: String
+        let home: SIMD3<Float>
+        /// Where it was drawn while the page rested over it.
+        var peekedAt: SIMD3<Float>?
+        /// How much of it showed there, in peek strips.
+        var stripsShown: Float = 0
+        var movedAtRest: Float = 0
+        /// How far it moved from there as the page went on.
+        var movedOn: Float = 0
+        /// How far its own place, and where it is drawn, were from `home` once the page had gone.
+        var homeMoved: Float = 0
+        var leftFromHome: Float = 0
+    }
+
     private var time: Float = 0
     private var opened: String?
-    private var openedAt = SIMD3<Float>.zero
-    private var neighbourAt = SIMD3<Float>.zero
+    private var pass: Pass?
+    private var passes: [Pass] = []
+    private var hasReported = false
+
+    @MainActor
+    private func quad(_ id: String, in turntable: SpatialTurntableController) -> WindowQuad? {
+        turntable.window(for: id).map { SpatialTurntableController.quad(of: turntable.drawnWindow($0)) }
+    }
+
+    /// Notes what the neighbour does while the page is over it.
+    @MainActor
+    private mutating func watchNeighbour(isResting: Bool, turntable: SpatialTurntableController, eye: SIMD3<Float>) {
+        guard let pass, isResting || pass.peekedAt != nil, let drawn = quad(pass.neighbour, in: turntable) else { return }
+        guard let peekedAt = pass.peekedAt else {
+            let others = turntable.windows.filter { $0.agentID != pass.neighbour }.compactMap { quad($0.agentID, in: turntable) }
+            self.pass?.peekedAt = drawn.center
+            self.pass?.stripsShown = WindowOcclusion.visibleArea(of: drawn, past: others, from: eye) / WindowOcclusion.peekArea(of: drawn, from: eye)
+            return
+        }
+        let moved = simd_distance(drawn.center, peekedAt)
+        if isResting {
+            self.pass?.movedAtRest = max(pass.movedAtRest, moved)
+        } else {
+            self.pass?.movedOn = max(pass.movedOn, moved)
+        }
+    }
+
+    /// Ends a drag once the neighbour has had time to go home.
+    @MainActor
+    private mutating func endPass(turntable: SpatialTurntableController) {
+        guard var ended = pass, let window = turntable.window(for: ended.neighbour) else { return }
+        ended.homeMoved = simd_distance(window.localPosition, ended.home)
+        ended.leftFromHome = simd_distance(turntable.drawnWindow(window).localPosition, ended.home)
+        passes.append(ended)
+        pass = nil
+    }
+
+    private func sendReport(to page: URL) {
+        var address = URLComponents(url: page, resolvingAgainstBaseURL: false)
+        address?.path = Self.report
+        address?.queryItems = zip(["near", "far"], passes).flatMap { name, pass in
+            [
+                "peeked": simd_distance(pass.peekedAt ?? pass.home, pass.home), "stripsShown": pass.stripsShown,
+                "movedAtRest": pass.movedAtRest, "movedOn": pass.movedOn,
+                "homeMoved": pass.homeMoved, "leftFromHome": pass.leftFromHome,
+            ].map { URLQueryItem(name: "\(name).\($0.key)", value: "\($0.value)") }
+        }
+        if let url = address?.url { URLSession.shared.dataTask(with: url).resume() }
+    }
 
     /// Advances the script a frame, before the frame's tracking is read.
     @MainActor
@@ -61,28 +137,40 @@ struct UITestLayoutScript {
         guard let page = Self.page else { return }
         time += deltaTime
         let head = tracking.headTransform
-        switch Self.act(at: time) {
+        let act = Self.act(at: time)
+        switch act {
+        case .drag, .letGo: break
+        default: endPass(turntable: turntable)
+        }
+        switch act {
         case .nothing:
             tracking.setUITestHands(left: nil, right: nil)
         case .open:
             if opened == nil { opened = model.openBrowser(page).windowKey }
-        case .drag(let share):
-            guard let opened else { return }
-            if turntable.window(for: opened)?.activity == .resting {
+        case .drag(let share, let isResting):
+            guard let opened, let window = turntable.window(for: opened) else { return }
+            if pass == nil {
+                guard let nearest = turntable.windows.filter({ $0.agentID != opened }).min(by: {
+                    simd_distance($0.localPosition, window.localPosition) < simd_distance($1.localPosition, window.localPosition)
+                }) else { return }
+                pass = Pass(pageAt: window.localPosition, neighbour: nearest.agentID, home: nearest.localPosition)
                 turntable.beginDrag(agentID: opened)
-                openedAt = turntable.window(for: opened)?.localPosition ?? .zero
-                neighbourAt = turntable.windows.filter { $0.agentID != opened }.map(\.localPosition)
-                    .min { simd_distance($0, openedAt) < simd_distance($1, openedAt) } ?? openedAt
             }
+            guard let pass else { return }
             let eye = turntable.localEyePoint(from: head)
-            let from = openedAt - eye, to = neighbourAt - eye
-            let turn = simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), simd_quatf(from: simd_normalize(from), to: simd_normalize(to)), share)
+            watchNeighbour(isResting: isResting, turntable: turntable, eye: eye)
+            let from = pass.pageAt - eye, to = pass.home - eye
+            let over = simd_quatf(from: simd_normalize(from), to: simd_normalize(to))
+            let turn = simd_quatf(angle: over.angle * share, axis: over.axis)
             // Nearer than the neighbour, the window hides all of it.
-            let distance = simd_mix(simd_length(from), 0.6 * simd_length(to), share)
+            let distance = simd_mix(simd_length(from), 0.75 * simd_length(to), min(share, 1))
             let position = eye + turn.act(simd_normalize(from)) * distance
             turntable.moveWindow(agentID: opened, toLocalPosition: position, headTransform: head)
         case .letGo:
             turntable.endHandMoves()
+        case .report:
+            if !hasReported { sendReport(to: page) }
+            hasReported = true
         case .fists(let left, let right):
             func world(_ point: SIMD3<Float>) -> SIMD3<Float> {
                 let placed = HeadSpace.leveled(head) * SIMD4(point, 1)

@@ -125,7 +125,7 @@ extension SpatialTurntableController {
     }
 
     /// Which direction `way` is for a window facing the eye.
-    private nonisolated static func direction(_ way: AsideWay, of facing: SpatialChatWindow) -> SIMD3<Float> {
+    nonisolated static func direction(_ way: AsideWay, of facing: SpatialChatWindow) -> SIMD3<Float> {
         let orientation = orientation(of: facing)
         return switch way {
         case .right: orientation.act(SIMD3(1, 0, 0))
@@ -152,61 +152,43 @@ extension SpatialTurntableController {
     /// Windows are placed nearest the eye first, after the held ones, so a window moves for those
     /// in front of it. One whose own place (home) satisfies all three is drawn there.
     ///
-    /// A window stays where it is, at home or where it already peeks, while half a peek strip is in
-    /// sight; less is all but hidden. It only moves to where a whole strip is, and where it clears a
-    /// held window by half a strip's width. The slack between staying and moving is what a head
-    /// that sways uses up, so it cannot make a window swing to and fro.
+    /// Every choice this makes holds until it is clearly wrong, so a head that sways and a hand that
+    /// trembles cannot make a window swing to and fro:
+    /// - A window stays where it is, at home or where it already peeks, while half a peek strip is
+    ///   in sight; less is all but hidden. Only when its place fails does it look for another.
+    /// - It only moves to where a whole strip is in sight and a held window is clear by half a
+    ///   strip's width, in depth too.
+    /// - It remembers the scene in which its place failed (`PeekScene`), and while things are still
+    ///   about where they were then, it only goes to a place that would have been right there too.
+    /// - Two windows change places in the order only once one is clearly the nearer.
     func updatePeeks(eye: SIMD3<Float>) {
-        let strip = WindowOcclusion.peekStripPoints / WindowOcclusion.pointsPerMeter
+        let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.agentID, $0) })
+        updatePeekOrder(byID, eye: eye)
         let held = windows.filter { $0.activity != .resting }.map(heldQuad)
-        // How far each window counts as being changes only once it has by half a strip, so two at one
-        // distance keep their order.
-        for window in windows {
-            let distance = simd_distance(window.localPosition, eye)
-            if abs(distance - (depths[window.agentID] ?? .infinity)) > strip / 2 { depths[window.agentID] = distance }
+        let places = byID.mapValues { window in
+            PeekScene.Place(
+                position: window.localPosition, isHeld: window.activity != .resting,
+                size: SIMD2(Float(window.size.width), Float(window.size.height)) / WindowOcclusion.pointsPerMeter
+            )
         }
-        let resting = windows.filter { $0.activity == .resting }
-            .map { (window: $0, home: Self.quad(of: $0), depth: depths[$0.agentID] ?? 0) }
-            .sorted { ($0.depth, $0.window.agentID) < ($1.depth, $1.window.agentID) }
+        let resting = peekOrder.compactMap { byID[$0] }
+        let homes = resting.map(Self.quad(of:))
 
         var placed: [WindowQuad] = []
         var found: [String: WindowPeek] = [:]
-        for (index, item) in resting.enumerated() {
-            let before = held + placed
-            let after = resting[(index + 1)...].map(\.home)
-            /// How many peek strips of `quad` can be seen past `occluders`.
-            func strips(_ quad: WindowQuad, past occluders: [WindowQuad]) -> Float {
-                WindowOcclusion.visibleArea(of: quad, past: occluders, from: eye) / WindowOcclusion.peekArea(of: quad)
-            }
-            /// The rule, with `least` strips of every window in sight and `clearance` around a held one.
-            func satisfies(_ quad: WindowQuad, least: Float, clearance: Float) -> Bool {
-                func hides(_ window: WindowQuad, seenPast others: [WindowQuad], without: [WindowQuad]) -> Bool {
-                    guard WindowOcclusion.covers(quad, window, from: eye) else { return false }
-                    let left = strips(window, past: others + [quad])
-                    return left < least && left < strips(window, past: others + without) - 1e-3
-                }
-                return !held.contains { WindowOcclusion.covers(quad, $0.grown(by: clearance), from: eye) }
-                    && strips(quad, past: before) >= least
-                    && !placed.indices.contains { other in
-                        var others = before
-                        let window = others.remove(at: held.count + other)
-                        return hides(window, seenPast: others, without: [])
-                    }
-                    // One after this in order still makes its own move if this window's home hides it.
-                    && !after.contains { hides($0, seenPast: before, without: [item.home]) }
-            }
-            func canStay(_ quad: WindowQuad) -> Bool { satisfies(quad, least: 0.5, clearance: 0) }
-            func canMoveTo(_ quad: WindowQuad) -> Bool { satisfies(quad, least: 1, clearance: strip / 2) }
-
-            let agentID = item.window.agentID
-            var quad = item.home
-            if !(peekMemory[agentID] == nil ? canStay(item.home) : canMoveTo(item.home)) {
-                let inTheWay = before.first { Self.overlap(item.home, $0, from: eye) }?.center ?? item.home.center
-                if let peek = smallestPeek(of: item.window, awayFrom: inTheWay, eye: eye, canStay: canStay, canMoveTo: canMoveTo) {
-                    found[agentID] = peek
-                    peekMemory[agentID] = peek
-                    quad = Self.quad(of: Self.aside(item.window, peek.way, by: peek.angle, around: eye))
-                }
+        for (index, window) in resting.enumerated() {
+            let agentID = window.agentID
+            let now = PeekScene(
+                eye: eye, places: places, held: held, before: placed, after: Array(homes[(index + 1)...]), window: window
+            )
+            peekScenes[agentID]?.removeAll { !$0.isAbout(now) }
+            let home = WindowPeek(way: .right, angle: 0)
+            var quad = homes[index]
+            let stays = peekMemory[agentID] == nil ? now.allowsStaying(at: home) : canMove(to: home, in: now)
+            if !stays, let peek = smallestPeek(in: now) {
+                found[agentID] = peek
+                peekMemory[agentID] = peek
+                quad = now.quad(at: peek)
             }
             placed.append(quad)
         }
@@ -214,53 +196,82 @@ extension SpatialTurntableController {
         peekEye = eye
         // A window back home and no longer in the way may choose its way afresh next time.
         for agentID in peekMemory.keys where found[agentID] == nil {
-            let window = self.window(for: agentID)
+            let window = byID[agentID]
             if window == nil || window?.activity != .resting || drawn[agentID]?.isPoseAtRest != false {
                 peekMemory[agentID] = nil
             }
         }
     }
 
-    /// The smallest move of `window` to where it can be, over every way round. An angle counts more
-    /// across what it is getting out of the way of, and up or down, than toward the side the window
-    /// is already on (`AsideWay`). Where it already peeks counts half of what moving there would,
-    /// and it comes back from there only as far as it could move to.
-    private func smallestPeek(
-        of window: SpatialChatWindow, awayFrom other: SIMD3<Float>, eye: SIMD3<Float>,
-        canStay: @escaping (WindowQuad) -> Bool, canMoveTo: @escaping (WindowQuad) -> Bool
-    ) -> WindowPeek? {
-        func at(_ way: AsideWay, _ holds: @escaping (WindowQuad) -> Bool) -> (Float) -> Bool {
-            { holds(Self.quad(of: Self.aside(window, way, by: $0, around: eye))) }
+    /// Orders the resting windows nearest the eye first, keeping the order they had except where one
+    /// is clearly nearer than the one before it.
+    private func updatePeekOrder(_ byID: [String: SpatialChatWindow], eye: SIMD3<Float>) {
+        func distance(_ agentID: String) -> Float { byID[agentID].map { simd_distance($0.localPosition, eye) } ?? 0 }
+        var order = peekOrder.filter { byID[$0]?.activity == .resting }
+        for window in windows where window.activity == .resting && !order.contains(window.agentID) {
+            let place = order.firstIndex { distance($0) > distance(window.agentID) } ?? order.endIndex
+            order.insert(window.agentID, at: place)
         }
-        func weight(_ way: AsideWay) -> Float {
-            switch way {
-            case .up, .down: return AsideWay.uprightWeight
-            case .left, .right:
-                let isOnRight = simd_dot(other - eye, Self.direction(.right, of: window)) <= 0
-                return (way == .right) == isOnRight ? 1 : AsideWay.acrossWeight
+        var isSettled = false
+        while !isSettled {
+            isSettled = true
+            for index in order.indices.dropLast()
+            where distance(order[index]) > distance(order[index + 1]) + PeekScene.clearDistance {
+                order.swapAt(index, index + 1)
+                isSettled = false
             }
         }
-        var best: WindowPeek?
-        var bestCost = Float.infinity
-        if let kept = peekMemory[window.agentID], at(kept.way, canStay)(kept.angle) {
-            let moves = at(kept.way, canMoveTo)
-            let angle = moves(kept.angle) ? WindowOcclusion.lowestAngle(below: kept.angle, moves) : kept.angle
-            best = WindowPeek(way: kept.way, angle: angle)
-            bestCost = angle * (kept.way == .up || kept.way == .down ? AsideWay.uprightWeight : 1) / 2
+        peekOrder = order
+    }
+
+    /// Whether the window can move to `peek` now, and could have in every scene that moved it out of
+    /// a place while things were about where they are now.
+    private func canMove(to peek: WindowPeek, in now: PeekScene) -> Bool {
+        now.allowsMoving(to: peek) && (peekScenes[now.window.agentID] ?? []).allSatisfy { $0.allowsMoving(to: peek) }
+    }
+
+    /// Where the window of `now` peeks: where it already does while it can stay there, coming back
+    /// only as far as it could move to; else the smallest move to where it can be, over every way
+    /// round. An angle counts more across what it is getting out of the way of, and up or down, than
+    /// toward the side the window is already on (`AsideWay`), and half as much the way it peeks.
+    private func smallestPeek(in now: PeekScene) -> WindowPeek? {
+        let window = now.window, agentID = window.agentID
+        let kept = peekMemory[agentID]
+        if let kept, now.allowsStaying(at: kept) {
+            guard canMove(to: kept, in: now) else { return kept }
+            return WindowPeek(way: kept.way, angle: WindowOcclusion.lowestAngle(below: kept.angle) {
+                canMove(to: WindowPeek(way: kept.way, angle: $0), in: now)
+            })
         }
-        // Where there is no room for a whole strip, half of one is still in sight.
-        for holds in [canMoveTo, canStay] {
+        peekScenes[agentID, default: []].append(now)
+
+        let home = now.quad(at: WindowPeek(way: .right, angle: 0))
+        let inTheWay = (now.held + now.before).first { Self.overlap(home, $0, from: now.eye) }?.center ?? home.center
+        let isOnRight = simd_dot(inTheWay - now.eye, Self.direction(.right, of: window)) <= 0
+        func weight(_ way: AsideWay) -> Float {
+            let weight = switch way {
+            case .up, .down: AsideWay.uprightWeight
+            case .right: isOnRight || kept?.way == way ? 1 : AsideWay.acrossWeight
+            case .left: !isOnRight || kept?.way == way ? 1 : AsideWay.acrossWeight
+            }
+            return kept?.way == way ? weight / 2 : weight
+        }
+        func smallest(_ allows: (WindowPeek) -> Bool) -> WindowPeek? {
+            var best: WindowPeek?
+            var bestCost = Float.infinity
             for way in AsideWay.allCases.sorted(by: { weight($0) < weight($1) }) {
                 // No farther than would still be the smallest.
                 let limit = min(bestCost / weight(way), .pi)
-                if let angle = WindowOcclusion.smallestAngle(upTo: limit, at(way, holds)), angle * weight(way) < bestCost {
+                if let angle = WindowOcclusion.smallestAngle(upTo: limit, { allows(WindowPeek(way: way, angle: $0)) }),
+                   angle * weight(way) < bestCost {
                     best = WindowPeek(way: way, angle: angle)
                     bestCost = angle * weight(way)
                 }
             }
-            if best != nil { break }
+            return best
         }
-        return best
+        // Where there is no room for a whole strip, half of one is still in sight.
+        return smallest { canMove(to: $0, in: now) } ?? smallest(now.allowsStaying(at:))
     }
 
     /// The panel of a window held by hand, as it is drawn: still growing, if it is coming out of
