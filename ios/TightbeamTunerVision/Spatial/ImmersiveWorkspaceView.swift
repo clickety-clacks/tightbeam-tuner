@@ -369,6 +369,28 @@ struct ImmersiveWorkspaceView: View {
     /// A chat window with the standard window controls under it: close at the left of the window
     /// bar, reload at its right, and a resize handle at each bottom corner.
     private func addChatPanel(to container: Entity, agentID: String, state: ImmersiveChatPanelState) {
+        // SwiftUI cannot present popovers, menus or pickers from an attachment, so the message
+        // field's status and add popovers open from this entity, placed at the button's spot.
+        let popoverAnchor = Entity()
+        popoverAnchor.name = "chat-popover-\(agentID)"
+        container.addChild(popoverAnchor)
+        let popoverHost = ComposerPopoverHost(
+            present: { [weak popoverAnchor, state] content, source in
+                guard let popoverAnchor else { return }
+                popoverAnchor.position = SIMD3(
+                    Float(source.midX - state.size.width / 2) / Self.pointsPerMeter,
+                    Float(state.size.height / 2 - source.minY) / Self.pointsPerMeter,
+                    ChatWindowControlLayout.frontOffset
+                )
+                popoverAnchor.components.set(
+                    PresentationComponent(configuration: .popover(arrowEdge: .bottom), content: content)
+                )
+            },
+            dismiss: { [weak popoverAnchor] in
+                popoverAnchor?.components[PresentationComponent.self]?.isPresented = false
+            }
+        )
+
         let panelAttachment = Entity()
         panelAttachment.name = "chat-attachment-\(agentID)"
         panelAttachment.components.set(
@@ -377,6 +399,7 @@ struct ImmersiveWorkspaceView: View {
                     model: model,
                     agentID: agentID,
                     state: state,
+                    popoverHost: popoverHost,
                     haloWidth: Self.chatHaloWidth,
                     cornerRadius: Self.chatCornerRadius
                 )
@@ -715,6 +738,7 @@ private struct ImmersiveChatPanelAttachment: View {
     let model: VisionAppModel
     let agentID: String
     let state: ImmersiveChatPanelState
+    let popoverHost: ComposerPopoverHost
     let haloWidth: CGFloat
     let cornerRadius: CGFloat
 
@@ -730,6 +754,8 @@ private struct ImmersiveChatPanelAttachment: View {
                 windowBarReloads: state.reloadRequests
             )
             .frame(width: state.size.width, height: state.size.height)
+            .coordinateSpace(.named(ComposerPopoverHost.coordinateSpace))
+            .environment(\.composerPopoverHost, popoverHost)
             .glassBackgroundEffect()
         }
         .simultaneousGesture(
