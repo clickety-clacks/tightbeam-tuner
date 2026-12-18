@@ -132,6 +132,31 @@ final class VisionReopenUITests: XCTestCase {
         XCTAssertEqual(restingReport.map { Set($0.keys) }, Set(before.keys))
     }
 
+    /// After an update, What's New opens in the window first, and closing it goes back into Immersive.
+    func testNotesAfterAnUpdateAreReadBeforeGoingBackIntoImmersive() throws {
+        launch(reopening: false, environment: ["TUNER_UITEST_FLOAT_ALL_CHATS": "1"])
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30))
+        immersive.tap()
+        XCTAssertTrue(waitFor(timeout: 60) { self.restingReport != nil }, "Immersive did not open")
+        let before = try XCTUnwrap(restingReport)
+        XCTAssertEqual(before.count, 3)
+        app.terminate()
+
+        // Quitting again with the notes still open keeps Immersive for the launch after.
+        let update = ["TUNER_UITEST_BUILD": "105"]
+        for closes in [false, true] {
+            launch(reopening: true, environment: update, arguments: ["-releaseNotesLastSeenBuild", "104"])
+            XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 30), "What's New did not open")
+            sleep(5)
+            XCTAssertTrue(app.buttons["Continue"].exists, "What's New closed by itself")
+            XCTAssertTrue(requests.reports.isEmpty, "Immersive opened over What's New")
+            if closes { app.buttons["Continue"].tap() } else { app.terminate() }
+        }
+        XCTAssertTrue(waitFor(timeout: 40) { self.restingReport != nil }, "Tuner did not go back into Immersive")
+        XCTAssertEqual(restingReport.map { Set($0.keys) }, Set(before.keys))
+        XCTAssertFalse(immersive.exists, "The window is open in Immersive")
+    }
+
     /// The window outside comes back with its chat or page, also after it was closed.
     func testWindowOutsideComesBack() throws {
         launch(reopening: false)

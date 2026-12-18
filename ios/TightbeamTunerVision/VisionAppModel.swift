@@ -92,7 +92,7 @@ final class VisionAppModel {
     @ObservationIgnored private var feedTask: Task<Void, Never>?
     @ObservationIgnored private var activeFeedConnection: Connection?
     /// The window outside closed for a visit to the Immersive Space and has not come back yet.
-    @ObservationIgnored private(set) var isWindowClosedForImmersive = false
+    private(set) var isWindowClosedForImmersive = false
     /// Counts visits to the Immersive Space. The system can tell a visit's view that it
     /// disappeared only after the next visit has begun, and what one visit has left to do must not
     /// touch the next: a window opened then takes the keyboard from the Immersive Space.
@@ -188,10 +188,12 @@ final class VisionAppModel {
         environment.save(to: defaults)
     }
 
-    /// The window outside is open. True once after a launch that follows quitting in the Immersive
-    /// Space, to go back into it.
+    /// The window outside is in front, with nothing over it. True once after a launch that follows
+    /// quitting in the Immersive Space, to go back into it. Going in closes the window, so release
+    /// notes shown in it after an update are read first.
     func windowAppeared() -> Bool {
         if resumesImmersive {
+            guard whatsNew.isEmpty else { return false }
             resumesImmersive = false
             return true
         }
@@ -210,6 +212,15 @@ final class VisionAppModel {
         } else {
             showingSettings = true
         }
+    }
+
+    /// The server was changed in Settings. Chats floating in the Immersive Space belong to the old
+    /// one and cannot open on the new one, so they close. Web pages stay.
+    func connectionChanged(from old: Connection, to new: Connection) {
+        if old.gateway != new.gateway {
+            for id in openChatIDs { closeChatWindow(for: id) }
+        }
+        syncFeed()
     }
 
     func syncFeed() {
@@ -479,6 +490,8 @@ final class VisionAppModel {
     /// outside closes while it is. The window stays when the space did not open, or when the visit
     /// has ended already, as when the Digital Crown is pressed while the space is coming up.
     func didEnterImmersive(visit: Int, opened: Bool) -> Bool {
+        // An answer about an earlier visit says nothing about this one.
+        guard visit == immersiveVisit else { return false }
         isOpeningImmersive = false
         guard opened, endedImmersiveVisit != visit else {
             endedImmersiveVisit = visit
@@ -501,6 +514,7 @@ final class VisionAppModel {
     func takeWindowReturn(from visit: Int) -> Bool {
         guard visit == immersiveVisit, endedImmersiveVisit != visit else { return false }
         endedImmersiveVisit = visit
+        isOpeningImmersive = false
         isImmersiveActive = false
         guard isWindowClosedForImmersive else { return false }
         isWindowClosedForImmersive = false

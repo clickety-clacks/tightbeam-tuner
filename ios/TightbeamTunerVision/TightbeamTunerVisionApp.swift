@@ -45,10 +45,9 @@ private struct VisionMainSceneView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        VisionMainWindow(model: model) { enterImmersive() }
+        VisionMainWindow(model: model, onEnterImmersive: { enterImmersive() }, onNotesClosed: windowAppeared)
             .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
-            .onAppear(perform: windowAppeared)
-            .onChange(of: scenePhase) { _, phase in
+            .onChange(of: scenePhase, initial: true) { _, phase in
                 if phase == .active { windowAppeared() }
             }
             #if DEBUG
@@ -68,6 +67,8 @@ private struct VisionMainSceneView: View {
     }
 
     private func windowAppeared() {
+        // First, so release notes to show are known.
+        model.startIfNeeded()
         if model.windowAppeared() { enterImmersive(resuming: true) }
     }
 

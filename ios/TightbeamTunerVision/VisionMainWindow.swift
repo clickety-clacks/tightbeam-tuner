@@ -6,6 +6,8 @@ import SwiftUI
 struct VisionMainWindow: View {
     @Bindable var model: VisionAppModel
     let onEnterImmersive: () -> Void
+    /// What's New, shown after an update, has been closed.
+    let onNotesClosed: () -> Void
 
     @State private var sidebarQuery = ""
     @State private var selectedArchetypes: Set<String> = []
@@ -57,13 +59,14 @@ struct VisionMainWindow: View {
             SettingsView(store: model.store, showing: $model.showingSettings)
                 .interactiveDismissDisabled(!model.store.connection.isComplete)
         }
-        .sheet(isPresented: Binding(get: { !model.whatsNew.isEmpty }, set: { if !$0 { model.whatsNew = [] } })) {
+        .sheet(isPresented: Binding(get: { !model.whatsNew.isEmpty }, set: { if !$0 { model.whatsNew = [] } }), onDismiss: onNotesClosed) {
             WhatsNewView(notes: model.whatsNew)
         }
         .task { model.startIfNeeded() }
-        .onChange(of: model.store.connection) { _, _ in model.syncFeed() }
+        .onChange(of: model.store.connection) { old, new in model.connectionChanged(from: old, to: new) }
         .onChange(of: model.store.selectedID) { _, value in
-            guard let value, let agent = model.store.agents.first(where: { $0.id == value }) else { return }
+            // Opening an agent in the Immersive Space chooses it too, which is not for this window.
+            guard !model.isWindowClosedForImmersive, let value, let agent = model.store.agents.first(where: { $0.id == value }) else { return }
             model.showSelectedChat()
             model.store.select(agent)
             model.repliedFeed.markOpened(value)
@@ -106,9 +109,10 @@ struct VisionMainWindow: View {
     }
 
     /// The chat on the right while the window is in front, as on iPad: its replies are read as they
-    /// arrive instead of being listed in Replies.
+    /// arrive instead of being listed in Replies. None while the window is closed for Immersive, even
+    /// if the system takes a moment to close it.
     private var shownChatSessionKey: String? {
-        guard scenePhase == .active, model.shownPage == nil, let agent = model.store.selectedAgent,
+        guard scenePhase == .active, !model.isWindowClosedForImmersive, model.shownPage == nil, let agent = model.store.selectedAgent,
               model.chatURL(for: agent.id) != nil else { return nil }
         return agent.id
     }
