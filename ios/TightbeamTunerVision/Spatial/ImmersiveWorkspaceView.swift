@@ -121,6 +121,7 @@ private final class ImmersiveSceneRig {
     var gatherBadgeOffsets = GatherBadgeOffsets()
     #if DEBUG
     var uiTestGather = UITestGather()
+    var uiTestClosedPages = UITestClosedPages()
     #endif
     /// Pinches on indicators, telling short from long.
     var pinchHolds: [String: IndicatorPinchHold] = [:]
@@ -640,6 +641,7 @@ struct ImmersiveWorkspaceView: View {
         updateGatherBadges(deltaTime: deltaTime)
         #if DEBUG
         reportGather(deltaTime: deltaTime)
+        rig.uiTestClosedPages.update(model, drawnTabs: Set(drawnFlags.keys), deltaTime: deltaTime)
         #endif
         // Each indicator in sight sounds from itself as it is pulled to the fist and as it goes back.
         rig.fistingSound.update(
