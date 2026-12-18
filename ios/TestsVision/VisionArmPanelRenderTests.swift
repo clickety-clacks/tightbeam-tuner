@@ -113,7 +113,10 @@ final class VisionArmPanelRenderTests: XCTestCase {
         for (index, id) in recentIDs.enumerated() {
             model.store.agents = try agents.map { agent in
                 guard agent.id == id else { return agent }
-                return try makeAgent(id, "WWWWWWWW", archetype: "generic", harness: "claude", model: "opus", effort: "high")
+                return try makeAgent(
+                    id, "WWWWWWWW", archetype: XCTUnwrap(agent.archetype), harness: XCTUnwrap(agent.harness),
+                    model: XCTUnwrap(agent.model), effort: XCTUnwrap(agent.effort)
+                )
             }
             let after = try pixels(of: renderPanel(model))
             let changed = (0..<before.height).filter { before.row($0) != after.row($0) }
