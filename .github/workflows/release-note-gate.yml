@@ -36,9 +36,16 @@ jobs:
             base_sha="$(git rev-parse "$GITHUB_SHA^1")"
           fi
 
-          base_note="$(mktemp)"
-          trap 'rm -f "$base_note"' EXIT
-          git show "$base_sha:ios/TightbeamTuner/CurrentBuildReleaseNote.json" > "$base_note"
+          base_dir="$(mktemp -d)"
+          trap 'rm -rf "$base_dir"' EXIT
+          if git cat-file -e "$base_sha:ios/TightbeamTuner/ReleaseNotes" 2>/dev/null; then
+            git archive "$base_sha" ios/TightbeamTuner/ReleaseNotes | tar -x -C "$base_dir"
+            base_note="$base_dir/ios/TightbeamTuner/ReleaseNotes"
+          else
+            # Before each build had its own file, the base held only its current build's note.
+            base_note="$base_dir/base.json"
+            git show "$base_sha:ios/TightbeamTuner/CurrentBuildReleaseNote.json" > "$base_note"
+          fi
 
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             export TUNER_PR_DESCRIPTION="$PR_DESCRIPTION"
