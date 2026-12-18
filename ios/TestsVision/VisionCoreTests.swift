@@ -74,6 +74,21 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertEqual(caseInsensitive.map(\.id), ["s_2"])
     }
 
+    /// Typing the start of "https" must not bring up every page ever visited.
+    @MainActor
+    func testHistoryMatchesTheAddressWithoutItsScheme() throws {
+        let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let history = BrowserHistory(fileURL: file)
+        let page = try XCTUnwrap(URL(string: "https://example.com/docs"))
+        history.record(page, title: "Manual")
+
+        for query in ["h", "https", "https://"] { XCTAssertTrue(history.matching(query).isEmpty, query) }
+        for query in ["exam", "docs manual", "https://exam"] {
+            XCTAssertEqual(history.matching(query).map(\.url), [page], query)
+        }
+    }
+
     func testImmersiveHUDRowDetailsListArchetypeHarnessModelAndThinkingLevel() throws {
         let full = try decodeAgent(id: "a", name: "A", archetype: "coder", harness: "claude", model: "opus", effort: "high")
         XCTAssertEqual(full.immersiveHUDDetails, "coder • claude • opus • high")
