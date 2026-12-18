@@ -54,6 +54,11 @@ struct SpotlightAgentView: View {
         showingResults ? searchResults : []
     }
 
+    /// Past pages whose title or address matches what is typed, other than the one typed.
+    private var historyMatches: [BrowserHistory.Entry] {
+        model.browserHistory.matching(trimmedQuery).filter { $0.url != queryURL }
+    }
+
     private nonisolated static let space = "spotlight-window"
     private static let resultRowSpacing: CGFloat = 4
 
@@ -77,13 +82,17 @@ struct SpotlightAgentView: View {
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let queryURL {
-                        openAddressSection(queryURL)
+                    if queryURL != nil {
+                        webSection
                             .padding(.bottom, 14)
                     }
                     // Always here, so its rows can fly in and out of the field.
                     searchResultsSection
                         .padding(.bottom, showingResults ? 14 : 0)
+                    if queryURL == nil && !historyMatches.isEmpty {
+                        webSection
+                            .padding(.bottom, 14)
+                    }
                     if trimmedQuery.isEmpty || !replies.isEmpty {
                         repliesSection
                             .padding(.bottom, 14)
@@ -213,6 +222,8 @@ struct SpotlightAgentView: View {
                         openAddress(queryURL)
                     } else if let top = searchResults.first {
                         selectAgent(top)
+                    } else if let top = historyMatches.first {
+                        openAddress(top.url)
                     }
                 }
 
@@ -361,42 +372,59 @@ struct SpotlightAgentView: View {
         .padding(.horizontal, 8)
     }
 
-    private func openAddressSection(_ url: URL) -> some View {
+    /// A typed web address to open, and the past pages that match what is typed.
+    private var webSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Web")
                 .font(TunerTypography.caption)
                 .foregroundStyle(Color.nordicSecondaryText)
                 .padding(.horizontal, 8)
 
-            Button {
-                openAddress(url)
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "safari")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Color.nordicSecondaryText)
-                        .frame(width: 22, height: 22)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Open in Browser")
-                            .font(TunerTypography.title)
-                            .foregroundStyle(Color.nordicText)
-                        Text(url.absoluteString)
-                            .font(TunerTypography.caption)
-                            .foregroundStyle(Color.nordicSecondaryText)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+            VStack(spacing: 4) {
+                if let queryURL {
+                    webRow(title: "Open in Browser", url: queryURL, systemImage: "safari") {
+                        openAddress(queryURL)
                     }
-                    Spacer(minLength: 8)
+                    .accessibilityIdentifier("OpenAddress")
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                ForEach(historyMatches) { entry in
+                    webRow(title: entry.title ?? entry.url.host() ?? entry.url.absoluteString,
+                           url: entry.url, systemImage: "clock") {
+                        openAddress(entry.url)
+                    }
+                    .accessibilityIdentifier("HistorySuggestion")
+                }
             }
-            .buttonStyle(.plain)
-            .hoverEffect(.highlight)
-            .accessibilityIdentifier("OpenAddress")
         }
+    }
+
+    private func webRow(title: String, url: URL, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(Color.nordicSecondaryText)
+                    .frame(width: 22, height: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(TunerTypography.title)
+                        .foregroundStyle(Color.nordicText)
+                        .lineLimit(1)
+                    Text(url.absoluteString)
+                        .font(TunerTypography.caption)
+                        .foregroundStyle(Color.nordicSecondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
     }
 
     private func openAddress(_ url: URL) {

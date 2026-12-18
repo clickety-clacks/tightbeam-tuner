@@ -71,23 +71,47 @@ enum UITestChat {
         """
 }
 
-/// Serves fixed HTML pages on the loopback interface.
+/// Serves HTML pages on the loopback interface: fixed pages by path, and pages a route builds from
+/// the request, for pages that set cookies or show the cookies sent to them.
 final class PageServer: @unchecked Sendable {
+    struct Request: Sendable {
+        let path: String
+        let query: [String: String]
+        /// The request's `Cookie` header, or "" when the browser sent none.
+        let cookie: String
+    }
+
+    struct Response: Sendable {
+        var status = "200 OK"
+        var headers: [String] = []
+        var body: String
+
+        init(status: String = "200 OK", headers: [String] = [], body: String) {
+            self.status = status
+            self.headers = headers
+            self.body = body
+        }
+    }
+
+    typealias Route = @Sendable (Request) -> Response
+
     private let listener: NWListener
     private let pages: [String: String]
+    private let routes: [String: Route]
     private let queue = DispatchQueue(label: "PageServer")
     private(set) var port: UInt16 = 0
     private var starting: CheckedContinuation<Void, Error>?
 
-    private init(pages: [String: String]) throws {
+    private init(pages: [String: String], routes: [String: Route]) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
         self.pages = pages
+        self.routes = routes
     }
 
-    static func start(pages: [String: String]) async throws -> PageServer {
-        let server = try PageServer(pages: pages)
+    static func start(pages: [String: String], routes: [String: Route] = [:]) async throws -> PageServer {
+        let server = try PageServer(pages: pages, routes: routes)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             // The handlers run one at a time on the server's queue.
             server.starting = continuation
@@ -117,15 +141,31 @@ final class PageServer: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [pages] data, _, _, _ in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [pages, routes] data, _, _, _ in
             let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            let target = request.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
-            let path = target.split(separator: "?").first.map(String.init) ?? target
-            let body = pages[path]
-            let payload = Data((body ?? "Not found").utf8)
-            let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : "200 OK")\r\n"
-                + "Content-Type: text/html; charset=utf-8\r\nContent-Length: \(payload.count)\r\n"
-                + "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+            let lines = request.components(separatedBy: "\r\n")
+            let target = lines.first?.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+            let components = URLComponents(string: target)
+            let path = components?.path ?? target
+            var query: [String: String] = [:]
+            for item in components?.queryItems ?? [] { query[item.name] = item.value ?? "" }
+            let cookie = lines.first { $0.lowercased().hasPrefix("cookie:") }
+                .map { String($0.dropFirst("cookie:".count)).trimmingCharacters(in: .whitespaces) } ?? ""
+
+            let response: Response
+            if let route = routes[path] {
+                response = route(Request(path: path, query: query, cookie: cookie))
+            } else if let page = pages[path] {
+                response = Response(body: page)
+            } else {
+                response = Response(status: "404 Not Found", body: "Not found")
+            }
+            let payload = Data(response.body.utf8)
+            let head = (["HTTP/1.1 \(response.status)",
+                         "Content-Type: text/html; charset=utf-8",
+                         "Content-Length: \(payload.count)",
+                         "Cache-Control: no-store",
+                         "Connection: close"] + response.headers).joined(separator: "\r\n") + "\r\n\r\n"
             connection.send(content: Data(head.utf8) + payload, completion: .contentProcessed { _ in
                 connection.cancel()
             })

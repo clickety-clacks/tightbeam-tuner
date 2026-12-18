@@ -60,6 +60,8 @@ final class VisionAppModel {
 
     let store: TunerStore
     let repliedFeed: RepliedFeed
+    /// Pages opened in browser windows, offered back as the agent search fields are typed in.
+    let browserHistory: BrowserHistory
     var openChatIDs: [String] = []
     /// Browser windows open now, in the order they opened: ordinary windows in the Shared Space,
     /// panels in the Immersive Space.
@@ -95,10 +97,12 @@ final class VisionAppModel {
         store: TunerStore = TunerStore(),
         repliedFeed: RepliedFeed = RepliedFeed(),
         defaults: UserDefaults = .standard,
-        photoDrafts: PhotoDraftStore = PhotoDraftStore()
+        photoDrafts: PhotoDraftStore = PhotoDraftStore(),
+        browserHistory: BrowserHistory = BrowserHistory()
     ) {
         self.store = store
         self.repliedFeed = repliedFeed
+        self.browserHistory = browserHistory
         self.defaults = defaults
         self.photoDrafts = photoDrafts
         self.textDrafts = defaults.data(forKey: Self.draftsKey)
@@ -213,7 +217,7 @@ final class VisionAppModel {
     /// The page shown in `request`'s window, made the first time it is asked for.
     func browserPage(for request: BrowserWindowRequest) -> BrowserPage {
         if let page = browserPages[request.id] { return page }
-        let page = BrowserPage(url: request.url)
+        let page = BrowserPage(url: request.url, history: browserHistory)
         browserPages[request.id] = page
         return page
     }
