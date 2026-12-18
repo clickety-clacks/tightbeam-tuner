@@ -17,9 +17,13 @@ struct PalmPanelDetector: Sendable {
     static let facingAngle: Float = 45 * .pi / 180
     /// Once shown, the list stays until the palm turns this far away.
     static let stayFacingAngle: Float = 60 * .pi / 180
+    /// The list is seen at arm's length, about 0.4 m away, where the search field is about 1.1 m
+    /// away. Drawn at this scale, its text looks the same size as the field's.
+    static let panelScale: Float = 0.4
     /// Distance from the palm's center to the list's center, sideways toward the little finger:
     /// half a hand's width, half the list's width and a small gap.
-    static let sideOffset: Float = 0.05 + Float(ImmersivePalmPanel.size.width / 2) / ImmersiveSpotlightHUD.pointsPerMeter + 0.02
+    static let sideOffset: Float = 0.05
+        + Float(ImmersivePalmPanel.size.width / 2) / ImmersiveSpotlightHUD.pointsPerMeter * panelScale + 0.02
 
     private(set) var shownHand: HandSide?
 

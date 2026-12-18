@@ -162,7 +162,10 @@ struct ImmersiveWorkspaceView: View {
 
         rig.palmPanel.name = "palm-panel"
         rig.palmPanel.isEnabled = false
-        rig.palmPanel.components.set(
+        let palmList = Entity()
+        palmList.name = "palm-list"
+        palmList.scale = SIMD3(repeating: PalmPanelDetector.panelScale)
+        palmList.components.set(
             ViewAttachmentComponent(
                 rootView: ImmersivePalmPanel(
                     model: model,
@@ -172,6 +175,7 @@ struct ImmersiveWorkspaceView: View {
                 )
             )
         )
+        rig.palmPanel.addChild(palmList)
         content.add(rig.palmPanel)
 
         // Spotlight HUD riding on the spring-following head (stays at relative dragged offset; ignores turntable rotation).
