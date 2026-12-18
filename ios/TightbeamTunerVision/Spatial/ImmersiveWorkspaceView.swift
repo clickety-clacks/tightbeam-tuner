@@ -171,7 +171,9 @@ private final class ImmersiveSceneRig {
         activeDrag = nil
     }
 
-    private func release(_ entity: Entity) {
+    /// Takes `entity` out of the scene and lets go of its views. A view's closures can hold its
+    /// entity, which would keep both, and any web page the view shows, for good.
+    func release(_ entity: Entity) {
         for child in Array(entity.children) { release(child) }
         entity.components.remove(ViewAttachmentComponent.self)
         entity.removeFromParent()
@@ -614,7 +616,7 @@ struct ImmersiveWorkspaceView: View {
         let faded = rig.indicatorEntities.keys.filter { rig.indicatorAnimator.items[$0] == nil }
         for agentID in turntableController.indicatorsToRemove(faded) {
             guard let indicator = rig.indicatorEntities[agentID] else { continue }
-            indicator.entity.removeFromParent()
+            rig.release(indicator.entity)
             rig.indicatorEntities[agentID] = nil
             rig.indicatorOpacityOverride[agentID] = nil
             rig.pinchHolds[agentID] = nil

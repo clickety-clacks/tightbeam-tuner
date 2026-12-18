@@ -13,6 +13,7 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
     private var server: PageServer!
     private var app: XCUIApplication!
     private let requests = Requests()
+    private let closedPages = ClosedPages()
 
     private static let agents = ["Tabs Second Agent", "Tabs Third Agent", "Tabs Fourth Agent"]
 
@@ -25,6 +26,7 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
             context.cgContext.fillEllipse(in: CGRect(x: 16, y: 16, width: 32, height: 32))
         }
         let requests = requests
+        let closedPages = closedPages
         server = try await PageServer.start(pages: [
             "/chat": UITestChat.page,
             "/site": """
@@ -41,6 +43,10 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
             "/icon.png": { _ in requests.addIcon(); return PageServer.Response(png: icon) },
             "/gather": { request in
                 requests.addReport(request.query["state"] ?? "")
+                return PageServer.Response(body: "")
+            },
+            "/closed": { request in
+                closedPages.report = request.query
                 return PageServer.Response(body: "")
             },
             "/never.png": { _ in PageServer.Response(body: "", delay: 600) },
@@ -95,13 +101,24 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
-    private func openImmersive(gatherAt fists: String? = nil, browserInFront: Bool = false) throws {
+    /// A closed page goes away though its tab has been shown, whether the tab had faded, as its
+    /// window was brought in front, or was still showing. The app closes both pages itself, since
+    /// the space's panels are not exposed to UI tests, and reports how many web views are left.
+    func testClosedPagesGoAwayAfterTheirTabsHaveShown() throws {
+        try openImmersive(closingPages: true)
+        XCTAssertTrue(waitFor(timeout: 40) { closedPages.report != nil }, "The pages were not closed")
+        XCTAssertEqual(closedPages.report?["closed"], "2")
+        XCTAssertEqual(closedPages.report?["left"], "0", "Closed pages are still there")
+    }
+
+    private func openImmersive(gatherAt fists: String? = nil, browserInFront: Bool = false, closingPages: Bool = false) throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         if let fists {
             app.launchEnvironment["TUNER_UITEST_FORCE_GATHER"] = fists
             app.launchEnvironment["TUNER_UITEST_GATHER_REPORT"] = server.url("/gather").absoluteString
         }
+        if closingPages { app.launchEnvironment["TUNER_UITEST_CLOSE_PAGES"] = server.url("/closed").absoluteString }
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] =
             "http://localhost:\(server.port)/loading \(server.url("/site").absoluteString)"
@@ -160,5 +177,15 @@ private final class Requests: @unchecked Sendable {
     func addReport(_ state: String) {
         guard let report = try? JSONDecoder().decode(GatherReport.self, from: Data(state.utf8)) else { return }
         lock.withLock { gatherReports.append(report) }
+    }
+}
+
+/// What the app said after closing its pages.
+private final class ClosedPages: @unchecked Sendable {
+    private let lock = NSLock()
+    private var query: [String: String]?
+    var report: [String: String]? {
+        get { lock.withLock { query } }
+        set { lock.withLock { query = newValue } }
     }
 }
