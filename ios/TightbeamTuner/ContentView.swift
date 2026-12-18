@@ -25,6 +25,9 @@ struct ContentView: View {
     @State private var attachmentDrafts: [String: [ChatHostBridge.Attachment]] = [:]
     @State private var draftPastes: [String: ComposerPasteState] = [:]
     private let photoDrafts = PhotoDraftStore()
+    /// Files shared to Tuner from another app while no chat is open; staged in the next chat chosen.
+    @State private var sharedFiles: [ChatHostBridge.Attachment] = []
+    @State private var sharedFileUnreadable = false
 
     private var splitViewColumnVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(
@@ -89,6 +92,31 @@ struct ContentView: View {
             keys.insert(selectedID, at: 0)
         }
         return Array(keys.prefix(RepliedSnapshotSelection.maximumRecentSessions))
+    }
+
+    /// Another app shared a file to Tuner. Its own bytes join the open chat's message field, to be
+    /// sent with Send like a file picked in the + menu.
+    private func receiveSharedFile(_ url: URL) {
+        Task { @MainActor in
+            let attachment = await ComposerPasteItem.file(at: url, maxBytes: nil)
+            SharedFileInbox.discardCopy(url)
+            guard let attachment else {
+                sharedFileUnreadable = true
+                return
+            }
+            sharedFiles.append(attachment)
+            stageSharedFiles()
+        }
+    }
+
+    private func stageSharedFiles() {
+        guard !sharedFiles.isEmpty, let agent = store.selectedAgent,
+              store.connection.chatURL(for: agent) != nil else { return }
+        let files = sharedFiles
+        sharedFiles = []
+        attachmentsBinding(for: agent.id).wrappedValue += files
+        preferredCompactColumn = .detail
+        if horizontalSizeClass == .regular && portrait { columnVisibility = .detailOnly }
     }
 
     private func openRepliedAgent(_ id: String) {
@@ -158,6 +186,14 @@ struct ContentView: View {
         }
         .sheet(isPresented: Binding(get: { !whatsNew.isEmpty }, set: { if !$0 { whatsNew = [] } })) {
             WhatsNewView(notes: whatsNew)
+        }
+        .onOpenURL(perform: receiveSharedFile)
+        // A cold launch from a share can arrive before the agent list has loaded the open chat.
+        .onChange(of: store.selectedAgent?.id) { stageSharedFiles() }
+        .alert("Couldn't add the shared file", isPresented: $sharedFileUnreadable) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Tuner couldn't read that file. Nothing was added to the message.")
         }
         .task {
             // A first install goes to setup instead of release notes.
@@ -901,3 +937,14 @@ struct WI721CaptureFixtureConfiguration {
     }
 }
 #endif
+
+/// Files another app shares to Tuner arrive as copies in the app's Inbox folder. Once read into the
+/// draft, the copy is no longer needed.
+enum SharedFileInbox {
+    static func discardCopy(_ url: URL) {
+        guard url.isFileURL else { return }
+        let inbox = URL.documentsDirectory.appending(path: "Inbox").resolvingSymlinksInPath().path + "/"
+        guard url.resolvingSymlinksInPath().path.hasPrefix(inbox) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}
