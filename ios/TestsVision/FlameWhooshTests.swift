@@ -1,10 +1,9 @@
-import AVFoundation
 import Foundation
 import RealityKit
 import XCTest
 @testable import TightbeamTunerVision
 
-/// A chat window catching fire whooshes once, from that window's own entity.
+/// A chat window catching fire whumps once, from that window's own entity.
 @MainActor
 final class FlameWhooshTests: XCTestCase {
     private var suite = ""
@@ -48,7 +47,7 @@ final class FlameWhooshTests: XCTestCase {
     }
 
     /// Drives the windows' flames as the Immersive Space sees them, through each way a flame can
-    /// change, and checks which window entities the whoosh played from.
+    /// change, and checks which window entities the whump played from.
     func testIgnitionWhooshesExactlyOnceFromTheIgnitingWindowsEntity() throws {
         let model = try makeModel(agentIDs: ["agent:a", "agent:b", "agent:c"])
         model.openAgent(id: "agent:a")
@@ -64,13 +63,17 @@ final class FlameWhooshTests: XCTestCase {
         var windows = ["agent:a": front, "agent:b": behind]
 
         var played: [Entity] = []
-        let whoosh = FlameWhoosh(player: { played.append($0) })
+        let engine = SoundEngine(output: { sound, entity, gain in
+            XCTAssertEqual(sound, .flameWhump)
+            XCTAssertEqual(gain, 1)
+            played.append(entity)
+        })
         var states = model.openChatFlameStates
         func step(_ change: () throws -> Void) rethrows -> [Entity] {
             played = []
             try change()
             let next = model.openChatFlameStates
-            whoosh.soundIgnitions(from: states, to: next, windows: windows)
+            FlameWhoosh.soundIgnitions(from: states, to: next, windows: windows, engine: engine)
             states = next
             return played
         }
@@ -133,25 +136,18 @@ final class FlameWhooshTests: XCTestCase {
         )
     }
 
-    /// The real whoosh plays from the window's entity itself, as a spatial point source.
-    func testWhooshPlaysAsASpatialSourceOnTheWindowEntity() async throws {
+    /// The whump itself plays from the window's entity, as a spatial point source: a take just
+    /// synthesized, not a file.
+    func testWhumpPlaysAsASpatialSourceOnTheWindowEntity() async throws {
         let window = Entity()
         window.name = "chat-panel-agent:behind"
         window.position = [0, 1.5, 1]
 
-        let played = await FlameWhoosh().playFromEntity(window)
+        let played = await SoundEngine().play(.flameWhump, on: window).value
         let playback = try XCTUnwrap(played)
         XCTAssertTrue(playback.entity === window)
         XCTAssertTrue(window.components.has(SpatialAudioComponent.self))
+        XCTAssertTrue(playback.resource is AudioBufferResource)
         playback.stop()
-    }
-
-    /// The shipped sound is a one-second mono clip, as spatial audio needs.
-    func testWhooshSoundIsAShortMonoClipInTheApp() throws {
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "FlameWhoosh", withExtension: "wav"))
-        let file = try AVAudioFile(forReading: url)
-        XCTAssertEqual(file.fileFormat.channelCount, 1)
-        let seconds = Double(file.length) / file.fileFormat.sampleRate
-        XCTAssertEqual(seconds, 1.0, accuracy: 0.01)
     }
 }

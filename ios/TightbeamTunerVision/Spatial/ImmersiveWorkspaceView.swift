@@ -272,12 +272,10 @@ struct ImmersiveWorkspaceView: View {
         .onChange(of: model.pendingFocusAgentID) { _, _ in
             consumePendingFocusIfNeeded()
         }
-        // A window catching fire whooshes from where it is in the room.
+        // A window catching fire whumps from where it is in the room.
         .onChange(of: model.openChatFlameStates) { old, new in
-            FlameWhoosh.shared.soundIgnitions(from: old, to: new, windows: rig.chatPanelEntities)
+            FlameWhoosh.soundIgnitions(from: old, to: new, windows: rig.chatPanelEntities)
         }
-        .task { await FlameWhoosh.shared.prepare() }
-        .task { await IndicatorBonk.shared.prepare() }
     }
 
     // MARK: - Scene Assembly
@@ -609,7 +607,7 @@ struct ImmersiveWorkspaceView: View {
                     agentID: agentID,
                     indicator: indicator.model,
                     onTap: {
-                        IndicatorBonk.shared.play(on: indicator.entity)
+                        SoundEngine.shared.play(.indicatorBonk, on: indicator.entity)
                         turntableController.focusWindow(
                             agentID: agentID,
                             headTransform: trackingCoordinator.headTransform
@@ -653,7 +651,7 @@ struct ImmersiveWorkspaceView: View {
             rig.pinchHolds[agentID] = nil
             switch outcome {
             case .tap:
-                if let indicator = rig.indicatorEntities[agentID] { IndicatorBonk.shared.play(on: indicator.entity) }
+                if let indicator = rig.indicatorEntities[agentID] { SoundEngine.shared.play(.indicatorBonk, on: indicator.entity) }
                 turntableController.focusWindow(agentID: agentID, headTransform: trackingCoordinator.headTransform)
             case .place:
                 if rig.carry?.agentID != agentID { beginCarry(agentID: agentID) }
