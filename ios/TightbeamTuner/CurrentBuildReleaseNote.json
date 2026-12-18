@@ -1,36 +1,12 @@
 {
     "version": "1.0",
-    "build": 103,
-    "date": "December 19, 2026",
+    "build": 104,
+    "date": "December 18, 2026",
     "items": [
         {
-            "symbol": "safari",
-            "title": "Stay signed in to websites",
-            "detail": "On Apple Vision Pro, Tuner's browser forgot many sign-ins whenever visionOS closed Tuner. It now keeps them until you sign out or they expire. Sign-ins that open a pop-up now report back to the page that asked.",
-            "platforms": [
-                "vision"
-            ]
-        },
-        {
-            "symbol": "clock.arrow.circlepath",
-            "title": "Pages you've visited",
-            "detail": "Tuner's browser remembers the pages you open. Type part of a page's name or address in either search field to open it again.",
-            "platforms": [
-                "vision"
-            ]
-        },
-        {
-            "symbol": "link",
-            "title": "Chat links stay in Tuner",
-            "detail": "Tapping a web link in a chat opens it in Tuner's own browser instead of Safari, so you no longer leave Immersive.",
-            "platforms": [
-                "vision"
-            ]
-        },
-        {
-            "symbol": "circle.circle",
-            "title": "Indicators sit on the ring",
-            "detail": "While you gather indicators into your fist, each one now touches the white ring, however long its name is.",
+            "symbol": "keyboard",
+            "title": "Typing works every time in Immersive",
+            "detail": "On Apple Vision Pro, text fields in Immersive sometimes looked ready but got no typing, most often after leaving and coming back. Typing now works on every visit.",
             "platforms": [
                 "vision"
             ]
@@ -38,7 +14,7 @@
         {
             "symbol": "checklist",
             "title": "What to Test",
-            "detail": "On Vision Pro, sign in to a website in Tuner's browser, quit Tuner and open the page again: you should still be signed in. Try a sign-in that opens a pop-up, and in Immersive use Paste in the browser's bar to fill it in. Type part of a visited page's name in search. Tap a web link in a chat in Immersive. Gather the indicators with one fist: each should touch the ring.",
+            "detail": "On Vision Pro, enter Immersive and type in a chat and in the search field. Leave and enter again several times, quickly and slowly, and type each time. After leaving, check that your windows are back.",
             "platforms": [
                 "vision"
             ]
@@ -46,12 +22,12 @@
         {
             "symbol": "info.circle",
             "title": "Compatibility",
-            "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Vision Pro's browser, chat links and fist gather."
+            "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only how Vision Pro's windows close when you enter Immersive."
         },
         {
             "symbol": "exclamationmark.triangle",
             "title": "Breaking changes",
-            "detail": "On Vision Pro, web links in chats open in Tuner's browser instead of Safari. Use Open in Safari in the browser's bar to move a page there."
+            "detail": "None."
         }
     ]
 }
