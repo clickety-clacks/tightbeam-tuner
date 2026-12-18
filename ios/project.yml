@@ -28,7 +28,14 @@ targets:
   TightbeamTuner:
     type: application
     platform: iOS
-    sources: [TightbeamTuner]
+    sources:
+      - path: TightbeamTuner
+        excludes:
+          - ReleaseNotes
+      # One note per build. The folder is bundled whole, so a new file needs no project change.
+      - path: TightbeamTuner/ReleaseNotes
+        type: folder
+        buildPhase: resources
     info:
       path: TightbeamTuner/Info.plist
       properties:
@@ -92,6 +99,11 @@ targets:
           - TightbeamTunerApp.swift
           - ContentView.swift
           - Info.plist
+          - ReleaseNotes
+      # One note per build. The folder is bundled whole, so a new file needs no project change.
+      - path: TightbeamTuner/ReleaseNotes
+        type: folder
+        buildPhase: resources
     info:
       path: TightbeamTunerVision/Info.plist
       properties:
@@ -129,7 +141,7 @@ targets:
   TightbeamTunerVisionTests:
     type: bundle.unit-test
     platform: visionOS
-    sources: [TestsVision]
+    sources: [TestsVision, UITestsShared/UITestChat.swift]
     dependencies:
       - target: TightbeamTunerVision
     settings:

@@ -1,7 +1,7 @@
 import Foundation
 import simd
 
-/// A flat panel in the scene: the agent list, or one chat window.
+/// A flat panel in the scene: the agent list, or one window.
 struct SpatialPanel: Equatable, Sendable {
     /// Panel-to-world transform. The panel faces its own +Z.
     var transform: simd_float4x4
@@ -21,7 +21,7 @@ struct SpatialPanel: Equatable, Sendable {
     }
 }
 
-/// One open chat window, as the indicator layout needs to see it.
+/// One open window, chat or browser, by its key, as the indicator layout needs to see it.
 struct PeripheralWindowInput: Equatable, Sendable {
     let agentID: String
     let panel: SpatialPanel
@@ -133,9 +133,9 @@ struct PeripheralIndicatorTarget: Equatable, Sendable {
     var distance: Float = PeripheralIndicatorLayout.distance
 }
 
-/// Places an indicator at the left or right side of the field of view for each chat window
+/// Places an indicator at the left or right side of the field of view for each open window
 /// outside it. Indicators stack up and down their side clear of each other and of the agent list.
-/// They draw over chat windows behind them and move aside only for a chat window in front of them,
+/// They draw over windows behind them and move aside only for a window in front of them,
 /// nearer the user than they are.
 enum PeripheralIndicatorLayout {
     /// Half of the headset's field of view.
@@ -154,11 +154,8 @@ enum PeripheralIndicatorLayout {
     /// How far past straight behind a window must swing before its indicator changes sides.
     static let sideSwitchMargin: Float = 8 * .pi / 180
 
-    /// `otherWindows` are windows with no indicator of their own, such as browser windows, which
-    /// indicators keep clear of in the same way when they are in front.
     static func layout(
         windows: [PeripheralWindowInput],
-        otherWindows: [SpatialPanel] = [],
         agentList: SpatialPanel?,
         headTransform: simd_float4x4,
         previous: [String: PeripheralIndicatorTarget] = [:]
@@ -168,7 +165,7 @@ enum PeripheralIndicatorLayout {
             panels.append(rect)
         }
         // Windows behind the indicators are drawn over; only those in front are kept clear of.
-        panels += (windows.map(\.panel) + otherWindows).compactMap { panel in
+        panels += windows.map(\.panel).compactMap { panel in
             guard panel.nearestDistance(from: headTransform) < distance else { return nil }
             return AngularRect(panel: panel, headTransform: headTransform)
         }
@@ -277,8 +274,11 @@ struct PeripheralIndicatorAnimator: Sendable {
     private static let responseRate: Float = 8
     private static let hidden: Float = 0.01
 
+    /// How much of the way to its target an indicator moves in a frame.
+    static func blend(deltaTime: Float) -> Float { 1 - exp(-responseRate * max(deltaTime, 0)) }
+
     mutating func step(toward targets: [PeripheralIndicatorTarget], deltaTime: Float) {
-        let blend = 1 - exp(-Self.responseRate * max(deltaTime, 0))
+        let blend = Self.blend(deltaTime: deltaTime)
         let byID = Dictionary(targets.map { ($0.agentID, $0) }, uniquingKeysWith: { first, _ in first })
 
         for target in targets where items[target.agentID] == nil {

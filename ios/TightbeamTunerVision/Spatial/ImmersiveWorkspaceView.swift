@@ -112,8 +112,11 @@ private final class ImmersiveSceneRig {
     /// The rest of the scene fading back, and the white circle round the fist, while it gathers.
     var gatherLook = GatherLook()
     let gatherRing = GatherRingEntity()
-    /// Where the gather circle was last drawn, kept while it fades out after the fist opens.
-    var gatherRingPlacement: (center: SIMD2<Float>, radius: Float, distance: Float)?
+    /// The gather circle as last drawn, kept while it fades out after the fist opens.
+    var gatherRingPlacement: GatherRing?
+    #if DEBUG
+    var uiTestGatherArm = UITestGatherArm()
+    #endif
     /// Agent name badges over the windows in view during a gather, by agent ID.
     let gatherBadgeRoot = Entity()
     var gatherBadges: [String: Entity] = [:]
@@ -168,7 +171,9 @@ private final class ImmersiveSceneRig {
         activeDrag = nil
     }
 
-    private func release(_ entity: Entity) {
+    /// Takes `entity` out of the scene and lets go of its views. A view's closures can hold its
+    /// entity, which would keep both, and any web page the view shows, for good.
+    func release(_ entity: Entity) {
         for child in Array(entity.children) { release(child) }
         entity.components.remove(ViewAttachmentComponent.self)
         entity.removeFromParent()
@@ -192,9 +197,6 @@ struct ImmersiveWorkspaceView: View {
     @GestureState private var isSpatialDragging = false
 
     private static let chatWindowSize = CGSize(width: 680, height: 760)
-    /// UI tests hold a fist closed in front of the head, since the simulator tracks no hands.
-    private static let uiTestGatherFist: SIMD3<Float>? =
-        ProcessInfo.processInfo.environment["TUNER_UITEST_FORCE_GATHER"] == nil ? nil : SIMD3(0.06, -0.12, -0.42)
     /// A browser window opens at this size.
     private static let browserWindowSize = CGSize(width: 1040, height: 780)
     /// Smallest a chat window can be resized to, still wide enough for the message field.
@@ -564,10 +566,7 @@ struct ImmersiveWorkspaceView: View {
             lower: Self.spotlightPanelExtents.lower,
             upper: Self.spotlightPanelExtents.upper
         )
-        // Browser windows have no agent to show, so only chat windows get indicators; indicators
-        // keep clear of browser windows in front of them as they do of chat windows.
         var windows: [PeripheralWindowInput] = []
-        var browserWindows: [SpatialPanel] = []
         for current in turntableController.windows {
             // A window being carried out of its indicator keeps its indicator where it was until it
             // is placed, so a cancelled carry can shrink straight back into it.
@@ -583,15 +582,10 @@ struct ImmersiveWorkspaceView: View {
                 lower: extents.lower,
                 upper: extents.upper
             )
-            if isBrowser {
-                browserWindows.append(panel)
-            } else {
-                windows.append(PeripheralWindowInput(agentID: window.agentID, panel: panel))
-            }
+            windows.append(PeripheralWindowInput(agentID: window.agentID, panel: panel))
         }
         let targets = PeripheralIndicatorLayout.layout(
             windows: windows,
-            otherWindows: browserWindows,
             agentList: agentList,
             headTransform: head,
             previous: rig.indicatorTargets
@@ -611,36 +605,40 @@ struct ImmersiveWorkspaceView: View {
             let local = head.inverse * SIMD4(point, 1)
             return SIMD3(local.x, local.y, local.z)
         }
-        let fistInHead: SIMD3<Float>? = fist.map { inHead($0.hand.palmCenter) } ?? Self.uiTestGatherFist
-        // The hand and forearm, so the ring is drawn in front of them.
-        let arm = fist.map { fist in
-            PeripheralIndicatorRing.armBalls(fist.hand).map {
-                PeripheralIndicatorRing.ArmBall(center: inHead($0.center), radius: $0.radius)
-            }
-        } ?? []
-        // The flags as drawn, so each sits on the circle round the fist.
+        #if DEBUG
+        let handInHead = fist.map { $0.hand.mapped(inHead) }
+            ?? rig.uiTestGatherArm.hand(deltaTime: deltaTime, head: head, on: rig.indicatorHead)
+        #else
+        let handInHead = fist.map { $0.hand.mapped(inHead) }
+        #endif
+        // The flags and tabs as drawn, so the circle round the fist never crosses one.
         let flags = rig.indicatorEntities.compactMapValues { indicator -> SIMD2<Float>? in
             let size = indicator.model.flagSize
             guard size.width > 0 else { return nil }
             let half = SIMD2(Float(size.width), Float(size.height)) / 2 / Self.pointsPerMeter / PeripheralIndicatorLayout.distance
             return SIMD2(atan(half.x), atan(half.y))
         }
-        let ring = fistInHead.map { PeripheralIndicatorRing.arrange(natural: targets, fist: $0, arm: arm, flags: flags) }
+        let up = simd_normalize(inHead(SIMD3(head.columns.3.x, head.columns.3.y + 1, head.columns.3.z)))
+        let ring = handInHead.map { PeripheralIndicatorRing.arrange(natural: targets, hand: $0, up: up, flags: flags) }
         let shown = ring?.targets ?? targets
         rig.indicatorAnimator.step(toward: shown, deltaTime: deltaTime)
-        if let fistInHead, let ring {
-            rig.gatherRingPlacement = (HeadSpace.angles(of: fistInHead), ring.radius, ring.distance)
+        if let target = ring?.ring {
+            if rig.gatherLook.isGathering {
+                rig.gatherRingPlacement?.step(toward: target, deltaTime: deltaTime)
+            } else {
+                rig.gatherRingPlacement = target
+            }
         }
         // A gather begins when the ring forms and ends when the fist lets it go.
-        rig.gatherLook.step(gathering: fistInHead != nil, deltaTime: deltaTime)
-        applyGatherLook(head: head)
+        rig.gatherLook.step(gathering: ring != nil, deltaTime: deltaTime)
+        applyGatherLook()
         updateGatherBadges(deltaTime: deltaTime)
 
         var removed: [String] = []
         let faded = rig.indicatorEntities.keys.filter { rig.indicatorAnimator.items[$0] == nil }
         for agentID in turntableController.indicatorsToRemove(faded) {
             guard let indicator = rig.indicatorEntities[agentID] else { continue }
-            indicator.entity.removeFromParent()
+            rig.release(indicator.entity)
             rig.indicatorEntities[agentID] = nil
             rig.indicatorOpacityOverride[agentID] = nil
             rig.pinchHolds[agentID] = nil
@@ -660,6 +658,13 @@ struct ImmersiveWorkspaceView: View {
             let hidden = rig.indicatorOpacityOverride[agentID] ?? 1
             indicator.entity.components.set(OpacityComponent(opacity: item.opacity * hidden))
         }
+        #if DEBUG
+        rig.uiTestGatherArm.report(
+            deltaTime: deltaTime, head: head, ring: rig.gatherRingPlacement,
+            lineOpacity: rig.gatherRing.entity.components[OpacityComponent.self]?.opacity ?? 0,
+            flags: rig.indicatorEntities.mapValues { ($0.entity, $0.model) }
+        )
+        #endif
         // Each indicator in sight sounds from itself as it is pulled to the fist and as it goes back.
         rig.fistingSound.update(
             isGathered: rig.gatherLook.isGathering,
@@ -672,9 +677,9 @@ struct ImmersiveWorkspaceView: View {
 
     /// While a fist gathers the indicators, everything else fades to a quarter: the chat and
     /// browser windows with their titles, bars and flames, the search field and the arm list. A
-    /// window being carried out of the ring stays as it is. The circle the indicators sit on is
+    /// window being carried out of the ring stays as it is. The circle under the indicators is
     /// drawn round the fist.
-    private func applyGatherLook(head: simd_float4x4) {
+    private func applyGatherLook() {
         let opacity = rig.gatherLook.sceneOpacity
         func dim(_ entity: Entity, to opacity: Float) {
             if opacity < 1 {
@@ -689,24 +694,18 @@ struct ImmersiveWorkspaceView: View {
         dim(rig.hudHead, to: opacity)
         dim(rig.palmPanel, to: opacity)
         if let placement = rig.gatherRingPlacement {
-            rig.gatherRing.update(
-                center: placement.center,
-                radius: placement.radius,
-                distance: placement.distance,
-                opacity: rig.gatherLook.amount,
-                head: head
-            )
+            rig.gatherRing.update(placement, amount: rig.gatherLook.amount)
         }
     }
 
-    /// During a gather, an opaque badge with the agent's name over each chat window in view from
-    /// the head, facing it and level with the floor. Not over a window being carried out of the ring.
+    /// During a gather, an opaque badge with the window's name over each window in view from the
+    /// head, facing it and level with the floor. Not over a window being carried out of the ring.
     private func updateGatherBadges(deltaTime: Float) {
         let head = trackingCoordinator.headTransform
         var shown: Set<String> = []
         if rig.gatherLook.isGathering {
             for (key, entity) in rig.chatPanelEntities
-            where !BrowserWindowRequest.isWindowKey(key) && turntableController.carriedWindow?.agentID != key {
+            where turntableController.carriedWindow?.agentID != key {
                 let extents = Self.chatPanelExtents(for: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize)
                 let panel = SpatialPanel(
                     transform: entity.transformMatrix(relativeTo: nil), lower: extents.lower, upper: extents.upper
@@ -737,7 +736,7 @@ struct ImmersiveWorkspaceView: View {
         for key in shown where rig.gatherBadges[key] == nil {
             let badge = Entity()
             badge.name = "gather-badge-\(key)"
-            badge.components.set(ViewAttachmentComponent(rootView: GatherBadgeView(model: model, agentID: key)))
+            badge.components.set(ViewAttachmentComponent(rootView: GatherBadgeView(model: model, windowKey: key)))
             badge.components.set(OpacityComponent(opacity: 0))
             rig.gatherBadgeRoot.addChild(badge)
             rig.gatherBadges[key] = badge
@@ -747,25 +746,28 @@ struct ImmersiveWorkspaceView: View {
     private func makeIndicatorEntity(for agentID: String, side: PeripheralEdgeSide) -> IndicatorEntity {
         let indicator = IndicatorEntity(entity: Entity(), model: PeripheralIndicatorModel(side: side))
         indicator.entity.name = "indicator-\(agentID)"
-        indicator.entity.components.set(
-            ViewAttachmentComponent(
-                rootView: PeripheralIndicatorBubble(
-                    model: model,
-                    agentID: agentID,
-                    indicator: indicator.model,
-                    onTap: {
-                        SoundEngine.shared.play(.indicatorBonk, on: indicator.entity)
-                        turntableController.focusWindow(
-                            agentID: agentID,
-                            headTransform: trackingCoordinator.headTransform
-                        )
-                    },
-                    onPinch: { event in
-                        handleIndicatorPinch(agentID: agentID, event: event)
-                    }
-                )
+        // Not the entity itself: its view holds this, and would keep both, and a tab's web page, for good.
+        let onTap = { [weak entity = indicator.entity] in
+            if let entity { SoundEngine.shared.play(.indicatorBonk, on: entity) }
+            turntableController.focusWindow(
+                agentID: agentID,
+                headTransform: trackingCoordinator.headTransform
             )
-        )
+        }
+        let onPinch = { (event: IndicatorPinchEvent) in
+            handleIndicatorPinch(agentID: agentID, event: event)
+        }
+        if let page = model.browserPage(forWindowKey: agentID) {
+            indicator.entity.components.set(ViewAttachmentComponent(
+                rootView: BrowserTabIndicator(page: page, indicator: indicator.model, onTap: onTap, onPinch: onPinch)
+            ))
+        } else {
+            indicator.entity.components.set(ViewAttachmentComponent(
+                rootView: PeripheralIndicatorBubble(
+                    model: model, agentID: agentID, indicator: indicator.model, onTap: onTap, onPinch: onPinch
+                )
+            ))
+        }
         rig.indicatorHead.addChild(indicator.entity)
         rig.indicatorEntities[agentID] = indicator
         return indicator
@@ -1492,15 +1494,30 @@ private struct ImmersiveBrowserPanelAttachment: View {
     let cornerRadius: CGFloat
 
     var body: some View {
-        BrowserPanelView(page: page)
-            .frame(width: state.size.width, height: state.size.height)
-            .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
-            .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius, style: .continuous))
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    model.recordWindowInteraction(for: windowKey)
-                }
-            )
+        // Coming out of its indicator, the window grows out of the indicator's tab.
+        IndicatorMorphFrame(
+            progress: state.morph,
+            flagSize: state.morphFlagSize,
+            windowSize: state.size,
+            isMorphing: state.morph < 1,
+            outline: { scale in
+                BrowserTabShape(progress: CGFloat(state.morph), scale: scale, cornerRadius: cornerRadius)
+            },
+            look: { shape, scale in
+                BrowserTabBackground(page: page, shape: shape)
+                BrowserTabLabel(page: page, scale: scale)
+            }
+        ) {
+            BrowserPanelView(page: page)
+                .frame(width: state.size.width, height: state.size.height)
+                .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+                .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .simultaneousGesture(
+            TapGesture().onEnded {
+                model.recordWindowInteraction(for: windowKey)
+            }
+        )
     }
 }
 

@@ -1,0 +1,66 @@
+{
+  "version": "1.0",
+  "build": 102,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "rotate.3d",
+      "title": "Placed windows stay put",
+      "detail": "On Apple Vision Pro, a window pulled out of its indicator could come loose: it ignored drags, stopped turning with the turntable and blocked the two-fist grab. Every window now stays draggable and on the turntable, however a gesture ends.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "waveform",
+      "title": "A new family of sounds",
+      "detail": "Tuner's sounds on Vision Pro are now made live and designed to belong together, so no two plays are quite alike. Gathering indicators into your fist and letting them go adds a low wind that comes from the moving indicators.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "hand.raised",
+      "title": "Clearer fist gather",
+      "detail": "While you hold a gather, everything else fades to 25% and the ring around your fist gets a white line. The ring and indicators sit just in front of your arm so it never covers them. Windows in view show a large badge with the agent's name, fading in and out as you turn your head.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "list.bullet.rectangle",
+      "title": "Lists that move",
+      "detail": "Search results rise out of the search bar and return to it. Recents move out from your raised arm and back. Each makes a soft swoosh, and both lists have a thin rounded border.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "magnifyingglass",
+      "title": "Search bar stays in reach",
+      "detail": "The immersive search bar can no longer be dragged below the band where the indicators sit.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "On Vision Pro, pinch and hold an indicator to pull out its window, place it, then drag it and turn the turntable with both fists. Make one fist to gather the indicators: check the fade, the white ring, the wind sound and the name badges as you turn your head, then open your hand. Search for an agent and raise your arm for Recents, watching the lists move in and out. Try dragging the search bar very low.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "On iPhone and iPad, nothing should change.",
+      "platforms": ["iphone", "ipad"]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Vision Pro windows, sounds, gestures and lists."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "On Vision Pro, a search bar you had placed below the indicator band moves up to the band's lower edge.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None.",
+      "platforms": ["iphone", "ipad"]
+    }
+  ]
+}
