@@ -1,27 +1,47 @@
 {
   "version": "1.0",
-  "build": 100,
+  "build": 101,
   "date": "December 19, 2026",
   "items": [
     {
+      "symbol": "person.crop.circle",
+      "title": "Windows face you",
+      "detail": "On Apple Vision Pro, immersive windows now turn to face your head wherever you stand, instead of a point off to one side. New windows open around you, and swinging the windows to the front turns them all toward you."
+    },
+    {
       "symbol": "magnifyingglass",
-      "title": "Tuner opens on the agent list",
-      "detail": "On Apple Vision Pro, Tuner could open on a web page left from last time with no way back to the agent list. It now always opens on the agent list, and every browser window has a Show Agents button, as chat windows do."
+      "title": "Agent bar in easy reach",
+      "detail": "The agent bar now starts straight ahead, low in your view. A spot you drag it to is still remembered. It is wider, the immersive controls are about a quarter smaller, and the field reads \"Search agents or URL\"."
+    },
+    {
+      "symbol": "flame",
+      "title": "Gas-grill flame sound",
+      "detail": "The catch-fire sound is now a lower, quieter whump, like a gas grill lighting. It also plays when a flame turns from orange to green."
+    },
+    {
+      "symbol": "textformat.size",
+      "title": "Smaller zoom steps",
+      "detail": "Command-plus and Command-minus now change the page size by 5% per press, from 70% to 200%."
+    },
+    {
+      "symbol": "hand.tap",
+      "title": "Indicator tap sound",
+      "detail": "Tapping an agent indicator plays a low, flat holographic bonk from where the indicator is."
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "On Vision Pro, open a web address from the agent list, close the agent list window, then quit and reopen Tuner: the agent list should appear. In a browser window, Show Agents should bring the list back. On iPhone and iPad, nothing should change."
+      "detail": "On Vision Pro, enter the immersive space and walk around: windows should face you. Check that the agent bar starts low and straight ahead and is easy to read. Let a window catch fire and turn green, listening for the whump. Press Command-plus and Command-minus in a chat window. Tap an indicator to hear the bonk. On iPhone and iPad, Command-plus and Command-minus should also change size in 5% steps."
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only how Vision Pro windows open."
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Vision Pro placement, sounds and page zoom steps."
     },
     {
       "symbol": "exclamationmark.triangle",
       "title": "Breaking changes",
-      "detail": "On Vision Pro, browser windows no longer reopen by themselves when Tuner relaunches; type the address again to reopen a page."
+      "detail": "Command-plus and Command-minus now take more presses to reach the same page size. On Vision Pro, the agent bar starts in a new place unless you had already dragged it."
     }
   ]
 }
