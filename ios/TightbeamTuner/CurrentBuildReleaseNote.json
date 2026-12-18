@@ -21,7 +21,7 @@
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: none verified yet. Not yet verified against Tightbeam 0.1.18 or Chat v0.1.151. Files need a Chat version that accepts files from Tuner; with earlier Chat versions Files stays greyed out."
+      "detail": "Compatible with Tightbeam: 0.1.18 with Chat v0.1.151, verified end to end for Files and the share sheet. Not verified against Tightbeam 0.1.17. Files need a Chat version that accepts files from Tuner; with earlier Chat versions Files stays greyed out."
     },
     {
       "symbol": "exclamationmark.triangle",
