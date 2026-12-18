@@ -101,7 +101,6 @@
 		C996970487593221B7A3C379 /* AgentSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1889714920FB481A232F0CB /* AgentSidebar.swift */; };
 		CCD3BC186A8A30DAD71FA8AA /* PeripheralIndicatorFisting.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAE16A40C7D3EC982D1A9830 /* PeripheralIndicatorFisting.swift */; };
 		CD54EF3C0D550E2D816BE016 /* BrowserTabIndicatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D5C1914D356597CCEA5988A /* BrowserTabIndicatorTests.swift */; };
-		D13D939C710D0AD0C07E3DD6 /* ReleaseNotesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D675E62F25F36775B50985B /* ReleaseNotesUITests.swift */; };
 		D406A42D5CB97D456F5279C2 /* VisionArmPanelRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5350E142479B8CF41D9E7FF2 /* VisionArmPanelRenderTests.swift */; };
 		D430044FA8185A335666DB76 /* ListItemMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89481F2151ABF45F120B2DA6 /* ListItemMotion.swift */; };
 		D7101A34F01D2C221B69AD93 /* FlameWhoosh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 429425443AC06600FC9D69E8 /* FlameWhoosh.swift */; };
@@ -800,7 +799,6 @@
 				1E60E26103FAAE4950672ACA /* FlameWhooshTests.swift in Sources */,
 				AE3C411F9332F350ED400C3F /* GatherBadgeClearanceTests.swift in Sources */,
 				245F98321630DFB94695AF81 /* ListItemSwooshTests.swift in Sources */,
-				D13D939C710D0AD0C07E3DD6 /* ReleaseNotesUITests.swift in Sources */,
 				B6C7F33212E057E8AD30DB87 /* SoundEngineTests.swift in Sources */,
 				967267DBC958C5A4F8FA2BF0 /* UITestChat.swift in Sources */,
 				D406A42D5CB97D456F5279C2 /* VisionArmPanelRenderTests.swift in Sources */,
