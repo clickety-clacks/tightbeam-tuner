@@ -2,8 +2,8 @@ import Foundation
 
 // The Vision Pro app's sound engine: every sound is a `SoundPatch`, a set of parameters, and is
 // synthesized afresh each time it plays. A play draws a seed, and the seed draws a take: the patch
-// nudged a little in pitch, timing, filter and level, over new noise. So a sound is always itself
-// and never the same samples twice.
+// nudged a little in pitch, timing, filter, level and balance, over new noise. So a sound is always
+// itself and never the same samples twice.
 //
 // This file and `TunerSounds.swift` use Foundation alone, so `scripts/render_tuner_sounds.sh` can
 // compile them on a Mac and write takes to WAV files to listen to.
@@ -65,8 +65,9 @@ struct SoundEnvelope: Sendable, Equatable {
 
 /// One voice of a sound: a tone or filtered noise, at its own level, on its own envelope.
 struct SoundLayer: Sendable, Equatable {
-    /// An overtone of a tone, at `multiple` times its pitch. It fades with the time constant
-    /// `decay`, or lasts as long as the tone when `decay` is nil.
+    /// An overtone of a tone, at `multiple` times its pitch. From the moment its layer starts it
+    /// fades with the time constant `decay`, or lasts as long as the tone when `decay` is nil.
+    /// Multiples that are not whole numbers are the overtones of a struck object, such as glass.
     struct Harmonic: Sendable, Equatable {
         var multiple: Double
         var level: Double
@@ -110,16 +111,21 @@ struct SoundLayer: Sendable, Equatable {
 /// How far one play of a sound may stray from its patch. Each play draws its own amounts within
 /// these, and its own noise.
 struct SoundVariation: Sendable, Equatable {
-    /// Every tone's pitch, up or down by as much as this many semitones.
+    /// The whole sound's pitch, every tone and every noise filter together, up or down by as
+    /// much as this many semitones.
     var pitch: Double
     /// Every length and time in the sound, longer or shorter by as much as this fraction.
     var time: Double
-    /// Every noise filter's frequency, up or down by as much as this many semitones.
+    /// Every noise filter's frequency against the tones, up or down by as much as this many
+    /// semitones.
     var filter: Double
     /// The whole sound, louder or quieter by as much as this many decibels.
     var level: Double
     /// Each layer against the others, by as much as this many decibels.
     var balance: Double
+    /// Each layer that starts after the sound does, sooner or later by as much as this many
+    /// seconds: a flurry of grains never falls in quite the same rhythm twice.
+    var scatter: Double = 0
 
     /// The patch exactly as written. The noise still differs from seed to seed.
     static let none = SoundVariation(pitch: 0, time: 0, filter: 0, level: 0, balance: 0)
@@ -173,16 +179,19 @@ enum SoundSynth {
 
     /// What one play does to a patch: the amounts drawn for it within the patch's variation.
     struct Take: Sendable, Equatable {
-        /// Multiplies every tone's pitch.
+        /// Multiplies every tone's pitch and every noise filter's frequency.
         var pitch: Double
         /// Multiplies every length and time.
         var time: Double
-        /// Multiplies every noise filter's frequency.
+        /// Multiplies every noise filter's frequency again.
         var filter: Double
         /// Multiplies the finished sound's peak.
         var level: Double
         /// Multiplies each layer's level, in the patch's layer order.
         var balance: [Double]
+        /// Seconds added to each layer's delay, in the patch's layer order. A layer with no
+        /// delay starts with the sound and is not moved.
+        var shifts: [Double]
         /// Starts each layer's noise, in the patch's layer order.
         var noiseSeeds: [UInt64]
         /// Where in its cycle each layer's tone starts, in radians. Takes sounding together from
@@ -199,16 +208,18 @@ enum SoundSynth {
         let filter = pow(2, random.bipolar() * variation.filter / 12)
         let level = pow(10, random.bipolar() * variation.level / 20)
         var balance: [Double] = []
+        var shifts: [Double] = []
         var noiseSeeds: [UInt64] = []
         var phases: [Double] = []
         for _ in patch.layers {
             balance.append(pow(10, random.bipolar() * variation.balance / 20))
+            shifts.append(random.bipolar() * variation.scatter)
             noiseSeeds.append(random.next())
             phases.append((random.bipolar() + 1) * .pi)
         }
         return Take(
             pitch: pitch, time: time, filter: filter, level: level,
-            balance: balance, noiseSeeds: noiseSeeds, phases: phases
+            balance: balance, shifts: shifts, noiseSeeds: noiseSeeds, phases: phases
         )
     }
 
@@ -234,8 +245,8 @@ enum SoundSynth {
         var voice = [Double](repeating: 0, count: count)
         for (index, layer) in patch.layers.enumerated() {
             render(
-                layer, take: take, noiseSeed: take.noiseSeeds[index], phase: take.phases[index],
-                shape: shape, into: &voice
+                layer, take: take, shift: take.shifts[index], noiseSeed: take.noiseSeeds[index],
+                phase: take.phases[index], shape: shape, into: &voice
             )
             let peak = voice.reduce(0) { max($0, abs($1)) }
             guard peak > 0 else { continue }
@@ -278,12 +289,14 @@ enum SoundSynth {
     private static func render(
         _ layer: SoundLayer,
         take: Take,
+        shift: Double,
         noiseSeed: UInt64,
         phase startPhase: Double,
         shape: [Double],
         into voice: inout [Double]
     ) {
-        let envelope = layer.envelope.scaled(time: take.time)
+        var envelope = layer.envelope.scaled(time: take.time)
+        if envelope.delay > 0 { envelope.delay = max(0, envelope.delay + shift) }
         switch layer.source {
         case .tone(let pitch, let harmonics):
             let pitch = pitch.scaled(value: take.pitch, time: take.time)
@@ -292,15 +305,16 @@ enum SoundSynth {
                 let time = Double(index) / sampleRate
                 phase += 2 * .pi * pitch.value(at: time) / sampleRate
                 var sample = sin(phase)
+                let sinceStart = max(0, time - envelope.delay)
                 for harmonic in harmonics {
-                    let fading = harmonic.decay.map { exp(-time / ($0 * take.time)) } ?? 1
+                    let fading = harmonic.decay.map { exp(-sinceStart / ($0 * take.time)) } ?? 1
                     sample += harmonic.level * fading * sin(harmonic.multiple * phase)
                 }
                 voice[index] = sample * envelope.value(at: time) * shape[index]
             }
 
         case .noise(let filter, let frequency, let flutter):
-            let frequency = frequency.scaled(value: take.filter, time: take.time)
+            let frequency = frequency.scaled(value: take.pitch * take.filter, time: take.time)
             var noise = SoundRandom(seed: noiseSeed)
             var wobbleRandom = SoundRandom(seed: noiseSeed ^ 0x5DEE_CE66_D1CE_4E5B)
             var wobble = 0.0

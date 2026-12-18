@@ -28,9 +28,17 @@
             ]
         },
         {
+            "symbol": "speaker.wave.2",
+            "title": "New sounds in Immersive",
+            "detail": "The flame, taps, lists and one-fist gather have new sounds: tiny glassy notes for the flame, taps and lists, and tuned air for the gather and release.",
+            "platforms": [
+                "vision"
+            ]
+        },
+        {
             "symbol": "checklist",
             "title": "What to Test",
-            "detail": "On Vision Pro, choose agents and open a web address in the window outside Immersive. Enter Immersive, open a few chats, leave and come back: the window should return each time, and your Immersive windows should be where you left them. Press the Digital Crown just as Immersive opens. Raise an open hand and pinch agents all the way down the list of ten.",
+            "detail": "On Vision Pro, choose agents and open a web address in the window outside Immersive. Enter Immersive, open a few chats, leave and come back: the window should return each time, and your Immersive windows should be where you left them. Press the Digital Crown just as Immersive opens. Raise an open hand and pinch agents all the way down the list of ten. Listen to a flame catching, a tap on an off-screen indicator, a list appearing, and the one-fist gather and release.",
             "platforms": [
                 "vision"
             ]
@@ -38,7 +46,7 @@
         {
             "symbol": "info.circle",
             "title": "Compatibility",
-            "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Vision Pro's window outside Immersive and the list beside your arm."
+            "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Vision Pro's window outside Immersive, the list beside your arm and the sounds in Immersive."
         },
         {
             "symbol": "exclamationmark.triangle",
