@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// Native message field inset at the selected transcript edge, shaped like Chat's own composer:
 /// a rounded field with the agent name and reported model as placeholder, beside Send.
 /// An add button beside the status dot offers Paste, Photo Library and Camera when Chat accepts
-/// attachments, and is greyed out when it does not. Photos wait above the field until they are sent.
+/// photos, and Files when Chat accepts files. It is always shown and greyed out when Chat accepts
+/// neither. Photos and files wait above the field until they are sent.
 struct NativeChatComposer: View {
     @Binding var draft: String
     @Binding var attachments: [ChatHostBridge.Attachment]
@@ -22,6 +23,7 @@ struct NativeChatComposer: View {
     @State private var focused = false
     @State private var showingStatus = false
     @State private var showingLibrary = false
+    @State private var showingFiles = false
 #if !os(visionOS)
     @State private var showingCamera = false
 #else
@@ -112,15 +114,30 @@ struct NativeChatComposer: View {
 
     private var offersPhotos: Bool { bridge.attachmentCapabilities?.acceptsPhotos ?? false }
 
+    /// Files of any type go to a Chat that advertises its file capability; Chat and the Gateway decide
+    /// what is delivered.
+    private var offersFiles: Bool { bridge.fileAttachmentsEnabled && bridge.attachmentCapabilities != nil }
+
     /// How many more photos Chat accepts in this message; nil when Chat sets no count.
     private var remainingAttachments: Int? {
         guard let limit = bridge.attachmentCapabilities?.maxAttachments else { return nil }
         return max(0, limit - attachments.count - loadingPhotos)
     }
 
-    /// The add button always shows; it is greyed out and disabled while Chat takes no photos or the
-    /// message already holds as many as Chat accepts.
-    private var canAddAttachment: Bool { offersPhotos && (remainingAttachments.map { $0 > 0 } ?? true) }
+    /// The add button always shows; it is greyed out and disabled while Chat takes neither photos nor
+    /// files, or the message already holds as many as Chat accepts.
+    private var canAddAttachment: Bool {
+        (offersPhotos || offersFiles) && (remainingAttachments.map { $0 > 0 } ?? true)
+    }
+
+    /// The most bytes one more file may have under the limits Chat reported, if it reported any.
+    private var fileByteAllowance: Int? {
+        guard let limits = bridge.attachmentCapabilities else { return nil }
+        let remaining = limits.maxTotalBytes.map { total in
+            attachments.reduce(total) { max(0, $0 - $1.data.count) }
+        }
+        return [limits.maxAttachmentBytes, remaining].compactMap { $0 }.min()
+    }
 
     var body: some View {
         TunerGlassContainer(spacing: Self.glassMergeSpacing) {
@@ -273,6 +290,12 @@ struct NativeChatComposer: View {
             onUserInteraction?()
             addLibraryPhotos(picks)
         }
+        // Any file the person picks; Chat and the Gateway decide what is delivered.
+        .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case let .success(urls) = result, !urls.isEmpty else { return }
+            onUserInteraction?()
+            addFiles(urls)
+        }
 #if !os(visionOS)
         .fullScreenCover(isPresented: $showingCamera) {
             CameraCapture { image in
@@ -361,11 +384,15 @@ struct NativeChatComposer: View {
     private var addAttachmentMenu: some View {
         Menu {
             PasteButton(supportedContentTypes: [.image], payloadAction: addPastedPhotos)
+                .disabled(!offersPhotos)
             Button("Photo Library", systemImage: "photo.on.rectangle") { showingLibrary = true }
+                .disabled(!offersPhotos)
 #if !os(visionOS)
             Button("Camera", systemImage: "camera") { showingCamera = true }
-                .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+                .disabled(!offersPhotos || !UIImagePickerController.isSourceTypeAvailable(.camera))
 #endif
+            Button("Files", systemImage: "folder") { showingFiles = true }
+                .disabled(!offersFiles)
         } label: {
             addAttachmentLabel
         }
@@ -449,11 +476,7 @@ struct NativeChatComposer: View {
                         failed = true
                         continue
                     }
-                    let remaining = limits.maxTotalBytes.map { total in
-                        attachments.reduce(total) { max(0, $0 - $1.data.count) }
-                    }
-                    let maxBytes = [limits.maxAttachmentBytes, remaining].compactMap { $0 }.min()
-                    attachment = await ComposerPasteItem.file(from: provider, type: type, maxBytes: maxBytes)
+                    attachment = await ComposerPasteItem.file(from: provider, type: type, maxBytes: fileByteAllowance)
                 }
                 if let attachment, bridge.phase == phase, isCurrent(),
                    bridge.acceptsAttachments(attachments + [attachment]) {
@@ -517,6 +540,27 @@ struct NativeChatComposer: View {
                 loadingPhotos -= 1
             }
             if failed > 0 { attachmentProblem = failed == 1 ? "Could not add a photo" : "Could not add \(failed) photos" }
+        }
+    }
+
+    /// Reads each picked file's own bytes, in the order picked, and stages those Chat accepts.
+    private func addFiles(_ urls: [URL]) {
+        // fileImporter has no selection limit; picks beyond Chat's count are reported, not dropped silently.
+        let dropped = remainingAttachments.map { max(0, urls.count - $0) } ?? 0
+        let urls = remainingAttachments.map { Array(urls.prefix($0)) } ?? urls
+        loadingPhotos += urls.count
+        Task { @MainActor in
+            var failed = dropped
+            for url in urls {
+                let attachment = await ComposerPasteItem.file(at: url, maxBytes: fileByteAllowance)
+                if let attachment, offersFiles, bridge.acceptsAttachments(attachments + [attachment]) {
+                    attachments.append(attachment)
+                } else {
+                    failed += 1
+                }
+                loadingPhotos -= 1
+            }
+            if failed > 0 { attachmentProblem = failed == 1 ? "Could not add a file" : "Could not add \(failed) files" }
         }
     }
 
@@ -730,7 +774,7 @@ private struct DraftAttachmentStrip: View {
                 ForEach(0..<loading, id: \.self) { _ in
                     ProgressView()
                         .frame(width: DraftAttachmentThumbnail.size, height: DraftAttachmentThumbnail.size)
-                        .accessibilityLabel("Adding photo")
+                        .accessibilityLabel("Adding attachment")
                 }
             }
             .padding(8)
@@ -1146,6 +1190,12 @@ enum ComposerPasteItem {
                 }
             }
         }
+        return result.map { .init(filename: $0.filename, mimeType: $0.mimeType, data: $0.data) }
+    }
+
+    /// A file chosen in the Files picker, read as its original bytes.
+    static func file(at url: URL, maxBytes: Int?) async -> ChatHostBridge.Attachment? {
+        let result = await Task.detached { readFile(url, suggestedName: nil, typeID: nil, maxBytes: maxBytes) }.value
         return result.map { .init(filename: $0.filename, mimeType: $0.mimeType, data: $0.data) }
     }
 

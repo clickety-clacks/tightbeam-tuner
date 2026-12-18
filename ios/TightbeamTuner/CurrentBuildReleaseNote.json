@@ -1,32 +1,27 @@
 {
   "version": "1.0",
-  "build": 95,
-  "date": "December 17, 2026",
+  "build": 96,
+  "date": "December 18, 2026",
   "items": [
     {
-      "symbol": "visionpro",
-      "title": "Tuner on Apple Vision Pro",
-      "detail": "Tuner now runs as its own Apple Vision Pro app. The agent list is a search field over Replies: agents that are working or have an unread reply. Each agent opens in its own chat window, with the same message field, attachments, connection dot and reconnect as on iPhone and iPad. Opening a chat keeps its agent in Replies while the window is open. Show Agents in a chat window brings the list back."
+      "symbol": "folder",
+      "title": "Send files from the Files app",
+      "detail": "Choose + and then Files to pick one or more files of any type. They wait above the message field, each with an x to remove it, and go to the agent as their original bytes when you tap Send. Files is greyed out when the open Chat can't take files, and + is greyed out when it takes neither photos nor files."
     },
     {
-      "symbol": "cube.transparent",
-      "title": "Immersive workspace",
-      "detail": "Immersive opens your chats around you in the room. Turn the Digital Crown to bring in a calm background, using the Environment chosen on the headset. The agent list follows your head and can be dragged; each chat window can be placed on its own. Hold two closed fists and turn them to rotate all windows around you; if hand tracking is off, use the rotate buttons. A yellow flame around a window means its agent is working, green means it has replied. Using the window clears green, and sending a prompt turns it yellow again. Windows out of view show their agent's name and flame at the edge of your sight; tap one to bring that window in front of you."
-    },
-    {
-      "symbol": "iphone",
-      "title": "iPhone and iPad",
-      "detail": "No changes since build 94. This build is the first one that also installs on Apple Vision Pro."
+      "symbol": "square.and.arrow.down",
+      "title": "Share files to Tuner",
+      "detail": "Tuner now appears in the share sheet for files in other apps, such as Files and Mail. A shared file is added to the message field of the chat on screen, ready to send. If no chat is open yet, it is added to the next chat you choose."
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "On Vision Pro: search the agent list, open two chats, send a prompt and attach a photo. Close the list and bring it back with Show Agents. Choose Immersive and check that it opens in the room, that the Digital Crown brings in the background, and that the list and windows can be dragged and placed. Rotate the windows with two fists held at different heights, and with the rotate buttons after declining hand tracking. Watch a flame go yellow then green, check green stays after leaving and re-entering Immersive, and clears when you use the window. Turn away and tap an edge indicator. Check chat text is readable at the default distance."
+      "detail": "Pick a zip and a log file from Files and send them with and without words. Share a file from the Files app to Tuner with a chat open, and again with no chat open, then choose an agent. Remove a staged file before sending. Check the message field, keyboard gap and scroll button look as before, unfolded and folded, in landscape and portrait."
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.151."
+      "detail": "Compatible with Tightbeam: 0.1.18 with Chat v0.1.151, verified end to end for Files and the share sheet. Not verified against Tightbeam 0.1.17. Files need a Chat version that accepts files from Tuner; with earlier Chat versions Files stays greyed out."
     },
     {
       "symbol": "exclamationmark.triangle",
