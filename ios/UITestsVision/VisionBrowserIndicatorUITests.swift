@@ -4,7 +4,7 @@ import XCTest
 /// holding one low in front of the head with the arm pointing several ways and then off to the
 /// left, which the app does when launched for this test since the simulator tracks no hands. The space's panels are not exposed to UI
 /// tests, so during the gather the app measures what it has drawn and reports it: every name badge
-/// must be clear of the ring, its flags, the windows and the other badges, and one nothing is in
+/// must be clear of the ring, its flags, the fist, the windows and the other badges, and one nothing is in
 /// front of must be where it belongs. To see it, with the browser windows' tabs beside the chats' flags, capture
 /// the simulator with `xcrun simctl io <device> screenshot` while this test runs; a UI test's
 /// own screenshots are blank on visionOS.
@@ -95,7 +95,7 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
             for report in requests.reports where report.pose == pose && report.held > 6 {
                 XCTAssertEqual(report.badges.count, 3, "\(name): \(report)")
                 XCTAssertGreaterThanOrEqual(report.flags, 3, "\(name): \(report)")
-                for badge in report.badges { XCTAssertLessThan(badge.covered, 0.0001, "\(name): \(badge) in \(report)") }
+                for badge in report.badges { XCTAssertLessThan(badge.covered + badge.crossed, 0.0001, "\(name): \(badge) in \(report)") }
                 let moved = report.badges.filter { $0.moved > 0.005 }.map(\.name)
                 if pose < Self.poses.count - 1 {
                     XCTAssertEqual(moved, [front], "\(name): only the window behind the fist moves its badge: \(report)")
@@ -162,6 +162,7 @@ private struct GatherReport: Decodable {
     struct Badge: Decodable {
         let name: String
         let covered: Float
+        let crossed: Float
         let moved: Float
     }
 

@@ -83,17 +83,18 @@ final class GatherRingEntity {
         entity.isEnabled = true
     }
 
-    /// The outer edge of the line as drawn, in world space and in order round it. Nil while it is
-    /// not drawn.
-    var outline: [SIMD3<Float>]? {
+    /// The line as drawn, in world space. Nil while it is not drawn.
+    var line: GatherBadgeClearance.Line? {
         guard entity.isEnabled, let meshThickness else { return nil }
         let toWorld = entity.transformMatrix(relativeTo: nil)
-        let radius = 1 + meshThickness / 2
-        return (0..<48).map { step in
-            let angle = 2 * Float.pi * Float(step) / 48
-            let point = toWorld * SIMD4(cos(angle) * radius, sin(angle) * radius, 0, 1)
-            return SIMD3(point.x, point.y, point.z)
-        }
+        return GatherBadgeClearance.Line(
+            points: (0..<24).map { step in
+                let angle = 2 * Float.pi * Float(step) / 24
+                let point = toWorld * SIMD4(cos(angle), sin(angle), 0, 1)
+                return SIMD3(point.x, point.y, point.z)
+            },
+            halfWidth: meshThickness / 2 * entity.scale(relativeTo: nil).x
+        )
     }
 
     /// A circle of radius one facing +Z, round in section so it is as wide seen from any side.

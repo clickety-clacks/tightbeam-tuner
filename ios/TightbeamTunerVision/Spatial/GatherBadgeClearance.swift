@@ -3,12 +3,13 @@ import Foundation
 import RealityKit
 import simd
 
-/// Keeps each window's name badge clear of the gather ring and the indicators on it, as seen from
-/// the eye. The ring and indicators are nearer than the windows, so what they hide is worked out
+/// Keeps each window's name badge clear of the gather ring's line, the indicators on it and the
+/// fist, as seen from the eye. They are nearer than the windows, so what they hide is worked out
 /// in 3D: rays from the eye past each of them onto the badge's own plane.
 ///
 /// A badge moves within its plane by the least that clears everything, and only if something is in
-/// its way, with its center still over its window. Badges that move also keep clear of the others.
+/// its way, with its center still over its window. Where its window has no such place, the thin,
+/// faint line may cross it. Badges that move also keep clear of the others.
 enum GatherBadgeClearance {
     /// Attachment points in a meter.
     static let pointsPerMeter: Float = 1360
@@ -73,7 +74,36 @@ enum GatherBadgeClearance {
         var window: Quad
     }
 
-    /// Space left outside the ring's line, as an angle seen from the head.
+    /// The ring's line: points round it in order, and half its width in meters.
+    struct Line: Sendable {
+        var points: [SIMD3<Float>]
+        var halfWidth: Float
+
+        /// What the eye sees of it, with `gap` left on each side as an angle: a flat strip facing
+        /// the eye between each two points.
+        func strips(from eye: SIMD3<Float>, gap: Float = 0) -> [[SIMD3<Float>]] {
+            points.indices.compactMap { index in
+                let from = points[index], to = points[(index + 1) % points.count]
+                let across = simd_cross(to - from, (from + to) / 2 - eye)
+                // Seen end on it is a point, and the strips beside it cover that.
+                guard simd_length(across) > 1e-7 else { return nil }
+                func side(_ point: SIMD3<Float>) -> SIMD3<Float> {
+                    simd_normalize(across) * (halfWidth + simd_distance(point, eye) * tan(gap))
+                }
+                return [from - side(from), to - side(to), to + side(to), from + side(from)]
+            }
+        }
+    }
+
+    /// Outlines in world space of what is in the way.
+    struct Blockers: Sendable {
+        /// The indicators and the fist.
+        var solid: [[SIMD3<Float>]] = []
+        /// The ring's line.
+        var line: [[SIMD3<Float>]] = []
+    }
+
+    /// Space left on each side of the ring's line, as an angle seen from the head.
     static let ringGap: Float = 0.3 * .pi / 180
     /// How far in front of its window's face all of a badge is, at least, in meters.
     static let windowGap: Float = 0.01
@@ -88,21 +118,29 @@ enum GatherBadgeClearance {
 
     // MARK: - What is in the way
 
-    /// The ring's outer edge and the indicators on it where they are drawn, with some room round
-    /// each, as outlines in world space. Any pose does: the ring need not face the eye. The space
-    /// inside the ring counts too, since the fist is there.
-    static func blockers(ring: [SIMD3<Float>], flags: [Quad], from eye: SIMD3<Float>) -> [[SIMD3<Float>]] {
-        let center = ring.reduce(.zero, +) / Float(max(ring.count, 1))
-        let grown = ring.map { point in
-            point + simd_normalize(point - center) * simd_distance(point, eye) * tan(ringGap)
-        }
-        return (grown.isEmpty ? [] : [grown]) + flags.map { flag in
+    /// The ring's line and the indicators where they are drawn, with some room round each, and the
+    /// fist round `palm`. Any pose does: the ring need not face the eye.
+    static func blockers(line: Line?, flags: [Quad], palm: SIMD3<Float>?, from eye: SIMD3<Float>) -> Blockers {
+        let indicators = flags.map { flag in
             var flag = flag
             // The same room for its flame as the ring leaves round it.
             let flame = simd_distance(flag.center, eye) * tan(PeripheralIndicatorRing.flameAngle)
             flag.halfWidth += flame
             flag.halfHeight += flame
             return flag.corners
+        }
+        return Blockers(
+            solid: indicators + (palm.map { [fist(at: $0, from: eye)] } ?? []),
+            line: line?.strips(from: eye, gap: ringGap) ?? []
+        )
+    }
+
+    /// What the eye sees of a fist closed round `palm`.
+    static func fist(at palm: SIMD3<Float>, from eye: SIMD3<Float>) -> [SIMD3<Float>] {
+        let turn = simd_quatf(from: SIMD3(0, 0, 1), to: simd_normalize(eye - palm))
+        return (0..<24).map { step in
+            let angle = 2 * Float.pi * Float(step) / 24
+            return palm + turn.act(SIMD3(cos(angle), sin(angle), 0)) * PeripheralIndicatorRing.fistBallRadius
         }
     }
 
@@ -168,23 +206,26 @@ enum GatherBadgeClearance {
     /// How far each badge moves from where it belongs, along its own right and up, in meters.
     /// `previous` is last frame's answer.
     static func offsets(
-        for badges: [Badge], past blockers: [[SIMD3<Float>]], from eye: SIMD3<Float>, previous: [String: SIMD2<Float>] = [:]
+        for badges: [Badge], past blockers: Blockers, from eye: SIMD3<Float>, previous: [String: SIMD2<Float>] = [:]
     ) -> [String: SIMD2<Float>] {
         var result: [String: SIMD2<Float>] = [:]
         var standing: [Quad] = []
-        var moving: [(badge: Badge, regions: [Region])] = []
+        var moving: [(badge: Badge, solid: [Region], line: [Region])] = []
         for badge in badges.sorted(by: { $0.key < $1.key }) {
-            let regions = blockers.compactMap {
-                Region(of: badge.quad, overlapping: seen($0, against: badge.quad, from: eye, inFrontOnly: true))
+            func regions(_ outlines: [[SIMD3<Float>]]) -> [Region] {
+                outlines.compactMap {
+                    Region(of: badge.quad, overlapping: seen($0, against: badge.quad, from: eye, inFrontOnly: true))
+                }
             }
-            if regions.contains(where: { $0.contains(.zero) }) {
-                moving.append((badge, regions))
+            let solid = regions(blockers.solid), line = regions(blockers.line)
+            if (solid + line).contains(where: { $0.contains(.zero) }) {
+                moving.append((badge, solid, line))
             } else {
                 result[badge.key] = .zero
                 standing.append(badge.quad)
             }
         }
-        for (badge, regions) in moving {
+        for (badge, solid, line) in moving {
             let others = standing.compactMap { other -> Region? in
                 var other = other
                 other.halfWidth += badgeGap
@@ -192,8 +233,9 @@ enum GatherBadgeClearance {
                 return Region(of: badge.quad, overlapping: seen(other.corners, against: badge.quad, from: eye, inFrontOnly: false))
             }
             let window = Region(seen(badge.window.corners, against: badge.quad, from: eye, inFrontOnly: false))
-            let taken = regions + others
-            let offset = nearestFree(of: taken, within: window, previous: previous[badge.key])
+            let taken = solid + others
+            let offset = nearestFree(of: taken + line, within: window, previous: previous[badge.key])
+                ?? nearestFree(of: taken, within: window, previous: previous[badge.key])
                 ?? nearestFree(of: taken, within: nil, previous: previous[badge.key])
                 ?? .zero
             result[badge.key] = offset
@@ -320,7 +362,7 @@ struct GatherBadgeOffsets: Sendable {
     /// A badge new to `badges` starts where it is going. One no longer in it, fading out, stays
     /// where it was.
     mutating func step(
-        _ badges: [GatherBadgeClearance.Badge], past blockers: [[SIMD3<Float>]], from eye: SIMD3<Float>,
+        _ badges: [GatherBadgeClearance.Badge], past blockers: GatherBadgeClearance.Blockers, from eye: SIMD3<Float>,
         stiffness: Float, deltaTime: Float
     ) {
         goals.merge(GatherBadgeClearance.offsets(for: badges, past: blockers, from: eye, previous: goals)) { _, new in new }

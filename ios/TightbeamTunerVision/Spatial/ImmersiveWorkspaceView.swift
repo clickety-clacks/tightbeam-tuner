@@ -640,9 +640,13 @@ struct ImmersiveWorkspaceView: View {
             indicator.entity.components.set(OpacityComponent(opacity: item.opacity * hidden))
         }
         // Once the ring and the indicators are in their places for this frame.
-        updateGatherBadges(deltaTime: deltaTime)
+        let palm = handInHead.map { hand -> SIMD3<Float> in
+            let palm = head * SIMD4(hand.palmCenter, 1)
+            return SIMD3(palm.x, palm.y, palm.z)
+        }
+        updateGatherBadges(palm: palm, deltaTime: deltaTime)
         #if DEBUG
-        reportGather(deltaTime: deltaTime)
+        reportGather(palm: palm, deltaTime: deltaTime)
         rig.uiTestClosedPages.update(model, drawnTabs: Set(drawnFlags.keys), deltaTime: deltaTime)
         rig.uiTestGatherArm.report(
             deltaTime: deltaTime, head: head, ring: rig.gatherRingPlacement,
@@ -686,7 +690,7 @@ struct ImmersiveWorkspaceView: View {
     /// During a gather, an opaque badge with the window's name over each window in view from the
     /// head, facing it and level with the floor, clear of the ring and the indicators on it. Not
     /// over a window being carried out of the ring.
-    private func updateGatherBadges(deltaTime: Float) {
+    private func updateGatherBadges(palm: SIMD3<Float>?, deltaTime: Float) {
         let head = trackingCoordinator.headTransform
         var shown: Set<String> = []
         if rig.gatherLook.isGathering {
@@ -730,11 +734,11 @@ struct ImmersiveWorkspaceView: View {
                 )
             )
         }
-        // Out of the way of the ring and the indicators on it, as the wearer sees them.
+        // Out of the way of the ring, the indicators on it and the fist, as the wearer sees them.
         rig.gatherBadgeOffsets.step(
             places.values.filter { shown.contains($0.key) },
             past: GatherBadgeClearance.blockers(
-                ring: rig.gatherRing.outline ?? [], flags: Array(drawnFlags.values), from: headPosition
+                line: rig.gatherRing.line, flags: Array(drawnFlags.values), palm: palm, from: headPosition
             ),
             from: headPosition,
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
@@ -771,7 +775,7 @@ struct ImmersiveWorkspaceView: View {
 
     #if DEBUG
     /// Tells a UI test how the badges, the ring and the indicators on it are drawn.
-    private func reportGather(deltaTime: Float) {
+    private func reportGather(palm: SIMD3<Float>?, deltaTime: Float) {
         guard rig.gatherLook.isGathering else { return }
         let head = trackingCoordinator.headTransform.columns.3
         let badges = rig.gatherBadges.compactMap { key, entity -> (panel: UITestGather.Panel, moved: Float)? in
@@ -786,7 +790,8 @@ struct ImmersiveWorkspaceView: View {
         }
         rig.uiTestGather.report(
             deltaTime: deltaTime, arm: rig.uiTestGatherArm, eye: SIMD3(head.x, head.y, head.z), badges: badges,
-            flags: drawnFlags.map { UITestGather.Panel(name: $0, quad: $1) }, ring: rig.gatherRing.outline ?? [], windows: windows
+            flags: drawnFlags.map { UITestGather.Panel(name: $0, quad: $1) }, line: rig.gatherRing.line, palm: palm,
+            windows: windows
         )
     }
     #endif

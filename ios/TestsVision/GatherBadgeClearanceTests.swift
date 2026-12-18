@@ -3,7 +3,7 @@ import XCTest
 import simd
 @testable import TightbeamTunerVision
 
-/// Name badges keep clear of the gather ring and its flags wherever the fist is, moving no
+/// Name badges keep clear of the gather ring, its flags and the fist wherever it is, moving no
 /// further than they must. The ring is laid out by the app's own code.
 @MainActor
 final class GatherBadgeClearanceTests: XCTestCase {
@@ -44,8 +44,10 @@ final class GatherBadgeClearanceTests: XCTestCase {
     }
 
     /// The ring and flags drawn round `fist` as the app draws them, with the arm pointing ahead
-    /// and a little up, or toward `forearm`.
-    private func blockers(fist: SIMD3<Float>, forearm: SIMD3<Float> = SIMD3(-0.15, 0.3, -0.2)) throws -> [[SIMD3<Float>]] {
+    /// and a little up, or toward `forearm`. The ring is then drawn `growth` times as large.
+    private func blockers(
+        fist: SIMD3<Float>, forearm: SIMD3<Float> = SIMD3(-0.15, 0.3, -0.2), growth: Float = 1
+    ) throws -> GatherBadgeClearance.Blockers {
         let windows = [("left", Float(-2.2)), ("right", 1.9), ("site", 2.8)].map { key, azimuth in
             let direction = SIMD3(sin(azimuth), 0, -cos(azimuth)) * 1.4
             let turn = simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0))
@@ -55,7 +57,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
             ))
         }
         let natural = PeripheralIndicatorLayout.layout(windows: windows, agentList: nil, headTransform: head)
-        let ring = PeripheralIndicatorRing.arrange(
+        var ring = PeripheralIndicatorRing.arrange(
             natural: natural, hand: hand(fist, forearm: forearm), up: SIMD3(0, 1, 0),
             flags: flagSizes.mapValues { SIMD2(atan(Float($0.width) / 2720), atan(Float($0.height) / 2720)) }
         )
@@ -63,6 +65,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
         let root = Entity()
         root.transform = Transform(matrix: head)
         root.addChild(circle.entity)
+        ring.ring.radius *= growth
         circle.update(ring.ring, amount: 1)
         let flags = ring.targets.map { target -> GatherBadgeClearance.Quad in
             let flag = Entity()
@@ -72,12 +75,16 @@ final class GatherBadgeClearanceTests: XCTestCase {
             flag.orientation = HeadSpace.levelOrientationFacingHead(from: flag.position, in: head)
             return GatherBadgeClearance.Quad(flag, size: flagSizes[target.agentID] ?? .zero)
         }
-        return GatherBadgeClearance.blockers(ring: try XCTUnwrap(circle.outline), flags: flags, from: eye)
+        return GatherBadgeClearance.blockers(line: try XCTUnwrap(circle.line), flags: flags, palm: eye + fist, from: eye)
     }
 
-    /// How much of `quad`, in square meters, the ring and flags hide from the eye.
-    private func hidden(_ quad: GatherBadgeClearance.Quad, by blockers: [[SIMD3<Float>]]) -> Float {
-        blockers.reduce(0) { $0 + GatherBadgeClearance.hiddenArea(of: quad, by: $1, from: eye) }
+    /// How much of `quad`, in square meters, the ring's line, the flags and the fist hide from the eye.
+    private func hidden(_ quad: GatherBadgeClearance.Quad, by blockers: GatherBadgeClearance.Blockers) -> Float {
+        hidden(quad, by: blockers.solid + blockers.line)
+    }
+
+    private func hidden(_ quad: GatherBadgeClearance.Quad, by outlines: [[SIMD3<Float>]]) -> Float {
+        outlines.reduce(0) { $0 + GatherBadgeClearance.hiddenArea(of: quad, by: $1, from: eye) }
     }
 
     private var fists: [SIMD3<Float>] {
@@ -120,6 +127,29 @@ final class GatherBadgeClearanceTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(moved, 50, "The fists were in the way of the badges")
+    }
+
+    /// The space inside a large ring is free. The line crosses a badge only when it must, and the
+    /// flags and the fist never do, with the badge's center still over its window.
+    func testALargeRingLeavesBadgesOverTheirWindows() throws {
+        var clear = 0, inside = 0
+        for growth in [Float(1.5), 2, 3] {
+            for fist in fists {
+                let blockers = try blockers(fist: fist, forearm: SIMD3(0, 1, 0), growth: growth)
+                let offsets = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eye)
+                for badge in badges {
+                    let offset = try XCTUnwrap(offsets[badge.key])
+                    let quad = badge.quad.moved(by: offset)
+                    XCTAssertLessThan(hidden(quad, by: blockers.solid), 1e-5, "\(badge.key) with the fist at \(fist), ring \(growth)")
+                    let window = GatherBadgeClearance.seen(badge.window.corners, against: badge.quad, from: eye, inFrontOnly: false)
+                    XCTAssertEqual(Self.distance(from: offset, to: window), 0, accuracy: 1e-4, "\(badge.key) with the fist at \(fist), ring \(growth)")
+                    if hidden(quad, by: blockers.line) < 1e-5 { clear += 1 }
+                    if offset == .zero, hidden(badge.quad, by: [blockers.line.map { $0[3] }]) > 0 { inside += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(clear, 300)
+        XCTAssertGreaterThan(inside, 0, "No badge stayed where it was inside the ring")
     }
 
     /// No shorter move in any direction clears everything.
