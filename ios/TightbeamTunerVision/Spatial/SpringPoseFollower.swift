@@ -94,6 +94,7 @@ enum ImmersiveFollowSpring: String, CaseIterable, Identifiable, Sendable {
     case hud
     case indicators
     case palmPanel
+    case turntable
 
     var id: String { rawValue }
 
@@ -102,18 +103,21 @@ enum ImmersiveFollowSpring: String, CaseIterable, Identifiable, Sendable {
         case .hud: "Search field"
         case .indicators: "Off-screen window indicators"
         case .palmPanel: "Arm list"
+        case .turntable: "Turntable, following the fists"
         }
     }
 
     var defaultsKey: String { "immersiveSpring.\(rawValue)" }
 
     /// Natural frequency in radians per second. The search field is loosest; the arm list is a
-    /// little tighter, so it stays with the hand.
+    /// little tighter, so it stays with the hand; the turntable is tighter still, so the windows
+    /// stay with the fists, about a tenth of a second behind a steady turn.
     var defaultStiffness: Float {
         switch self {
         case .hud: 6
         case .indicators: 6
         case .palmPanel: 10
+        case .turntable: 14
         }
     }
 

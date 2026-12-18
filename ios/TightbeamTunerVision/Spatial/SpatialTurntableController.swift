@@ -80,8 +80,18 @@ final class SpatialTurntableController {
     /// Below this speed (radians per second) a coast has come to rest.
     nonisolated static let coastRestSpeed: Float = 0.005
 
-    /// Where the turntable and windows were when the two-fist grab began.
+    /// Where the turntable and windows were when the two-fist grab began. Kept after the fists let
+    /// go while the push or pull is still settling.
     private var grabStart: TwoHandGrabStart?
+    /// The turn and the push or pull the turntable chases on a spring, since the grab began.
+    private var grabSpring = TwoHandGrabSpring()
+    /// The user's head when the fists last moved: no window comes nearer it than `headClearance`.
+    private var grabHeadTransform = matrix_identity_float4x4
+    /// How tightly the turntable follows the fists: the spring's natural frequency in radians per
+    /// second, read from Settings every frame.
+    var grabSpringStiffness: Float = ImmersiveFollowSpring.turntable.defaultStiffness
+    /// True after the fists let go while the push or pull is still settling where they left it.
+    private(set) var isSettlingPushPull = false
 
     private struct TwoHandGrabStart {
         let yaw: Float
@@ -89,6 +99,39 @@ final class SpatialTurntableController {
         /// The user's head in world space at the grab: the turn and the push and pull are about it.
         let head: SIMD3<Float>
         let windowPositions: [String: SIMD3<Float>]
+    }
+
+    /// The turn (radians) and the scale of every window's distance from the head, each chasing
+    /// where the fists put it on a damped spring like the one the search field follows the head on.
+    private struct TwoHandGrabSpring {
+        var rotation: Float = 0
+        var rotationVelocity: Float = 0
+        var targetRotation: Float = 0
+        var scale: Float = 1
+        var scaleVelocity: Float = 0
+        var targetScale: Float = 1
+
+        /// Longest step the spring integrates at once, so it stays stable at any frame rate.
+        private static let maxSubstep: Float = 1.0 / 240.0
+
+        var isScaleSettled: Bool {
+            abs(targetScale - scale) < 1e-4 && abs(scaleVelocity) < 1e-3
+        }
+
+        mutating func step(deltaTime: Float, stiffness omega: Float, turning: Bool) {
+            let damping = 2 * SpringPoseFollower.dampingRatio * omega
+            var remaining = deltaTime
+            while remaining > 0 {
+                let dt = min(remaining, Self.maxSubstep)
+                remaining -= dt
+                if turning {
+                    rotationVelocity += (omega * omega * (targetRotation - rotation) - damping * rotationVelocity) * dt
+                    rotation += rotationVelocity * dt
+                }
+                scaleVelocity += (omega * omega * (targetScale - scale) - damping * scaleVelocity) * dt
+                scale += scaleVelocity * dt
+            }
+        }
     }
 
     /// Exponential damping rate (1/seconds) for smooth focus swing animations.
@@ -254,13 +297,16 @@ final class SpatialTurntableController {
 
     // MARK: - Two-Fist Grab
 
-    /// Takes hold of the turntable, stopping any coast where it is: later grab updates are
-    /// measured from where everything is now.
+    /// Takes hold of the turntable, stopping any coast or settling push where it is: later grab
+    /// updates are measured from where everything is now.
     func beginTwoHandGrab(headTransform: simd_float4x4) {
         isTurntableGrabbed = true
         isAnimatingFocus = false
+        isSettlingPushPull = false
         coastAngularVelocity = 0
         targetYaw = turntableYaw
+        grabSpring = TwoHandGrabSpring()
+        grabHeadTransform = headTransform
         let head = headTransform.columns.3
         grabStart = TwoHandGrabStart(
             yaw: turntableYaw,
@@ -270,33 +316,69 @@ final class SpatialTurntableController {
         )
     }
 
-    /// Turns every window around the user by `rotation` (radians about +Y) and scales each
-    /// window's distance from the user's head by `separationScale`, both since the grab began.
-    /// No window comes nearer the head than `headClearance`.
+    /// Where the fists now put the turntable: turned by `rotation` (radians about +Y) about the
+    /// user, with each window's distance from the user's head scaled by `separationScale`, both
+    /// since the grab began. The turntable chases that on its spring as `step` runs.
     func updateTwoHandGrab(rotation: Float, separationScale: Float, headTransform: simd_float4x4) {
-        guard let start = grabStart, rotation.isFinite, separationScale.isFinite else { return }
+        guard isTurntableGrabbed, rotation.isFinite, separationScale.isFinite else { return }
+        grabSpring.targetRotation = rotation
+        grabSpring.targetScale = separationScale
+        grabHeadTransform = headTransform
+    }
 
-        // Turn about the vertical line through the head, as the turntable is about the user.
-        let pivot = SIMD3<Float>(start.head.x, 0, start.head.z)
-        let turn = simd_quatf(angle: rotation, axis: SIMD3<Float>(0, 1, 0))
-        turntableYaw = start.yaw + rotation
-        targetYaw = turntableYaw
-        turntableOrigin = pivot + turn.act(start.origin - pivot)
+    /// Lets go of the turntable. It turns on at the speed its spring was turning, coasting and
+    /// slowing to a stop, so it carries on from where it was without a jump. The push or pull
+    /// settles where the fists left it.
+    func endTwoHandGrab() {
+        guard isTurntableGrabbed else { return }
+        isTurntableGrabbed = false
+        guard let start = grabStart else { return }
+        let velocity = grabSpring.rotationVelocity
+        if velocity.isFinite, abs(velocity) >= Self.coastRestSpeed {
+            coastPivot = SIMD3(start.head.x, 0, start.head.z)
+            coastAngularVelocity = velocity
+        }
+        if grabSpring.isScaleSettled {
+            grabStart = nil
+        } else {
+            isSettlingPushPull = true
+        }
+    }
 
-        // The turn leaves the head where it was in the turntable's own space, so the push and pull
-        // about the head can be done there.
+    /// Advances the two-fist turntable's spring by `deltaTime` and puts the windows where it is.
+    private func stepGrabSpring(deltaTime: Float) {
+        guard let start = grabStart else { return }
+        grabSpring.step(deltaTime: deltaTime, stiffness: max(grabSpringStiffness, 0), turning: isTurntableGrabbed)
+        if isTurntableGrabbed {
+            // Turn about the vertical line through the head at the grab, as the turntable is
+            // about the user.
+            let pivot = SIMD3<Float>(start.head.x, 0, start.head.z)
+            let turn = simd_quatf(angle: grabSpring.rotation, axis: SIMD3<Float>(0, 1, 0))
+            turntableYaw = start.yaw + grabSpring.rotation
+            targetYaw = turntableYaw
+            turntableOrigin = pivot + turn.act(start.origin - pivot)
+        } else if grabSpring.isScaleSettled {
+            grabSpring.scale = grabSpring.targetScale
+            isSettlingPushPull = false
+        }
+        applyGrabScale(start: start)
+        if !isTurntableGrabbed && !isSettlingPushPull { grabStart = nil }
+    }
+
+    /// Scales each window's distance from the head at the grab, in the turntable's own space,
+    /// where the turn leaves the head where it was. No window comes nearer the head than
+    /// `headClearance`.
+    private func applyGrabScale(start: TwoHandGrabStart) {
         let startTransform = Self.worldTransform(yaw: start.yaw, origin: start.origin)
         let headAtGrab = startTransform.inverse * SIMD4(start.head, 1)
         let grabHead = SIMD3(headAtGrab.x, headAtGrab.y, headAtGrab.z)
-        let headNow = turntableWorldTransform.inverse * headTransform.columns.3
+        let headNow = turntableWorldTransform.inverse * grabHeadTransform.columns.3
         let currentHead = SIMD3(headNow.x, headNow.y, headNow.z)
+        let scale = grabSpring.scale
 
-        for index in windows.indices {
+        for index in windows.indices where windows[index].agentID != draggingWindowAgentID {
             guard let startPosition = start.windowPositions[windows[index].agentID] else { continue }
-            let placed = Self.clearOfHead(
-                grabHead + (startPosition - grabHead) * separationScale,
-                head: currentHead
-            )
+            let placed = Self.clearOfHead(grabHead + (startPosition - grabHead) * scale, head: currentHead)
             windows[index].localPosition = placed
             if windows[index].hasCustomPlacement {
                 savedCustomPlacements[windows[index].agentID] = (placed, windows[index].localYaw)
@@ -304,22 +386,14 @@ final class SpatialTurntableController {
         }
     }
 
-    /// Lets go of the turntable. The windows stay as far away as the grab left them; if the fists
-    /// were turning, the turntable coasts on at `releaseAngularVelocity` and slows to a stop.
-    func endTwoHandGrab(releaseAngularVelocity: Float = 0) {
-        isTurntableGrabbed = false
-        if let start = grabStart, releaseAngularVelocity.isFinite,
-           abs(releaseAngularVelocity) >= Self.coastRestSpeed {
-            coastPivot = SIMD3(start.head.x, 0, start.head.z)
-            coastAngularVelocity = releaseAngularVelocity
-        }
-        grabStart = nil
-    }
-
     /// Advances smooth damped turntable animation by `deltaTime` seconds.
     func step(deltaTime: Float) {
         let clampedDt = min(max(deltaTime, 0), 0.1)
-        guard clampedDt > 0, !isTurntableGrabbed else { return }
+        guard clampedDt > 0 else { return }
+        if grabStart != nil {
+            stepGrabSpring(deltaTime: clampedDt)
+        }
+        guard !isTurntableGrabbed else { return }
         if coastAngularVelocity != 0 {
             stepCoast(deltaTime: clampedDt)
         }
