@@ -45,10 +45,18 @@ private struct IndicatorEntity {
 private final class ImmersiveChatPanelState {
     var size: CGSize
     var reloadRequests = 0
+    var popover: ImmersiveChatPopover?
 
     init(size: CGSize) {
         self.size = size
     }
+}
+
+/// A popover the message field asked for, with the frame of its button in the window.
+private struct ImmersiveChatPopover {
+    let id = UUID()
+    let content: AnyView
+    let source: CGRect
 }
 
 /// Mutable RealityKit scene graph holder kept in `@State` across SwiftUI view updates.
@@ -369,26 +377,11 @@ struct ImmersiveWorkspaceView: View {
     /// A chat window with the standard window controls under it: close at the left of the window
     /// bar, reload at its right, and a resize handle at each bottom corner.
     private func addChatPanel(to container: Entity, agentID: String, state: ImmersiveChatPanelState) {
-        // SwiftUI cannot present popovers, menus or pickers from an attachment, so the message
-        // field's status and add popovers open from this entity, placed at the button's spot.
-        let popoverAnchor = Entity()
-        popoverAnchor.name = "chat-popover-\(agentID)"
-        container.addChild(popoverAnchor)
+        // SwiftUI presents no popovers, menus or pickers in an Immersive Space, so the message
+        // field's popovers are drawn in the window itself, at the button they belong to.
         let popoverHost = ComposerPopoverHost(
-            present: { [weak popoverAnchor, state] content, source in
-                guard let popoverAnchor else { return }
-                popoverAnchor.position = SIMD3(
-                    Float(source.midX - state.size.width / 2) / Self.pointsPerMeter,
-                    Float(state.size.height / 2 - source.minY) / Self.pointsPerMeter,
-                    ChatWindowControlLayout.frontOffset
-                )
-                popoverAnchor.components.set(
-                    PresentationComponent(configuration: .popover(arrowEdge: .bottom), content: content)
-                )
-            },
-            dismiss: { [weak popoverAnchor] in
-                popoverAnchor?.components[PresentationComponent.self]?.isPresented = false
-            }
+            present: { [state] content, source in state.popover = ImmersiveChatPopover(content: content, source: source) },
+            dismiss: { [state] in state.popover = nil }
         )
 
         let panelAttachment = Entity()
@@ -757,12 +750,56 @@ private struct ImmersiveChatPanelAttachment: View {
             .coordinateSpace(.named(ComposerPopoverHost.coordinateSpace))
             .environment(\.composerPopoverHost, popoverHost)
             .glassBackgroundEffect()
+            .overlay(alignment: .topLeading) {
+                if let popover = state.popover {
+                    ImmersiveChatPopoverCard(popover: popover, windowSize: state.size) {
+                        state.popover = nil
+                    }
+                    .id(popover.id)
+                }
+            }
         }
         .simultaneousGesture(
             TapGesture().onEnded {
                 model.recordWindowInteraction(for: agentID)
             }
         )
+    }
+}
+
+/// A popover drawn in front of the chat window, above the button it belongs to, as a presented
+/// popover would be. Looking and tapping anywhere else in the window closes it.
+private struct ImmersiveChatPopoverCard: View {
+    let popover: ImmersiveChatPopover
+    let windowSize: CGSize
+    let onDismiss: () -> Void
+
+    @State private var cardSize: CGSize = .zero
+    private static let margin: CGFloat = 12
+    private static let arrowGap: CGFloat = 10
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .contentShape(.rect)
+                .onTapGesture(perform: onDismiss)
+            popover.content
+                .fixedSize()
+                .glassBackgroundEffect(in: .rect(cornerRadius: 24, style: .continuous))
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
+                .offset(x: cardOrigin.x, y: cardOrigin.y)
+                .offset(z: 24)
+                .opacity(cardSize == .zero ? 0 : 1)
+        }
+        .frame(width: windowSize.width, height: windowSize.height)
+    }
+
+    /// Above the button and centered on it where the window has room, inside the window.
+    private var cardOrigin: CGPoint {
+        let x = min(max(Self.margin, popover.source.midX - cardSize.width / 2),
+                    windowSize.width - cardSize.width - Self.margin)
+        let y = max(Self.margin, popover.source.minY - Self.arrowGap - cardSize.height)
+        return CGPoint(x: x, y: y)
     }
 }
 

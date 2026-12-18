@@ -612,9 +612,9 @@ extension ChatHostBridge.Connection {
 }
 
 #if os(visionOS)
-/// Opens the message field's popovers where SwiftUI cannot present them itself: in a RealityKit
-/// attachment in an Immersive Space. `present` gets the popover and the frame of the button it
-/// belongs to, in the coordinate space named `coordinateSpace` that the host sets up.
+/// Shows the message field's popovers where SwiftUI cannot present them: in an Immersive Space.
+/// `present` gets the popover and the frame of the button it belongs to, in the coordinate space
+/// named `coordinateSpace` that the host sets up.
 struct ComposerPopoverHost {
     static let coordinateSpace = "composer-popover-host"
 
@@ -626,15 +626,16 @@ extension EnvironmentValues {
     @Entry var composerPopoverHost: ComposerPopoverHost?
 }
 
-/// The add button's menu choices, for a popover: Paste and the Photo Library.
+/// The add button's menu choices, for a popover: Paste and the Photo Library. The system photo
+/// picker cannot be presented there either, so Photo Library shows it in the popover.
 private struct AttachmentOptions: View {
     @Binding var libraryPicks: [PhotosPickerItem]
     let maxSelectionCount: Int?
     let onPaste: ([NSItemProvider]) -> Void
+    @State private var showingLibrary = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PasteButton(supportedContentTypes: [.image], payloadAction: onPaste)
+        if showingLibrary {
             PhotosPicker(
                 selection: $libraryPicks,
                 maxSelectionCount: maxSelectionCount,
@@ -644,8 +645,15 @@ private struct AttachmentOptions: View {
             ) {
                 Label("Photo Library", systemImage: "photo.on.rectangle")
             }
+            .photosPickerStyle(.inline)
+            .frame(width: 560, height: 520)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                PasteButton(supportedContentTypes: [.image], payloadAction: onPaste)
+                Button("Photo Library", systemImage: "photo.on.rectangle") { showingLibrary = true }
+            }
+            .padding()
         }
-        .padding()
     }
 }
 #endif
