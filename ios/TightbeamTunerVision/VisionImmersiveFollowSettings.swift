@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Settings for how tightly the search field, the off-screen window indicators and the arm list
-/// follow in the Immersive Space, each on its own slider from loose to tight.
+/// follow in the Immersive Space, and the turntable follows the fists, each on its own slider from
+/// loose to tight.
 struct VisionImmersiveFollowSettingsSection: View {
     var body: some View {
         Section {
@@ -11,7 +12,7 @@ struct VisionImmersiveFollowSettingsSection: View {
         } header: {
             Text("Immersive follow")
         } footer: {
-            Text("How closely each follows you in Immersive. Loose ones swing after you and settle; tight ones stay right with you.")
+            Text("How closely each follows you, or your fists, in Immersive. Loose ones swing after you and settle; tight ones stay right with you.")
         }
     }
 }

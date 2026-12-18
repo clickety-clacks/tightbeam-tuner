@@ -318,12 +318,13 @@ struct ImmersiveWorkspaceView: View {
         }
         followHead(deltaTime: deltaTime)
         updatePalmPanel(deltaTime: deltaTime)
+        turntableController.grabSpringStiffness = ImmersiveFollowSpring.turntable.stiffness()
         turntableController.step(deltaTime: deltaTime)
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
 
         let turntableMoving = turntableController.isTurntableGrabbed || turntableController.isAnimatingFocus
-            || turntableController.coastAngularVelocity != 0
+            || turntableController.coastAngularVelocity != 0 || turntableController.isSettlingPushPull
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
         rig.wasTurntableMoving = turntableMoving
     }
@@ -341,8 +342,9 @@ struct ImmersiveWorkspaceView: View {
                 separationScale: separationScale,
                 headTransform: head
             )
-        case .ended(let releaseAngularVelocity):
-            turntableController.endTwoHandGrab(releaseAngularVelocity: releaseAngularVelocity)
+        case .ended:
+            // The turntable turns on at its spring's speed, which follows the fists' own.
+            turntableController.endTwoHandGrab()
         }
     }
 
