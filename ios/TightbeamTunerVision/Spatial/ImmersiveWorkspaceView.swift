@@ -602,6 +602,13 @@ struct ImmersiveWorkspaceView: View {
                 rig.gatherRingPlacement = target
             }
         }
+        // They ease after the hand, so a quick one would pass in front of them.
+        if let handInHead, var drawn = rig.gatherRingPlacement {
+            rig.indicatorAnimator.bringForward(to: PeripheralIndicatorRing.bringForward(
+                ring: &drawn, indicators: rig.indicatorAnimator.items, hand: handInHead, up: up, flags: flags
+            ))
+            rig.gatherRingPlacement = drawn
+        }
         // A gather begins when the ring forms and ends when the fist lets it go.
         rig.gatherLook.step(gathering: ring != nil, deltaTime: deltaTime)
         applyGatherLook()
