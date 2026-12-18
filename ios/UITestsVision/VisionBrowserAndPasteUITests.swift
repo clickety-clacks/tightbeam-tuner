@@ -73,6 +73,21 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Open in Safari"].isEnabled)
     }
 
+    func testBrowserWindowBringsBackTheAgentList() throws {
+        app.launch()
+        let search = app.textFields["Search agents..."]
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap()
+        search.typeText(server.url("/page").absoluteString + "\n")
+        XCTAssertTrue(app.staticTexts[Self.browserText].waitForExistence(timeout: 20))
+        let showAgents = app.buttons["Show Agents"]
+        XCTAssertTrue(showAgents.waitForExistence(timeout: 5))
+        showAgents.tap()
+        let lists = app.textFields.matching(identifier: "Search agents...")
+        XCTAssertTrue(waitFor(timeout: 10) { lists.count == 1 && search.exists })
+        attachScreenshot("browser-show-agents")
+    }
+
     func testEachTypedAddressOpensItsOwnWindow() throws {
         app.launch()
         let search = app.textFields["Search agents..."]

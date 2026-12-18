@@ -142,6 +142,11 @@ private final class ImmersiveSceneRig {
     var fisting = FistingGesture()
     /// The wind the indicators make as the ring forms and lets go.
     var fistingSound = FistingSound()
+    /// The rest of the scene fading back, and the white circle round the fist, while it gathers.
+    var gatherLook = GatherLook()
+    let gatherRing = GatherRingEntity()
+    /// Where the gather circle was last drawn, kept while it fades out after the fist opens.
+    var gatherRingPlacement: (center: SIMD2<Float>, radius: Float, distance: Float)?
     /// Pinches on indicators, telling short from long.
     var pinchHolds: [String: IndicatorPinchHold] = [:]
     /// The latest pinch on each indicator, until it is picked up or let go.
@@ -178,6 +183,8 @@ private final class ImmersiveSceneRig {
         indicatorAnimator = PeripheralIndicatorAnimator()
         fisting.reset()
         fistingSound.reset()
+        gatherLook.reset()
+        gatherRingPlacement = nil
         pinchHolds = [:]
         pinchLocations = [:]
         carry = nil
@@ -210,6 +217,9 @@ struct ImmersiveWorkspaceView: View {
     @State private var rig = ImmersiveSceneRig()
 
     private static let chatWindowSize = CGSize(width: 680, height: 760)
+    /// UI tests hold a fist closed in front of the head, since the simulator tracks no hands.
+    private static let uiTestGatherFist: SIMD3<Float>? =
+        ProcessInfo.processInfo.environment["TUNER_UITEST_FORCE_GATHER"] == nil ? nil : SIMD3(0.06, -0.12, -0.42)
     /// A browser window opens at the size it opens at in the Shared Space.
     private static let browserWindowSize = CGSize(width: 1040, height: 780)
     /// Smallest a chat window can be resized to, still wide enough for the message field.
@@ -293,6 +303,7 @@ struct ImmersiveWorkspaceView: View {
             entity.isEnabled = false
             content.add(entity)
         }
+        rig.indicatorHead.addChild(rig.gatherRing.entity)
 
         rig.palmPanel.name = "palm-panel"
         rig.palmPanel.isEnabled = false
@@ -574,12 +585,26 @@ struct ImmersiveWorkspaceView: View {
             isCarryingFromIndicator: rig.carry != nil,
             timestamp: CACurrentMediaTime()
         )
-        let fistInHead: SIMD3<Float>? = fist.map { fist in
-            let local = head.inverse * SIMD4(fist.hand.palmCenter, 1)
+        func inHead(_ point: SIMD3<Float>) -> SIMD3<Float> {
+            let local = head.inverse * SIMD4(point, 1)
             return SIMD3(local.x, local.y, local.z)
         }
-        let shown = fistInHead.map { PeripheralIndicatorRing.layout(natural: targets, fist: $0) } ?? targets
+        let fistInHead: SIMD3<Float>? = fist.map { inHead($0.hand.palmCenter) } ?? Self.uiTestGatherFist
+        // The hand and forearm, so the ring is drawn in front of them.
+        let arm = fist.map { fist in
+            PeripheralIndicatorRing.armBalls(fist.hand).map {
+                PeripheralIndicatorRing.ArmBall(center: inHead($0.center), radius: $0.radius)
+            }
+        } ?? []
+        let ring = fistInHead.map { PeripheralIndicatorRing.arrange(natural: targets, fist: $0, arm: arm) }
+        let shown = ring?.targets ?? targets
         rig.indicatorAnimator.step(toward: shown, deltaTime: deltaTime)
+        if let fistInHead, let ring {
+            rig.gatherRingPlacement = (HeadSpace.angles(of: fistInHead), ring.radius, ring.distance)
+        }
+        // A gather begins when the ring forms and ends when the fist lets it go.
+        rig.gatherLook.step(gathering: fistInHead != nil, deltaTime: deltaTime)
+        applyGatherLook(head: head)
 
         for (agentID, indicator) in rig.indicatorEntities where rig.indicatorAnimator.items[agentID] == nil {
             indicator.entity.removeFromParent()
@@ -606,6 +631,35 @@ struct ImmersiveWorkspaceView: View {
                 return shown > FistingSound.audibleOpacity ? rig.indicatorEntities[agentID]?.entity : nil
             }
         )
+    }
+
+    /// While a fist gathers the indicators, everything else fades to a quarter: the chat and
+    /// browser windows with their titles, bars and flames, the search field and the arm list. A
+    /// window being carried out of the ring stays as it is. The circle the indicators sit on is
+    /// drawn round the fist.
+    private func applyGatherLook(head: simd_float4x4) {
+        let opacity = rig.gatherLook.sceneOpacity
+        func dim(_ entity: Entity, to opacity: Float) {
+            if opacity < 1 {
+                entity.components.set(OpacityComponent(opacity: opacity))
+            } else if entity.components.has(OpacityComponent.self) {
+                entity.components.remove(OpacityComponent.self)
+            }
+        }
+        for (key, entity) in rig.chatPanelEntities {
+            dim(entity, to: rig.carry?.agentID == key ? 1 : opacity)
+        }
+        dim(rig.hudHead, to: opacity)
+        dim(rig.palmPanel, to: opacity)
+        if let placement = rig.gatherRingPlacement {
+            rig.gatherRing.update(
+                center: placement.center,
+                radius: placement.radius,
+                distance: placement.distance,
+                opacity: rig.gatherLook.amount,
+                head: head
+            )
+        }
     }
 
     private func makeIndicatorEntity(for agentID: String, side: PeripheralEdgeSide) -> IndicatorEntity {

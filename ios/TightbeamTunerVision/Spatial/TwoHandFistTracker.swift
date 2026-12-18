@@ -18,6 +18,8 @@ struct HandJointSample: Equatable, Sendable {
     let ringTip: SIMD3<Float>
     let littleKnuckle: SIMD3<Float>
     let littleTip: SIMD3<Float>
+    /// A point partway up the forearm from the wrist, when tracked.
+    let forearm: SIMD3<Float>?
 
     init(
         wrist: SIMD3<Float>,
@@ -29,7 +31,8 @@ struct HandJointSample: Equatable, Sendable {
         ringKnuckle: SIMD3<Float>,
         ringTip: SIMD3<Float>,
         littleKnuckle: SIMD3<Float>,
-        littleTip: SIMD3<Float>
+        littleTip: SIMD3<Float>,
+        forearm: SIMD3<Float>? = nil
     ) {
         self.wrist = wrist
         self.palmCenter = palmCenter
@@ -41,6 +44,7 @@ struct HandJointSample: Equatable, Sendable {
         self.ringTip = ringTip
         self.littleKnuckle = littleKnuckle
         self.littleTip = littleTip
+        self.forearm = forearm
     }
 
     #if os(visionOS) && canImport(ARKit)
@@ -75,7 +79,8 @@ struct HandJointSample: Equatable, Sendable {
             ringKnuckle: worldPosition(.ringFingerKnuckle),
             ringTip: worldPosition(.ringFingerTip),
             littleKnuckle: worldPosition(.littleFingerKnuckle),
-            littleTip: worldPosition(.littleFingerTip)
+            littleTip: worldPosition(.littleFingerTip),
+            forearm: worldPosition(.forearmArm)
         )
     }
     #endif

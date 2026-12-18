@@ -50,6 +50,10 @@ struct TightbeamTunerVisionApp: App {
             }
         }
         .defaultSize(width: 1040, height: 780)
+        // A browser window never comes back on its own at launch: Tuner opens on the agent list,
+        // not on a page left open last time with no way back to the list.
+        .restorationBehavior(.disabled)
+        .defaultLaunchBehavior(.suppressed)
         // Beside the agent list rather than over it, so another address can be typed.
         .defaultWindowPlacement { _, context in
             guard let spotlight = context.windows.first(where: { $0.id == VisionWindowID.spotlight }) else {
@@ -230,9 +234,11 @@ struct VisionBrowserSceneView: View {
     /// counts as closing, which drops the page from the model; coming back hands it this one.
     @State private var page: BrowserPage?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
-        BrowserWindowView(page: shownPage)
+        BrowserWindowView(page: shownPage, onShowAgents: showAgents)
             .onAppear(perform: markOpened)
             .onDisappear(perform: markClosed)
             .onChange(of: scenePhase) { _, phase in
@@ -242,6 +248,12 @@ struct VisionBrowserSceneView: View {
 
     private var shownPage: BrowserPage {
         page ?? model.browserPage(for: request)
+    }
+
+    /// Brings the agent list in front, replacing any list already open so there is only one.
+    private func showAgents() {
+        dismissWindow(id: VisionWindowID.spotlight)
+        openWindow(id: VisionWindowID.spotlight)
     }
 
     private func markOpened() {
