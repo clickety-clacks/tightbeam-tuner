@@ -185,19 +185,29 @@ final class GatherBadgeClearanceTests: XCTestCase {
         }
     }
 
-    /// As the fist crosses the view the badge swings on its spring and never jumps.
+    /// As the fist crosses the view at 10 cm a second the badges go with it. They swing over on
+    /// their spring when the way round changes, never jump, and are covered only while they do.
     func testBadgesSwingAsTheFistMoves() throws {
         var offsets = GatherBadgeOffsets()
         var last: [String: SIMD2<Float>] = [:]
-        for frame in 0..<270 {
-            let x = -0.3 + 0.6 * min(Float(frame) / 180, 1)
-            offsets.step(badges, past: try blockers(fist: SIMD3(x, -0.1, -0.42)), from: eyes, stiffness: 12, deltaTime: 1 / 90)
+        var covered: [String: Int] = [:], longest = 0
+        for frame in 0..<720 {
+            let x = -0.3 + 0.6 * min(Float(frame) / 540, 1)
+            let blockers = try blockers(fist: SIMD3(x, -0.1, -0.42))
+            offsets.step(
+                badges, past: blockers, from: eyes, stiffness: ImmersiveFollowSpring.indicators.defaultStiffness, deltaTime: 1 / 90
+            )
             for badge in badges {
                 let offset = try XCTUnwrap(offsets[badge.key])
-                if let before = last[badge.key] { XCTAssertLessThan(simd_distance(before, offset), 0.06, "\(badge.key), frame \(frame)") }
+                if let before = last[badge.key] { XCTAssertLessThan(simd_distance(before, offset), 0.03, "\(badge.key), frame \(frame)") }
                 last[badge.key] = offset
+                // A twentieth of it, for either eye.
+                let isCovered = hidden(badge.quad.moved(by: offset), by: blockers) > 0.05 * 4 * badge.quad.halfWidth * badge.quad.halfHeight
+                covered[badge.key] = isCovered ? (covered[badge.key] ?? 0) + 1 : 0
+                longest = max(longest, covered[badge.key] ?? 0)
             }
         }
+        XCTAssertLessThan(longest, 40, "A badge was covered for \(longest) frames on end")
         // At rest, each is clear.
         let blockers = try blockers(fist: SIMD3(0.3, -0.1, -0.42))
         for badge in badges {

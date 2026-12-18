@@ -177,6 +177,7 @@ enum GatherBadgeClearance {
         return polygon.map { plane.coordinates(of: eye + ($0 - eye) / depth($0)) }
     }
 
+    #if DEBUG
     /// How much of `panel` the eye cannot see because `outline` is in the way, in square meters.
     static func hiddenArea(of panel: Quad, by outline: [SIMD3<Float>], from eye: SIMD3<Float>) -> Float {
         var shape = seen(outline, against: panel, from: eye, inFrontOnly: true)
@@ -192,6 +193,7 @@ enum GatherBadgeClearance {
         }
         return abs(twice) / 2
     }
+    #endif
 
     /// The part of a convex polygon where `keeping` is not negative.
     private static func clip<Point: SIMD>(_ polygon: [Point], keeping: (Point) -> Float) -> [Point] where Point.Scalar == Float {
@@ -287,9 +289,13 @@ enum GatherBadgeClearance {
         if best != nil { return best }
         let edges = taken.flatMap(\.edges)
         for edge in edges { consider(edge.normal * edge.offset) }
-        let crossing = edges + (bounds?.edges ?? [])
+        // The nearest edges first: no point of one is nearer zero than the edge is.
+        let crossing = (edges + (bounds?.edges ?? [])).sorted { abs($0.offset) < abs($1.offset) }
+        func isTooFar(_ edge: Region.Edge) -> Bool { best.map { abs(edge.offset) > simd_length($0) + switchMargin } ?? false }
         for (index, a) in crossing.enumerated() {
+            if isTooFar(a) { break }
             for b in crossing[(index + 1)...] {
+                if isTooFar(b) { break }
                 let determinant = a.normal.x * b.normal.y - a.normal.y * b.normal.x
                 guard abs(determinant) > 1e-6 else { continue }
                 consider(SIMD2(
@@ -371,15 +377,27 @@ extension GatherBadgeClearance.Quad {
     }
 }
 
-/// Each badge's move out of the way of the gather ring, as drawn: on the spring the indicators ride
-/// on, as tight as Settings has it.
+/// Each badge's move out of the way of the gather ring, as drawn. While where it goes moves
+/// smoothly, as the fist does, the badge moves with it, so it does not trail behind and get
+/// covered. When that jumps, as to the other side of the ring, the badge swings over on the spring
+/// the indicators ride on, as tight as Settings has it.
 struct GatherBadgeOffsets: Sendable {
-    private var goals: [String: SIMD2<Float>] = [:]
-    private var followers: [String: SpringPoseFollower] = [:]
+    /// The fastest a badge is carried along, in meters a second: 2 cm in a frame on the headset.
+    private static let carrySpeed: Float = 1.8
+
+    private struct Motion {
+        var goal: SIMD2<Float>
+        /// How far the badge has been carried. The spring takes it the rest of the way.
+        var carried: SIMD2<Float>
+        var spring: SpringPoseFollower
+    }
+
+    private var motions: [String: Motion] = [:]
 
     /// How far the badge is drawn from where it belongs, or nil before it has been placed.
     subscript(key: String) -> SIMD2<Float>? {
-        followers[key]?.transform.map { SIMD2($0.columns.3.x, $0.columns.3.y) }
+        guard let motion = motions[key], let swing = motion.spring.transform?.columns.3 else { return nil }
+        return motion.carried + SIMD2(swing.x, swing.y)
     }
 
     /// A badge new to `badges` starts where it is going. One no longer in it, fading out, stays
@@ -388,18 +406,18 @@ struct GatherBadgeOffsets: Sendable {
         _ badges: [GatherBadgeClearance.Badge], past blockers: GatherBadgeClearance.Blockers, from eyes: GatherBadgeClearance.Eyes,
         stiffness: Float, deltaTime: Float
     ) {
-        goals.merge(GatherBadgeClearance.offsets(for: badges, past: blockers, from: eyes, previous: goals)) { _, new in new }
-        for badge in badges {
-            let goal = SIMD3(goals[badge.key] ?? .zero, 0)
-            followers[badge.key, default: SpringPoseFollower(stiffness: stiffness)].stiffness = stiffness
-            followers[badge.key]?.step(toward: Transform(translation: goal).matrix, deltaTime: deltaTime)
+        let goals = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eyes, previous: motions.mapValues(\.goal))
+        for (key, goal) in goals {
+            var motion = motions[key] ?? Motion(goal: goal, carried: goal, spring: SpringPoseFollower(stiffness: stiffness))
+            if simd_distance(goal, motion.goal) <= Self.carrySpeed * deltaTime { motion.carried += goal - motion.goal }
+            motion.goal = goal
+            motion.spring.stiffness = stiffness
+            motion.spring.step(toward: Transform(translation: SIMD3(goal - motion.carried, 0)).matrix, deltaTime: deltaTime)
+            motions[key] = motion
         }
     }
 
-    mutating func remove(_ key: String) {
-        goals[key] = nil
-        followers[key] = nil
-    }
+    mutating func remove(_ key: String) { motions[key] = nil }
 
-    mutating func reset() { self = GatherBadgeOffsets() }
+    mutating func reset() { motions = [:] }
 }
