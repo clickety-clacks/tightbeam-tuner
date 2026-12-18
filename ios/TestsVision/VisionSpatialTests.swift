@@ -476,10 +476,13 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertLessThan(seconds, 5)
         // A coast covers about half a second's worth of its release speed, in the turn's direction.
         XCTAssertEqual(controller.turntableYaw - yawAtRelease, 0.75, accuracy: 0.05)
-        // The push settled where the fists left it, and the windows kept moving together.
-        XCTAssertFalse(controller.isSettlingPushPull)
-        for (window, distance) in zip(controller.windows, startDistances) {
-            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), headPoint), distance * 1.4, accuracy: 1e-3)
+        // The push had all but caught up with the still spread, so it hardly coasts, and the
+        // windows kept moving together.
+        XCTAssertEqual(controller.coast, .zero)
+        let scales = zip(controller.windows, startDistances).map { simd_distance(controller.worldPosition(for: $0), headPoint) / $1 }
+        for scale in scales {
+            XCTAssertEqual(scale, 1.4, accuracy: 0.02)
+            XCTAssertEqual(scale, scales[0], accuracy: 1e-4)
         }
     }
 
@@ -572,7 +575,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testArcPlacementAlternatesRightAndLeftAndFacesCenter() {
         let controller = SpatialTurntableController()
-        controller.syncOpenWindows(agentIDs: ["a0", "a1", "a2", "a3", "a4"])
+        controller.arrangeAroundHead(agentIDs: ["a0", "a1", "a2", "a3", "a4"], headTransform: matrix_identity_float4x4)
 
         XCTAssertEqual(controller.windows.count, 5)
         let expectedDegrees: [Float] = [0, 36, -36, 72, -72]
@@ -598,7 +601,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testIndividualPlacementPreservedAcrossSyncAndMovesWithTurntableRotation() throws {
         let controller = SpatialTurntableController()
-        controller.syncOpenWindows(agentIDs: ["alpha", "beta"])
+        controller.arrangeAroundHead(agentIDs: ["alpha", "beta"], headTransform: matrix_identity_float4x4)
 
         let originalBeta = try XCTUnwrap(controller.window(for: "beta"))
         let customPos = SIMD3<Float>(1.20, 1.62, -0.95)
@@ -627,7 +630,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testFocusWindowUsesShortestPathWraparoundAndCentersInFrontOfGaze() throws {
         let controller = SpatialTurntableController()
-        controller.syncOpenWindows(agentIDs: ["target"])
+        controller.arrangeAroundHead(agentIDs: ["target"], headTransform: matrix_identity_float4x4)
 
         // Place target at -170 degrees local azimuth while turntable is currently at +170 degrees.
         let targetAzimuth: Float = -170.0 * .pi / 180.0
@@ -670,7 +673,7 @@ final class VisionSpatialTests: XCTestCase {
     func testPanelsGoWhereverTheyAreDraggedExceptOntoTheHead() throws {
         let controller = SpatialTurntableController()
         let head = makeHeadTransform(position: SIMD3<Float>(0, 1.35, 0))
-        controller.syncOpenWindows(agentIDs: ["a"])
+        controller.arrangeAroundHead(agentIDs: ["a"], headTransform: matrix_identity_float4x4)
 
         for far in [SIMD3<Float>(7, 4, -9), SIMD3<Float>(-0.4, -1, 0.6)] {
             controller.moveWindow(agentID: "a", toLocalPosition: far, headTransform: head)
@@ -809,22 +812,20 @@ final class VisionSpatialTests: XCTestCase {
     }
 
     @MainActor
-    func testNewWindowsOpenAroundTheHeadFacingItAfterTheUserMoves() throws {
+    func testANewWindowAppearsAFixedDistanceStraightWhereTheHeadPoints() throws {
         let (controller, head) = turntableLeftBesideTheUser(agentIDs: ["a"])
-        // Take "a" out of the way of the slots ahead.
-        let behind = eye(of: head) - forward(of: head) * 1.5
-        let local = controller.turntableWorldTransform.inverse * SIMD4(behind, 1)
-        controller.moveWindow(agentID: "a", toLocalPosition: SIMD3(local.x, local.y, local.z), headTransform: head)
-
-        controller.syncOpenWindows(agentIDs: ["a", "new", "next"], headTransform: head)
-        for (agentID, expected) in [("new", Float(0)), ("next", 36)] {
-            let window = try XCTUnwrap(controller.window(for: agentID))
-            let inHead = head.inverse * SIMD4(controller.worldPosition(for: window), 1)
-            let angles = HeadSpace.angles(of: SIMD3(inHead.x, inHead.y, inHead.z))
-            XCTAssertEqual(angles.x * 180 / .pi, expected, accuracy: 0.1)
-            XCTAssertEqual(simd_length(SIMD2(inHead.x, inHead.z)), SpatialTurntableController.defaultArcRadius, accuracy: 1e-3)
-            try assertFaces(controller, agentID, eye: eye(of: head))
-        }
+        // Looking somewhat down, too, from well off the turntable's center.
+        let tilted = head * simd_float4x4(simd_quatf(angle: -0.35, axis: SIMD3(1, 0, 0)))
+        controller.syncOpenWindows(agentIDs: ["a", "new"], headTransform: tilted)
+        // Asking for it in front as it opens, as opening does, does not move it or the turntable.
+        let yaw = controller.turntableYaw
+        controller.focusWindow(agentID: "new", headTransform: tilted)
+        settle(controller)
+        XCTAssertEqual(controller.turntableYaw, yaw)
+        let window = try XCTUnwrap(controller.window(for: "new"))
+        let inHead = tilted.inverse * SIMD4(controller.worldPosition(for: window), 1)
+        XCTAssertEqual(simd_distance(SIMD3(inHead.x, inHead.y, inHead.z), SIMD3(0, 0, -SpatialTurntableController.defaultArcRadius)), 0, accuracy: 1e-3)
+        try assertFaces(controller, "new", eye: eye(of: tilted))
     }
 
     @MainActor
@@ -855,7 +856,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testRestoredWindowsFaceTheHeadWhereverTheUserNowIs() throws {
         let (controller, head) = turntableLeftBesideTheUser(agentIDs: ["a", "b"])
-        // A window closed and opened again goes back where it was dragged to, facing the user.
+        // A window dragged somewhere, closed, and opened again appears in front like any new one.
         let spot = eye(of: head) + forward(of: head) * 1.2 + SIMD3(0.4, -0.2, 0)
         let local = controller.turntableWorldTransform.inverse * SIMD4(spot, 1)
         controller.moveWindow(agentID: "b", toLocalPosition: SIMD3(local.x, local.y, local.z), headTransform: head)
@@ -863,7 +864,7 @@ final class VisionSpatialTests: XCTestCase {
         let movedHead = makeHeadTransform(position: SIMD3(0.1, 1.45, 0.5), yawRadians: 0.2)
         controller.syncOpenWindows(agentIDs: ["a", "b"], headTransform: movedHead)
         let restored = try XCTUnwrap(controller.window(for: "b"))
-        XCTAssertEqual(simd_distance(controller.worldPosition(for: restored), spot), 0, accuracy: 1e-4)
+        XCTAssertEqual(simd_distance(controller.worldPosition(for: restored), eye(of: movedHead) + forward(of: movedHead) * SpatialTurntableController.defaultArcRadius), 0, accuracy: 1e-4)
         try assertFaces(controller, "b", eye: eye(of: movedHead))
 
         // A window left on an earlier visit goes back to its saved place in the space, facing the

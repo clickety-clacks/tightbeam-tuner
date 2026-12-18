@@ -117,8 +117,10 @@ final class FistingSoundTests: XCTestCase {
         let backAtTheSides = distancesToFist()
         for index in inSight.indices {
             XCTAssertGreaterThan(backAtTheSides[index], whenReleased[index] + 0.2)
-            XCTAssertEqual(backAtTheSides[index], atTheSides[index], accuracy: 0.02)
         }
+        // They swing in on their springs and come to rest where they were.
+        run(1, right: openHand)
+        for (now, before) in zip(distancesToFist(), atTheSides) { XCTAssertEqual(now, before, accuracy: 0.02) }
         XCTAssertEqual(played.count, 3)
     }
 
