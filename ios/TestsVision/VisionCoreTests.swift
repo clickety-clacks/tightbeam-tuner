@@ -240,6 +240,15 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertFalse(model.isImmersiveActive)
         XCTAssertFalse(model.isWindowClosedForImmersive)
 
+        // The button works again as that visit ends, and a late answer about it leaves the next alone.
+        let late = try XCTUnwrap(model.prepareToEnterImmersive())
+        XCTAssertFalse(model.takeWindowReturn(from: late))
+        XCTAssertFalse(model.isOpeningImmersive)
+        let next = try XCTUnwrap(model.prepareToEnterImmersive())
+        XCTAssertFalse(model.didEnterImmersive(visit: late, opened: true))
+        XCTAssertTrue(model.isOpeningImmersive)
+        XCTAssertFalse(model.takeWindowReturn(from: next))
+
         // Neither does a space that did not open, and the button works again.
         XCTAssertFalse(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive()), opened: false))
         XCTAssertFalse(model.isImmersiveActive)
@@ -302,6 +311,53 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertFalse(model.windowAppeared(), "Quit outside")
         XCTAssertEqual(model.openBrowsers, [page])
         XCTAssertEqual(model.shownPage, page)
+
+        // Going back in is refused: the window stays, with everything still open for Immersive, and
+        // the next launch stays outside.
+        XCTAssertTrue(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive()), opened: true))
+        await saved()
+        model = launch()
+        XCTAssertTrue(model.windowAppeared(), "Quit in Immersive")
+        XCTAssertFalse(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive(resuming: true)), opened: false))
+        XCTAssertFalse(model.isWindowClosedForImmersive)
+        XCTAssertFalse(model.isOpeningImmersive)
+        XCTAssertEqual(model.openBrowsers, [page])
+        XCTAssertEqual(model.shownPage, page)
+        await saved()
+        model = launch()
+        XCTAssertFalse(model.windowAppeared(), "Was refused")
+        XCTAssertEqual(model.openBrowsers, [page])
+    }
+
+    /// Chats of the old server cannot open on a new one, so they are gone, also after a relaunch. A
+    /// change to how the same server is reached keeps them.
+    func testChangingTheServerClosesItsFloatingChats() async throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func launch() -> VisionAppModel {
+            VisionAppModel(store: TunerStore(defaults: defaults), repliedFeed: RepliedFeed(defaults: defaults), defaults: defaults)
+        }
+        var model = launch()
+        model.isImmersiveActive = true
+        model.openAgent(id: "agent:a")
+        model.openAgent(id: "agent:b")
+        let page = model.openBrowser(try XCTUnwrap(URL(string: "https://example.com")))
+
+        var old = Connection()
+        old.gateway = "https://old.example.com"
+        var new = old
+        new.sshPort = 2222
+        model.connectionChanged(from: old, to: new)
+        XCTAssertEqual(model.openChatIDs, ["agent:a", "agent:b"])
+
+        new.gateway = "https://new.example.com"
+        model.connectionChanged(from: old, to: new)
+        XCTAssertEqual(model.openChatIDs, [])
+        XCTAssertEqual(model.openBrowsers, [page])
+        for _ in 0..<10 { await Task.yield() }
+        model = launch()
+        XCTAssertEqual(model.openChatIDs, [])
+        XCTAssertEqual(model.openBrowsers, [page])
     }
 
     /// A typed address shows on the right outside Immersive, becomes a panel on entering, and comes
