@@ -80,7 +80,6 @@ private final class ImmersiveSceneRig {
     var hudFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.hud.defaultStiffness)
     /// Follows the head on its own spring; the off-screen indicators ride on it.
     let indicatorHead = Entity()
-    var indicatorFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.indicators.defaultStiffness)
     /// The arm list, following the open hand it is beside on a spring.
     let palmPanel = Entity()
     var palmFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.palmPanel.defaultStiffness)
@@ -96,8 +95,6 @@ private final class ImmersiveSceneRig {
     /// Kept after a window closes, so a chat reopened in the same visit keeps its size.
     var chatPanelStates: [String: ImmersiveChatPanelState] = [:]
     var indicatorEntities: [String: IndicatorEntity] = [:]
-    var indicatorAnimator = PeripheralIndicatorAnimator()
-    var indicatorTargets: [String: PeripheralIndicatorTarget] = [:]
     var fisting = FistingGesture()
     /// Pinches on indicators, telling short from long.
     var pinchHolds: [String: IndicatorPinchHold] = [:]
@@ -128,14 +125,11 @@ private final class ImmersiveSceneRig {
         windowsWithCarryLook = []
         chatPanelStates = [:]
         indicatorEntities = [:]
-        indicatorTargets = [:]
-        indicatorAnimator = PeripheralIndicatorAnimator()
         fisting.reset()
         pinchHolds = [:]
         pinchLocations = [:]
         indicatorOpacityOverride = [:]
         hudFollower.reset()
-        indicatorFollower.reset()
         palmFollower.reset()
         palmDetector.reset()
         activeDrag = nil
@@ -220,6 +214,7 @@ struct ImmersiveWorkspaceView: View {
             trackingCoordinator.stop()
             trackingCoordinator.onTwoHandGrab = nil
             turntableController.windows = []
+            turntableController.indicators.reset()
             rig.tearDown()
             model.isImmersiveActive = false
         }
@@ -326,7 +321,11 @@ struct ImmersiveWorkspaceView: View {
         followHead(deltaTime: deltaTime)
         updatePalmPanel(deltaTime: deltaTime)
         turntableController.grabSpringStiffness = ImmersiveFollowSpring.turntable.stiffness()
-        turntableController.step(deltaTime: deltaTime)
+        for window in turntableController.windows {
+            if let size = rig.chatPanelStates[window.agentID]?.size { turntableController.setSize(size, for: window.agentID) }
+        }
+        turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform)
+        if turntableController.takeLayoutChange() { saveChatLayout() }
         updateIndicatorPinches()
         stepCarry(deltaTime: deltaTime)
         applySceneTransforms()
@@ -363,9 +362,7 @@ struct ImmersiveWorkspaceView: View {
         guard trackingCoordinator.hasHeadPose else { return }
         let head = HeadSpace.leveled(trackingCoordinator.headTransform)
         rig.hudFollower.stiffness = ImmersiveFollowSpring.hud.stiffness()
-        rig.indicatorFollower.stiffness = ImmersiveFollowSpring.indicators.stiffness()
         rig.hudHead.transform = Transform(matrix: rig.hudFollower.step(toward: head, deltaTime: deltaTime))
-        rig.indicatorHead.transform = Transform(matrix: rig.indicatorFollower.step(toward: head, deltaTime: deltaTime))
         rig.hudHead.isEnabled = true
         rig.indicatorHead.isEnabled = true
         let offset = turntableController.spotlightHUDOffset
@@ -434,8 +431,17 @@ struct ImmersiveWorkspaceView: View {
                 rig.windowsWithCarryLook.insert(window.agentID)
             } else if rig.windowsWithCarryLook.remove(window.agentID) != nil {
                 rig.chatPanelStates[window.agentID]?.morph = 1
-                entity.scale = .one
                 setChromeOpacity(1, in: entity, agentID: window.agentID)
+            }
+            if window.activity.carry == nil {
+                // A window popping in grows and fades in on its spring.
+                entity.scale = SIMD3(repeating: turntableController.drawnScale(window.agentID))
+                let opacity = turntableController.drawnOpacity(window.agentID)
+                if opacity < 1 {
+                    entity.components.set(OpacityComponent(opacity: opacity))
+                } else if entity.components.has(OpacityComponent.self) {
+                    entity.components.remove(OpacityComponent.self)
+                }
             }
         }
         rig.windowsWithCarryLook.formIntersection(rig.chatPanelEntities.keys)
@@ -473,7 +479,7 @@ struct ImmersiveWorkspaceView: View {
 
     /// Laid out from the spring-following head they ride on, so they swing after the head too.
     private func updatePeripheralIndicators(deltaTime: Float) {
-        let head = rig.indicatorFollower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
+        let leveledHead = HeadSpace.leveled(trackingCoordinator.headTransform)
         let hudHead = rig.hudFollower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
         let offset = turntableController.spotlightHUDOffset
         let agentList = SpatialPanel(
@@ -487,8 +493,9 @@ struct ImmersiveWorkspaceView: View {
         var browserWindows: [SpatialPanel] = []
         for current in turntableController.windows {
             // A window being carried out of its indicator keeps its indicator where it was until it
-            // is placed, so a cancelled carry can shrink straight back into it.
-            let window = current.restingWindow
+            // is placed, so a cancelled carry can shrink straight back into it. Every other window
+            // counts where it is drawn.
+            let window = current.activity.carry == nil ? turntableController.drawnWindow(current) : current.restingWindow
             let isBrowser = BrowserWindowRequest.isWindowKey(window.agentID)
             let size = rig.chatPanelStates[window.agentID]?.size ?? (isBrowser ? Self.browserWindowSize : Self.chatWindowSize)
             let extents = Self.chatPanelExtents(for: size)
@@ -506,14 +513,6 @@ struct ImmersiveWorkspaceView: View {
                 windows.append(PeripheralWindowInput(agentID: window.agentID, panel: panel))
             }
         }
-        let targets = PeripheralIndicatorLayout.layout(
-            windows: windows,
-            otherWindows: browserWindows,
-            agentList: agentList,
-            headTransform: head,
-            previous: rig.indicatorTargets
-        )
-        rig.indicatorTargets = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
         // Fisting: one fist pulls the indicators into a ring around it until it opens.
         let fist = rig.fisting.update(
             left: trackingCoordinator.latestLeftHand,
@@ -524,15 +523,21 @@ struct ImmersiveWorkspaceView: View {
             isCarryingFromIndicator: turntableController.carriedWindow != nil,
             timestamp: CACurrentMediaTime()
         )
-        let fistInHead: SIMD3<Float>? = fist.map { fist in
-            let local = head.inverse * SIMD4(fist.hand.palmCenter, 1)
-            return SIMD3(local.x, local.y, local.z)
-        }
-        let shown = fistInHead.map { PeripheralIndicatorRing.layout(natural: targets, fist: $0) } ?? targets
-        rig.indicatorAnimator.step(toward: shown, deltaTime: deltaTime)
+        turntableController.indicators.step(
+            deltaTime: deltaTime,
+            head: leveledHead,
+            stiffness: ImmersiveFollowSpring.indicators.stiffness(),
+            windows: windows,
+            otherWindows: browserWindows,
+            agentList: agentList,
+            fist: fist?.hand.palmCenter
+        )
+        let indicators = turntableController.indicators
+        let head = indicators.follower.transform ?? leveledHead
+        rig.indicatorHead.transform = Transform(matrix: head)
 
         var removed: [String] = []
-        let faded = rig.indicatorEntities.keys.filter { rig.indicatorAnimator.items[$0] == nil }
+        let faded = rig.indicatorEntities.keys.filter { indicators.items[$0] == nil }
         for agentID in turntableController.indicatorsToRemove(faded) {
             guard let indicator = rig.indicatorEntities[agentID] else { continue }
             indicator.entity.removeFromParent()
@@ -543,8 +548,8 @@ struct ImmersiveWorkspaceView: View {
             removed.append(agentID)
         }
         turntableController.indicatorsRemoved(removed)
-        updateIndicatorOpacityOverrides(targets: targets, deltaTime: deltaTime)
-        for (agentID, item) in rig.indicatorAnimator.items {
+        updateIndicatorOpacityOverrides(targets: Array(indicators.targets.values), deltaTime: deltaTime)
+        for (agentID, item) in indicators.items {
             let indicator = rig.indicatorEntities[agentID] ?? makeIndicatorEntity(for: agentID, side: item.side)
             if indicator.model.side != item.side { indicator.model.side = item.side }
             let position = HeadSpace.point(at: item.drawnAngles, distance: item.distance)
@@ -1100,6 +1105,8 @@ struct ImmersiveWorkspaceView: View {
             applySceneTransforms()
 
         default:
+            // Taken from where it is drawn: a peeking window's drawn place becomes its own (WK27).
+            turntableController.beginDrag(agentID: agentID)
             guard let window = turntableController.window(for: agentID) else { return }
             let startGesturePoint = value.convert(
                 value.startLocation3D,
@@ -1111,7 +1118,6 @@ struct ImmersiveWorkspaceView: View {
                 startLocalPosition: window.localPosition,
                 startGesturePoint: startGesturePoint
             )
-            turntableController.beginDrag(agentID: agentID)
             trackingCoordinator.isDraggingIndividualWindow = true
             model.recordWindowInteraction(for: agentID)
 

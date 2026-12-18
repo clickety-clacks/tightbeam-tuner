@@ -23,7 +23,7 @@ final class VisionWindowStateTests: XCTestCase {
 
     private func settle(_ controller: SpatialTurntableController, seconds: Float = 3, head: simd_float4x4) {
         for _ in 0..<Int(seconds * 90) {
-            controller.step(deltaTime: 1.0 / 90)
+            controller.step(deltaTime: 1.0 / 90, headTransform: head)
             controller.stepCarries(deltaTime: 1.0 / 90, headTransform: head, indicatorCenter: { _ in nil })
         }
     }
@@ -66,9 +66,11 @@ final class VisionWindowStateTests: XCTestCase {
             }
             XCTAssertTrue(container.parent === entities.root, "\(window.agentID) is off the turntable", file: file, line: line)
             XCTAssertNotNil(entities.dragHandle(of: window.agentID), "\(window.agentID) has no bar", file: file, line: line)
-            XCTAssertEqual(simd_distance(container.position, window.localPosition), 0, accuracy: 1e-5, file: file, line: line)
+            // Drawn where the layout model draws it, which springs toward where it is.
+            let drawn = controller.drawnWindow(window)
+            XCTAssertEqual(simd_distance(container.position, drawn.localPosition), 0, accuracy: 1e-5, file: file, line: line)
             XCTAssertEqual(
-                simd_distance(container.position(relativeTo: nil), controller.worldPosition(for: window)), 0,
+                simd_distance(container.position(relativeTo: nil), controller.worldPosition(for: drawn)), 0,
                 accuracy: 1e-4, file: file, line: line
             )
         }
@@ -449,7 +451,7 @@ final class VisionWindowStateTests: XCTestCase {
                 }
             }
             for _ in 0..<Int.random(in: 0...6, using: &rng) {
-                controller.step(deltaTime: 1.0 / 90)
+                controller.step(deltaTime: 1.0 / 90, headTransform: head)
                 controller.stepCarries(deltaTime: 1.0 / 90, headTransform: head, indicatorCenter: { _ in nil })
             }
 

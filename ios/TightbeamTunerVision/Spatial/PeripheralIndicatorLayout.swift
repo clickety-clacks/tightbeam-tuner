@@ -21,6 +21,23 @@ struct SpatialPanel: Equatable, Sendable {
     }
 }
 
+extension WindowQuad {
+    /// `panel` as seen from the head: in the space of `headTransform`, where the eye is the origin.
+    init(_ panel: SpatialPanel, inHead headTransform: simd_float4x4) {
+        let inHead = headTransform.inverse * panel.transform
+        let center2D = (panel.lower + panel.upper) / 2
+        let half = (panel.upper - panel.lower) / 2
+        let center = inHead * SIMD4(center2D.x, center2D.y, 0, 1)
+        self.init(
+            center: SIMD3(center.x, center.y, center.z),
+            right: SIMD3(inHead.columns.0.x, inHead.columns.0.y, inHead.columns.0.z),
+            up: SIMD3(inHead.columns.1.x, inHead.columns.1.y, inHead.columns.1.z),
+            halfWidth: half.x,
+            halfHeight: half.y
+        )
+    }
+}
+
 /// One open chat window, as the indicator layout needs to see it.
 struct PeripheralWindowInput: Equatable, Sendable {
     let agentID: String
@@ -163,15 +180,11 @@ enum PeripheralIndicatorLayout {
         headTransform: simd_float4x4,
         previous: [String: PeripheralIndicatorTarget] = [:]
     ) -> [PeripheralIndicatorTarget] {
-        var panels: [AngularRect] = []
-        if let agentList, let rect = AngularRect(panel: agentList, headTransform: headTransform) {
-            panels.append(rect)
-        }
-        // Windows behind the indicators are drawn over; only those in front are kept clear of.
-        panels += (windows.map(\.panel) + otherWindows).compactMap { panel in
-            guard panel.nearestDistance(from: headTransform) < distance else { return nil }
-            return AngularRect(panel: panel, headTransform: headTransform)
-        }
+        // Windows behind the indicators are drawn over; only what is in front hides them, worked
+        // out in true 3D from the eye: each panel's shadow on the indicator (see `WindowOcclusion`).
+        let panels = (windows.map(\.panel) + otherWindows).map { WindowQuad($0, inHead: headTransform) }
+        // The agent list is kept clear of whichever is in front.
+        let list = agentList.map { WindowQuad($0, inHead: headTransform) }
 
         var wanted: [(agentID: String, side: PeripheralEdgeSide, along: Float, opacity: Float)] = []
         for window in windows {
@@ -199,6 +212,7 @@ enum PeripheralIndicatorLayout {
                 along: item.along,
                 previous: previous[item.agentID].flatMap { $0.side == item.side ? $0.angles : nil },
                 panels: panels,
+                agentList: list,
                 indicators: indicators
             )
             indicators.append(AngularRect(center: angles, halfSize: indicatorHalfAngles))
@@ -206,6 +220,17 @@ enum PeripheralIndicatorLayout {
                 agentID: item.agentID, side: item.side, angles: angles, opacity: item.opacity
             )
         }
+    }
+
+    /// An indicator's panel, facing the head (the origin of head space).
+    static func quad(at angles: SIMD2<Float>, distance: Float) -> WindowQuad {
+        let center = HeadSpace.point(at: angles, distance: distance)
+        let toHead = -simd_normalize(center)
+        let right = simd_normalize(simd_cross(SIMD3(0, 1, 0), toHead))
+        return WindowQuad(
+            center: center, right: right, up: simd_cross(toHead, right),
+            halfWidth: distance * tan(indicatorHalfAngles.x), halfHeight: distance * tan(indicatorHalfAngles.y)
+        )
     }
 
     static func smoothstep(_ value: Float) -> Float {
@@ -227,7 +252,8 @@ enum PeripheralIndicatorLayout {
         side: PeripheralEdgeSide,
         along wanted: Float,
         previous: SIMD2<Float>?,
-        panels: [AngularRect],
+        panels: [WindowQuad],
+        agentList: WindowQuad?,
         indicators: [AngularRect]
     ) -> SIMD2<Float> {
         let step: Float = 0.5 * .pi / 180
@@ -239,7 +265,12 @@ enum PeripheralIndicatorLayout {
         for candidate in [wanted] + (0...count).map({ -stackReach + Float($0) * step }) {
             let position = SIMD2(azimuth, candidate)
             let rect = AngularRect(center: position, halfSize: indicatorHalfAngles)
-            let overlap = panels.reduce(Float(0)) { $0 + $1.overlapArea(with: rect) }
+            let indicator = quad(at: position, distance: distance)
+            var overlap = panels.reduce(Float(0)) { $0 + WindowOcclusion.hiddenArea(of: indicator, by: $1, from: .zero) }
+            if let agentList {
+                overlap += WindowOcclusion.hiddenArea(of: indicator, by: agentList, from: .zero)
+                    + WindowOcclusion.hiddenArea(of: agentList, by: indicator, from: .zero)
+            }
             let crowding = indicators.reduce(Float(0)) { $0 + $1.overlapArea(with: rect) }
             // Overlap outweighs any distance, and overlapping another indicator outweighs any
             // other overlap. A slight pull toward the current spot stops an indicator from
@@ -255,13 +286,16 @@ enum PeripheralIndicatorLayout {
     }
 }
 
-/// Moves and fades indicators smoothly from frame to frame toward their layout targets.
+/// Moves and fades indicators toward their layout targets, each on its own damped spring
+/// (`LayoutSpring`).
 struct PeripheralIndicatorAnimator: Sendable {
     struct Item: Equatable, Sendable {
         var side: PeripheralEdgeSide
         var angles: SIMD2<Float>
         var opacity: Float
         var distance: Float = PeripheralIndicatorLayout.distance
+        /// How fast angles, opacity and distance are changing.
+        var velocity: SIMD4<Float> = .zero
 
         /// The drawn position: a fading indicator slides out past the edge of the view.
         var drawnAngles: SIMD2<Float> {
@@ -274,11 +308,11 @@ struct PeripheralIndicatorAnimator: Sendable {
     }
 
     private(set) var items: [String: Item] = [:]
-    private static let responseRate: Float = 8
+    /// The springs' natural frequency, in radians per second: Settings "Off-screen window indicators".
+    var stiffness: Float = ImmersiveFollowSpring.indicators.defaultStiffness
     private static let hidden: Float = 0.01
 
     mutating func step(toward targets: [PeripheralIndicatorTarget], deltaTime: Float) {
-        let blend = 1 - exp(-Self.responseRate * max(deltaTime, 0))
         let byID = Dictionary(targets.map { ($0.agentID, $0) }, uniquingKeysWith: { first, _ in first })
 
         for target in targets where items[target.agentID] == nil {
@@ -286,23 +320,71 @@ struct PeripheralIndicatorAnimator: Sendable {
         }
         for (agentID, current) in items {
             var item = current
-            if let target = byID[agentID], target.side == item.side {
-                item.angles += (target.angles - item.angles) * blend
-                item.opacity += (target.opacity - item.opacity) * blend
-                item.distance += (target.distance - item.distance) * blend
-            } else {
-                // Back in view, closed, or moving to another edge: leave this edge first.
-                item.opacity -= item.opacity * blend
-                if item.opacity < Self.hidden {
-                    if let target = byID[agentID] {
-                        item = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance)
-                    } else {
-                        items[agentID] = nil
-                        continue
-                    }
+            let onItsSide = byID[agentID].flatMap { $0.side == item.side ? $0 : nil }
+            // Back in view, closed, or moving to another edge: leave this edge first.
+            let goal = onItsSide.map { SIMD4($0.angles.x, $0.angles.y, $0.opacity, $0.distance) }
+                ?? SIMD4(item.angles.x, item.angles.y, 0, item.distance)
+            var state = SIMD4(item.angles.x, item.angles.y, item.opacity, item.distance)
+            LayoutSpring.step(&state, &item.velocity, toward: goal, omega: stiffness, deltaTime: deltaTime)
+            item.angles = SIMD2(state.x, state.y)
+            item.opacity = min(max(state.z, 0), 1)
+            item.distance = state.w
+            if onItsSide == nil, item.opacity < Self.hidden {
+                if let target = byID[agentID] {
+                    item = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance)
+                } else {
+                    items[agentID] = nil
+                    continue
                 }
             }
             items[agentID] = item
         }
+    }
+}
+
+/// Every off-screen window indicator, worked out each frame from the drawn windows: where it
+/// belongs at the side of the view (`PeripheralIndicatorLayout`), gathered into a ring around a
+/// fist during a gather (`PeripheralIndicatorRing`), and drawn on its spring, in the space of the
+/// head it follows on its own spring.
+struct ImmersiveIndicatorModel: Sendable {
+    /// The head the indicators ride on, following the user's head on a spring.
+    private(set) var follower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.indicators.defaultStiffness)
+    /// Last frame's places along the sides, so an indicator keeps its side and its gap.
+    private(set) var targets: [String: PeripheralIndicatorTarget] = [:]
+    private(set) var animator = PeripheralIndicatorAnimator()
+
+    var items: [String: PeripheralIndicatorAnimator.Item] { animator.items }
+
+    /// `head` is the level head; `windows` and `otherWindows` are in world space. `fist` is the
+    /// palm center, in world space, of a fist gathering the indicators, if any.
+    mutating func step(
+        deltaTime: Float,
+        head: simd_float4x4,
+        stiffness: Float,
+        windows: [PeripheralWindowInput],
+        otherWindows: [SpatialPanel],
+        agentList: SpatialPanel?,
+        fist: SIMD3<Float>?
+    ) {
+        follower.stiffness = stiffness
+        animator.stiffness = stiffness
+        let indicatorHead = follower.step(toward: head, deltaTime: deltaTime)
+        let natural = PeripheralIndicatorLayout.layout(
+            windows: windows,
+            otherWindows: otherWindows,
+            agentList: agentList,
+            headTransform: indicatorHead,
+            previous: targets
+        )
+        targets = Dictionary(uniqueKeysWithValues: natural.map { ($0.agentID, $0) })
+        let shown = fist.map { fist in
+            let local = indicatorHead.inverse * SIMD4(fist, 1)
+            return PeripheralIndicatorRing.layout(natural: natural, fist: SIMD3(local.x, local.y, local.z))
+        } ?? natural
+        animator.step(toward: shown, deltaTime: deltaTime)
+    }
+
+    mutating func reset() {
+        self = ImmersiveIndicatorModel()
     }
 }
