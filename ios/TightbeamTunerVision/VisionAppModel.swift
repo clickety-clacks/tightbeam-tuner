@@ -61,7 +61,11 @@ final class VisionAppModel {
     let store: TunerStore
     let repliedFeed: RepliedFeed
     var openChatIDs: [String] = []
+    /// Browser windows open now, in the order they opened: ordinary windows in the Shared Space,
+    /// panels in the Immersive Space.
+    var openBrowsers: [BrowserWindowRequest] = []
     var isImmersiveActive = false
+    /// The window to bring in front in the Immersive Space: an agent ID, or a browser window's key.
     var pendingFocusAgentID: String?
     var showingSettings = false
     var whatsNew: [ReleaseNote] = []
@@ -83,6 +87,9 @@ final class VisionAppModel {
     @ObservationIgnored private var suppressSharedWindowClose = false
     @ObservationIgnored private var sharedWindowsNeedRestore = false
     @ObservationIgnored private var chatsToRestore: [String] = []
+    /// Each open browser window's page, kept here so the page, its history and anything typed in
+    /// it carry over when the window moves between the Shared Space and the Immersive Space.
+    @ObservationIgnored private var browserPages: [UUID: BrowserPage] = [:]
 
     init(
         store: TunerStore = TunerStore(),
@@ -186,6 +193,60 @@ final class VisionAppModel {
         if pendingFocusAgentID == agentID {
             pendingFocusAgentID = nil
         }
+    }
+
+    /// Opens `url` in a new browser window and asks for it in front, like a newly opened chat.
+    @discardableResult
+    func openBrowser(_ url: URL) -> BrowserWindowRequest {
+        let request = BrowserWindowRequest(url: url)
+        openBrowsers.append(request)
+        noteChatUse(request.windowKey)
+        pendingFocusAgentID = request.windowKey
+        return request
+    }
+
+    /// The page shown in `request`'s window, made the first time it is asked for.
+    func browserPage(for request: BrowserWindowRequest) -> BrowserPage {
+        if let page = browserPages[request.id] { return page }
+        let page = BrowserPage(url: request.url)
+        browserPages[request.id] = page
+        return page
+    }
+
+    func browserRequest(forWindowKey key: String) -> BrowserWindowRequest? {
+        openBrowsers.first { $0.windowKey == key }
+    }
+
+    /// A browser window appeared in the Shared Space, perhaps restored by the system at launch.
+    func markSharedBrowserOpened(_ request: BrowserWindowRequest) {
+        guard !openBrowsers.contains(where: { $0.id == request.id }) else { return }
+        openBrowsers.append(request)
+        noteChatUse(request.windowKey)
+    }
+
+    func markSharedBrowserClosed(_ request: BrowserWindowRequest) {
+        guard !isImmersiveActive, !suppressSharedWindowClose else { return }
+        closeBrowser(request.windowKey)
+    }
+
+    func closeBrowser(_ key: String) {
+        guard let request = browserRequest(forWindowKey: key) else { return }
+        openBrowsers.removeAll { $0.id == request.id }
+        browserPages[request.id] = nil
+        if pendingFocusAgentID == key {
+            pendingFocusAgentID = nil
+        }
+    }
+
+    /// Every open window, chats then browsers, by the key the Immersive Space places it by.
+    var openWindowKeys: [String] {
+        openChatIDs + openBrowsers.map(\.windowKey)
+    }
+
+    /// Every open window, the most recently used one first.
+    var openWindowKeysByRecentUse: [String] {
+        let open = Set(openWindowKeys)
+        return chatUseOrder.filter(open.contains)
     }
 
     func recordWindowInteraction(for agentID: String) {

@@ -39,12 +39,11 @@ struct TightbeamTunerVisionApp: App {
             }
         }
 
-        // Each typed address opens its own window. Over the Immersive Space it is an ordinary
-        // window beside the panels, so the page keeps the system's window controls, keyboard and
-        // text editing.
+        // Each typed address opens its own window in the Shared Space. In the Immersive Space the
+        // same page is a panel among the chat windows instead.
         WindowGroup(id: VisionWindowID.browser, for: BrowserWindowRequest.self) { $request in
             if let request {
-                BrowserWindowView(url: request.url)
+                VisionBrowserSceneView(model: model, request: request)
                     .id(request.id)
                     .preferredColorScheme(preferredScheme)
             }
@@ -117,6 +116,9 @@ private struct VisionSpotlightSceneView: View {
                 model.finishEnteringImmersive()
                 for id in model.openChatIDs {
                     dismissWindow(id: VisionWindowID.chat, value: id)
+                }
+                for request in model.openBrowsers {
+                    dismissWindow(id: VisionWindowID.browser, value: request)
                 }
                 dismissWindow(id: VisionWindowID.spotlight)
             case .error, .userCancelled:
@@ -202,6 +204,36 @@ private struct VisionChatSceneView: View {
     }
 }
 
+/// One browser window in the Shared Space.
+private struct VisionBrowserSceneView: View {
+    let model: VisionAppModel
+    let request: BrowserWindowRequest
+    /// As for chat windows, each window reports its own close once.
+    @State private var isOpen = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        BrowserWindowView(page: model.browserPage(for: request))
+            .onAppear(perform: markOpened)
+            .onDisappear(perform: markClosed)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { markClosed() } else { markOpened() }
+            }
+    }
+
+    private func markOpened() {
+        guard !isOpen else { return }
+        isOpen = true
+        model.markSharedBrowserOpened(request)
+    }
+
+    private func markClosed() {
+        guard isOpen else { return }
+        isOpen = false
+        model.markSharedBrowserClosed(request)
+    }
+}
+
 /// The Immersive Space, and the return to Shared Space windows when it ends.
 private struct VisionImmersiveSceneView: View {
     let model: VisionAppModel
@@ -235,6 +267,9 @@ private func restoreSharedWindows(of model: VisionAppModel, reopenSpotlight: Boo
         openWindow(id: VisionWindowID.spotlight)
     } else {
         openNextRestoredChat(of: model, with: openWindow)
+    }
+    for request in model.openBrowsers {
+        openWindow(id: VisionWindowID.browser, value: request)
     }
     return true
 }

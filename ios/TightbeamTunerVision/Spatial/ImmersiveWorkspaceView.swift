@@ -52,17 +52,19 @@ private final class ImmersiveChatPanelState {
     }
 }
 
-/// Where each chat window was left in the Immersive Space, kept across visits and launches: its
-/// center in the space's own coordinates (the space starts where the user stands) and its size.
+/// Where each window was left in the Immersive Space, kept across visits and launches: its center
+/// in the space's own coordinates (the space starts where the user stands) and its size. Chat
+/// windows are kept by agent, browser windows by the address they were opened with.
 private enum ImmersiveChatLayoutStore {
     struct Placement {
         var position: SIMD3<Float>
         var size: CGSize
     }
 
-    private static let key = "immersiveChatLayout.v1"
+    static let chatKey = "immersiveChatLayout.v1"
+    static let browserKey = "immersiveBrowserLayout.v1"
 
-    static func load() -> [String: Placement] {
+    static func load(_ key: String) -> [String: Placement] {
         let stored = UserDefaults.standard.dictionary(forKey: key) as? [String: [Double]] ?? [:]
         return stored.compactMapValues { v in
             guard v.count == 5 else { return nil }
@@ -70,7 +72,7 @@ private enum ImmersiveChatLayoutStore {
         }
     }
 
-    static func save(_ placements: [String: Placement]) {
+    static func save(_ placements: [String: Placement], as key: String) {
         let stored = placements.mapValues { p in
             [Double(p.position.x), Double(p.position.y), Double(p.position.z), p.size.width, p.size.height]
         }
@@ -100,6 +102,7 @@ private final class ImmersiveSceneRig {
     var palmDetector = PalmPanelDetector()
     let turntableRoot = Entity()
     let spotlightContainer = Entity()
+    /// Chat and browser windows, by agent ID or browser window key.
     var chatPanelEntities: [String: Entity] = [:]
     /// Kept after a window closes, so a chat reopened in the same visit keeps its size.
     var chatPanelStates: [String: ImmersiveChatPanelState] = [:]
@@ -111,6 +114,8 @@ private final class ImmersiveSceneRig {
     var activeDrag: ActiveSpatialDrag?
     /// Saved chat window placements, read when the visit starts and updated as windows settle.
     var chatLayout: [String: ImmersiveChatLayoutStore.Placement] = [:]
+    /// Saved browser window placements, by the address each window was opened with.
+    var browserLayout: [String: ImmersiveChatLayoutStore.Placement] = [:]
     /// Whether the turntable was turning or swinging a window in front at the last frame.
     var wasTurntableMoving = false
     /// The eye height chat windows tilt toward, from the head when the windows were last arranged
@@ -159,6 +164,8 @@ struct ImmersiveWorkspaceView: View {
     @State private var rig = ImmersiveSceneRig()
 
     private static let chatWindowSize = CGSize(width: 680, height: 760)
+    /// A browser window opens at the size it opens at in the Shared Space.
+    private static let browserWindowSize = CGSize(width: 1040, height: 780)
     /// Smallest a chat window can be resized to, still wide enough for the message field.
     private static let minimumChatWindowSize = CGSize(width: 360, height: 420)
     private static let chatHaloWidth: CGFloat = 76
@@ -211,7 +218,7 @@ struct ImmersiveWorkspaceView: View {
             rig.tearDown()
             model.isImmersiveActive = false
         }
-        .onChange(of: model.openChatIDs) { _, newIDs in
+        .onChange(of: model.openWindowKeys) { _, newIDs in
             guard rig.hasArrangedWindows else { return }
             turntableController.syncOpenWindows(
                 agentIDs: newIDs,
@@ -286,7 +293,8 @@ struct ImmersiveWorkspaceView: View {
 
         applySceneTransforms()
 
-        rig.chatLayout = ImmersiveChatLayoutStore.load()
+        rig.chatLayout = ImmersiveChatLayoutStore.load(ImmersiveChatLayoutStore.chatKey)
+        rig.browserLayout = ImmersiveChatLayoutStore.load(ImmersiveChatLayoutStore.browserKey)
 
         rig.updateSubscription?.cancel()
         rig.updateSubscription = content.subscribe(to: SceneEvents.Update.self) { event in
@@ -382,7 +390,7 @@ struct ImmersiveWorkspaceView: View {
     private func arrangeWindowsOnEntry() {
         rig.facingEyeHeight = eyeHeight()
         turntableController.arrangeAroundHead(
-            agentIDs: model.openChatIDsByRecentUse,
+            agentIDs: model.openWindowKeysByRecentUse,
             headTransform: trackingCoordinator.headTransform
         )
         // The most recently used chat is already in front.
@@ -424,16 +432,26 @@ struct ImmersiveWorkspaceView: View {
         return headY > 0.4 ? headY : SpatialTurntableController.defaultEyeHeight
     }
 
-    /// Saves where the open chat windows are now, in the space's coordinates, with their sizes.
+    /// Saves where the open windows are now, in the space's coordinates, with their sizes.
     private func saveChatLayout() {
         guard rig.hasArrangedWindows else { return }
         for window in turntableController.windows {
-            rig.chatLayout[window.agentID] = ImmersiveChatLayoutStore.Placement(
-                position: turntableController.worldPosition(for: window),
-                size: rig.chatPanelStates[window.agentID]?.size ?? Self.chatWindowSize
-            )
+            if BrowserWindowRequest.isWindowKey(window.agentID) {
+                // A browser window closed a moment ago has nothing to save under.
+                guard let request = model.browserRequest(forWindowKey: window.agentID) else { continue }
+                rig.browserLayout[request.url.absoluteString] = ImmersiveChatLayoutStore.Placement(
+                    position: turntableController.worldPosition(for: window),
+                    size: rig.chatPanelStates[window.agentID]?.size ?? Self.browserWindowSize
+                )
+            } else {
+                rig.chatLayout[window.agentID] = ImmersiveChatLayoutStore.Placement(
+                    position: turntableController.worldPosition(for: window),
+                    size: rig.chatPanelStates[window.agentID]?.size ?? Self.chatWindowSize
+                )
+            }
         }
-        ImmersiveChatLayoutStore.save(rig.chatLayout)
+        ImmersiveChatLayoutStore.save(rig.chatLayout, as: ImmersiveChatLayoutStore.chatKey)
+        ImmersiveChatLayoutStore.save(rig.browserLayout, as: ImmersiveChatLayoutStore.browserKey)
     }
 
     /// Turns a panel at a head-space position so its front faces the head.
@@ -455,7 +473,9 @@ struct ImmersiveWorkspaceView: View {
             lower: Self.spotlightPanelExtents.lower,
             upper: Self.spotlightPanelExtents.upper
         )
-        let windows = turntableController.windows.map { window in
+        // Browser windows have no agent to show, so only chat windows get indicators.
+        let chatWindows = turntableController.windows.filter { !BrowserWindowRequest.isWindowKey($0.agentID) }
+        let windows = chatWindows.map { window in
             let extents = Self.chatPanelExtents(for: rig.chatPanelStates[window.agentID]?.size ?? Self.chatWindowSize)
             return PeripheralWindowInput(
                 agentID: window.agentID,
@@ -534,7 +554,8 @@ struct ImmersiveWorkspaceView: View {
 
             // A window left somewhere on an earlier visit goes back there, at its size.
             var window = window
-            let saved = rig.chatLayout[window.agentID]
+            let browser = model.browserRequest(forWindowKey: window.agentID)
+            let saved = browser.map(savedPlacement(of:)) ?? rig.chatLayout[window.agentID]
             if let saved, !window.hasCustomPlacement {
                 let local = turntableController.turntableWorldTransform.inverse * SIMD4(saved.position, 1)
                 turntableController.moveWindow(
@@ -550,10 +571,15 @@ struct ImmersiveWorkspaceView: View {
             container.position = window.localPosition
             container.orientation = chatWindowOrientation(window)
 
+            let defaultSize = browser == nil ? Self.chatWindowSize : Self.browserWindowSize
             let state = rig.chatPanelStates[window.agentID]
-                ?? ImmersiveChatPanelState(size: saved?.size ?? Self.chatWindowSize)
+                ?? ImmersiveChatPanelState(size: saved?.size ?? defaultSize)
             rig.chatPanelStates[window.agentID] = state
-            addChatPanel(to: container, agentID: window.agentID, state: state)
+            if let browser {
+                addBrowserPanel(to: container, request: browser, state: state)
+            } else {
+                addChatPanel(to: container, agentID: window.agentID, state: state)
+            }
             rig.turntableRoot.addChild(container)
             rig.chatPanelEntities[window.agentID] = container
         }
@@ -640,6 +666,88 @@ struct ImmersiveWorkspaceView: View {
             container.addChild(makeResizeHandleEntity(agentID: agentID, corner: corner))
         }
         layOutChatWindowControls(in: container, agentID: agentID, size: state.size)
+    }
+
+    /// Where a browser window opened with the same address was left, unless another window with
+    /// that address is open already, in which case this one opens like a new window.
+    private func savedPlacement(of request: BrowserWindowRequest) -> ImmersiveChatLayoutStore.Placement? {
+        let key = request.url.absoluteString
+        let twinIsOpen = model.openBrowsers.contains { other in
+            other.id != request.id && other.url.absoluteString == key && rig.chatPanelEntities[other.windowKey] != nil
+        }
+        return twinIsOpen ? nil : rig.browserLayout[key]
+    }
+
+    /// A browser window with the same controls as a chat window: close at the left of the window
+    /// bar, reload at its right, a resize handle at each bottom corner, and its title above it.
+    /// It has no flame halo, since no agent works in it.
+    private func addBrowserPanel(to container: Entity, request: BrowserWindowRequest, state: ImmersiveChatPanelState) {
+        let key = request.windowKey
+        let page = model.browserPage(for: request)
+
+        let panelAttachment = Entity()
+        panelAttachment.name = "chat-attachment-\(key)"
+        panelAttachment.components.set(
+            ViewAttachmentComponent(
+                rootView: ImmersiveBrowserPanelAttachment(
+                    model: model,
+                    windowKey: key,
+                    page: page,
+                    state: state,
+                    cornerRadius: Self.chatCornerRadius
+                )
+            )
+        )
+        container.addChild(panelAttachment)
+
+        let title = Entity()
+        title.name = "chat-title-\(key)"
+        title.components.set(
+            ViewAttachmentComponent(
+                rootView: ImmersiveBrowserTitleAttachment(page: page, state: state, inset: Self.chatCornerRadius)
+            )
+        )
+        container.addChild(title)
+
+        container.addChild(makeGrabHandleEntity(
+            name: "chat-grab-handle-\(key)",
+            width: ChatWindowControlLayout.barWidth,
+            role: .chatWindow(agentID: key)
+        ))
+
+        let closeButton = Entity()
+        closeButton.name = "chat-close-\(key)"
+        closeButton.components.set(
+            ViewAttachmentComponent(
+                rootView: ChatWindowControlButton(
+                    systemImage: "xmark",
+                    accessibilityLabel: "Close Browser"
+                ) { [model] in
+                    model.closeBrowser(key)
+                }
+            )
+        )
+        container.addChild(closeButton)
+
+        let reloadButton = Entity()
+        reloadButton.name = "chat-reload-\(key)"
+        reloadButton.components.set(
+            ViewAttachmentComponent(
+                rootView: ChatWindowControlButton(
+                    systemImage: "arrow.clockwise",
+                    accessibilityLabel: "Reload Page"
+                ) { [model] in
+                    model.recordWindowInteraction(for: key)
+                    page.reload()
+                }
+            )
+        )
+        container.addChild(reloadButton)
+
+        for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
+            container.addChild(makeResizeHandleEntity(agentID: key, corner: corner))
+        }
+        layOutChatWindowControls(in: container, agentID: key, size: state.size)
     }
 
     /// Places the window bar, its buttons and the resize handles around a window of `size`.
@@ -889,7 +997,7 @@ struct ImmersiveWorkspaceView: View {
     private func handleSpotlightSelect(_ agent: Agent) {
         model.openAgent(agent)
         turntableController.syncOpenWindows(
-            agentIDs: model.openChatIDs,
+            agentIDs: model.openWindowKeys,
             headTransform: trackingCoordinator.headTransform
         )
         syncChatPanelEntities()
@@ -902,7 +1010,7 @@ struct ImmersiveWorkspaceView: View {
     private func consumePendingFocusIfNeeded() {
         guard rig.hasArrangedWindows, let agentID = model.pendingFocusAgentID else { return }
         turntableController.syncOpenWindows(
-            agentIDs: model.openChatIDs,
+            agentIDs: model.openWindowKeys,
             headTransform: trackingCoordinator.headTransform
         )
         syncChatPanelEntities()
@@ -986,6 +1094,43 @@ private struct ImmersiveChatTitleAttachment: View {
 
     var body: some View {
         ChatWindowTitle(model: model, agentID: agentID)
+            .frame(
+                width: max(0, state.size.width - 2 * inset),
+                height: ChatWindowControlLayout.titleHeight,
+                alignment: .bottomLeading
+            )
+    }
+}
+
+/// A browser window's page, mounted on its 3D window entity in `turntableRoot`.
+private struct ImmersiveBrowserPanelAttachment: View {
+    let model: VisionAppModel
+    let windowKey: String
+    let page: BrowserPage
+    let state: ImmersiveChatPanelState
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        BrowserPanelView(page: page)
+            .frame(width: state.size.width, height: state.size.height)
+            .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+            .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius, style: .continuous))
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    model.recordWindowInteraction(for: windowKey)
+                }
+            )
+    }
+}
+
+/// A browser window's title, floating above it like a chat window's.
+private struct ImmersiveBrowserTitleAttachment: View {
+    let page: BrowserPage
+    let state: ImmersiveChatPanelState
+    let inset: CGFloat
+
+    var body: some View {
+        BrowserWindowTitle(page: page)
             .frame(
                 width: max(0, state.size.width - 2 * inset),
                 height: ChatWindowControlLayout.titleHeight,
