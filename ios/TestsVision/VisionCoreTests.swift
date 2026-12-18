@@ -227,7 +227,7 @@ final class VisionCoreTests: XCTestCase {
 
         // Exiting Immersive restores normal Shared Space close tracking.
         model.beginExitingImmersive()
-        model.finishExitingImmersive()
+        model.finishExitingImmersive(model.immersiveVisit)
         model.markSharedWindowClosed("agent:a")
         XCTAssertTrue(model.openChatIDs.isEmpty)
     }

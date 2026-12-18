@@ -105,15 +105,17 @@ private struct VisionSpotlightSceneView: View {
             }
         )
         .onAppear { openNextRestoredChat(of: model, with: openWindow) }
+        .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.spotlight) }
     }
 
     @MainActor
     private func toggleImmersive() async {
         if model.isImmersiveActive {
+            let visit = model.immersiveVisit
             model.beginExitingImmersive()
             restoreSharedWindows(of: model, reopenSpotlight: false, with: openWindow)
             await dismissImmersiveSpace()
-            model.finishExitingImmersive()
+            model.finishExitingImmersive(visit)
         } else {
             model.beginEnteringImmersive()
             switch await openImmersiveSpace(id: VisionWindowID.immersive) {
@@ -132,6 +134,16 @@ private struct VisionSpotlightSceneView: View {
                 model.cancelEnteringImmersive()
             }
         }
+    }
+}
+
+private extension View {
+    /// Closes this window if it appears during a visit to the Immersive Space. The windows outside
+    /// close as the space opens, but when one goes while the space is still coming up, the system
+    /// can bring it back. It then takes the keyboard: fields in the space keep their focus, but
+    /// typing no longer reaches them.
+    func closesDuringImmersive(_ model: VisionAppModel, close: @escaping () -> Void) -> some View {
+        onAppear { if model.isImmersiveActive { close() } }
     }
 }
 
@@ -199,6 +211,7 @@ private struct VisionChatSceneView: View {
                 markOpened()
                 openNextRestoredChat(of: model, with: openWindow)
             }
+            .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.chat, value: agentID) }
             .onDisappear { markClosed() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { markClosed() } else { markOpened() }
@@ -240,6 +253,7 @@ struct VisionBrowserSceneView: View {
     var body: some View {
         BrowserWindowView(page: shownPage, onShowAgents: showAgents)
             .onAppear(perform: markOpened)
+            .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.browser, value: request) }
             .onDisappear(perform: markClosed)
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { markClosed() } else { markOpened() }
@@ -274,15 +288,20 @@ struct VisionBrowserSceneView: View {
 /// The Immersive Space, and the return to Shared Space windows when it ends.
 private struct VisionImmersiveSceneView: View {
     let model: VisionAppModel
+    /// The visit this view belongs to.
+    @State private var visit = 0
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
 
     var body: some View {
         ImmersiveWorkspaceView(model: model, onExitImmersive: { Task { await exitImmersive() } })
+            .onAppear { visit = model.immersiveVisit }
             .onDisappear {
+                // This can arrive after the next visit has begun, which then owns the windows.
+                guard visit == model.immersiveVisit else { return }
                 // The system can end the space without the Exit button.
-                guard restoreSharedWindows(of: model, reopenSpotlight: true, with: openWindow) else { return }
-                model.finishExitingImmersive()
+                restoreSharedWindows(of: model, reopenSpotlight: true, with: openWindow)
+                model.finishExitingImmersive(visit)
             }
     }
 
@@ -291,7 +310,7 @@ private struct VisionImmersiveSceneView: View {
         model.beginExitingImmersive()
         restoreSharedWindows(of: model, reopenSpotlight: true, with: openWindow)
         await dismissImmersiveSpace()
-        model.finishExitingImmersive()
+        model.finishExitingImmersive(visit)
     }
 }
 

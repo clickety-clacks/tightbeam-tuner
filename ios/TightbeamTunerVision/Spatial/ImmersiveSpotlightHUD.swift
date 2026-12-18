@@ -20,6 +20,7 @@ struct ImmersiveSpotlightHUD: View {
     var onItemMotion: (ListItemMotionPoints) -> Void = { _ in }
 
     @State private var query = ""
+    @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
 
@@ -51,6 +52,10 @@ struct ImmersiveSpotlightHUD: View {
     static let size = CGSize(width: width, height: fieldHeight + listHeight * 2)
     /// How many view points make a meter in the space.
     nonisolated static let pointsPerMeter: Float = 1360
+
+    /// Set in a UI test, which cannot reach the Immersive Space's panels: the field takes the
+    /// keyboard as it appears, and typing this and pressing Return leaves Immersive.
+    private static let typingTest = ProcessInfo.processInfo.environment["TUNER_UITEST_IMMERSIVE_TYPING"]
 
     private static let rotateStepRadians: Float = 30.0 * .pi / 180.0
 
@@ -238,8 +243,12 @@ struct ImmersiveSpotlightHUD: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .submitLabel(.go)
+            .focused($searchFocused)
+            .onAppear { if Self.typingTest != nil { searchFocused = true } }
             .onSubmit {
-                if let queryURL {
+                if let word = Self.typingTest, query == word {
+                    onExitImmersive()
+                } else if let queryURL {
                     openAddress(queryURL)
                 } else if let top = rows.first {
                     query = ""
