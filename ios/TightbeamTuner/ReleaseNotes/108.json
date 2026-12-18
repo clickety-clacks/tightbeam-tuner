@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 108,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "circle.dashed",
+      "title": "The gather ring lies on your arm",
+      "detail": "Close one hand into a fist and the ring now lies flat on top of your arm and tilts with it. Its line is fainter, and the indicators hover just above it, always facing you.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "In Immersive, with several chats and web pages out of view, close one fist. Point your arm away, across your body and upward: the ring should stay flat on your arm without jumping, and the line should never cross an indicator. Look at an indicator and pinch to bring its window in front, or pinch and hold to pick the window up.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only the one-fist gather in Vision Pro's Immersive."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
