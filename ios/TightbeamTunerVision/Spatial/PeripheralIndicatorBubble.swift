@@ -70,7 +70,7 @@ struct PeripheralIndicatorBubble: View {
     let onPinch: (IndicatorPinchEvent) -> Void
 
     static let pointLength: CGFloat = 22
-    private static let haloWidth: CGFloat = 18
+    nonisolated static let haloWidth: CGFloat = 18
 
     private var flameState: ChatFlameState { model.flameState(for: agentID) }
 
