@@ -18,10 +18,17 @@ class ReleaseNoteError(ValueError):
     pass
 
 
+PLATFORM_NAMES = {"iphone": "iPhone", "ipad": "iPad", "vision": "Vision Pro"}
+IOS_APP = ("iphone", "ipad")
+VISION_APP = ("vision",)
+
+
 @dataclass(frozen=True)
 class NoteItem:
     title: str
     detail: str
+    # An item without platforms is for everyone.
+    platforms: tuple[str, ...] = tuple(PLATFORM_NAMES)
 
 
 @dataclass(frozen=True)
@@ -29,8 +36,22 @@ class Note:
     build: int
     items: tuple[NoteItem, ...]
 
-    def tester_text(self) -> str:
-        return "\n\n".join(f"{item.title}\n{item.detail}" for item in self.items) + "\n"
+    def items_for(self, platform: str) -> list[NoteItem]:
+        return [item for item in self.items if platform in item.platforms]
+
+    def tester_text(self, app_platforms: tuple[str, ...] = tuple(PLATFORM_NAMES)) -> str:
+        """The items for the platforms one app runs on. iPhone and iPad share an app, so an
+        item for only one of them says which."""
+        paragraphs = []
+        for item in self.items:
+            shown_on = [platform for platform in app_platforms if platform in item.platforms]
+            if not shown_on:
+                continue
+            title = item.title
+            if len(shown_on) < len(app_platforms):
+                title += f" ({' and '.join(PLATFORM_NAMES[name] for name in shown_on)} only)"
+            paragraphs.append(f"{title}\n{item.detail}")
+        return "\n\n".join(paragraphs) + "\n"
 
 
 STRING = r'"(?:\\.|[^"\\])*"'
@@ -215,8 +236,26 @@ def _default_source() -> Path:
     return Path(__file__).resolve().parent.parent / "TightbeamTuner" / "ReleaseNotes.swift"
 
 
-def _default_current_source() -> Path:
-    return Path(__file__).resolve().parent.parent / "TightbeamTuner" / "CurrentBuildReleaseNote.json"
+def _default_notes_directory() -> Path:
+    return Path(__file__).resolve().parent.parent / "TightbeamTuner" / "ReleaseNotes"
+
+
+def note_files(source_path: Path) -> list[Path]:
+    """The per-build notes in a directory, oldest first. A file stands for itself."""
+    if not source_path.is_dir():
+        return [source_path]
+    files = sorted(
+        (path for path in source_path.glob("*.json") if path.stem.isdigit()),
+        key=lambda path: int(path.stem),
+    )
+    if not files:
+        raise ReleaseNoteError("no release-note files are recorded")
+    return files
+
+
+def _note_file_for(source_path: Path, build_number: int) -> Path:
+    exact = source_path / f"{build_number}.json"
+    return exact if exact.is_file() else note_files(source_path)[-1]
 
 
 def _note_from_data(
@@ -245,7 +284,19 @@ def _note_from_data(
         symbol, title, detail = item.get("symbol"), item.get("title"), item.get("detail")
         if not all(isinstance(value, str) and value.strip() for value in (symbol, title, detail)):
             raise ReleaseNoteError("release-note symbols, titles, and details must not be empty")
-        items.append(NoteItem(title=title.strip(), detail=detail.strip()))
+        platforms = item.get("platforms")
+        if platforms is None:
+            platforms = list(PLATFORM_NAMES)
+        elif not isinstance(platforms, list) or not platforms or any(
+            name not in tuple(PLATFORM_NAMES) for name in platforms
+        ):
+            raise ReleaseNoteError(
+                f"release-note item `{title.strip()}` has unrecognized platforms {platforms!r}; "
+                f"use any of {', '.join(PLATFORM_NAMES)}, or leave platforms out for everyone"
+            )
+        items.append(
+            NoteItem(title=title.strip(), detail=detail.strip(), platforms=tuple(platforms))
+        )
 
     if expected_build is not None and build != expected_build:
         raise ReleaseNoteError(
@@ -285,8 +336,17 @@ def validate_premerge_note(
     pr_description: str | None = None,
 ) -> Note:
     """Require an author-bound note newer than both the base and shipped history."""
-    note, _ = load_current_note(source_path)
-    base_note, _ = load_current_note(base_note_path)
+    head_notes = [load_current_note(path)[0] for path in note_files(source_path)]
+    base_notes = [load_current_note(path)[0] for path in note_files(base_note_path)]
+    note, base_note = head_notes[-1], base_notes[-1]
+    if source_path.is_dir():
+        # Settings > Release Notes is these files, so a build's note has to outlive the next one.
+        missing = {entry.build for entry in base_notes} - {entry.build for entry in head_notes}
+        if missing:
+            raise ReleaseNoteError(
+                "release notes already recorded must stay; missing build "
+                + ", ".join(str(build) for build in sorted(missing))
+            )
     if note.build <= 0:
         raise ReleaseNoteError("current-build release note is not bound to a numbered build")
 
@@ -334,25 +394,26 @@ def validate_premerge_note(
                 f"current release note build {note.build} must be one greater than observed latest Xcode Cloud run {observed_run}"
             )
 
-    compatibility_items = [item for item in note.items if item.title.casefold() == "compatibility"]
-    if len(compatibility_items) != 1:
-        raise ReleaseNoteError(
-            "premerge release note must contain exactly one `Compatibility` item"
-        )
-    compatibility = compatibility_items[0].detail
-    if not re.search(r"\bTightbeam(?:\s+CLI)?\s+v?\d+\.\d+\.\d+\b", compatibility, re.IGNORECASE):
-        raise ReleaseNoteError(
-            "premerge Compatibility item must name a Tightbeam semantic version"
-        )
-    if not re.search(r"\bChat\s+v?\d+\.\d+\.\d+\b", compatibility, re.IGNORECASE):
-        raise ReleaseNoteError(
-            "premerge Compatibility item must name a Chat semantic version"
-        )
-    breaking_items = [item for item in note.items if item.title.casefold() == "breaking changes"]
-    if len(breaking_items) != 1:
-        raise ReleaseNoteError(
-            "premerge release note must contain exactly one `Breaking changes` item"
-        )
+    for platform, name in PLATFORM_NAMES.items():
+        compatibility_items = [item for item in note.items_for(platform) if item.title.casefold() == "compatibility"]
+        if len(compatibility_items) != 1:
+            raise ReleaseNoteError(
+                f"premerge release note must contain exactly one `Compatibility` item for {name}"
+            )
+        compatibility = compatibility_items[0].detail
+        if not re.search(r"\bTightbeam(?:\s+CLI)?\s+v?\d+\.\d+\.\d+\b", compatibility, re.IGNORECASE):
+            raise ReleaseNoteError(
+                "premerge Compatibility item must name a Tightbeam semantic version"
+            )
+        if not re.search(r"\bChat\s+v?\d+\.\d+\.\d+\b", compatibility, re.IGNORECASE):
+            raise ReleaseNoteError(
+                "premerge Compatibility item must name a Chat semantic version"
+            )
+        breaking_items = [item for item in note.items_for(platform) if item.title.casefold() == "breaking changes"]
+        if len(breaking_items) != 1:
+            raise ReleaseNoteError(
+                f"premerge release note must contain exactly one `Breaking changes` item for {name}"
+            )
 
     return note
 
@@ -368,7 +429,7 @@ def note_for_build(source_path: Path, history_path: Path, build_number: int) -> 
         pass
 
     try:
-        current, _ = load_current_note(source_path)
+        current, _ = load_current_note(_note_file_for(source_path, build_number))
     except ReleaseNoteError:
         raise
 
@@ -464,7 +525,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("validate", "render", "premerge"))
     parser.add_argument("--build-number", type=int)
-    parser.add_argument("--source", type=Path, default=_default_current_source())
+    parser.add_argument("--source", type=Path, default=_default_notes_directory())
     parser.add_argument("--history", type=Path, default=_default_source())
     parser.add_argument("--base-note", type=Path)
     parser.add_argument("--require-pr-provenance", action="store_true")
@@ -500,6 +561,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         note = note_for_build(args.source, args.history, args.build_number)
+        app_platforms = tuple(PLATFORM_NAMES)
         if args.signed_app_path is not None:
             info = _signed_export_app_info(args.signed_app_path)
             app_build = info.get("CFBundleVersion")
@@ -509,7 +571,9 @@ def main(argv: list[str] | None = None) -> int:
                 raise ReleaseNoteError(
                     f"signed app CFBundleVersion {app_build} does not match build {args.build_number}"
                 )
-        text = note.tester_text()
+            supported = info.get("CFBundleSupportedPlatforms") or []
+            app_platforms = VISION_APP if "XROS" in supported else IOS_APP
+        text = note.tester_text(app_platforms)
         if not text.strip():
             raise ReleaseNoteError(f"release notes for build {args.build_number} are empty")
         if args.action == "render":
