@@ -10,6 +10,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
     private let eye = SIMD3<Float>(0, 1.5, 0)
     private let circle = GatherRingEntity()
     private var head: simd_float4x4 { Transform(translation: eye).matrix }
+    private var eyes: GatherBadgeClearance.Eyes { GatherBadgeClearance.Eyes(head: head) }
     private let flagSizes = ["left": CGSize(width: 150, height: 38), "right": CGSize(width: 190, height: 38), "site": CGSize(width: 130, height: 40)]
 
     private func quad(azimuth: Float, height: Float = 0, distance: Float, size: CGSize) -> GatherBadgeClearance.Quad {
@@ -78,13 +79,16 @@ final class GatherBadgeClearanceTests: XCTestCase {
         return GatherBadgeClearance.blockers(line: try XCTUnwrap(circle.line), flags: flags, palm: eye + fist, from: eye)
     }
 
-    /// How much of `quad`, in square meters, the ring's line, the flags and the fist hide from the eye.
+    /// How much of `quad`, in square meters, the ring's line, the flags and the fist hide
+    /// from either eye.
     private func hidden(_ quad: GatherBadgeClearance.Quad, by blockers: GatherBadgeClearance.Blockers) -> Float {
         hidden(quad, by: blockers.solid + blockers.line)
     }
 
     private func hidden(_ quad: GatherBadgeClearance.Quad, by outlines: [[SIMD3<Float>]]) -> Float {
-        outlines.reduce(0) { $0 + GatherBadgeClearance.hiddenArea(of: quad, by: $1, from: eye) }
+        [eyes.left, eyes.right].reduce(0) { hidden, eye in
+            outlines.reduce(hidden) { $0 + GatherBadgeClearance.hiddenArea(of: quad, by: $1, from: eye) }
+        }
     }
 
     private var fists: [SIMD3<Float>] {
@@ -106,7 +110,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
         var moved = 0
         for fist in fists {
             let blockers = try blockers(fist: fist, forearm: forearm)
-            let offsets = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eye)
+            let offsets = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eyes)
             var drawn: [GatherBadgeClearance.Quad] = []
             for badge in badges {
                 let offset = try XCTUnwrap(offsets[badge.key])
@@ -120,8 +124,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
                 let window = GatherBadgeClearance.seen(badge.window.corners, against: badge.quad, from: eye, inFrontOnly: false)
                 XCTAssertEqual(Self.distance(from: offset, to: window), 0, accuracy: 1e-4, "\(badge.key) with the fist at \(fist)")
                 for other in drawn {
-                    XCTAssertLessThan(GatherBadgeClearance.hiddenArea(of: quad, by: other.corners, from: eye)
-                        + GatherBadgeClearance.hiddenArea(of: other, by: quad.corners, from: eye), 1e-5, "Badges meet with the fist at \(fist)")
+                    XCTAssertLessThan(hidden(quad, by: [other.corners]) + hidden(other, by: [quad.corners]), 1e-5, "Badges meet with the fist at \(fist)")
                 }
                 drawn.append(quad)
             }
@@ -136,7 +139,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
         for growth in [Float(1.5), 2, 3] {
             for fist in fists {
                 let blockers = try blockers(fist: fist, forearm: SIMD3(0, 1, 0), growth: growth)
-                let offsets = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eye)
+                let offsets = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eyes)
                 for badge in badges {
                     let offset = try XCTUnwrap(offsets[badge.key])
                     let quad = badge.quad.moved(by: offset)
@@ -157,7 +160,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
         let only = [badge("b", azimuth: 0, width: 420)]
         for fist in [SIMD3<Float>(0.06, -0.06, -0.42), SIMD3(0, 0, -0.42), SIMD3(-0.1, 0.06, -0.5)] {
             let blockers = try blockers(fist: fist)
-            let offset = try XCTUnwrap(GatherBadgeClearance.offsets(for: only, past: blockers, from: eye)["b"])
+            let offset = try XCTUnwrap(GatherBadgeClearance.offsets(for: only, past: blockers, from: eyes)["b"])
             let length = simd_length(offset)
             XCTAssertGreaterThan(length, 0.01, "Not in the way with the fist at \(fist)")
             for step in 0..<180 {
@@ -175,10 +178,9 @@ final class GatherBadgeClearanceTests: XCTestCase {
         let pair = [badge("a", azimuth: -0.16, width: 420), badge("b", azimuth: 0.16, distance: 1.2, width: 420)]
         for x in stride(from: Float(-0.1), through: 0.1, by: 0.01) {
             let blockers = try blockers(fist: SIMD3(x, 0, -0.42))
-            let offsets = GatherBadgeClearance.offsets(for: pair, past: blockers, from: eye)
+            let offsets = GatherBadgeClearance.offsets(for: pair, past: blockers, from: eyes)
             let drawn = try pair.map { $0.quad.moved(by: try XCTUnwrap(offsets[$0.key])) }
-            XCTAssertLessThan(GatherBadgeClearance.hiddenArea(of: drawn[0], by: drawn[1].corners, from: eye)
-                + GatherBadgeClearance.hiddenArea(of: drawn[1], by: drawn[0].corners, from: eye), 1e-5, "fist at \(x)")
+            XCTAssertLessThan(hidden(drawn[0], by: [drawn[1].corners]) + hidden(drawn[1], by: [drawn[0].corners]), 1e-5, "fist at \(x)")
             for quad in drawn { XCTAssertLessThan(hidden(quad, by: blockers), 1e-5, "fist at \(x)") }
         }
     }
@@ -189,7 +191,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
         var last: [String: SIMD2<Float>] = [:]
         for frame in 0..<270 {
             let x = -0.3 + 0.6 * min(Float(frame) / 180, 1)
-            offsets.step(badges, past: try blockers(fist: SIMD3(x, -0.1, -0.42)), from: eye, stiffness: 12, deltaTime: 1 / 90)
+            offsets.step(badges, past: try blockers(fist: SIMD3(x, -0.1, -0.42)), from: eyes, stiffness: 12, deltaTime: 1 / 90)
             for badge in badges {
                 let offset = try XCTUnwrap(offsets[badge.key])
                 if let before = last[badge.key] { XCTAssertLessThan(simd_distance(before, offset), 0.06, "\(badge.key), frame \(frame)") }

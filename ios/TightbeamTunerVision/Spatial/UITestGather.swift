@@ -20,7 +20,8 @@ struct UITestGather {
     struct Report: Codable {
         struct Badge: Codable {
             var name: String
-            /// How much of the badge the fist, the indicators, a window or another badge hides, `0` to `1`.
+            /// How much of the badge the fist, the indicators, a window or another badge hides
+            /// from the eye that sees less of it, `0` to `1`.
             var covered: Float
             /// How much of it the ring's line crosses, the same way.
             var crossed: Float
@@ -37,9 +38,9 @@ struct UITestGather {
 
     private var untilReport: Float = 0
 
-    /// Measures the drawn badges against the fist and the drawn ring, flags and windows, by rays from the eye.
+    /// Measures the drawn badges against the fist and the drawn ring, flags and windows, by rays from each eye.
     mutating func report(
-        deltaTime: Float, arm: UITestGatherArm, eye: SIMD3<Float>, badges: [(panel: Panel, moved: Float)], flags: [Panel],
+        deltaTime: Float, arm: UITestGatherArm, eyes: GatherBadgeClearance.Eyes, badges: [(panel: Panel, moved: Float)], flags: [Panel],
         line: GatherBadgeClearance.Line?, palm: SIMD3<Float>?, windows: [Panel]
     ) {
         guard let address = Self.address else { return }
@@ -48,13 +49,15 @@ struct UITestGather {
         untilReport = 0.5
         let measured = badges.map { badge, moved in
             let inTheWay = (flags + windows + badges.map(\.panel).filter { $0.name != badge.name }).map(\.quad.corners)
-                + (palm.map { [GatherBadgeClearance.fist(at: $0, from: eye)] } ?? [])
+                + (palm.map { [GatherBadgeClearance.fist(at: $0, from: eyes.center)] } ?? [])
             func share(hiddenBy outlines: [[SIMD3<Float>]]) -> Float {
-                outlines.reduce(0) { $0 + GatherBadgeClearance.hiddenArea(of: badge.quad, by: $1, from: eye) }
-                    / (4 * badge.quad.halfWidth * badge.quad.halfHeight)
+                let hidden = [eyes.left, eyes.right].map { eye in
+                    outlines.reduce(Float(0)) { $0 + GatherBadgeClearance.hiddenArea(of: badge.quad, by: $1, from: eye) }
+                }
+                return max(hidden[0], hidden[1]) / (4 * badge.quad.halfWidth * badge.quad.halfHeight)
             }
             return Report.Badge(
-                name: badge.name, covered: share(hiddenBy: inTheWay), crossed: share(hiddenBy: line?.strips(from: eye) ?? []), moved: moved
+                name: badge.name, covered: share(hiddenBy: inTheWay), crossed: share(hiddenBy: line?.strips(from: eyes.center) ?? []), moved: moved
             )
         }
         let report = Report(pose: arm.index, held: arm.held, flags: flags.count, badges: measured)

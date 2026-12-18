@@ -740,7 +740,7 @@ struct ImmersiveWorkspaceView: View {
             past: GatherBadgeClearance.blockers(
                 line: rig.gatherRing.line, flags: Array(drawnFlags.values), palm: palm, from: headPosition
             ),
-            from: headPosition,
+            from: GatherBadgeClearance.Eyes(head: head),
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
             deltaTime: deltaTime
         )
@@ -777,7 +777,6 @@ struct ImmersiveWorkspaceView: View {
     /// Tells a UI test how the badges, the ring and the indicators on it are drawn.
     private func reportGather(palm: SIMD3<Float>?, deltaTime: Float) {
         guard rig.gatherLook.isGathering else { return }
-        let head = trackingCoordinator.headTransform.columns.3
         let badges = rig.gatherBadges.compactMap { key, entity -> (panel: UITestGather.Panel, moved: Float)? in
             guard let size = rig.gatherBadgeSizes[key], rig.gatherBadgeFades.amount(for: key) > 0 else { return nil }
             return (
@@ -789,7 +788,7 @@ struct ImmersiveWorkspaceView: View {
             UITestGather.Panel(name: key, quad: GatherBadgeClearance.Quad(entity, size: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize))
         }
         rig.uiTestGather.report(
-            deltaTime: deltaTime, arm: rig.uiTestGatherArm, eye: SIMD3(head.x, head.y, head.z), badges: badges,
+            deltaTime: deltaTime, arm: rig.uiTestGatherArm, eyes: GatherBadgeClearance.Eyes(head: trackingCoordinator.headTransform), badges: badges,
             flags: drawnFlags.map { UITestGather.Panel(name: $0, quad: $1) }, line: rig.gatherRing.line, palm: palm,
             windows: windows
         )
