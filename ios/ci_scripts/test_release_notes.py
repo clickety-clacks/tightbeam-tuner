@@ -1,5 +1,6 @@
 import json
 import plistlib
+import shutil
 from contextlib import redirect_stderr
 from io import StringIO
 import tempfile
@@ -18,7 +19,7 @@ class ExactReleaseNoteSelectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.history_source = release_notes._default_source()
-        cls.current_source = release_notes._default_current_source()
+        cls.current_source = release_notes.note_files(release_notes._default_notes_directory())[-1]
         cls.history = release_notes.load_notes(cls.history_source)
 
     def _draft_copy(self, root):
@@ -65,7 +66,7 @@ class ExactReleaseNoteSelectionTests(unittest.TestCase):
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return path
 
-    def _signed_export_copy(self, root, app_bundles):
+    def _signed_export_copy(self, root, app_bundles, supported_platform="iPhoneOS"):
         signed_export = root / "signed-export"
         signed_export.mkdir()
         ipa_path = signed_export / "TightbeamTuner.ipa"
@@ -73,6 +74,7 @@ class ExactReleaseNoteSelectionTests(unittest.TestCase):
             for app_name, build_number in app_bundles:
                 info = plistlib.dumps({
                     "CFBundleVersion": str(build_number),
+                    "CFBundleSupportedPlatforms": [supported_platform],
                     "ContentSentinel": "CONTENT_SENTINEL_MUST_NOT_BE_LOGGED",
                 })
                 ipa.writestr(f"Payload/{app_name}.app/Info.plist", info)
@@ -776,8 +778,91 @@ class ExactReleaseNoteSelectionTests(unittest.TestCase):
                 output.read_text(encoding="utf-8"),
                 release_notes.note_for_build(
                     source, self.history_source, TEST_CURRENT_BUILD
-                ).tester_text(),
+                ).tester_text(release_notes.IOS_APP),
             )
+
+    def _tagged_note_copy(self, root):
+        source = self._numbered_note_copy(root, TEST_CURRENT_BUILD)
+        data = json.loads(source.read_text(encoding="utf-8"))
+        def item(title, detail, *platforms):
+            value = {"symbol": "star", "title": title, "detail": detail}
+            return {**value, "platforms": list(platforms)} if platforms else value
+        data["items"] = [
+            item("Common", "Everyone."),
+            item("Phone", "iPhone detail.", "iphone"),
+            item("Tablet", "iPad detail.", "ipad"),
+            item("Both", "iPhone and iPad detail.", "iphone", "ipad"),
+            item("Headset", "Vision detail.", "vision"),
+            item("Compatibility", "Tightbeam CLI 0.0.0 and Chat v0.0.0 (test fixture)."),
+            item("Breaking changes", "None.", "iphone", "ipad"),
+            item("Breaking changes", "Vision change.", "vision"),
+        ]
+        source.write_text(json.dumps(data), encoding="utf-8")
+        return source
+
+    def test_render_gives_each_signed_app_only_its_own_items(self):
+        compatibility = "Compatibility\nTightbeam CLI 0.0.0 and Chat v0.0.0 (test fixture).\n\n"
+        expected = {
+            "iPhoneOS": "Common\nEveryone.\n\nPhone (iPhone only)\niPhone detail.\n\n"
+                        "Tablet (iPad only)\niPad detail.\n\nBoth\niPhone and iPad detail.\n\n"
+                        + compatibility + "Breaking changes\nNone.\n",
+            "XROS": "Common\nEveryone.\n\nHeadset\nVision detail.\n\n"
+                    + compatibility + "Breaking changes\nVision change.\n",
+        }
+        for supported_platform, text in expected.items():
+            with self.subTest(supported_platform), tempfile.TemporaryDirectory() as temporary_directory:
+                root = Path(temporary_directory)
+                source = self._tagged_note_copy(root)
+                signed_export = self._signed_export_copy(
+                    root, [("TightbeamTuner", TEST_CURRENT_BUILD)], supported_platform
+                )
+                output = root / "WhatToTest.en-US.txt"
+                self.assertEqual(self._render_signed_export(source, signed_export, output), 0)
+                self.assertEqual(output.read_text(encoding="utf-8"), text)
+
+    def test_premerge_checks_each_platforms_view(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            source = self._tagged_note_copy(root)
+            base_note = self._premerge_base_copy(root, TEST_BASE_BUILD)
+            release_notes.validate_premerge_note(source, self.history_source, base_note)
+
+            tagged = json.loads(source.read_text(encoding="utf-8"))
+            tagged["items"][-1]["platforms"] = ["ipad", "vision"]
+            source.write_text(json.dumps(tagged), encoding="utf-8")
+            with self.assertRaisesRegex(
+                release_notes.ReleaseNoteError, "exactly one `Breaking changes` item for iPad"
+            ):
+                release_notes.validate_premerge_note(source, self.history_source, base_note)
+
+            tagged["items"][-1]["platforms"] = ["visoin"]
+            source.write_text(json.dumps(tagged), encoding="utf-8")
+            with self.assertRaisesRegex(release_notes.ReleaseNoteError, "unrecognized platforms"):
+                release_notes.validate_premerge_note(source, self.history_source, base_note)
+
+    def test_the_next_builds_note_joins_the_recorded_ones(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            base, head = root / "base", root / "head"
+            for directory in (base, head):
+                shutil.copytree(release_notes._default_notes_directory(), directory)
+            latest = release_notes.note_files(base)[-1]
+            following = json.loads(latest.read_text(encoding="utf-8"))
+            following["build"] += 1
+            added = head / f"{following['build']}.json"
+            added.write_text(json.dumps(following), encoding="utf-8")
+
+            note = release_notes.validate_premerge_note(head, self.history_source, base)
+            self.assertEqual(note.build, following["build"])
+            for build in (86, following["build"] - 1, following["build"]):
+                self.assertEqual(release_notes.note_for_build(head, self.history_source, build).build, build)
+            with self.assertRaises(release_notes.ReleaseNoteError):
+                release_notes.note_for_build(head, self.history_source, following["build"] + 1)
+
+            # Reusing the last build's file instead of adding one would drop that build.
+            (head / latest.name).unlink()
+            with self.assertRaisesRegex(release_notes.ReleaseNoteError, f"missing build {latest.stem}"):
+                release_notes.validate_premerge_note(head, self.history_source, base)
 
     def test_render_rejects_an_exported_ipa_with_a_different_bundle_build(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
