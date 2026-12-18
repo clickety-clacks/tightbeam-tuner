@@ -470,8 +470,17 @@ struct ImmersiveWorkspaceView: View {
         rig.palmPanel.transform = Transform(matrix: rig.palmFollower.step(toward: target, deltaTime: deltaTime))
         rig.palmPanel.isEnabled = true
         rig.palmHideRemaining = nil
-        rig.armList.side = shown.side
-        rig.armList.shown = true
+        showArmList(beside: shown.side)
+    }
+
+    /// Flies the arm list's rows out from the arm. On another arm than last time, the hidden rows
+    /// move to that arm's side first, and fly out from it on the next frame.
+    private func showArmList(beside side: HandSide) {
+        if rig.armList.side != side {
+            rig.armList.side = side
+        } else {
+            rig.armList.shown = true
+        }
     }
 
     private func rotateTurntable(by deltaYaw: Float) {
