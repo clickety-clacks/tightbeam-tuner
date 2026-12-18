@@ -72,8 +72,57 @@ struct ChatWebView: UIViewControllerRepresentable {
     let bridge: ChatHostBridge
     /// Height of the native composer floating over the bottom of the page.
     var composerInset: CGFloat = 0
+    var onUserInteraction: (() -> Void)? = nil
 
     static let pinchHandlerName = "tunerPinch"
+
+    /// Tells the page that the person has used this chat outside the page, so a read it is
+    /// holding can go out. Has no effect unless `onUserInteraction` is set.
+    static let releaseReadsScript = "window.__tunerReleaseReads?.()"
+
+    // Chat also marks a conversation read without being touched: when its page loads, and when it
+    // comes back into view. Where Tuner tracks interaction, hold that write until the person uses
+    // the chat. The gateway's marker then always means someone read it, on this device or another.
+    private static let userInteractionScript = #"""
+        (() => {
+          const send = window.fetch;
+          let held = [];
+          let lastInteraction = -Infinity;
+          const releaseReads = () => {
+            lastInteraction = performance.now();
+            const waiting = held;
+            held = [];
+            waiting.forEach((resume) => resume());
+          };
+          window.__tunerReleaseReads = releaseReads;
+          const marksRead = (init) => {
+            const body = init && init.body;
+            if (typeof body !== 'string' || !body.includes('read-marker-set')) return false;
+            try { return JSON.parse(body).verb === 'read-marker-set'; } catch { return false; }
+          };
+          window.fetch = (input, init) => {
+            // A read the person's own scroll or tap just caused goes straight out.
+            if (!marksRead(init) || performance.now() - lastInteraction < 2000) return send.call(window, input, init);
+            return new Promise((resume) => held.push(resume)).then(() => send.call(window, input, init));
+          };
+
+          let lastNotified = 0;
+          const notify = (event) => {
+            if (event && event.isTrusted === false) return;
+            releaseReads();
+            const now = Date.now();
+            if (now - lastNotified < 250) return;
+            lastNotified = now;
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.tunerPinch) {
+              window.webkit.messageHandlers.tunerPinch.postMessage({ userInteraction: true });
+            }
+          };
+          document.addEventListener('pointerdown', notify, { capture: true, passive: true });
+          document.addEventListener('touchstart', notify, { capture: true, passive: true });
+          document.addEventListener('wheel', notify, { capture: true, passive: true });
+          document.addEventListener('keydown', notify, { capture: true, passive: true });
+        })();
+        """#
 
     // Page gestures: pinch for text size, and swipe down to put the keyboard away.
     // WebKit claims pinches before a native gesture recognizer can see them, so the page handles
@@ -130,6 +179,13 @@ struct ChatWebView: UIViewControllerRepresentable {
             injectionTime: .atDocumentEnd,
             forMainFrameOnly: true
         ))
+        if onUserInteraction != nil {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: Self.userInteractionScript,
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            ))
+        }
         configuration.userContentController.add(context.coordinator, name: Self.pinchHandlerName)
         let webView = ChatPageView(frame: .zero, configuration: configuration)
         webView.bridge = bridge
@@ -144,9 +200,16 @@ struct ChatWebView: UIViewControllerRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
+        if onUserInteraction != nil {
+            webView.scrollView.panGestureRecognizer.addTarget(
+                context.coordinator,
+                action: #selector(Coordinator.handleScrollPan(_:))
+            )
+        }
         bridge.webView = webView
         context.coordinator.bridge = bridge
         context.coordinator.webView = webView
+        context.coordinator.onUserInteraction = onUserInteraction
         bridge.recoveryStateObserver = { [weak coordinator = context.coordinator] in
             coordinator?.bridgeStateDidChange()
         }
@@ -168,6 +231,7 @@ struct ChatWebView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: UIViewController, context: Context) {
+        context.coordinator.onUserInteraction = onUserInteraction
         if let pageController = context.coordinator.pageController,
            pageController.additionalSafeAreaInsets.bottom != composerInset {
             pageController.additionalSafeAreaInsets.bottom = composerInset
@@ -188,6 +252,7 @@ struct ChatWebView: UIViewControllerRepresentable {
 
     static func dismantleUIViewController(_ controller: UIViewController, coordinator: Coordinator) {
         coordinator.stopRecovery()
+        coordinator.closePage()
     }
 
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
@@ -195,6 +260,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         var reloadToken = 0
         var pageController: UIViewController?
         weak var bridge: ChatHostBridge?
+        var onUserInteraction: (() -> Void)?
         private var wasInactive = false
         private var recoveryTask: Task<Void, Never>?
         private var recoveryGeneration = 0
@@ -212,7 +278,17 @@ struct ChatWebView: UIViewControllerRepresentable {
             return value > 0 ? min(max(value, Self.zoomRange.lowerBound), Self.zoomRange.upperBound) : 1
         }
 
+        @objc func handleScrollPan(_ recognizer: UIPanGestureRecognizer) {
+            if recognizer.state == .began {
+                onUserInteraction?()
+            }
+        }
+
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if let body = message.body as? [String: Any], body["userInteraction"] as? Bool == true {
+                onUserInteraction?()
+                return
+            }
             if let body = message.body as? [String: Any], body["dismissKeyboard"] as? Bool == true {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 return
@@ -453,6 +529,28 @@ struct ChatWebView: UIViewControllerRepresentable {
             cancelRecovery(resetBackoff: true)
             cancelReconnectAttempt()
             bridge?.recoveryStateObserver = nil
+        }
+
+        /// Lets the page go. The page holds its script message handlers, one of which is this
+        /// coordinator, which holds the page; left alone, it would keep running unseen.
+        func closePage() {
+            guard let webView, let bridge, bridge.isSending else {
+                releasePage()
+                return
+            }
+            // The page is still handing a prompt to the gateway. Keep it until the gateway has it,
+            // however long that takes, so leaving a chat never drops a prompt.
+            Task { @MainActor in
+                while bridge.isSending {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+                withExtendedLifetime(webView) { releasePage() }
+            }
+        }
+
+        private func releasePage() {
+            webView?.configuration.userContentController.removeAllScriptMessageHandlers()
+            pageController = nil
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {

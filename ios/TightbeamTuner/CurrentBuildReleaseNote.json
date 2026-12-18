@@ -1,22 +1,32 @@
 {
   "version": "1.0",
-  "build": 93,
-  "date": "December 9, 2026",
+  "build": 94,
+  "date": "December 17, 2026",
   "items": [
     {
-      "symbol": "person.2",
-      "title": "See who makes each agent's harness",
-      "detail": "Each agent's caption in Replies, Recent and Agents starts with the logo of the company that makes the harness it runs on: Anthropic for Claude, OpenAI for Codex, Google for Antigravity and Earendil for Pi. The same logo appears beside Harness when you tap the connection dot. It changes when an agent switches harness."
+      "symbol": "visionpro",
+      "title": "Tuner on Apple Vision Pro",
+      "detail": "Tuner now runs as its own Apple Vision Pro app. The agent list is a search field over Replies: agents that are working or have an unread reply. Each agent opens in its own chat window, with the same message field, attachments, connection dot and reconnect as on iPhone and iPad. Opening a chat keeps its agent in Replies while the window is open. Show Agents in a chat window brings the list back."
+    },
+    {
+      "symbol": "cube.transparent",
+      "title": "Immersive workspace",
+      "detail": "Immersive opens your chats around you in the room. Turn the Digital Crown to bring in a calm background, using the Environment chosen on the headset. The agent list follows your head and can be dragged; each chat window can be placed on its own. Hold two closed fists and turn them to rotate all windows around you; if hand tracking is off, use the rotate buttons. A yellow flame around a window means its agent is working, green means it has replied. Using the window clears green, and sending a prompt turns it yellow again. Windows out of view show their agent's name and flame at the edge of your sight; tap one to bring that window in front of you."
+    },
+    {
+      "symbol": "iphone",
+      "title": "Lighter chat switching on iPhone and iPad",
+      "detail": "Leaving a chat now releases its page instead of keeping it running unseen. A prompt still on its way to Chat is kept until Chat accepts it."
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Look at the agent list and check that each agent's caption begins with the logo for its harness, followed by its archetype, model and effort as before. Tap the connection dot in a chat and check the same logo appears beside Harness. Switch an agent to another harness and check its logo changes."
+      "detail": "On Vision Pro: search the agent list, open two chats, send a prompt and attach a photo. Close the list and bring it back with Show Agents. Choose Immersive and check that it opens in the room, that the Digital Crown brings in the background, and that the list and windows can be dragged and placed. Rotate the windows with two fists held at different heights, and with the rotate buttons after declining hand tracking. Watch a flame go yellow then green, check green stays after leaving and re-entering Immersive, and clears when you use the window. Turn away and tap an edge indicator. Check chat text is readable at the default distance. On iPhone and iPad: switch between several chats, send a prompt and switch away at once, and check it arrives."
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.17 or Chat v0.1.127."
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.151."
     },
     {
       "symbol": "exclamationmark.triangle",

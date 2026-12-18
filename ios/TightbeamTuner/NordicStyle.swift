@@ -56,3 +56,57 @@ extension View {
             .font(TunerTypography.body)
     }
 }
+
+/// The logo of the company that makes an agent's current harness, scaled with the text beside it.
+struct HarnessMakerLogo: View {
+    let maker: Agent.HarnessMaker
+    @ScaledMetric private var size: CGFloat
+
+    init(maker: Agent.HarnessMaker, size: CGFloat, relativeTo textStyle: Font.TextStyle) {
+        self.maker = maker
+        _size = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
+    }
+
+    var body: some View {
+        Image(maker.logo)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityLabel(maker.name)
+    }
+}
+
+// Liquid Glass is not available on visionOS, where windows are already glass. These keep the
+// iOS appearance as it is and use the system's material and prominent button on visionOS.
+
+/// Groups nearby glass shapes, as `GlassEffectContainer` does.
+struct TunerGlassContainer<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+#if os(visionOS)
+        content
+#else
+        GlassEffectContainer(spacing: spacing) { content }
+#endif
+    }
+}
+
+extension View {
+    func tunerGlass(interactive: Bool = false, in shape: some Shape) -> some View {
+#if os(visionOS)
+        background(.regularMaterial, in: shape)
+#else
+        glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+#endif
+    }
+
+    func tunerProminentButtonStyle() -> some View {
+#if os(visionOS)
+        buttonStyle(.borderedProminent)
+#else
+        buttonStyle(.glassProminent)
+#endif
+    }
+}

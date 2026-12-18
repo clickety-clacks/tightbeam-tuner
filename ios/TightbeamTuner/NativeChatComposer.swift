@@ -18,10 +18,13 @@ struct NativeChatComposer: View {
     let glassHeight: CGFloat?
     let focusOnAppear: Bool
     let onFocusChange: (Bool) -> Void
+    var onUserInteraction: (() -> Void)? = nil
     @State private var focused = false
     @State private var showingStatus = false
     @State private var showingLibrary = false
+#if !os(visionOS)
     @State private var showingCamera = false
+#endif
     @State private var libraryPicks: [PhotosPickerItem] = []
     @State private var loadingPhotos = 0
     @State private var attachmentProblem: String?
@@ -71,6 +74,7 @@ struct NativeChatComposer: View {
         agent: Agent? = nil,
         glassHeight: CGFloat?,
         focusOnAppear: Bool = false,
+        onUserInteraction: (() -> Void)? = nil,
         onFocusChange: @escaping (Bool) -> Void
     ) {
         _draft = draft
@@ -80,6 +84,7 @@ struct NativeChatComposer: View {
         self.agent = agent
         self.glassHeight = glassHeight
         self.focusOnAppear = focusOnAppear
+        self.onUserInteraction = onUserInteraction
         self.onFocusChange = onFocusChange
     }
 
@@ -114,7 +119,7 @@ struct NativeChatComposer: View {
     private var canAddAttachment: Bool { offersPhotos && (remainingAttachments.map { $0 > 0 } ?? true) }
 
     var body: some View {
-        GlassEffectContainer(spacing: Self.glassMergeSpacing) {
+        TunerGlassContainer(spacing: Self.glassMergeSpacing) {
             VStack(alignment: .leading, spacing: 8) {
                 if !attachments.isEmpty || loadingPhotos > 0 || loadingPaste {
                     DraftAttachmentStrip(attachments: $attachments, loading: loadingPhotos + (loadingPaste ? 1 : 0))
@@ -128,7 +133,7 @@ struct NativeChatComposer: View {
                     .font(TunerTypography.supporting)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .glassEffect(.regular, in: .capsule)
+                    .tunerGlass(in: .capsule)
                 }
                 if let notice {
                     Label(notice, systemImage: "exclamationmark.circle")
@@ -136,7 +141,7 @@ struct NativeChatComposer: View {
                         .foregroundStyle(Color.chatDanger)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .glassEffect(.regular, in: .capsule)
+                        .tunerGlass(in: .capsule)
                         .transition(.opacity)
                 }
                 HStack(alignment: .bottom, spacing: Self.horizontalGap) {
@@ -165,7 +170,12 @@ struct NativeChatComposer: View {
                         addAttachmentMenu
                             .padding(.vertical, statusVerticalGap)
 
-                        ComposerPasteInput(text: $draft, focused: $focused, onPaste: acquirePaste)
+                        ComposerPasteInput(
+                            text: $draft,
+                            focused: $focused,
+                            onPaste: acquirePaste,
+                            onUserInteraction: onUserInteraction
+                        )
                             .overlay(alignment: .leading) {
                                 if draft.isEmpty {
                                     HStack(spacing: 0) {
@@ -188,7 +198,7 @@ struct NativeChatComposer: View {
                             .accessibilityHint(draft.isEmpty ? bridge.agentModel.map { "\(placeholderName) • \($0)" } ?? "" : "")
                     }
                     .padding(.vertical, glassVerticalInset)
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius, style: .continuous))
+                    .tunerGlass(interactive: true, in: .rect(cornerRadius: cornerRadius, style: .continuous))
 
                     // Size the label so the glass style draws its circle at contentHeight.
                     Button(action: send) {
@@ -201,7 +211,7 @@ struct NativeChatComposer: View {
                         .foregroundStyle(canSend ? Color.chatOnAccent : Color.nordicSecondaryText)
                         // Grey whenever a tap would not send, so Send never looks available when it is not.
                         .tint(canSend ? Color.chatAccent : Color.nordicSecondaryText.opacity(0.25))
-                        .buttonStyle(.glassProminent)
+                        .tunerProminentButtonStyle()
                         .buttonBorderShape(.circle)
                         // The glass style pads wider than tall and centers its circle in that
                         // width; pin the layout to the circle so the gap is the same on every side.
@@ -217,9 +227,12 @@ struct NativeChatComposer: View {
         .animation(.default, value: notice)
         .onChange(of: attachments) { clearEditedDraftNotices() }
         .onChange(of: draft) { clearEditedDraftNotices() }
-        .onChange(of: focused, initial: true) { _, focused in
+        .onChange(of: focused, initial: true) { wasFocused, focused in
             bridge.nativeComposerFocused = focused
             onFocusChange(focused)
+            if !wasFocused && focused {
+                onUserInteraction?()
+            }
         }
         .onAppear {
             if focusOnAppear { focused = true }
@@ -244,8 +257,10 @@ struct NativeChatComposer: View {
         .onChange(of: libraryPicks) { _, picks in
             guard !picks.isEmpty else { return }
             libraryPicks = []
+            onUserInteraction?()
             addLibraryPhotos(picks)
         }
+#if !os(visionOS)
         .fullScreenCover(isPresented: $showingCamera) {
             CameraCapture { image in
                 showingCamera = false
@@ -254,6 +269,7 @@ struct NativeChatComposer: View {
             }
             .ignoresSafeArea()
         }
+#endif
         .onChange(of: bridge.pendingRestore) { _, request in
             if let request { takeRestore(request) }
         }
@@ -270,8 +286,10 @@ struct NativeChatComposer: View {
         Menu {
             PasteButton(supportedContentTypes: [.image], payloadAction: addPastedPhotos)
             Button("Photo Library", systemImage: "photo.on.rectangle") { showingLibrary = true }
+#if !os(visionOS)
             Button("Camera", systemImage: "camera") { showingCamera = true }
                 .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+#endif
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 17, weight: .semibold))
@@ -279,6 +297,10 @@ struct NativeChatComposer: View {
                 .frame(width: Self.statusButtonSize, height: Self.statusButtonSize)
                 .contentShape(.circle)
         }
+#if os(visionOS)
+        // A menu's default button there is a tinted capsule wider than its slot in the composer.
+        .buttonStyle(.plain)
+#endif
         .disabled(!canAddAttachment)
         .accessibilityLabel("Add attachment")
     }
@@ -297,6 +319,7 @@ struct NativeChatComposer: View {
     }
 
     private func acquirePaste(_ items: [ComposerPasteItem], insertText: @escaping (String) -> Bool) {
+        onUserInteraction?()
         if loadingPaste {
             pasteState.pending?.hadAnotherPaste = true
             return
@@ -374,6 +397,7 @@ struct NativeChatComposer: View {
     }
 
     private func addPastedPhotos(_ providers: [NSItemProvider]) {
+        onUserInteraction?()
         let providers = remainingAttachments.map { Array(providers.prefix($0)) } ?? providers
         guard !providers.isEmpty else { return }
 
@@ -484,6 +508,7 @@ struct NativeChatComposer: View {
 
     private func send() {
         guard canSend else { return }
+        onUserInteraction?()
         let text = draft
         let files = attachments
         pasteState = ComposerPasteState()
@@ -550,7 +575,7 @@ private struct ConnectionDetails: View {
                     dismiss()
                     bridge.reconnect()
                 }
-                .buttonStyle(.glassProminent)
+                .tunerProminentButtonStyle()
                 .tint(Color.chatAccent)
             }
         }
@@ -590,7 +615,7 @@ private struct DraftAttachmentStrip: View {
         }
         .scrollIndicators(.hidden)
         .fixedSize(horizontal: false, vertical: true)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+        .tunerGlass(in: .rect(cornerRadius: 20, style: .continuous))
         .accessibilityLabel("Attachments in this draft")
     }
 }
@@ -685,6 +710,7 @@ enum PhotoAttachment {
     }
 }
 
+#if !os(visionOS)
 /// The system camera, returning the captured photo or nil when the user cancels.
 private struct CameraCapture: UIViewControllerRepresentable {
     let finish: (UIImage?) -> Void
@@ -713,6 +739,7 @@ private struct CameraCapture: UIViewControllerRepresentable {
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { finish(nil) }
     }
 }
+#endif
 
 /// In-memory paste state is owned by the same view that owns the agent's draft.
 struct ComposerPasteState {
@@ -768,6 +795,7 @@ struct ComposerPasteInput: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
     let onPaste: ([ComposerPasteItem], @escaping (String) -> Bool) -> Void
+    var onUserInteraction: (() -> Void)? = nil
 
     func makeUIView(context: Context) -> Input {
         let view = Input()
@@ -818,9 +846,11 @@ struct ComposerPasteInput: UIViewRepresentable {
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text
             textView.invalidateIntrinsicContentSize()
+            parent.onUserInteraction?()
         }
         func textViewDidBeginEditing(_ textView: UITextView) {
             if !parent.focused { parent.focused = true }
+            parent.onUserInteraction?()
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {

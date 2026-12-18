@@ -446,10 +446,14 @@ struct RepliedState: Codable, Sendable {
     func rowIndicator(for sessionKey: String) -> RepliesRowIndicator? {
         guard !retiredSessionKeys.contains(sessionKey) else { return nil }
         if isWaitingForReply(sessionKey) { return .waiting }
-        guard let reply = latestReplyBySession[sessionKey] else { return nil }
+        return hasUnreadReply(sessionKey) ? .reply : nil
+    }
+
+    func hasUnreadReply(_ sessionKey: String) -> Bool {
+        guard let reply = latestReplyBySession[sessionKey] else { return false }
         let marker = max(readMarkerBySession[sessionKey]?.marker ?? Int.min,
                          localReadMarkerBySession[sessionKey] ?? Int.min)
-        return reply > marker ? .reply : nil
+        return reply > marker
     }
 
     func agents(from roster: [Agent]) -> [Agent] {

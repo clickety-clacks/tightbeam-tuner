@@ -1,0 +1,313 @@
+import Foundation
+import Observation
+import SwiftUI
+
+enum ChatFlameState: String, Equatable, Hashable, Sendable {
+    case none
+    case working   // Yellow flame: prompt submitted / waiting for reply
+    case answered  // Green flame: agent has answered, not yet interacted with
+}
+
+enum VisionWindowID {
+    static let spotlight = "vision-spotlight"
+    static let chat = "vision-chat"
+    static let immersive = "vision-immersive"
+}
+
+enum SpotlightAgentSearch {
+    /// Filters active agents matching every whitespace-separated query word against
+    /// `name` or `archetype` (case-insensitively), ranking exact and prefix name
+    /// matches first, then alphabetically.
+    static func matching(_ agents: [Agent], query: String) -> [Agent] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let words = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return [] }
+
+        let matched = agents.filter { agent in
+            guard agent.state == "active" else { return false }
+            return words.allSatisfy { word in
+                agent.name.localizedCaseInsensitiveContains(word)
+                    || (agent.archetype?.localizedCaseInsensitiveContains(word) == true)
+            }
+        }
+
+        return matched.sorted { lhs, rhs in
+            let leftRank = matchRank(name: lhs.name, query: trimmed)
+            let rightRank = matchRank(name: rhs.name, query: trimmed)
+            if leftRank != rightRank { return leftRank < rightRank }
+            let nameOrder = lhs.name.localizedStandardCompare(rhs.name)
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            return lhs.id < rhs.id
+        }
+    }
+
+    private static func matchRank(name: String, query: String) -> Int {
+        if name.compare(query, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
+            return 0
+        }
+        if name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil {
+            return 1
+        }
+        return 2
+    }
+}
+
+@MainActor @Observable
+final class VisionAppModel {
+    private static let draftsKey = "composerDrafts"
+
+    let store: TunerStore
+    let repliedFeed: RepliedFeed
+    var openChatIDs: [String] = []
+    var isImmersiveActive = false
+    var pendingFocusAgentID: String?
+    var showingSettings = false
+    var whatsNew: [ReleaseNote] = []
+
+    private var textDrafts: [String: String]
+    private var attachmentDrafts: [String: [ChatHostBridge.Attachment]] = [:]
+    private var draftPastes: [String: ComposerPasteState] = [:]
+
+    /// Last known names, so a chat window keeps its title after its agent leaves the roster.
+    /// Views write this while drawing, so it must not itself cause a redraw.
+    @ObservationIgnored private var knownAgentNames: [String: String] = [:]
+    /// Open chats by last use, the latest first. Nothing draws from this order directly.
+    @ObservationIgnored private var chatUseOrder: [String] = []
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let photoDrafts: PhotoDraftStore
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var feedTask: Task<Void, Never>?
+    @ObservationIgnored private var activeFeedConnection: Connection?
+    @ObservationIgnored private var suppressSharedWindowClose = false
+    @ObservationIgnored private var sharedWindowsNeedRestore = false
+    @ObservationIgnored private var chatsToRestore: [String] = []
+
+    init(
+        store: TunerStore = TunerStore(),
+        repliedFeed: RepliedFeed = RepliedFeed(),
+        defaults: UserDefaults = .standard,
+        photoDrafts: PhotoDraftStore = PhotoDraftStore()
+    ) {
+        self.store = store
+        self.repliedFeed = repliedFeed
+        self.defaults = defaults
+        self.photoDrafts = photoDrafts
+        self.textDrafts = defaults.data(forKey: Self.draftsKey)
+            .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        // On visionOS, keep open chat windows visible in Replies so alternate indicators stay available.
+        repliedFeed.updateShownSessionKey(nil)
+    }
+
+    func startIfNeeded() {
+        guard !started else { return }
+        started = true
+        whatsNew = ReleaseNotes.takeUnseen(firstInstall: !store.connection.isComplete)
+        if store.connection.isComplete {
+            Task { await store.refresh() }
+            syncFeed()
+        } else {
+            showingSettings = true
+        }
+    }
+
+    func syncFeed() {
+        repliedFeed.updateShownSessionKey(nil)
+        guard store.connection.isComplete else {
+            feedTask?.cancel()
+            feedTask = nil
+            activeFeedConnection = nil
+            return
+        }
+        guard activeFeedConnection != store.connection || feedTask == nil else { return }
+        feedTask?.cancel()
+        let connection = store.connection
+        activeFeedConnection = connection
+        feedTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.repliedFeed.run(
+                connection: connection,
+                sessionKeys: { self.store.agents.map(\.id) },
+                recentSessionKeys: { self.repliedSnapshotRecentSessionKeys },
+                onRosterEvent: { frame in self.store.applyRosterEvent(frame) },
+                onReconnect: { await self.store.refresh() }
+            )
+        }
+    }
+
+    func flameState(for agentID: String) -> ChatFlameState {
+        if repliedFeed.state.isWaitingForReply(agentID) {
+            return .working
+        }
+        if repliedFeed.state.rowIndicator(for: agentID) == .reply {
+            return .answered
+        }
+        return .none
+    }
+
+    func openAgent(_ agent: Agent) {
+        knownAgentNames[agent.id] = agent.name
+        store.select(agent)
+        openAgent(id: agent.id)
+    }
+
+    func openAgent(id: String) {
+        if let agent = store.agents.first(where: { $0.id == id }) {
+            knownAgentNames[id] = agent.name
+        }
+        if !openChatIDs.contains(id) {
+            openChatIDs.append(id)
+        }
+        noteChatUse(id)
+        pendingFocusAgentID = id
+    }
+
+    func markSharedWindowOpened(_ agentID: String) {
+        if let agent = store.agents.first(where: { $0.id == agentID }) {
+            knownAgentNames[agentID] = agent.name
+        }
+        if !openChatIDs.contains(agentID) {
+            openChatIDs.append(agentID)
+            noteChatUse(agentID)
+        }
+    }
+
+    func markSharedWindowClosed(_ agentID: String) {
+        guard !isImmersiveActive, !suppressSharedWindowClose else { return }
+        openChatIDs.removeAll { $0 == agentID }
+        if pendingFocusAgentID == agentID {
+            pendingFocusAgentID = nil
+        }
+    }
+
+    func closeChatWindow(for agentID: String) {
+        openChatIDs.removeAll { $0 == agentID }
+        if pendingFocusAgentID == agentID {
+            pendingFocusAgentID = nil
+        }
+    }
+
+    func recordWindowInteraction(for agentID: String) {
+        noteChatUse(agentID)
+        // This runs on every keystroke, and any write to the reply state redraws every window.
+        guard repliedFeed.state.hasUnreadReply(agentID) else { return }
+        repliedFeed.markOpened(agentID)
+    }
+
+    /// The open chats, the most recently used one first.
+    var openChatIDsByRecentUse: [String] {
+        chatUseOrder.filter(openChatIDs.contains)
+    }
+
+    private func noteChatUse(_ agentID: String) {
+        chatUseOrder.removeAll { $0 == agentID }
+        chatUseOrder.insert(agentID, at: 0)
+    }
+
+    func agent(for id: String) -> Agent? {
+        if let found = store.agents.first(where: { $0.id == id }) {
+            knownAgentNames[id] = found.name
+            return found
+        }
+        return nil
+    }
+
+    func displayName(for agentID: String) -> String {
+        if let current = store.agents.first(where: { $0.id == agentID }) {
+            knownAgentNames[agentID] = current.name
+            return current.name
+        }
+        return knownAgentNames[agentID] ?? agentID
+    }
+
+    func chatURL(for agentID: String) -> URL? {
+        store.connection.chatURL(forSessionKey: agentID)
+    }
+
+    func searchAgents(matching query: String) -> [Agent] {
+        SpotlightAgentSearch.matching(store.agents, query: query)
+    }
+
+    var repliesAgents: [Agent] {
+        repliedFeed.state.agents(from: store.agents)
+    }
+
+    func draftBinding(for agentID: String) -> Binding<String> {
+        Binding(
+            get: { self.textDrafts[agentID] ?? "" },
+            set: { value in
+                self.textDrafts[agentID] = value.isEmpty ? nil : value
+                let encoded = (try? JSONEncoder().encode(self.textDrafts)) ?? Data()
+                self.defaults.set(encoded, forKey: Self.draftsKey)
+            }
+        )
+    }
+
+    func attachmentsBinding(for agentID: String) -> Binding<[ChatHostBridge.Attachment]> {
+        Binding(
+            get: { self.attachmentDrafts[agentID] ?? self.photoDrafts.load(agentID) },
+            set: { attachments in
+                self.attachmentDrafts[agentID] = attachments
+                self.photoDrafts.save(attachments, for: agentID)
+            }
+        )
+    }
+
+    func pasteBinding(for agentID: String) -> Binding<ComposerPasteState> {
+        Binding(
+            get: { self.draftPastes[agentID] ?? ComposerPasteState() },
+            set: { self.draftPastes[agentID] = $0.isEmpty ? nil : $0 }
+        )
+    }
+
+    func beginEnteringImmersive() {
+        suppressSharedWindowClose = true
+    }
+
+    func finishEnteringImmersive() {
+        isImmersiveActive = true
+        suppressSharedWindowClose = false
+        sharedWindowsNeedRestore = true
+    }
+
+    func cancelEnteringImmersive() {
+        isImmersiveActive = false
+        suppressSharedWindowClose = false
+    }
+
+    func beginExitingImmersive() {
+        isImmersiveActive = false
+        suppressSharedWindowClose = true
+    }
+
+    func finishExitingImmersive() {
+        isImmersiveActive = false
+        suppressSharedWindowClose = false
+    }
+
+    /// True once after each visit to the Immersive Space, so the Shared Space windows come back
+    /// exactly once whether the person left with the button or the system ended the space.
+    func takeSharedWindowRestore() -> Bool {
+        guard sharedWindowsNeedRestore else { return false }
+        sharedWindowsNeedRestore = false
+        chatsToRestore = openChatIDs
+        return true
+    }
+
+    /// The next chat window to bring back. Windows return one at a time, each opened by the one
+    /// before it, because a window can only be placed beside windows that are already there.
+    func takeNextChatToRestore() -> String? {
+        chatsToRestore.isEmpty ? nil : chatsToRestore.removeFirst()
+    }
+
+    private var repliedSnapshotRecentSessionKeys: [String] {
+        var keys: [String] = []
+        var seen = Set<String>()
+        for id in openChatIDs + store.recentAgents.map(\.id) {
+            if seen.insert(id).inserted {
+                keys.append(id)
+            }
+        }
+        return Array(keys.prefix(RepliedSnapshotSelection.maximumRecentSessions))
+    }
+}

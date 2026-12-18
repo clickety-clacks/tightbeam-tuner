@@ -1,0 +1,506 @@
+import CoreGraphics
+import Foundation
+import XCTest
+import simd
+@testable import TightbeamTunerVision
+
+final class VisionSpatialTests: XCTestCase {
+
+    // MARK: - Hand Fixture Helpers
+
+    private func makeOpenPalm(
+        wrist: SIMD3<Float>,
+        scale: Float = 0.09
+    ) -> HandJointSample {
+        let palm = wrist + SIMD3<Float>(0, scale * 0.55, 0)
+        return HandJointSample(
+            wrist: wrist,
+            palmCenter: palm,
+            indexKnuckle: wrist + SIMD3<Float>(-scale * 0.30, scale * 0.98, 0),
+            indexTip: wrist + SIMD3<Float>(-scale * 0.32, scale * 1.92, 0),
+            middleKnuckle: wrist + SIMD3<Float>(0, scale, 0),
+            middleTip: wrist + SIMD3<Float>(0, scale * 2.02, 0),
+            ringKnuckle: wrist + SIMD3<Float>(scale * 0.28, scale * 0.95, 0),
+            ringTip: wrist + SIMD3<Float>(scale * 0.30, scale * 1.88, 0),
+            littleKnuckle: wrist + SIMD3<Float>(scale * 0.52, scale * 0.85, 0),
+            littleTip: wrist + SIMD3<Float>(scale * 0.55, scale * 1.65, 0)
+        )
+    }
+
+    private func makeClosedFist(
+        wrist: SIMD3<Float>,
+        scale: Float = 0.09,
+        looseness: Float = 1.0
+    ) -> HandJointSample {
+        let palm = wrist + SIMD3<Float>(0, scale * 0.55, 0)
+        let zCurl = scale * 0.32 * looseness
+        return HandJointSample(
+            wrist: wrist,
+            palmCenter: palm,
+            indexKnuckle: wrist + SIMD3<Float>(-scale * 0.30, scale * 0.98, 0),
+            indexTip: palm + SIMD3<Float>(-scale * 0.22 * looseness, scale * 0.12 * looseness, zCurl),
+            middleKnuckle: wrist + SIMD3<Float>(0, scale, 0),
+            middleTip: palm + SIMD3<Float>(0, scale * 0.10 * looseness, zCurl),
+            ringKnuckle: wrist + SIMD3<Float>(scale * 0.28, scale * 0.95, 0),
+            ringTip: palm + SIMD3<Float>(scale * 0.20 * looseness, scale * 0.08 * looseness, zCurl),
+            littleKnuckle: wrist + SIMD3<Float>(scale * 0.52, scale * 0.85, 0),
+            littleTip: palm + SIMD3<Float>(scale * 0.36 * looseness, scale * 0.04 * looseness, zCurl)
+        )
+    }
+
+    private func makePinch(
+        wrist: SIMD3<Float>,
+        scale: Float = 0.09,
+        othersCurled: Bool = false
+    ) -> HandJointSample {
+        let palm = wrist + SIMD3<Float>(0, scale * 0.55, 0)
+        let others = othersCurled ? makeClosedFist(wrist: wrist, scale: scale) : makeOpenPalm(wrist: wrist, scale: scale)
+        let pinchPoint = wrist + SIMD3<Float>(-scale * 0.26, scale * 1.35, scale * 0.25)
+        return HandJointSample(
+            wrist: wrist,
+            palmCenter: palm,
+            indexKnuckle: wrist + SIMD3<Float>(-scale * 0.30, scale * 0.98, 0),
+            indexTip: pinchPoint + SIMD3<Float>(0.004, 0.004, 0),
+            middleKnuckle: wrist + SIMD3<Float>(0, scale, 0),
+            middleTip: others.middleTip,
+            ringKnuckle: wrist + SIMD3<Float>(scale * 0.28, scale * 0.95, 0),
+            ringTip: others.ringTip,
+            littleKnuckle: wrist + SIMD3<Float>(scale * 0.52, scale * 0.85, 0),
+            littleTip: others.littleTip
+        )
+    }
+
+    /// Fingers half curled, as they hang when the hand rests.
+    private func makeRestingHand(wrist: SIMD3<Float>, scale: Float = 0.09) -> HandJointSample {
+        let palm = wrist + SIMD3<Float>(0, scale * 0.55, 0)
+        let open = makeOpenPalm(wrist: wrist, scale: scale)
+        let tips = [-0.26, 0, 0.22, 0.42].map { (x: Float) in palm + SIMD3(scale * x, scale * 0.45, scale * 0.6) }
+        return HandJointSample(
+            wrist: wrist, palmCenter: palm,
+            indexKnuckle: open.indexKnuckle, indexTip: tips[0],
+            middleKnuckle: open.middleKnuckle, middleTip: tips[1],
+            ringKnuckle: open.ringKnuckle, ringTip: tips[2],
+            littleKnuckle: open.littleKnuckle, littleTip: tips[3]
+        )
+    }
+
+    private func makeHeadTransform(
+        position: SIMD3<Float> = .zero,
+        yawRadians: Float = 0
+    ) -> simd_float4x4 {
+        var matrix = simd_float4x4(simd_quatf(angle: yawRadians, axis: SIMD3<Float>(0, 1, 0)))
+        matrix.columns.3 = SIMD4<Float>(position.x, position.y, position.z, 1.0)
+        return matrix
+    }
+
+    // MARK: - FistDetector Tests
+
+    func testFistDetectorClassifiesClosedFistOpenPalmAndPinch() {
+        let detector = FistDetector()
+        let wrist = SIMD3<Float>(0, 1.1, -0.45)
+
+        let fist = makeClosedFist(wrist: wrist)
+        let relaxedFist = makeClosedFist(wrist: wrist, looseness: 1.25)
+        let palm = makeOpenPalm(wrist: wrist)
+        let pinch = makePinch(wrist: wrist)
+
+        XCTAssertTrue(detector.isClosedFist(fist), "Standard closed fist must be detected")
+        XCTAssertTrue(detector.isClosedFist(relaxedFist), "Natural slightly relaxed fist must still be detected")
+        XCTAssertFalse(detector.isClosedFist(palm), "Open palm must not be classified as a fist")
+        XCTAssertFalse(detector.isClosedFist(pinch), "Pinch gesture must not trigger fist detection")
+    }
+
+    func testFistDetectorIsScaleInvariantAndRejectsSingleCurledFinger() {
+        let detector = FistDetector()
+        let wrist = SIMD3<Float>(0.2, 1.0, -0.5)
+
+        XCTAssertTrue(detector.isClosedFist(makeClosedFist(wrist: wrist, scale: 0.065)))
+        XCTAssertTrue(detector.isClosedFist(makeClosedFist(wrist: wrist, scale: 0.125)))
+        XCTAssertFalse(detector.isClosedFist(makeOpenPalm(wrist: wrist, scale: 0.065)))
+
+        let palm = makeOpenPalm(wrist: wrist)
+        let oneCurledFinger = HandJointSample(
+            wrist: palm.wrist,
+            palmCenter: palm.palmCenter,
+            indexKnuckle: palm.indexKnuckle,
+            indexTip: palm.palmCenter + SIMD3<Float>(0, 0.01, 0.01),
+            middleKnuckle: palm.middleKnuckle,
+            middleTip: palm.middleTip,
+            ringKnuckle: palm.ringKnuckle,
+            ringTip: palm.ringTip,
+            littleKnuckle: palm.littleKnuckle,
+            littleTip: palm.littleTip
+        )
+        XCTAssertFalse(detector.isClosedFist(oneCurledFinger))
+    }
+
+    // MARK: - TwoHandTurntableGesture Tests
+
+    func testTwoHandTurntableRequiresBothFistsAndComputesSmoothYawDelta() {
+        var gesture = TwoHandTurntableGesture(gain: 1.35, smoothingAlpha: 1.0)
+        let head = SIMD3<Float>(0, 1.35, 0)
+
+        let leftStart = SIMD3<Float>(-0.22, 1.10, -0.45)
+        let rightStart = SIMD3<Float>(0.22, 1.10, -0.45)
+
+        // Single fist alone must not engage.
+        let singleLeft = gesture.update(TwoHandInput(
+            leftHand: makeClosedFist(wrist: leftStart),
+            rightHand: makeOpenPalm(wrist: rightStart),
+            headPosition: head
+        ))
+        XCTAssertFalse(singleLeft.isEngaged)
+        XCTAssertEqual(singleLeft.yawDelta, 0, accuracy: 1e-6)
+
+        // Both fists engage cleanly on first frame with zero jump.
+        let engage = gesture.update(TwoHandInput(
+            leftHand: makeClosedFist(wrist: leftStart),
+            rightHand: makeClosedFist(wrist: rightStart),
+            headPosition: head
+        ))
+        XCTAssertTrue(engage.isEngaged)
+        XCTAssertEqual(engage.yawDelta, 0, accuracy: 1e-6)
+
+        // Rotate both wrists 15 degrees clockwise around the head (pulling air to the right).
+        let sweepRightRadians: Float = 15.0 * .pi / 180.0
+        let rotRight = simd_quatf(angle: -sweepRightRadians, axis: SIMD3<Float>(0, 1, 0))
+        let leftMovedRight = head + rotRight.act(leftStart - head)
+        let rightMovedRight = head + rotRight.act(rightStart - head)
+
+        let moveRight = gesture.update(TwoHandInput(
+            leftHand: makeClosedFist(wrist: leftMovedRight),
+            rightHand: makeClosedFist(wrist: rightMovedRight),
+            headPosition: head
+        ))
+        XCTAssertTrue(moveRight.isEngaged)
+        // Dragging right produces negative turntableYaw so windows shift right (+X) with the hands.
+        XCTAssertEqual(moveRight.yawDelta, -sweepRightRadians * 1.35, accuracy: 0.02)
+
+        // Releasing one hand cleanly disengages and emits zero delta.
+        let release = gesture.update(TwoHandInput(
+            leftHand: makeClosedFist(wrist: leftMovedRight),
+            rightHand: makeOpenPalm(wrist: rightMovedRight),
+            headPosition: head
+        ))
+        XCTAssertFalse(release.isEngaged)
+        XCTAssertEqual(release.yawDelta, 0, accuracy: 1e-6)
+    }
+
+    func testTwoHandTurntableInhibitedWhileDraggingIndividualWindow() {
+        var gesture = TwoHandTurntableGesture()
+        let left = makeClosedFist(wrist: SIMD3<Float>(-0.22, 1.1, -0.45))
+        let right = makeClosedFist(wrist: SIMD3<Float>(0.22, 1.1, -0.45))
+
+        let engaged = gesture.update(TwoHandInput(leftHand: left, rightHand: right))
+        XCTAssertTrue(engaged.isEngaged)
+
+        let inhibited = gesture.update(TwoHandInput(
+            leftHand: left,
+            rightHand: right,
+            isDraggingIndividualWindow: true
+        ))
+        XCTAssertFalse(inhibited.isEngaged)
+        XCTAssertEqual(inhibited.yawDelta, 0, accuracy: 1e-6)
+    }
+
+    func testOnlyTwoClosedFistsGrabTheTurntable() {
+        let head = SIMD3<Float>(0, 1.2, 0)
+        let raised = (left: SIMD3<Float>(-0.2, 0.95, -0.4), right: SIMD3<Float>(0.2, 0.95, -0.4))
+        let low = (left: SIMD3<Float>(-0.12, 0.62, -0.25), right: SIMD3<Float>(0.12, 0.62, -0.25))
+
+        func grabs(_ left: HandJointSample, _ right: HandJointSample) -> Bool {
+            var gesture = TwoHandTurntableGesture()
+            return gesture.update(TwoHandInput(leftHand: left, rightHand: right, headPosition: head)).isEngaged
+        }
+        for curled in [false, true] {
+            XCTAssertFalse(grabs(
+                makePinch(wrist: raised.left, othersCurled: curled),
+                makePinch(wrist: raised.right, othersCurled: curled)
+            ))
+        }
+        XCTAssertFalse(grabs(makeRestingHand(wrist: raised.left), makeRestingHand(wrist: raised.right)))
+        XCTAssertTrue(grabs(makeClosedFist(wrist: low.left), makeClosedFist(wrist: low.right)))
+        XCTAssertTrue(grabs(makeClosedFist(wrist: raised.left), makeClosedFist(wrist: raised.right)))
+    }
+
+    // MARK: - SpatialTurntableController Tests
+
+    @MainActor
+    func testArcPlacementAlternatesRightAndLeftAndFacesCenter() {
+        let controller = SpatialTurntableController()
+        controller.syncOpenWindows(agentIDs: ["a0", "a1", "a2", "a3", "a4"])
+
+        XCTAssertEqual(controller.windows.count, 5)
+        let expectedDegrees: [Float] = [0, 36, -36, 72, -72]
+
+        for (index, window) in controller.windows.enumerated() {
+            let expectedAzimuth = expectedDegrees[index] * .pi / 180.0
+            let actualAzimuth = SpatialTurntableController.horizontalAzimuth(of: window.localPosition)
+            let radius = hypot(window.localPosition.x, window.localPosition.z)
+
+            XCTAssertEqual(radius, SpatialTurntableController.defaultArcRadius, accuracy: 0.001)
+            XCTAssertEqual(window.localPosition.y, SpatialTurntableController.defaultEyeHeight, accuracy: 0.001)
+            XCTAssertEqual(actualAzimuth, expectedAzimuth, accuracy: 0.001)
+
+            // Front face (+Z rotated by localYaw) must point directly back toward turntable center.
+            let frontDir = simd_quatf(angle: window.localYaw, axis: SIMD3<Float>(0, 1, 0))
+                .act(SIMD3<Float>(0, 0, 1))
+            let toCenter = simd_normalize(SIMD3<Float>(-window.localPosition.x, 0, -window.localPosition.z))
+            XCTAssertEqual(simd_dot(frontDir, toCenter), 1.0, accuracy: 0.001)
+        }
+    }
+
+    @MainActor
+    func testIndividualPlacementPreservedAcrossSyncAndMovesWithTurntableRotation() throws {
+        let controller = SpatialTurntableController()
+        controller.syncOpenWindows(agentIDs: ["alpha", "beta"])
+
+        let originalBeta = try XCTUnwrap(controller.window(for: "beta"))
+        let customPos = SIMD3<Float>(1.20, 1.62, -0.95)
+        controller.moveWindow(agentID: "alpha", toLocalPosition: customPos)
+
+        // Sibling window stays untouched.
+        XCTAssertEqual(controller.window(for: "beta")?.localPosition, originalBeta.localPosition)
+
+        // Adding a third window preserves alpha's custom position.
+        controller.syncOpenWindows(agentIDs: ["alpha", "beta", "gamma"])
+        let alpha = try XCTUnwrap(controller.window(for: "alpha"))
+        XCTAssertTrue(alpha.hasCustomPlacement)
+        XCTAssertEqual(alpha.localPosition.x, customPos.x, accuracy: 0.001)
+        XCTAssertEqual(alpha.localPosition.y, customPos.y, accuracy: 0.001)
+        XCTAssertEqual(alpha.localPosition.z, customPos.z, accuracy: 0.001)
+
+        // Rotating turntable by +90 deg swings alpha's world position rigidly around Y.
+        controller.applyManualTurntableDelta(.pi / 2.0)
+        let rotatedWorld = controller.worldPosition(for: alpha)
+        // R_y(+pi/2) maps (x, y, z) -> (z, y, -x).
+        XCTAssertEqual(rotatedWorld.x, customPos.z, accuracy: 0.002)
+        XCTAssertEqual(rotatedWorld.y, customPos.y, accuracy: 0.002)
+        XCTAssertEqual(rotatedWorld.z, -customPos.x, accuracy: 0.002)
+    }
+
+    @MainActor
+    func testFocusWindowUsesShortestPathWraparoundAndCentersInFrontOfGaze() throws {
+        let controller = SpatialTurntableController()
+        controller.syncOpenWindows(agentIDs: ["target"])
+
+        // Place target at -170 degrees local azimuth while turntable is currently at +170 degrees.
+        let targetAzimuth: Float = -170.0 * .pi / 180.0
+        let pos = SpatialTurntableController.arcPosition(
+            azimuth: targetAzimuth,
+            radius: 1.55,
+            height: 1.35
+        )
+        controller.moveWindow(agentID: "target", toLocalPosition: pos)
+        controller.turntableYaw = 170.0 * .pi / 180.0
+        controller.targetYaw = controller.turntableYaw
+
+        let delta = try XCTUnwrap(controller.focusWindow(agentID: "target"))
+        // Shortest delta from +170° to -170° is +20° (not -340°).
+        XCTAssertEqual(delta, 20.0 * .pi / 180.0, accuracy: 0.002)
+
+        // Step smooth damped animation until settled.
+        for _ in 0..<180 {
+            controller.step(deltaTime: 1.0 / 60.0)
+        }
+        XCTAssertFalse(controller.isAnimatingFocus)
+
+        let window = try XCTUnwrap(controller.window(for: "target"))
+        let worldPos = controller.worldPosition(for: window)
+        XCTAssertEqual(worldPos.x, 0, accuracy: 0.01)
+        XCTAssertEqual(worldPos.z, -1.55, accuracy: 0.01)
+
+        // Now turn user head 90 degrees to the right (looking toward +X, yaw = -pi/2) and re-focus.
+        let headLookingRight = makeHeadTransform(position: SIMD3<Float>(0, 1.35, 0), yawRadians: -.pi / 2.0)
+        _ = controller.focusWindow(agentID: "target", headTransform: headLookingRight)
+        for _ in 0..<180 {
+            controller.step(deltaTime: 1.0 / 60.0)
+        }
+        let worldForRightGaze = controller.worldPosition(for: window)
+        XCTAssertEqual(worldForRightGaze.x, 1.55, accuracy: 0.01)
+        XCTAssertEqual(worldForRightGaze.z, 0, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testPanelsGoWhereverTheyAreDraggedExceptOntoTheHead() throws {
+        let controller = SpatialTurntableController()
+        let head = makeHeadTransform(position: SIMD3<Float>(0, 1.35, 0))
+        controller.syncOpenWindows(agentIDs: ["a"])
+
+        for far in [SIMD3<Float>(7, 4, -9), SIMD3<Float>(-0.4, -1, 0.6)] {
+            controller.moveWindow(agentID: "a", toLocalPosition: far, headTransform: head)
+            XCTAssertEqual(controller.window(for: "a")?.localPosition, far)
+            controller.setSpotlightHUDOffset(far)
+            XCTAssertEqual(controller.spotlightHUDOffset, far)
+        }
+
+        controller.moveWindow(agentID: "a", toLocalPosition: SIMD3(0, 1.35, 0), headTransform: head)
+        let window = try XCTUnwrap(controller.window(for: "a"))
+        let clearance = SpatialTurntableController.headClearance
+        XCTAssertEqual(simd_distance(window.localPosition, SIMD3(0, 1.35, 0)), clearance, accuracy: 1e-4)
+        XCTAssertTrue(window.localYaw.isFinite)
+        controller.setSpotlightHUDOffset(.zero)
+        XCTAssertEqual(simd_length(controller.spotlightHUDOffset), clearance, accuracy: 1e-4)
+    }
+
+    @MainActor
+    func testEntryPutsTheFirstChatAheadOfTheUserAndFansTheRest() {
+        let controller = SpatialTurntableController()
+        let head = makeHeadTransform(position: SIMD3<Float>(0.8, 1.2, -0.5), yawRadians: 1.1)
+        controller.arrangeAroundHead(agentIDs: ["recent", "second", "third"], headTransform: head)
+
+        let azimuths = controller.windows.map { window in
+            let local = head.inverse * SIMD4(controller.worldPosition(for: window), 1)
+            return HeadSpace.angles(of: SIMD3(local.x, local.y, local.z)).x * 180 / .pi
+        }
+        for (azimuth, expected) in zip(azimuths, [Float(0), 36, -36]) {
+            XCTAssertEqual(azimuth, expected, accuracy: 0.1)
+        }
+    }
+
+    @MainActor
+    func testFocusCentersTheWindowAfterTheUserWalksAwayFromTheCenter() throws {
+        let controller = SpatialTurntableController()
+        controller.arrangeAroundHead(agentIDs: ["a", "b", "c"], headTransform: makeHeadTransform(position: SIMD3(0, 1.35, 0)))
+        let head = makeHeadTransform(position: SIMD3<Float>(0.9, 1.35, 0.4), yawRadians: -0.7)
+
+        controller.focusWindow(agentID: "c", headTransform: head)
+        for _ in 0..<180 { controller.step(deltaTime: 1.0 / 60.0) }
+
+        let window = try XCTUnwrap(controller.window(for: "c"))
+        let local = head.inverse * SIMD4(controller.worldPosition(for: window), 1)
+        XCTAssertEqual(HeadSpace.angles(of: SIMD3(local.x, local.y, local.z)).x, 0, accuracy: 0.01)
+        XCTAssertEqual(local.z, -SpatialTurntableController.defaultArcRadius, accuracy: 0.01)
+
+        // The two-fist grab also turns the windows around where the user is now.
+        let distances = controller.windows.map { simd_distance(controller.worldPosition(for: $0), SIMD3(2, 0, 1)) }
+        controller.applyManualTurntableDelta(0.8, headTransform: makeHeadTransform(position: SIMD3(2, 0, 1)))
+        for (window, distance) in zip(controller.windows, distances) {
+            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), SIMD3(2, 0, 1)), distance, accuracy: 1e-3)
+        }
+    }
+
+    // MARK: - Off-Screen Indicators
+
+    private let head = simd_float4x4(1)
+
+    /// A chat-window-sized panel `degrees` around the head, facing it.
+    private func window(_ id: String, at degrees: Float, elevation: Float = 0) -> PeripheralWindowInput {
+        let azimuth = degrees * .pi / 180
+        var transform = simd_float4x4(simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0)))
+        transform.columns.3 = SIMD4(HeadSpace.point(at: SIMD2(azimuth, elevation * .pi / 180), distance: 1.55), 1)
+        return PeripheralWindowInput(
+            agentID: id,
+            panel: SpatialPanel(transform: transform, lower: SIMD2(-0.31, -0.36), upper: SIMD2(0.31, 0.34))
+        )
+    }
+
+    private func agentList(atAzimuth degrees: Float) -> SpatialPanel {
+        let azimuth = degrees * .pi / 180
+        var transform = simd_float4x4(simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0)))
+        transform.columns.3 = SIMD4(HeadSpace.point(at: SIMD2(azimuth, 0), distance: 1.17), 1)
+        return SpatialPanel(transform: transform, lower: SIMD2(-0.16, -0.25), upper: SIMD2(0.16, 0.21))
+    }
+
+    func testIndicatorAppearsGraduallyAsItsWindowLeavesTheView() {
+        func opacity(_ degrees: Float) -> Float {
+            PeripheralIndicatorLayout.layout(windows: [window("a", at: degrees)], agentList: nil, headTransform: head)
+                .first?.opacity ?? 0
+        }
+        XCTAssertEqual(opacity(0), 0)
+        XCTAssertEqual(opacity(36), 0)
+        XCTAssertGreaterThan(opacity(49), 0)
+        XCTAssertLessThan(opacity(49), opacity(52))
+        XCTAssertEqual(opacity(60), 1)
+        XCTAssertEqual(opacity(180), 1)
+        XCTAssertEqual(opacity(-60), 1)
+    }
+
+    func testIndicatorsSitAtTheEdgeOnTheSideOfTheirWindow() {
+        let targets = PeripheralIndicatorLayout.layout(
+            windows: [
+                window("left", at: -80), window("right", at: 80), window("behind", at: 170),
+                window("above", at: 0, elevation: 70), window("below", at: 0, elevation: -70)
+            ],
+            agentList: agentList(atAzimuth: -19),
+            headTransform: head
+        )
+        let byID = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
+        let edge = PeripheralIndicatorLayout.edgeAngles
+        XCTAssertEqual(byID["left"]?.angles.x ?? 0, -edge.x, accuracy: 1e-4)
+        XCTAssertEqual(byID["right"]?.angles.x ?? 0, edge.x, accuracy: 1e-4)
+        XCTAssertEqual(byID["behind"]?.side, .right)
+        XCTAssertEqual(byID["above"]?.angles.y ?? 0, edge.y, accuracy: 1e-4)
+        XCTAssertEqual(byID["below"]?.angles.y ?? 0, -edge.y, accuracy: 1e-4)
+    }
+
+    func testIndicatorsCoverNeitherTheAgentListNorChatWindowsNorEachOther() {
+        let windows = [
+            window("front", at: 0), window("edge", at: 36),
+            window("r1", at: 72), window("r2", at: 108), window("r3", at: 144), window("l1", at: -72)
+        ]
+        // The agent list dragged out to the left edge, right where an indicator would go.
+        let list = agentList(atAzimuth: -38)
+        let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: list, headTransform: head)
+        XCTAssertEqual(Set(targets.map(\.agentID)), ["r1", "r2", "r3", "l1"])
+
+        var rects = [list, windows[0].panel, windows[1].panel].compactMap {
+            AngularRect(panel: $0, headTransform: head)
+        }
+        XCTAssertEqual(rects.count, 3)
+        for target in targets {
+            let rect = AngularRect(center: target.angles, halfSize: PeripheralIndicatorLayout.indicatorHalfAngles)
+            for other in rects { XCTAssertEqual(rect.overlapArea(with: other), 0, accuracy: 1e-6) }
+            rects.append(rect)
+        }
+    }
+
+    func testIndicatorsForAFullCircleOfWindowsStayInViewAndApart() {
+        let windows = (0..<10).map { window("a\($0)", at: Float($0) * 36) }
+        let list = agentList(atAzimuth: -19)
+        let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: list, headTransform: head)
+        XCTAssertEqual(targets.count, 7)
+
+        var rects = ([list] + [0, 1, 9].map { windows[$0].panel }).compactMap {
+            AngularRect(panel: $0, headTransform: head)
+        }
+        for target in targets {
+            XCTAssertLessThanOrEqual(abs(target.angles.y), PeripheralIndicatorLayout.sideReach + 1e-4)
+            let rect = AngularRect(center: target.angles, halfSize: PeripheralIndicatorLayout.indicatorHalfAngles)
+            for other in rects { XCTAssertEqual(rect.overlapArea(with: other), 0, accuracy: 1e-6) }
+            rects.append(rect)
+        }
+    }
+
+    func testIndicatorMovesSmoothlyAndChangesSidesOnlyWhileInvisible() {
+        var animator = PeripheralIndicatorAnimator()
+        var previous: [String: PeripheralIndicatorTarget] = [:]
+        var last: PeripheralIndicatorAnimator.Item?
+        var sides: [PeripheralEdgeSide] = []
+        // One full turn of the turntable at 60 degrees a second.
+        for frame in 0..<360 {
+            let targets = PeripheralIndicatorLayout.layout(
+                windows: [window("a", at: Float(frame))],
+                agentList: agentList(atAzimuth: -19),
+                headTransform: head,
+                previous: previous
+            )
+            previous = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
+            animator.step(toward: targets, deltaTime: 1.0 / 60.0)
+            let item = animator.items["a"]
+            if let item, let last {
+                XCTAssertLessThan(abs(item.opacity - last.opacity), 0.16)
+                if item.side != last.side {
+                    XCTAssertLessThan(last.opacity, 0.02)
+                } else {
+                    XCTAssertLessThan(simd_distance(item.drawnAngles, last.drawnAngles), 2 * .pi / 180)
+                }
+            }
+            if let item, sides.last != item.side { sides.append(item.side) }
+            last = item
+        }
+        XCTAssertEqual(sides, [.right, .left])
+        for _ in 0..<60 { animator.step(toward: [], deltaTime: 1.0 / 60.0) }
+        XCTAssertTrue(animator.items.isEmpty)
+    }
+}
