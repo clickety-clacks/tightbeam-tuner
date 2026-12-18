@@ -297,6 +297,7 @@ struct ImmersiveWorkspaceView: View {
                         ListItemMotionSound.itemMotionStarted(motion.event(list: .armRecents, entity: palmList))
                     }
                 )
+                .frame(width: ImmersivePalmPanel.flightWidth)
             )
         )
         rig.palmPanel.addChild(palmList)
