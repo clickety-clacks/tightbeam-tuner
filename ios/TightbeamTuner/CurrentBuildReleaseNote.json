@@ -1,57 +1,27 @@
 {
   "version": "1.0",
-  "build": 97,
+  "build": 98,
   "date": "December 18, 2026",
   "items": [
     {
-      "symbol": "hand.raised",
-      "title": "A lighter Immersive HUD and an arm list",
-      "detail": "In Immersive, the HUD is now just a clear search field with a white outline and a small exit button; matching agents float below it while you type. Turn an open palm toward you to show Replies and Recent beside that hand, in floating white rows with archetype, harness, model and effort. Tap a row to open that agent, pinching with either hand."
-    },
-    {
-      "symbol": "slider.horizontal.3",
-      "title": "Springy following",
-      "detail": "The HUD, the off-screen window markers and the arm list follow you on springs instead of sticking rigidly, so quick head turns no longer make them wiggle. Settings > Immersive follow sets how tight each spring is. The off-screen markers sit closer to the centre of view."
-    },
-    {
-      "symbol": "macwindow",
-      "title": "Windows that behave like Vision Pro windows",
-      "detail": "Immersive chat windows have a flat window bar with close on its left and reload on its right, can be resized from a bottom corner, and tilt to face you when raised or lowered. The agent's name, harness logo, archetype and model float above each window. The connection dot and + now work in Immersive, including Files. Each window's position and size are remembered between visits and relaunches."
-    },
-    {
-      "symbol": "arrow.triangle.2.circlepath",
-      "title": "Turntable with push, pull and coast",
-      "detail": "Hold two fists and twist them like turning a small turntable: the windows turn by the same angle around you. Spread your fists to push every window away, bring them together to pull them in. Let go while turning and the windows coast to a stop."
-    },
-    {
-      "symbol": "flame",
-      "title": "Windows catch fire",
-      "detail": "When an agent starts working, its window's flame ignites at the bottom and burns up both sides. Green on reply is unchanged."
-    },
-    {
-      "symbol": "safari",
-      "title": "Open web pages",
-      "detail": "Type a web address in the agent search or the Immersive field and choose Open in Browser to open it in its own window with back, forward and reload. Open in Safari hands the page to Safari, where passkeys and saved passwords work; Vision Pro doesn't let apps offer them in their own browser windows."
-    },
-    {
-      "symbol": "keyboard",
-      "title": "Copy, paste and Return",
-      "detail": "On Vision Pro you can now press and hold in a chat to copy text, and paste works in the message field and in web pages. With a hardware keyboard on any device, Return sends the message; Shift+Return or Control+Return adds a new line."
+      "symbol": "exclamationmark.triangle",
+      "title": "See which files won't reach the agent",
+      "detail": "When you add a file, Tuner asks Chat whether the Gateway will deliver it. A file it won't deliver gets a red warning badge and a note naming the reason, such as being over the delivery limit. Remove it, or keep it and send: the message posts straight away and Chat shows that file as not delivered. With Chat versions that can't check, files send as before."
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "On Vision Pro in Immersive: type in the HUD field, open an agent, and type a web address. Raise an open palm, then pinch a row with the same hand and with the other hand. Turn your head quickly and watch the HUD and markers settle; change the springs in Settings. Drag, resize, raise and lower a window, close and reload it, use the connection dot and + (Paste, Photo Library, Files). Leave and re-enter Immersive, then relaunch, and check windows return where you left them. Twist, spread and close two fists, then let go mid-turn. Send a prompt and watch the window catch fire. Copy text from a chat and paste it. With a keyboard on any device, send with Return and add lines with Shift+Return."
+      "detail": "Add a small file and a file over 25 MB from Files or the share sheet. The large one should show the badge and the note; the small one shouldn't. Send and check the message posts at once, the agent gets the small file, and Chat marks the large one as not delivered."
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.151."
+      "detail": "Compatible with Tightbeam: none verified yet. Not verified against Tightbeam 0.1.18 with Chat v0.1.152, which can't check files ahead of time. The warning needs a later Chat release with attach-time checking; this note will name it once verified end to end."
     },
     {
       "symbol": "exclamationmark.triangle",
       "title": "Breaking changes",
-      "detail": "With a hardware keyboard, Return in the message field now sends instead of starting a new line. Use Shift+Return or Control+Return for a new line. The on-screen keyboard is unchanged."
+      "detail": "None."
     }
   ]
 }
