@@ -631,10 +631,12 @@ final class VisionSpatialTests: XCTestCase {
     private let head = simd_float4x4(1)
 
     /// A chat-window-sized panel `degrees` around the head, facing it.
-    private func window(_ id: String, at degrees: Float, elevation: Float = 0) -> PeripheralWindowInput {
+    private func window(
+        _ id: String, at degrees: Float, elevation: Float = 0, distance: Float = 1.55
+    ) -> PeripheralWindowInput {
         let azimuth = degrees * .pi / 180
         var transform = simd_float4x4(simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0)))
-        transform.columns.3 = SIMD4(HeadSpace.point(at: SIMD2(azimuth, elevation * .pi / 180), distance: 1.55), 1)
+        transform.columns.3 = SIMD4(HeadSpace.point(at: SIMD2(azimuth, elevation * .pi / 180), distance: distance), 1)
         return PeripheralWindowInput(
             agentID: id,
             panel: SpatialPanel(transform: transform, lower: SIMD2(-0.31, -0.36), upper: SIMD2(0.31, 0.34))
@@ -647,6 +649,19 @@ final class VisionSpatialTests: XCTestCase {
         transform.columns.3 = SIMD4(HeadSpace.point(at: SIMD2(azimuth, 0), distance: 1.17), 1)
         // The immersive agent finder: its field, with the list under it.
         return SpatialPanel(transform: transform, lower: SIMD2(-0.125, -0.206), upper: SIMD2(0.125, 0.016))
+    }
+
+    private func indicatorRect(_ target: PeripheralIndicatorTarget) -> AngularRect {
+        AngularRect(center: target.angles, halfSize: PeripheralIndicatorLayout.indicatorHalfAngles)
+    }
+
+    private func assertNoIndicatorsOverlap(_ targets: [PeripheralIndicatorTarget], file: StaticString = #filePath, line: UInt = #line) {
+        for (index, target) in targets.enumerated() {
+            for other in targets[(index + 1)...] {
+                XCTAssertEqual(indicatorRect(target).overlapArea(with: indicatorRect(other)), 0, accuracy: 1e-6,
+                               "\(target.agentID) overlaps \(other.agentID)", file: file, line: line)
+            }
+        }
     }
 
     func testIndicatorAppearsGraduallyAsItsWindowLeavesTheView() {
@@ -664,55 +679,106 @@ final class VisionSpatialTests: XCTestCase {
     }
 
     func testIndicatorsSitWellInsideTheEdgeOfView() {
-        let edge = PeripheralIndicatorLayout.edgeAngles
         let view = PeripheralIndicatorLayout.viewHalfAngles
         let half = PeripheralIndicatorLayout.indicatorHalfAngles
         // A whole indicator, and the slide it makes while fading, stays inside the view with room
-        // to spare toward its edge.
+        // to spare toward its edge, however far up or down its side it is stacked.
         let slide: Float = 6 * .pi / 180
-        XCTAssertLessThan(edge.x + half.x + slide, view.x - 2 * .pi / 180)
-        XCTAssertLessThan(edge.y + half.y + slide, view.y - 2 * .pi / 180)
-        XCTAssertLessThanOrEqual(edge.x, 30 * .pi / 180 + 1e-5)
-        XCTAssertLessThanOrEqual(edge.y, 19 * .pi / 180 + 1e-5)
+        XCTAssertLessThan(PeripheralIndicatorLayout.edgeAzimuth + half.x + slide, view.x - 2 * .pi / 180)
+        XCTAssertLessThan(PeripheralIndicatorLayout.stackReach + half.y, view.y - 2 * .pi / 180)
+        XCTAssertLessThanOrEqual(PeripheralIndicatorLayout.edgeAzimuth, 30 * .pi / 180 + 1e-5)
     }
 
-    func testIndicatorsSitAtTheEdgeOnTheSideOfTheirWindow() {
+    func testIndicatorsSitAtTheSideOfTheirWindow() {
         let targets = PeripheralIndicatorLayout.layout(
             windows: [
                 window("left", at: -80), window("right", at: 80), window("behind", at: 170),
-                window("above", at: 0, elevation: 70), window("below", at: 0, elevation: -70)
+                window("above", at: -10, elevation: 70), window("below", at: 10, elevation: -70)
             ],
             agentList: agentList(atAzimuth: -19),
             headTransform: head
         )
         let byID = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
-        let edge = PeripheralIndicatorLayout.edgeAngles
-        XCTAssertEqual(byID["left"]?.angles.x ?? 0, -edge.x, accuracy: 1e-4)
-        XCTAssertEqual(byID["right"]?.angles.x ?? 0, edge.x, accuracy: 1e-4)
+        let edge = PeripheralIndicatorLayout.edgeAzimuth
+        XCTAssertEqual(byID["left"]?.side, .left)
+        XCTAssertEqual(byID["left"]?.angles.x ?? 0, -edge, accuracy: 1e-4)
+        XCTAssertEqual(byID["right"]?.side, .right)
+        XCTAssertEqual(byID["right"]?.angles.x ?? 0, edge, accuracy: 1e-4)
         XCTAssertEqual(byID["behind"]?.side, .right)
-        XCTAssertEqual(byID["above"]?.angles.y ?? 0, edge.y, accuracy: 1e-4)
-        XCTAssertEqual(byID["below"]?.angles.y ?? 0, -edge.y, accuracy: 1e-4)
+        // Windows above and below the view are shown at the side, high or low on it.
+        XCTAssertEqual(byID["above"]?.side, .left)
+        XCTAssertEqual(byID["above"]?.angles.x ?? 0, -edge, accuracy: 1e-4)
+        XCTAssertGreaterThan(byID["above"]?.angles.y ?? 0, 10 * .pi / 180)
+        XCTAssertEqual(byID["below"]?.side, .right)
+        XCTAssertLessThan(byID["below"]?.angles.y ?? 0, -10 * .pi / 180)
     }
 
-    func testIndicatorsCoverNeitherTheAgentListNorChatWindowsNorEachOther() {
-        let windows = [
-            window("front", at: 0), window("edge", at: 36),
-            window("r1", at: 72), window("r2", at: 108), window("r3", at: 144), window("l1", at: -72)
-        ]
-        // The agent list dragged out to the left edge, right where an indicator would go.
-        let list = agentList(atAzimuth: -PeripheralIndicatorLayout.edgeAngles.x * 180 / .pi)
-        let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: list, headTransform: head)
-        XCTAssertEqual(Set(targets.map(\.agentID)), ["r1", "r2", "r3", "l1"])
+    func testIndicatorsDrawOverWindowsBehindThem() {
+        let edge = PeripheralIndicatorLayout.edgeAzimuth * 180 / .pi
+        // In-view windows farther away than the indicators, right where the left and right
+        // indicators go.
+        let behindLeft = window("behind-left", at: -edge, distance: 1.55)
+        let behindRight = window("behind-right", at: edge, distance: 2.4)
+        let targets = PeripheralIndicatorLayout.layout(
+            windows: [behindLeft, behindRight, window("off-left", at: -90), window("off-right", at: 90)],
+            agentList: nil,
+            headTransform: head
+        )
+        XCTAssertEqual(Set(targets.map(\.agentID)), ["off-left", "off-right"])
+        let byID = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
+        // They stay exactly where they would be with nothing there, on top of those windows.
+        XCTAssertEqual(byID["off-left"]?.angles ?? .zero, SIMD2(-PeripheralIndicatorLayout.edgeAzimuth, 0))
+        XCTAssertEqual(byID["off-right"]?.angles ?? .zero, SIMD2(PeripheralIndicatorLayout.edgeAzimuth, 0))
+        let behindRect = AngularRect(panel: behindLeft.panel, headTransform: head)
+        XCTAssertGreaterThan(behindRect.map { indicatorRect(byID["off-left"]!).overlapArea(with: $0) } ?? 0, 0)
+    }
 
-        var rects = [list, windows[0].panel, windows[1].panel].compactMap {
-            AngularRect(panel: $0, headTransform: head)
-        }
-        XCTAssertEqual(rects.count, 3)
+    func testIndicatorsMoveAsideForWindowsInFrontOfThem() {
+        let edge = PeripheralIndicatorLayout.edgeAzimuth * 180 / .pi
+        // A window pulled in nearer than the indicators, right where the left indicator goes.
+        let front = window("front", at: -edge, distance: 0.9)
+        let targets = PeripheralIndicatorLayout.layout(
+            windows: [front, window("off-left", at: -90)],
+            agentList: nil,
+            headTransform: head
+        )
+        XCTAssertEqual(targets.map(\.agentID), ["off-left"])
+        let target = targets[0]
+        // Still at its side, moved up or down clear of the window in front.
+        XCTAssertEqual(target.side, .left)
+        XCTAssertEqual(target.angles.x, -PeripheralIndicatorLayout.edgeAzimuth, accuracy: 1e-4)
+        let frontRect = AngularRect(panel: front.panel, headTransform: head)
+        XCTAssertNotNil(frontRect)
+        XCTAssertEqual(frontRect.map { indicatorRect(target).overlapArea(with: $0) } ?? 1, 0, accuracy: 1e-6)
+    }
+
+    func testIndicatorsStayApartWhenAWindowInFrontCoversTheirWholeSide() {
+        let edge = PeripheralIndicatorLayout.edgeAzimuth * 180 / .pi
+        let windows = [window("front", at: edge, distance: 0.85)]
+            + (0..<4).map { window("r\($0)", at: 80 + Float($0) * 25) }
+        let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: nil, headTransform: head)
+        XCTAssertEqual(targets.count, 4)
+        XCTAssertTrue(targets.allSatisfy { $0.side == .right })
+        assertNoIndicatorsOverlap(targets)
+    }
+
+    func testIndicatorsStackUpAndDownTheirSideWithoutOverlapping() {
+        // Six windows off to the left and four to the right, all level with the eyes.
+        let windows = (0..<6).map { window("l\($0)", at: -70 - Float($0) * 15) }
+            + (0..<4).map { window("r\($0)", at: 70 + Float($0) * 15) }
+        let list = agentList(atAzimuth: -19)
+        let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: list, headTransform: head)
+        XCTAssertEqual(targets.count, 10)
+        let edge = PeripheralIndicatorLayout.edgeAzimuth
         for target in targets {
-            let rect = AngularRect(center: target.angles, halfSize: PeripheralIndicatorLayout.indicatorHalfAngles)
-            for other in rects { XCTAssertEqual(rect.overlapArea(with: other), 0, accuracy: 1e-6) }
-            rects.append(rect)
+            XCTAssertEqual(target.angles.x, target.side == .left ? -edge : edge, accuracy: 1e-4)
+            XCTAssertLessThanOrEqual(abs(target.angles.y), PeripheralIndicatorLayout.stackReach + 1e-4)
+            if let listRect = AngularRect(panel: list, headTransform: head) {
+                XCTAssertEqual(indicatorRect(target).overlapArea(with: listRect), 0, accuracy: 1e-6)
+            }
         }
+        XCTAssertEqual(targets.filter { $0.side == .left }.count, 6)
+        assertNoIndicatorsOverlap(targets)
     }
 
     func testIndicatorsForAFullCircleOfWindowsStayInViewAndApart() {
@@ -720,17 +786,161 @@ final class VisionSpatialTests: XCTestCase {
         let list = agentList(atAzimuth: -19)
         let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: list, headTransform: head)
         XCTAssertEqual(targets.count, 7)
-
-        var rects = ([list] + [0, 1, 9].map { windows[$0].panel }).compactMap {
-            AngularRect(panel: $0, headTransform: head)
-        }
+        let listRect = AngularRect(panel: list, headTransform: head)
         for target in targets {
-            XCTAssertLessThanOrEqual(abs(target.angles.y), PeripheralIndicatorLayout.sideReach + 1e-4)
-            let rect = AngularRect(center: target.angles, halfSize: PeripheralIndicatorLayout.indicatorHalfAngles)
-            for other in rects { XCTAssertEqual(rect.overlapArea(with: other), 0, accuracy: 1e-6) }
-            rects.append(rect)
+            XCTAssertLessThanOrEqual(abs(target.angles.y), PeripheralIndicatorLayout.stackReach + 1e-4)
+            XCTAssertEqual(listRect.map { indicatorRect(target).overlapArea(with: $0) } ?? 0, 0, accuracy: 1e-6)
+        }
+        assertNoIndicatorsOverlap(targets)
+    }
+
+    // MARK: - Fisting
+
+    private func naturalTarget(_ id: String, _ side: PeripheralEdgeSide, elevation degrees: Float) -> PeripheralIndicatorTarget {
+        let x = PeripheralIndicatorLayout.edgeAzimuth * (side == .left ? -1 : 1)
+        return PeripheralIndicatorTarget(agentID: id, side: side, angles: SIMD2(x, degrees * .pi / 180), opacity: 1)
+    }
+
+    /// Checks a ring around `fist`: everything at the fist's distance, each indicator on its own
+    /// side of the fist and in the same up-and-down order there, none overlapping another or the fist.
+    private func assertRing(
+        _ ring: [PeripheralIndicatorTarget], from natural: [PeripheralIndicatorTarget], fist: SIMD3<Float>,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        XCTAssertEqual(Set(ring.map(\.agentID)), Set(natural.map(\.agentID)), file: file, line: line)
+        let center = HeadSpace.angles(of: fist)
+        let half = PeripheralIndicatorLayout.indicatorHalfAngles
+        let fistHalf = atan(PeripheralIndicatorRing.fistRadius / simd_length(fist))
+        for target in ring {
+            XCTAssertEqual(target.distance, simd_length(fist), accuracy: 1e-5, file: file, line: line)
+            XCTAssertEqual(target.side == .right, target.angles.x > center.x, "\(target.agentID) changed sides", file: file, line: line)
+            // The fist stays clear: the nearest point of the indicator is outside the fist.
+            let nearest = simd_clamp(center, target.angles - half, target.angles + half)
+            XCTAssertGreaterThanOrEqual(simd_distance(nearest, center), fistHalf - 1e-5, file: file, line: line)
+        }
+        assertNoIndicatorsOverlap(ring, file: file, line: line)
+        let byID = Dictionary(uniqueKeysWithValues: ring.map { ($0.agentID, $0) })
+        for side in [PeripheralEdgeSide.left, .right] {
+            let order = natural.filter { $0.side == side }.sorted { $0.angles.y < $1.angles.y }.map(\.agentID)
+            let ringOrder = order.sorted { byID[$0]!.angles.y < byID[$1]!.angles.y }
+            XCTAssertEqual(ringOrder, order, "\(side) order", file: file, line: line)
         }
     }
+
+    func testFistingRingSurroundsTheFistKeepingSidesAndOrder() {
+        let natural = [
+            naturalTarget("l-low", .left, elevation: -12), naturalTarget("l-mid", .left, elevation: 0),
+            naturalTarget("l-high", .left, elevation: 12),
+            naturalTarget("r-low", .right, elevation: -8), naturalTarget("r-high", .right, elevation: 8)
+        ]
+        // A fist held low and a little right, 45 cm away.
+        let fist = SIMD3<Float>(0.08, -0.22, -0.38)
+        let ring = PeripheralIndicatorRing.layout(natural: natural, fist: fist)
+        assertRing(ring, from: natural, fist: fist)
+
+        // Moving the fist carries the ring with it.
+        let moved = SIMD3<Float>(-0.12, -0.1, -0.4)
+        let movedRing = PeripheralIndicatorRing.layout(natural: natural, fist: moved)
+        assertRing(movedRing, from: natural, fist: moved)
+        for (ring, fist) in [(ring, fist), (movedRing, moved)] {
+            for target in ring {
+                XCTAssertLessThan(simd_distance(target.angles, HeadSpace.angles(of: fist)), 22 * .pi / 180)
+            }
+        }
+    }
+
+    func testFistingRingGrowsWithMoreIndicatorsAndKeepsThemApart() {
+        let fist = SIMD3<Float>(0, -0.2, -0.42)
+        func radius(_ ring: [PeripheralIndicatorTarget]) -> Float {
+            ring.map { simd_distance($0.angles, HeadSpace.angles(of: fist)) }.max() ?? 0
+        }
+        let few = [naturalTarget("l", .left, elevation: 0), naturalTarget("r", .right, elevation: 0)]
+        // Ten on the right, several at exactly the same place, and two on the left.
+        let many = (0..<10).map { naturalTarget("r\($0)", .right, elevation: Float($0 % 4) * 5 - 7) }
+            + [naturalTarget("l0", .left, elevation: -3), naturalTarget("l1", .left, elevation: 3)]
+        let fewRing = PeripheralIndicatorRing.layout(natural: few, fist: fist)
+        let manyRing = PeripheralIndicatorRing.layout(natural: many, fist: fist)
+        assertRing(fewRing, from: few, fist: fist)
+        XCTAssertEqual(manyRing.count, 12)
+        XCTAssertTrue(manyRing.allSatisfy { ($0.side == .right) == ($0.angles.x > HeadSpace.angles(of: fist).x) })
+        assertNoIndicatorsOverlap(manyRing)
+        XCTAssertGreaterThan(radius(manyRing), radius(fewRing))
+        XCTAssertTrue(PeripheralIndicatorRing.layout(natural: [], fist: fist).isEmpty)
+    }
+
+    func testFistingSpreadMovesCollidingIndicatorsTheLeast() {
+        let spacing: Float = 0.5
+        // Already apart: unchanged.
+        XCTAssertEqual(PeripheralIndicatorRing.spread([-1, 0, 1], spacing: spacing, within: -1.4...1.4), [-1, 0, 1])
+        // Two on the same spot part evenly about it.
+        let pair = PeripheralIndicatorRing.spread([0.2, 0.2], spacing: spacing, within: -1.4...1.4)
+        XCTAssertEqual(pair[0], -0.05, accuracy: 1e-6)
+        XCTAssertEqual(pair[1], 0.45, accuracy: 1e-6)
+        // Pushed against the end of the half ring, they stack back from it.
+        let atEnd = PeripheralIndicatorRing.spread([1.4, 1.4, 1.4], spacing: spacing, within: -1.4...1.4)
+        for (value, expected) in zip(atEnd, [Float(0.4), 0.9, 1.4]) { XCTAssertEqual(value, expected, accuracy: 1e-6) }
+    }
+
+    func testFistingNeedsOneFistHeldAndLetsGoWhenItOpens() {
+        var gesture = FistingGesture()
+        let fist = makeClosedFist(wrist: SIMD3(0.15, 1.1, -0.4))
+        let open = makeOpenPalm(wrist: SIMD3(-0.15, 1.1, -0.4))
+        func step(_ left: HandJointSample?, _ right: HandJointSample?, at time: TimeInterval,
+                  armList: HandSide? = nil, turntable: Bool = false) -> HandSide? {
+            gesture.update(left: left, right: right, armListHand: armList, isTurntableGrabbed: turntable,
+                           isDraggingWindow: false, timestamp: time)?.side
+        }
+        XCTAssertNil(step(open, fist, at: 0))
+        XCTAssertNil(step(open, fist, at: 0.1))
+        XCTAssertEqual(step(open, fist, at: FistingGesture.holdDuration + 0.01), .right)
+        XCTAssertEqual(step(nil, fist, at: 1), .right)
+        // Opening the fist lets the ring go.
+        XCTAssertNil(step(open, open, at: 1.1))
+        XCTAssertNil(step(open, open, at: 2))
+
+        // Either hand.
+        XCTAssertNil(step(fist, open, at: 3))
+        XCTAssertEqual(step(fist, open, at: 3.3), .left)
+    }
+
+    func testFistingGivesWayToTheTurntableAndTheArmList() {
+        var gesture = FistingGesture()
+        let fist = makeClosedFist(wrist: SIMD3(0.15, 1.1, -0.4))
+        let open = makeOpenPalm(wrist: SIMD3(-0.15, 1.1, -0.4))
+        func step(_ left: HandSample, _ right: HandSample, at time: TimeInterval,
+                  armList: HandSide? = nil, turntable: Bool = false) -> HandSide? {
+            gesture.update(left: left == .fist ? fist : open, right: right == .fist ? fist : open,
+                           armListHand: armList, isTurntableGrabbed: turntable,
+                           isDraggingWindow: false, timestamp: time)?.side
+        }
+
+        // Two fists closing a moment apart are the turntable: no ring on the way.
+        XCTAssertNil(step(.open, .fist, at: 0))
+        XCTAssertNil(step(.fist, .fist, at: 0.1, turntable: true))
+        XCTAssertNil(step(.fist, .fist, at: 1, turntable: true))
+        // The turntable lets go as the left opens; the right fist still closed forms no ring...
+        XCTAssertNil(step(.open, .fist, at: 1.1))
+        XCTAssertNil(step(.open, .fist, at: 2))
+        // ...until it opens and closes again.
+        XCTAssertNil(step(.open, .open, at: 2.1))
+        XCTAssertNil(step(.open, .fist, at: 2.2))
+        XCTAssertEqual(step(.open, .fist, at: 2.5), .right)
+
+        // A second fist arriving hands over to the turntable at once.
+        XCTAssertNil(step(.fist, .fist, at: 2.6))
+        XCTAssertNil(step(.open, .open, at: 3))
+
+        // Closing the hand that was showing the arm list puts the list away; no ring.
+        XCTAssertNil(step(.open, .open, at: 4, armList: .right))
+        XCTAssertNil(step(.open, .fist, at: 4.2))
+        XCTAssertNil(step(.open, .fist, at: 5))
+        // Opened and closed again, it is fisting.
+        XCTAssertNil(step(.open, .open, at: 5.5))
+        XCTAssertNil(step(.open, .fist, at: 6.2))
+        XCTAssertEqual(step(.open, .fist, at: 6.5), .right)
+    }
+
+    private enum HandSample { case open, fist }
 
     func testIndicatorMovesSmoothlyAndChangesSidesOnlyWhileInvisible() {
         var animator = PeripheralIndicatorAnimator()
@@ -847,6 +1057,82 @@ final class VisionSpatialTests: XCTestCase {
         defaults.set(14.0, forKey: ImmersiveFollowSpring.indicators.defaultsKey)
         XCTAssertEqual(ImmersiveFollowSpring.indicators.stiffness(in: defaults), 14)
         XCTAssertEqual(ImmersiveFollowSpring.hud.stiffness(in: defaults), ImmersiveFollowSpring.hud.defaultStiffness)
+    }
+
+    @MainActor
+    func testDraggedHUDOffsetIsRememberedAcrossVisitsAndRelaunches() throws {
+        let suite = "hud-offset-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Never dragged: a new visit keeps the default spot.
+        let neverDragged = SpatialTurntableController()
+        neverDragged.restoreSpotlightHUDOffset(from: defaults)
+        XCTAssertEqual(neverDragged.spotlightHUDOffset, SpatialTurntableController.defaultSpotlightHUDOffset)
+
+        // Dragged up and to the right, then the visit ends.
+        let visit = SpatialTurntableController()
+        let dragged = SIMD3<Float>(0.32, 0.12, -0.95)
+        visit.setSpotlightHUDOffset(dragged)
+        visit.saveSpotlightHUDOffset(in: defaults)
+
+        // The next visit, or the next launch (a new controller reading the same stored settings),
+        // puts it back where it was dragged, relative to the head.
+        let nextVisit = SpatialTurntableController()
+        XCTAssertEqual(nextVisit.spotlightHUDOffset, SpatialTurntableController.defaultSpotlightHUDOffset)
+        nextVisit.restoreSpotlightHUDOffset(from: defaults)
+        XCTAssertLessThan(simd_distance(nextVisit.spotlightHUDOffset, dragged), 1e-6)
+    }
+
+    // MARK: - Level With The Floor
+
+    /// A head at eye height, turned `yaw`, tilted `pitch` (positive up) and rolled `roll`
+    /// (positive leaning left), in degrees.
+    private func makeRolledHead(yaw: Float, pitch: Float, roll: Float) -> simd_float4x4 {
+        let radians = Float.pi / 180
+        var head = simd_float4x4(
+            simd_quatf(angle: yaw * radians, axis: SIMD3(0, 1, 0))
+                * simd_quatf(angle: pitch * radians, axis: SIMD3(1, 0, 0))
+                * simd_quatf(angle: roll * radians, axis: SIMD3(0, 0, 1))
+        )
+        head.columns.3 = SIMD4(0.2, 1.5, -0.3, 1)
+        return head
+    }
+
+    /// How far a panel in `frame` with `orientation` leans: the climb of its sideways axis.
+    private func lean(of orientation: simd_quatf, in frame: simd_float4x4) -> Float {
+        let world = frame * SIMD4(orientation.act(SIMD3(1, 0, 0)), 0)
+        return asin(min(max(world.y, -1), 1))
+    }
+
+    func testHUDAndIndicatorsStayLevelWhenTheHeadRolls() {
+        for (yaw, pitch, roll) in [(Float(0), Float(0), Float(25)), (40, -30, -20), (-120, 35, 40), (10, 70, 15)] {
+            let head = makeRolledHead(yaw: yaw, pitch: pitch, roll: roll)
+            let leveled = HeadSpace.leveled(head)
+            // Still where the head is, looking where it looks, but not rolled.
+            XCTAssertEqual(simd_distance(leveled.columns.3, head.columns.3), 0, accuracy: 1e-6)
+            XCTAssertLessThan(simd_distance(leveled.columns.2, head.columns.2), 1e-4)
+            XCTAssertEqual(leveled.columns.0.y, 0, accuracy: 1e-5)
+
+            // Every HUD and indicator position, in the leveled head frame and in the rolled head
+            // frame itself: level, and facing the head.
+            let positions = [
+                SpatialTurntableController.defaultSpotlightHUDOffset,
+                SIMD3<Float>(0.32, 0.12, -0.95),
+                HeadSpace.point(at: SIMD2(-PeripheralIndicatorLayout.edgeAzimuth, 0.2), distance: 1),
+                HeadSpace.point(at: SIMD2(PeripheralIndicatorLayout.edgeAzimuth, -0.3), distance: 1),
+                HeadSpace.point(at: SIMD2(0.1, -0.4), distance: 0.45)
+            ]
+            for frame in [leveled, head] {
+                for position in positions {
+                    let orientation = HeadSpace.levelOrientationFacingHead(from: position, in: frame)
+                    XCTAssertEqual(lean(of: orientation, in: frame), 0, accuracy: 1e-4, "yaw \(yaw) pitch \(pitch) roll \(roll)")
+                    let front = frame * SIMD4(orientation.act(SIMD3(0, 0, 1)), 0)
+                    let toHead = simd_normalize(frame.columns.3 - frame * SIMD4(position, 1))
+                    XCTAssertEqual(simd_dot(front, toHead), 1, accuracy: 1e-4)
+                }
+            }
+        }
     }
 
     // MARK: - Palm Arm List
