@@ -52,6 +52,32 @@ private final class ImmersiveChatPanelState {
     }
 }
 
+/// Where each chat window was left in the Immersive Space, kept across visits and launches: its
+/// center in the space's own coordinates (the space starts where the user stands) and its size.
+private enum ImmersiveChatLayoutStore {
+    struct Placement {
+        var position: SIMD3<Float>
+        var size: CGSize
+    }
+
+    private static let key = "immersiveChatLayout.v1"
+
+    static func load() -> [String: Placement] {
+        let stored = UserDefaults.standard.dictionary(forKey: key) as? [String: [Double]] ?? [:]
+        return stored.compactMapValues { v in
+            guard v.count == 5 else { return nil }
+            return Placement(position: SIMD3(Float(v[0]), Float(v[1]), Float(v[2])), size: CGSize(width: v[3], height: v[4]))
+        }
+    }
+
+    static func save(_ placements: [String: Placement]) {
+        let stored = placements.mapValues { p in
+            [Double(p.position.x), Double(p.position.y), Double(p.position.z), p.size.width, p.size.height]
+        }
+        UserDefaults.standard.set(stored, forKey: key)
+    }
+}
+
 /// A popover the message field asked for, with the frame of its button in the window.
 private struct ImmersiveChatPopover {
     let id = UUID()
@@ -83,6 +109,13 @@ private final class ImmersiveSceneRig {
     var updateSubscription: EventSubscription?
     var hasArrangedWindows = false
     var activeDrag: ActiveSpatialDrag?
+    /// Saved chat window placements, read when the visit starts and updated as windows settle.
+    var chatLayout: [String: ImmersiveChatLayoutStore.Placement] = [:]
+    /// Whether the turntable was turning or swinging a window in front at the last frame.
+    var wasTurntableMoving = false
+    /// The eye height chat windows tilt toward, from the head when the windows were last arranged
+    /// or a window was last dragged.
+    var facingEyeHeight = SpatialTurntableController.defaultEyeHeight
 
     /// The panels' views hold the workspace's state, which holds this rig: without letting go of
     /// them here, each visit would keep its whole scene alive.
@@ -173,6 +206,7 @@ struct ImmersiveWorkspaceView: View {
             trackingCoordinator.start()
         }
         .onDisappear {
+            saveChatLayout()
             trackingCoordinator.stop()
             trackingCoordinator.onTurntableYawDelta = nil
             turntableController.windows = []
@@ -250,6 +284,8 @@ struct ImmersiveWorkspaceView: View {
 
         applySceneTransforms()
 
+        rig.chatLayout = ImmersiveChatLayoutStore.load()
+
         rig.updateSubscription?.cancel()
         rig.updateSubscription = content.subscribe(to: SceneEvents.Update.self) { event in
             handleFrameUpdate(deltaTime: Float(event.deltaTime))
@@ -276,6 +312,10 @@ struct ImmersiveWorkspaceView: View {
         turntableController.step(deltaTime: deltaTime)
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
+
+        let turntableMoving = turntableController.isTurntableGrabbed || turntableController.isAnimatingFocus
+        if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
+        rig.wasTurntableMoving = turntableMoving
     }
 
     /// Springs the HUD's and the indicators' heads toward the tracked head, each as tight as set.
@@ -323,6 +363,7 @@ struct ImmersiveWorkspaceView: View {
     }
 
     private func arrangeWindowsOnEntry() {
+        rig.facingEyeHeight = eyeHeight()
         turntableController.arrangeAroundHead(
             agentIDs: model.openChatIDsByRecentUse,
             headTransform: trackingCoordinator.headTransform
@@ -346,8 +387,36 @@ struct ImmersiveWorkspaceView: View {
         for window in turntableController.windows {
             guard let entity = rig.chatPanelEntities[window.agentID] else { continue }
             entity.position = window.localPosition
-            entity.orientation = simd_quatf(angle: window.localYaw, axis: SIMD3<Float>(0, 1, 0))
+            entity.orientation = chatWindowOrientation(window)
         }
+    }
+
+    /// Turns a chat window toward the turntable's center, and tilts it toward the eyes when it is
+    /// above or below them, as standard windows do.
+    private func chatWindowOrientation(_ window: SpatialChatWindow) -> simd_quatf {
+        let p = window.localPosition
+        let pitch = atan2(p.y - rig.facingEyeHeight, max(hypot(p.x, p.z), 0.001))
+        return simd_quatf(angle: window.localYaw, axis: SIMD3<Float>(0, 1, 0))
+            * simd_quatf(angle: pitch, axis: SIMD3<Float>(1, 0, 0))
+    }
+
+    /// The height of the eyes above the floor, read the way the turntable reads it when it places
+    /// windows: a head reported lower than 0.4 m is taken as untracked.
+    private func eyeHeight() -> Float {
+        let headY = trackingCoordinator.headTransform.columns.3.y
+        return headY > 0.4 ? headY : SpatialTurntableController.defaultEyeHeight
+    }
+
+    /// Saves where the open chat windows are now, in the space's coordinates, with their sizes.
+    private func saveChatLayout() {
+        guard rig.hasArrangedWindows else { return }
+        for window in turntableController.windows {
+            rig.chatLayout[window.agentID] = ImmersiveChatLayoutStore.Placement(
+                position: turntableController.worldPosition(for: window),
+                size: rig.chatPanelStates[window.agentID]?.size ?? Self.chatWindowSize
+            )
+        }
+        ImmersiveChatLayoutStore.save(rig.chatLayout)
     }
 
     /// Turns a panel at a head-space position so its front faces the head.
@@ -375,7 +444,7 @@ struct ImmersiveWorkspaceView: View {
                 agentID: window.agentID,
                 panel: SpatialPanel(
                     transform: turntableController.turntableWorldTransform * Transform(
-                        rotation: simd_quatf(angle: window.localYaw, axis: SIMD3(0, 1, 0)),
+                        rotation: chatWindowOrientation(window),
                         translation: window.localPosition
                     ).matrix,
                     lower: extents.lower,
@@ -442,16 +511,30 @@ struct ImmersiveWorkspaceView: View {
         for window in turntableController.windows {
             if let existing = rig.chatPanelEntities[window.agentID] {
                 existing.position = window.localPosition
-                existing.orientation = simd_quatf(angle: window.localYaw, axis: SIMD3<Float>(0, 1, 0))
+                existing.orientation = chatWindowOrientation(window)
                 continue
+            }
+
+            // A window left somewhere on an earlier visit goes back there, at its size.
+            var window = window
+            let saved = rig.chatLayout[window.agentID]
+            if let saved, !window.hasCustomPlacement {
+                let local = turntableController.turntableWorldTransform.inverse * SIMD4(saved.position, 1)
+                turntableController.moveWindow(
+                    agentID: window.agentID,
+                    toLocalPosition: SIMD3(local.x, local.y, local.z),
+                    headTransform: trackingCoordinator.headTransform
+                )
+                window = turntableController.window(for: window.agentID) ?? window
             }
 
             let container = Entity()
             container.name = "chat-panel-\(window.agentID)"
             container.position = window.localPosition
-            container.orientation = simd_quatf(angle: window.localYaw, axis: SIMD3<Float>(0, 1, 0))
+            container.orientation = chatWindowOrientation(window)
 
-            let state = rig.chatPanelStates[window.agentID] ?? ImmersiveChatPanelState(size: Self.chatWindowSize)
+            let state = rig.chatPanelStates[window.agentID]
+                ?? ImmersiveChatPanelState(size: saved?.size ?? Self.chatWindowSize)
             rig.chatPanelStates[window.agentID] = state
             addChatPanel(to: container, agentID: window.agentID, state: state)
             rig.turntableRoot.addChild(container)
@@ -673,6 +756,10 @@ struct ImmersiveWorkspaceView: View {
                 }
             }
             .onEnded { _ in
+                switch rig.activeDrag {
+                case .chatWindow, .chatResize: saveChatLayout()
+                default: break
+                }
                 rig.activeDrag = nil
                 turntableController.draggingWindowAgentID = nil
                 trackingCoordinator.isDraggingIndividualWindow = false
@@ -705,6 +792,7 @@ struct ImmersiveWorkspaceView: View {
             )
             turntableController.draggingWindowAgentID = agentID
             trackingCoordinator.isDraggingIndividualWindow = true
+            rig.facingEyeHeight = eyeHeight()
             model.recordWindowInteraction(for: agentID)
 
             let delta = currentPoint - startGesturePoint
