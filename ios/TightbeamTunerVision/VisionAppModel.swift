@@ -146,6 +146,11 @@ final class VisionAppModel {
         return .none
     }
 
+    /// Each open chat window's flame, for telling when one catches fire.
+    var openChatFlameStates: [String: ChatFlameState] {
+        Dictionary(openChatIDs.map { ($0, flameState(for: $0)) }, uniquingKeysWith: { first, _ in first })
+    }
+
     func openAgent(_ agent: Agent) {
         knownAgentNames[agent.id] = agent.name
         store.select(agent)

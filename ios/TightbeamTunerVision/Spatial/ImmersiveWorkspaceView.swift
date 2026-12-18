@@ -223,6 +223,10 @@ struct ImmersiveWorkspaceView: View {
         .onChange(of: model.pendingFocusAgentID) { _, _ in
             consumePendingFocusIfNeeded()
         }
+        // A window catching fire whooshes from where it is in the room.
+        .onChange(of: model.openChatFlameStates) { old, new in
+            FlameWhoosh.shared.soundIgnitions(from: old, to: new, windows: rig.chatPanelEntities)
+        }
     }
 
     // MARK: - Scene Assembly
