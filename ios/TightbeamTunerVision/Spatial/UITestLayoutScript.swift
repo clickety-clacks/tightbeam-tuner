@@ -14,9 +14,9 @@ struct UITestLayoutScript {
     enum Act: Equatable {
         case nothing
         case open
-        /// The opened window, dragged `turn` radians to the right around the user from where it
-        /// opened and brought nearer by `near` (`1` is as far as it opened).
-        case drag(turn: Float, near: Float)
+        /// The opened window, dragged this share of the way from where it opened to right in front
+        /// of its nearest neighbour.
+        case drag(over: Float)
         case letGo
         case fists(left: SIMD3<Float>, right: SIMD3<Float>)
     }
@@ -27,8 +27,7 @@ struct UITestLayoutScript {
         case ..<4: return .nothing
         case ..<8: return .open
         case ..<14:
-            let out = ramp(8, 9.5) - ramp(11.5, 13)
-            return .drag(turn: -0.6 * out, near: 1 - 0.35 * out)
+            return .drag(over: ramp(8, 9.5) - ramp(11.5, 13))
         case ..<16: return .letGo
         case ..<21.5:
             let turn = 0.5 * ramp(16.5, 18)
@@ -53,6 +52,7 @@ struct UITestLayoutScript {
     private var time: Float = 0
     private var opened: String?
     private var openedAt = SIMD3<Float>.zero
+    private var neighbourAt = SIMD3<Float>.zero
 
     /// Advances the script a frame, before the frame's tracking is read.
     @MainActor
@@ -65,15 +65,21 @@ struct UITestLayoutScript {
             tracking.setUITestHands(left: nil, right: nil)
         case .open:
             if opened == nil { opened = model.openBrowser(page).windowKey }
-        case .drag(let turn, let near):
+        case .drag(let share):
             guard let opened else { return }
             if turntable.window(for: opened)?.activity == .resting {
                 turntable.beginDrag(agentID: opened)
                 openedAt = turntable.window(for: opened)?.localPosition ?? .zero
+                neighbourAt = turntable.windows.filter { $0.agentID != opened }.map(\.localPosition)
+                    .min { simd_distance($0, openedAt) < simd_distance($1, openedAt) } ?? openedAt
             }
             let eye = turntable.localEyePoint(from: head)
-            let around = simd_quatf(angle: -turn, axis: SIMD3(0, 1, 0)).act(openedAt - eye)
-            turntable.moveWindow(agentID: opened, toLocalPosition: eye + around * near, headTransform: head)
+            let from = openedAt - eye, to = neighbourAt - eye
+            let turn = simd_slerp(simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), simd_quatf(from: simd_normalize(from), to: simd_normalize(to)), share)
+            // Nearer than the neighbour, the window hides all of it.
+            let distance = simd_mix(simd_length(from), 0.6 * simd_length(to), share)
+            let position = eye + turn.act(simd_normalize(from)) * distance
+            turntable.moveWindow(agentID: opened, toLocalPosition: position, headTransform: head)
         case .letGo:
             turntable.endHandMoves()
         case .fists(let left, let right):
