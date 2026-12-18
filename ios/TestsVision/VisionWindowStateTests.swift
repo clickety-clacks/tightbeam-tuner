@@ -92,7 +92,7 @@ final class VisionWindowStateTests: XCTestCase {
                 headTransform: head
             )
             let dragged = try XCTUnwrap(controller.window(for: window.agentID)).localPosition
-            controller.endHandMove(agentID: window.agentID)
+            controller.endHandMoves()
             settle(controller, seconds: 1, head: head)
             XCTAssertEqual(simd_distance(try XCTUnwrap(controller.window(for: window.agentID)).localPosition, dragged), 0,
                            accuracy: 1e-5, "\(window.agentID) did not stay where it was dragged", file: file, line: line)
@@ -172,7 +172,7 @@ final class VisionWindowStateTests: XCTestCase {
         controller.moveWindow(agentID: "b", toLocalPosition: target, headTransform: startHead)
         settle(controller, seconds: 1, head: startHead)
         XCTAssertEqual(simd_distance(try XCTUnwrap(controller.window(for: "b")).localPosition, target), 0, accuracy: 1e-5)
-        controller.endHandMove(agentID: "b")
+        controller.endHandMoves()
         try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
     }
 
@@ -189,6 +189,72 @@ final class VisionWindowStateTests: XCTestCase {
         let pivot = SIMD3<Float>(0, 0, 0)
         let expected = pivot + simd_quatf(angle: 0.6, axis: SIMD3(0, 1, 0)).act(before - pivot)
         XCTAssertEqual(simd_distance(try world(controller, "a"), expected), 0, accuracy: 1e-3, "turned with the others")
+        try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
+    }
+
+    func testTheIndicatorHoldingACarryStaysInTheSceneUntilThePinchEnds() throws {
+        let (controller, _) = openWorkspace(["a", "b", "c"])
+        try pickUp(controller, "b", head: startHead)
+        // The window's old spot comes into view, so its indicator and another fade from the layout.
+        XCTAssertEqual(controller.indicatorsToRemove(["a", "b"]), ["a"], "the pinch on b's indicator can still end")
+        controller.releaseCarry(agentID: "b", hand: handPoint(startHead))
+        XCTAssertEqual(Set(controller.indicatorsToRemove(["a", "b"])), ["a", "b"])
+    }
+
+    func testADragTheSystemCancelsLetsTheWindowGoWhereItIs() throws {
+        let (controller, entities) = openWorkspace(["a", "b"])
+        controller.beginDrag(agentID: "a")
+        XCTAssertTrue(controller.isHoldingWindowByHand, "the fists wait while a bar is held")
+        let target = try XCTUnwrap(controller.window(for: "a")).localPosition + SIMD3(0.2, 0, 0)
+        controller.moveWindow(agentID: "a", toLocalPosition: target, headTransform: startHead)
+        // No onEnded: the workspace sees the drag's state reset and lets go the same way.
+        controller.endHandMoves()
+        XCTAssertFalse(controller.isHoldingWindowByHand)
+        XCTAssertEqual(simd_distance(try XCTUnwrap(controller.window(for: "a")).localPosition, target), 0, accuracy: 1e-5)
+        try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
+    }
+
+    func testADragWhoseEndNeverArrivesIsLetGoByTheNextDrag() throws {
+        let (controller, entities) = openWorkspace(["a", "b"])
+        controller.beginDrag(agentID: "a")
+        let target = try XCTUnwrap(controller.window(for: "a")).localPosition + SIMD3(0.2, 0, 0)
+        controller.moveWindow(agentID: "a", toLocalPosition: target, headTransform: startHead)
+        // The drag of a ends with no end reaching the workspace: a is still held.
+        XCTAssertTrue(controller.isHoldingWindowByHand)
+        // The next drag, of another window, puts a down where it was left.
+        controller.beginDrag(agentID: "b")
+        XCTAssertEqual(try XCTUnwrap(controller.window(for: "a")).activity, .resting)
+        XCTAssertEqual(simd_distance(try XCTUnwrap(controller.window(for: "a")).localPosition, target), 0, accuracy: 1e-5)
+        controller.endHandMoves()
+        try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
+    }
+
+    func testAResizeWhoseEndNeverArrivesIsLetGoWhenAnotherDragEnds() throws {
+        let (controller, entities) = openWorkspace(["a", "b"])
+        controller.beginResize(agentID: "a")
+        // Its end is lost. Any later drag's end (here the search field's, which holds no window)
+        // lets go of every held window, so the fists can take the turntable again.
+        controller.endHandMoves()
+        XCTAssertFalse(controller.isHoldingWindowByHand)
+        try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
+    }
+
+    func testAWindowOpenedWhileTheFistsHoldTheTurntableIsPushedWithTheOthers() throws {
+        let (controller, entities) = openWorkspace(["a"])
+        let headPoint = SIMD3<Float>(0, 1.4, 0)
+        controller.beginTwoHandGrab(headTransform: startHead)
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 1.5, headTransform: startHead)
+        settle(controller, seconds: 2, head: startHead)
+        controller.syncOpenWindows(agentIDs: ["a", "new"], headTransform: startHead)
+        let opened = try world(controller, "new")
+        controller.step(deltaTime: 1.0 / 90)
+        XCTAssertEqual(simd_distance(try world(controller, "new"), opened), 0, accuracy: 1e-3, "no jump as it joins")
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 1.0, headTransform: startHead)
+        settle(controller, seconds: 2, head: startHead)
+        XCTAssertEqual(simd_distance(try world(controller, "new"), headPoint),
+                       simd_distance(opened, headPoint) / 1.5, accuracy: 1e-3, "pulled in with the others")
+        controller.endTwoHandGrab()
+        settle(controller, head: startHead)
         try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
     }
 
@@ -217,7 +283,7 @@ final class VisionWindowStateTests: XCTestCase {
         XCTAssertTrue(controller.beginResize(agentID: "a"))
         XCTAssertTrue(controller.isHoldingWindowByHand)
         assertAllOnTurntable(controller, entities)
-        controller.endHandMove(agentID: "a")
+        controller.endHandMoves()
         try assertAllRestingDraggableAndTurning(controller, entities, head: head)
 
         // Carried out of an indicator (or out of a fisting ring, which is the same pinch), and
@@ -288,9 +354,10 @@ final class VisionWindowStateTests: XCTestCase {
         let pool = ["a", "b", "c", "d", "browser-1", "browser-2"]
         let (controller, entities) = openWorkspace(["a", "b"])
         var head = startHead
-        // What the test's hands are doing.
-        var dragging: String?
-        var resizing: String?
+        // What the test's hands are doing. One drag at a time holds a window by its bar or a corner.
+        var held: String?
+        // A window whose drag ended without its end reaching the workspace.
+        var lost: String?
         var pinching: String?
         var grabbing = false
         var grabRotation: Float = 0
@@ -298,8 +365,8 @@ final class VisionWindowStateTests: XCTestCase {
         func open() -> [String] { controller.windows.map(\.agentID) }
         func any() -> String? { open().randomElement(using: &rng) }
         func forget(_ closed: Set<String>) {
-            if let id = dragging, closed.contains(id) { dragging = nil }
-            if let id = resizing, closed.contains(id) { resizing = nil }
+            if let id = held, closed.contains(id) { held = nil }
+            if let id = lost, closed.contains(id) { lost = nil }
             if let id = pinching, closed.contains(id) { pinching = nil }
         }
 
@@ -311,40 +378,30 @@ final class VisionWindowStateTests: XCTestCase {
                 let next = pool.filter { _ in Bool.random(using: &rng) }
                 forget(Set(open()).subtracting(next))
                 controller.syncOpenWindows(agentIDs: next, headTransform: head)
-            case 1:
-                if dragging == nil, let id = any() {
-                    controller.beginDrag(agentID: id)
+            case 1, 4:
+                if held == nil, let id = any() {
+                    if Bool.random(using: &rng) { controller.beginDrag(agentID: id) } else { controller.beginResize(agentID: id) }
                     if pinching == id { pinching = nil }
-                    if resizing == id { resizing = nil }
-                    dragging = id
+                    held = id
+                    lost = nil
                 }
             case 2:
-                if let id = dragging, let window = controller.window(for: id) {
+                if let id = held, let window = controller.window(for: id), window.activity == .dragging {
                     let offset = SIMD3<Float>(.random(in: -0.2...0.2, using: &rng), .random(in: -0.2...0.2, using: &rng), .random(in: -0.2...0.2, using: &rng))
                     controller.moveWindow(agentID: id, toLocalPosition: window.localPosition + offset, headTransform: head)
                 }
             case 3:
-                if let id = dragging { controller.endHandMove(agentID: id); dragging = nil }
-            case 4:
-                if resizing == nil, let id = any() {
-                    controller.beginResize(agentID: id)
-                    if pinching == id { pinching = nil }
-                    if dragging == id { dragging = nil }
-                    resizing = id
-                }
+                if held != nil { controller.endHandMoves(); held = nil; lost = nil }
             case 5:
-                if let id = resizing { controller.endHandMove(agentID: id); resizing = nil }
+                // The drag ends but its end never reaches the workspace.
+                if let id = held { lost = id; held = nil }
             case 6:
                 if pinching == nil, !grabbing, let id = any(), let window = controller.window(for: id) {
                     let began = controller.beginCarry(
                         agentID: id, flagSize: CGSize(width: 0.1, height: 0.03), pointsLeft: Bool.random(using: &rng),
                         grabOffset: .zero, hand: controller.worldPosition(for: window)
                     )
-                    if began {
-                        pinching = id
-                        if dragging == id { dragging = nil }
-                        if resizing == id { resizing = nil }
-                    }
+                    if began { pinching = id }
                 }
             case 7:
                 if let id = pinching { controller.moveCarry(agentID: id, hand: handPoint(head, ahead: .random(in: 0.5...1.2, using: &rng), side: .random(in: -0.5...0.5, using: &rng))) }
@@ -387,7 +444,7 @@ final class VisionWindowStateTests: XCTestCase {
                     if grabbing { controller.endTwoHandGrab(); grabbing = false }
                     controller.windows = []
                     entities.removeAll()
-                    dragging = nil; resizing = nil; pinching = nil
+                    held = nil; lost = nil; pinching = nil
                     controller.arrangeAroundHead(agentIDs: Array(pool.prefix(Int.random(in: 0...pool.count, using: &rng))), headTransform: head)
                 }
             }
@@ -396,13 +453,15 @@ final class VisionWindowStateTests: XCTestCase {
                 controller.stepCarries(deltaTime: 1.0 / 90, headTransform: head, indicatorCenter: { _ in nil })
             }
 
-            // Always: on the turntable, and held only by a hand that is holding it.
+            // Always: on the turntable, at most one window held by hand, and held only by a hand
+            // that is holding it or by a drag whose end was lost.
             assertAllOnTurntable(controller, entities)
+            XCTAssertLessThanOrEqual(controller.windows.filter { $0.activity.isHeldByHand }.count, 1, context)
             for window in controller.windows {
                 switch window.activity {
                 case .resting: break
-                case .dragging: XCTAssertEqual(dragging, window.agentID, context)
-                case .resizing: XCTAssertEqual(resizing, window.agentID, context)
+                case .dragging, .resizing:
+                    XCTAssertTrue(held == window.agentID || lost == window.agentID, context)
                 case .carried(let carry):
                     if carry.phase == .carrying { XCTAssertEqual(pinching, window.agentID, context) }
                 }
@@ -410,8 +469,11 @@ final class VisionWindowStateTests: XCTestCase {
         }
 
         // Once every hand lets go and things settle, everything rests on the turntable.
-        if let id = dragging { controller.endHandMove(agentID: id) }
-        if let id = resizing { controller.endHandMove(agentID: id) }
+        // A later drag lets go of a lost one; its own end lets go of it.
+        if held != nil || lost != nil {
+            if held == nil, let id = any() { controller.beginDrag(agentID: id) }
+            controller.endHandMoves()
+        }
         if let id = pinching { controller.releaseCarry(agentID: id) }
         if grabbing { controller.endTwoHandGrab() }
         settle(controller, head: head)

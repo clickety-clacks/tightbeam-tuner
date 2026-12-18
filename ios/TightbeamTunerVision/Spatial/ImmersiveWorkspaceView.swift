@@ -182,6 +182,9 @@ struct ImmersiveWorkspaceView: View {
     @State private var turntableController = SpatialTurntableController()
     @State private var trackingCoordinator = SpatialTrackingCoordinator()
     @State private var rig = ImmersiveSceneRig()
+    /// True while the window bar, corner or search field drag is live; it resets however the drag
+    /// ends, including when the system cancels it without `onEnded`.
+    @GestureState private var isSpatialDragging = false
 
     private static let chatWindowSize = CGSize(width: 680, height: 760)
     /// UI tests hold a fist closed in front of the head, since the simulator tracks no hands.
@@ -226,6 +229,10 @@ struct ImmersiveWorkspaceView: View {
             applySceneTransforms()
         }
         .gesture(spatialDragGesture)
+        .onChange(of: isSpatialDragging) { _, dragging in
+            // Cancelled by the system: the window is let go where it is, as if the hand opened.
+            if !dragging { finishSpatialDrag() }
+        }
         .onAppear {
             model.isImmersiveActive = true
             trackingCoordinator.onTwoHandGrab = { event in
@@ -596,7 +603,9 @@ struct ImmersiveWorkspaceView: View {
         updateGatherBadges(deltaTime: deltaTime)
 
         var removed: [String] = []
-        for (agentID, indicator) in rig.indicatorEntities where rig.indicatorAnimator.items[agentID] == nil {
+        let faded = rig.indicatorEntities.keys.filter { rig.indicatorAnimator.items[$0] == nil }
+        for agentID in turntableController.indicatorsToRemove(faded) {
+            guard let indicator = rig.indicatorEntities[agentID] else { continue }
             indicator.entity.removeFromParent()
             rig.indicatorEntities[agentID] = nil
             rig.indicatorOpacityOverride[agentID] = nil
@@ -1200,6 +1209,7 @@ struct ImmersiveWorkspaceView: View {
     private var spatialDragGesture: some Gesture {
         DragGesture(minimumDistance: 0)
             .targetedToAnyEntity()
+            .updating($isSpatialDragging) { _, dragging, _ in dragging = true }
             .onChanged { value in
                 guard let target = value.entity.components[SpatialDragTargetComponent.self] else {
                     return
@@ -1214,17 +1224,20 @@ struct ImmersiveWorkspaceView: View {
                     handleSpotlightHUDDrag(value: value)
                 }
             }
-            .onEnded { _ in
-                switch rig.activeDrag {
-                case .chatWindow(let agentID, _, _), .chatResize(let agentID, _, _):
-                    turntableController.endHandMove(agentID: agentID)
-                    saveChatLayout()
-                case .spotlightHUD: turntableController.saveSpotlightHUDOffset()
-                default: break
-                }
-                rig.activeDrag = nil
-                trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand
-            }
+            .onEnded { _ in finishSpatialDrag() }
+    }
+
+    /// Lets go of whatever the drag held, when the hand opens or the system cancels the drag.
+    private func finishSpatialDrag() {
+        switch rig.activeDrag {
+        case .chatWindow, .chatResize: saveChatLayout()
+        case .spotlightHUD: turntableController.saveSpotlightHUDOffset()
+        case nil: break
+        }
+        // Every held window, not only this drag's: an earlier drag whose end never came is let go too.
+        turntableController.endHandMoves()
+        rig.activeDrag = nil
+        trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand
     }
 
     private func handleChatWindowDrag(

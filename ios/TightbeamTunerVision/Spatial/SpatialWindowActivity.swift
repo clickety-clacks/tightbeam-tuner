@@ -10,7 +10,9 @@ import simd
 ///
 /// - `resting` → `dragging` (`beginDrag`), `resizing` (`beginResize`), or `carried(.carrying)`
 ///   (`beginCarry`).
-/// - `dragging` or `resizing` → `resting` when the hand lets go (`endHandMove`).
+/// - `dragging` or `resizing` → `resting` when the hand lets go of any drag (`endHandMoves`), or
+///   when the hand takes another window by its bar or a corner: one window is held by hand at a
+///   time, so a drag whose end never arrived is let go by the next drag or the next drag's end.
 /// - `carried(.carrying)` → `carried(.placing)` when the pinch opens (`releaseCarry`), when the
 ///   indicator holding the pinch is taken away (`indicatorsRemoved`), or when both hands close into
 ///   fists (`beginTwoHandGrab`): a hand in a fist is not pinching.
