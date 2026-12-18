@@ -569,6 +569,7 @@ struct ImmersiveWorkspaceView: View {
             armListHand: rig.palmDetector.shownHand,
             isTurntableGrabbed: trackingCoordinator.isTwoHandFistEngaged,
             isDraggingWindow: turntableController.draggingWindowAgentID != nil,
+            isCarryingFromIndicator: rig.carry != nil,
             timestamp: CACurrentMediaTime()
         )
         let fistInHead: SIMD3<Float>? = fist.map { fist in

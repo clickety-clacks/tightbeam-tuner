@@ -12,6 +12,8 @@ import simd
 ///   after the turntable lets go does not form a ring until it opens and closes again.
 /// - A hand that showed the arm list within `armListGrace` before closing does not form a ring
 ///   until it opens and closes again.
+/// - Dragging a window lets the ring go, except a window carried out of one of the ring's own
+///   indicators by a long pinch: the ring stays round the fist until the fist opens.
 struct FistingGesture: Sendable {
     /// How long one fist must be held, with the other hand open, before the ring forms.
     static let holdDuration: TimeInterval = 0.25
@@ -48,6 +50,7 @@ struct FistingGesture: Sendable {
         armListHand: HandSide?,
         isTurntableGrabbed: Bool,
         isDraggingWindow: Bool,
+        isCarryingFromIndicator: Bool = false,
         timestamp: TimeInterval
     ) -> (side: HandSide, hand: HandJointSample)? {
         if let armListHand { armListLastShown[armListHand] = timestamp }
@@ -61,8 +64,9 @@ struct FistingGesture: Sendable {
         }
         wasClosed = Set(closed.keys)
 
-        // Two fists are the turntable's.
-        if isTurntableGrabbed || closed.count == 2 || isDraggingWindow {
+        // Two fists are the turntable's. A window carried out of the ring keeps the ring.
+        let carryKeepsRing = isCarryingFromIndicator && engagedHand != nil
+        if isTurntableGrabbed || closed.count == 2 || (isDraggingWindow && !carryKeepsRing) {
             engagedHand = nil
             candidate = nil
             ignoredUntilOpen.formUnion(closed.keys)
@@ -72,6 +76,12 @@ struct FistingGesture: Sendable {
         if let engagedHand {
             if let hand = closed[engagedHand] { return (engagedHand, hand) }
             self.engagedHand = nil
+        }
+        // No new ring while a window is being moved.
+        if isDraggingWindow {
+            candidate = nil
+            ignoredUntilOpen.formUnion(closed.keys)
+            return nil
         }
 
         guard let entry = closed.first, !ignoredUntilOpen.contains(entry.key) else {
