@@ -57,6 +57,47 @@ struct SpatialChatWindow: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Brings the search field down on its spring while matches are listed above it, only as far as the
+/// whole list needs to stay inside the top of the view, and back up as they go. The place the field
+/// was dragged to stays as it is.
+struct SearchListDrop: Sendable {
+    /// How far the matches reach above the field's center, in meters: `0` with none.
+    var listReach: Float = 0
+    /// How far down the field is now, in radians at the head.
+    private var angle: Float = 0
+    /// The same spring the field follows the head on, moving `angle` along x.
+    private var spring = SpringPoseFollower(stiffness: ImmersiveFollowSpring.hud.defaultStiffness)
+
+    init() { pickUp() }
+
+    /// How far down a field at `offset` from the head must come for its list to end in view.
+    static func needed(at offset: SIMD3<Float>, listReach: Float) -> Float {
+        guard listReach > 0 else { return 0 }
+        // The field faces the head, so its list rises square to the line of sight.
+        let list = atan(listReach / simd_length(offset))
+        return max(HeadSpace.angles(of: offset).y + list - PeripheralIndicatorLayout.viewHalfAngles.y, 0)
+    }
+
+    mutating func step(from offset: SIMD3<Float>, stiffness: Float, deltaTime: Float) {
+        var target = matrix_identity_float4x4
+        target.columns.3.x = Self.needed(at: offset, listReach: listReach)
+        spring.stiffness = stiffness
+        angle = spring.step(toward: target, deltaTime: deltaTime).columns.3.x
+    }
+
+    /// A hand took the field where it is drawn: that is its place now, and nothing is left to ease.
+    mutating func pickUp() {
+        angle = 0
+        spring.snap(to: matrix_identity_float4x4)
+    }
+
+    /// Where a field dragged to `offset` is drawn: as far from the head, and as much lower in view.
+    func place(_ offset: SIMD3<Float>) -> SIMD3<Float> {
+        guard angle != 0 else { return offset }
+        return HeadSpace.point(at: HeadSpace.angles(of: offset) - SIMD2(0, angle), distance: simd_length(offset))
+    }
+}
+
 /// Deterministic state and 3D math controller for the immersive turntable, individual chat window
 /// placement, focus-rotation animation, and head-anchored Spotlight HUD offset.
 @MainActor
