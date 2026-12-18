@@ -60,6 +60,7 @@
 		A898A70BCBF35BB65EBE73B9 /* Crypto in Frameworks */ = {isa = PBXBuildFile; productRef = A64048008F0DE7B8D4C4FCD8 /* Crypto */; };
 		A981B0BA13B464004DF743BE /* ConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A981DB7748C7BCB960FCC7E9 /* ConnectionTests.swift */; };
 		A9F9EB7DE84A5BC0377C7C3F /* PeripheralIndicatorLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BA7834E6789DBCB5879198C /* PeripheralIndicatorLayout.swift */; };
+		AA48FEA9C5593CC79F3BEE29 /* ChatZoomKeyUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DBB6D011D380CF707104B45 /* ChatZoomKeyUITests.swift */; };
 		ABBBDB1B2AB2C57E40F84348 /* SpringPoseFollower.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA1021F18124CDF64FC213D0 /* SpringPoseFollower.swift */; };
 		BFD33986031B52EFA16F83F3 /* Replied.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF57441B6732A2AF8915BA63 /* Replied.swift */; };
 		C0A111621DAC966D7FDE41E3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E849A636E74EE986F0D51A87 /* Assets.xcassets */; };
@@ -130,6 +131,7 @@
 		51A223A372FEA4339231AA77 /* RosterCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RosterCacheTests.swift; sourceTree = "<group>"; };
 		524E1EEAAADD1F4C358AE0CD /* FlameHaloView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlameHaloView.swift; sourceTree = "<group>"; };
 		53D3923635A58ACEFD594A57 /* ChatHostBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHostBridge.swift; sourceTree = "<group>"; };
+		6DBB6D011D380CF707104B45 /* ChatZoomKeyUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatZoomKeyUITests.swift; sourceTree = "<group>"; };
 		6E5C99F34C2EB0117B642314 /* RepliedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepliedTests.swift; sourceTree = "<group>"; };
 		757EA37424EB39858CDF2560 /* TwoHandFistTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TwoHandFistTracker.swift; sourceTree = "<group>"; };
 		7917D2A64E4B69A3DE3BB76E /* SpatialTurntableController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialTurntableController.swift; sourceTree = "<group>"; };
@@ -321,6 +323,7 @@
 		DDE40E8385A387EAFF74C649 /* UITests */ = {
 			isa = PBXGroup;
 			children = (
+				6DBB6D011D380CF707104B45 /* ChatZoomKeyUITests.swift */,
 				3824BC949999392959A7B65D /* ComposerReturnKeyUITests.swift */,
 			);
 			path = UITests;
@@ -558,6 +561,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AA48FEA9C5593CC79F3BEE29 /* ChatZoomKeyUITests.swift in Sources */,
 				2E95B1C72DAAE4C299269530 /* ComposerReturnKeyUITests.swift in Sources */,
 				DAC125331267F11FE0DF31CE /* UITestChat.swift in Sources */,
 			);
