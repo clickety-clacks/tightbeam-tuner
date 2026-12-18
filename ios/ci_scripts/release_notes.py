@@ -236,8 +236,26 @@ def _default_source() -> Path:
     return Path(__file__).resolve().parent.parent / "TightbeamTuner" / "ReleaseNotes.swift"
 
 
-def _default_current_source() -> Path:
-    return Path(__file__).resolve().parent.parent / "TightbeamTuner" / "CurrentBuildReleaseNote.json"
+def _default_notes_directory() -> Path:
+    return Path(__file__).resolve().parent.parent / "TightbeamTuner" / "ReleaseNotes"
+
+
+def note_files(source_path: Path) -> list[Path]:
+    """The per-build notes in a directory, oldest first. A file stands for itself."""
+    if not source_path.is_dir():
+        return [source_path]
+    files = sorted(
+        (path for path in source_path.glob("*.json") if path.stem.isdigit()),
+        key=lambda path: int(path.stem),
+    )
+    if not files:
+        raise ReleaseNoteError("no release-note files are recorded")
+    return files
+
+
+def _note_file_for(source_path: Path, build_number: int) -> Path:
+    exact = source_path / f"{build_number}.json"
+    return exact if exact.is_file() else note_files(source_path)[-1]
 
 
 def _note_from_data(
@@ -318,8 +336,17 @@ def validate_premerge_note(
     pr_description: str | None = None,
 ) -> Note:
     """Require an author-bound note newer than both the base and shipped history."""
-    note, _ = load_current_note(source_path)
-    base_note, _ = load_current_note(base_note_path)
+    head_notes = [load_current_note(path)[0] for path in note_files(source_path)]
+    base_notes = [load_current_note(path)[0] for path in note_files(base_note_path)]
+    note, base_note = head_notes[-1], base_notes[-1]
+    if source_path.is_dir():
+        # Settings > Release Notes is these files, so a build's note has to outlive the next one.
+        missing = {entry.build for entry in base_notes} - {entry.build for entry in head_notes}
+        if missing:
+            raise ReleaseNoteError(
+                "release notes already recorded must stay; missing build "
+                + ", ".join(str(build) for build in sorted(missing))
+            )
     if note.build <= 0:
         raise ReleaseNoteError("current-build release note is not bound to a numbered build")
 
@@ -402,7 +429,7 @@ def note_for_build(source_path: Path, history_path: Path, build_number: int) -> 
         pass
 
     try:
-        current, _ = load_current_note(source_path)
+        current, _ = load_current_note(_note_file_for(source_path, build_number))
     except ReleaseNoteError:
         raise
 
@@ -498,7 +525,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("validate", "render", "premerge"))
     parser.add_argument("--build-number", type=int)
-    parser.add_argument("--source", type=Path, default=_default_current_source())
+    parser.add_argument("--source", type=Path, default=_default_notes_directory())
     parser.add_argument("--history", type=Path, default=_default_source())
     parser.add_argument("--base-note", type=Path)
     parser.add_argument("--require-pr-provenance", action="store_true")

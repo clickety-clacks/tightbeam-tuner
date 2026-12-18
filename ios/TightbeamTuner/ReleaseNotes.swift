@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// What changed in each release, newest first. Each build number identifies the app build
-/// associated with that entry.
+/// associated with that entry. From build 86 on, each build's note is its own file in the
+/// ReleaseNotes folder; `history` holds the builds before that.
 enum ReleaseNotes {
     static let history: [ReleaseNote] = [
         ReleaseNote(version: "1.0", build: 85, date: "November 26, 2026", items: [
@@ -366,15 +367,14 @@ enum ReleaseNotes {
 
     private static let lastSeenKey = "releaseNotesLastSeenBuild"
 
-    /// The notes for the device Tuner runs on.
-    /// The bundled author-written note is included only when it names this exact build.
-    /// Local development keeps an unnumbered draft out of the release list.
+    /// The notes for the device Tuner runs on: every build's own file up to the installed build,
+    /// then the history above.
     @MainActor static var all: [ReleaseNote] {
-        notes(including: currentBuildNote(), for: .current)
+        notes(including: bundled.filter { $0.build <= currentBuild }, for: .current)
     }
 
-    static func notes(including currentBuildNote: ReleaseNote?, for platform: ReleaseNote.Platform) -> [ReleaseNote] {
-        ([currentBuildNote].compactMap { $0 } + history)
+    static func notes(including bundled: [ReleaseNote], for platform: ReleaseNote.Platform) -> [ReleaseNote] {
+        (bundled + history)
             .filter { platform != .vision || $0.build > 85 } // Earlier builds had no Vision Pro app.
             .map { $0.items(for: platform) }
             .sorted { $0.build > $1.build }
@@ -385,23 +385,15 @@ enum ReleaseNotes {
     }
 
     @MainActor static var currentCompatibilityStatement: String? {
-        compatibilityStatement(in: currentBuildNote()?.items(for: .current))
+        compatibilityStatement(in: all.first { $0.build == currentBuild })
     }
 
-    private static func currentBuildNote(bundle: Bundle = .main) -> ReleaseNote? {
-        guard
-            let url = bundle.url(forResource: "CurrentBuildReleaseNote", withExtension: "json"),
-            let data = try? Data(contentsOf: url),
-            let note = try? JSONDecoder().decode(ReleaseNote.self, from: data),
-            note.build > 0,
-            note.build == currentBuild,
-            note.build > (history.map(\.build).max() ?? 0),
-            !note.items.isEmpty
-        else {
-            return nil
+    /// The ReleaseNotes folder: one file per build, added by the release that ships it.
+    private static let bundled: [ReleaseNote] =
+        (Bundle.main.urls(forResourcesWithExtension: "json", subdirectory: "ReleaseNotes") ?? []).compactMap {
+            guard let data = try? Data(contentsOf: $0) else { return nil }
+            return try? JSONDecoder().decode(ReleaseNote.self, from: data)
         }
-        return note
-    }
 
     static var currentBuild: Int {
 #if DEBUG

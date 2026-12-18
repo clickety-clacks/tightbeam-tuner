@@ -1,0 +1,27 @@
+{
+  "version": "1.0",
+  "build": 92,
+  "date": "December 9, 2026",
+  "items": [
+    {
+      "symbol": "info.circle",
+      "title": "See the agent's harness, model and effort",
+      "detail": "Tap the connection dot beside the message field to see the agent's harness, model and effort along with its connection details. They follow the agent list, so a switch to another harness or model shows the next time you open the details."
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open an agent's chat and tap the connection dot. Check that Harness, Model and Effort match the agent's caption in the agent list. Switch the agent to another model or harness, then open the details again and check they show the new values."
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.17 or Chat v0.1.127."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

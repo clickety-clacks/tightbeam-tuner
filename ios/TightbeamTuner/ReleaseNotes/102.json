@@ -36,13 +36,13 @@
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Pinch and hold an indicator to pull out its window, place it, then drag it and turn the turntable with both fists. Make one fist to gather the indicators: check the fade, the white ring, the wind sound and the name badges as you turn your head, then open your hand. Search for an agent and raise your arm for Recents, watching the lists move in and out. Try dragging the search bar very low.",
+      "detail": "On Vision Pro, pinch and hold an indicator to pull out its window, place it, then drag it and turn the turntable with both fists. Make one fist to gather the indicators: check the fade, the white ring, the wind sound and the name badges as you turn your head, then open your hand. Search for an agent and raise your arm for Recents, watching the lists move in and out. Try dragging the search bar very low.",
       "platforms": ["vision"]
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "This build changes only Tuner for Vision Pro. Open a few chats and check that everything works as before.",
+      "detail": "On iPhone and iPad, nothing should change.",
       "platforms": ["iphone", "ipad"]
     },
     {
@@ -53,7 +53,7 @@
     {
       "symbol": "exclamationmark.triangle",
       "title": "Breaking changes",
-      "detail": "A search bar you had placed below the indicator band moves up to the band's lower edge.",
+      "detail": "On Vision Pro, a search bar you had placed below the indicator band moves up to the band's lower edge.",
       "platforms": ["vision"]
     },
     {

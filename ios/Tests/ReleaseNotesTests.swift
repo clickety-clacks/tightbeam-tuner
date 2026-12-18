@@ -32,22 +32,22 @@ final class ReleaseNotesTests: XCTestCase {
             ]}
             """.utf8))
         func titles(_ platform: ReleaseNote.Platform) -> [String]? {
-            ReleaseNotes.notes(including: note, for: platform).first?.items.map(\.title)
+            ReleaseNotes.notes(including: [note], for: platform).first?.items.map(\.title)
         }
 
         XCTAssertEqual(titles(.iphone), ["Common", "Phone", "Both"])
         XCTAssertEqual(titles(.ipad), ["Common", "Tablet", "Both"])
         XCTAssertEqual(titles(.vision), ["Common", "Headset"])
         // The history predates the Vision Pro app.
-        XCTAssertEqual(ReleaseNotes.notes(including: note, for: .vision).map(\.build), [987654])
-        XCTAssertEqual(ReleaseNotes.notes(including: note, for: .ipad).count, ReleaseNotes.history.count + 1)
+        XCTAssertEqual(ReleaseNotes.notes(including: [note], for: .vision).map(\.build), [987654])
+        XCTAssertEqual(ReleaseNotes.notes(including: [note], for: .ipad).count, ReleaseNotes.history.count + 1)
     }
 
     func testBoundCurrentBuildNoteParticipatesInFirstLaunchSelection() {
         let current = ReleaseNote(version: "1.0", build: 987654, date: "November 11, 2026", items: [
             .init(symbol: "text.bubble", title: "Current release", detail: "Current details.")
         ])
-        let notes = ReleaseNotes.notes(including: current, for: .iphone)
+        let notes = ReleaseNotes.notes(including: [current], for: .iphone)
 
         let unseen = ReleaseNotes.unseenNotes(
             in: notes,

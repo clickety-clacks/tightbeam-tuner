@@ -1,5 +1,6 @@
 import json
 import plistlib
+import shutil
 from contextlib import redirect_stderr
 from io import StringIO
 import tempfile
@@ -18,7 +19,7 @@ class ExactReleaseNoteSelectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.history_source = release_notes._default_source()
-        cls.current_source = release_notes._default_current_source()
+        cls.current_source = release_notes.note_files(release_notes._default_notes_directory())[-1]
         cls.history = release_notes.load_notes(cls.history_source)
 
     def _draft_copy(self, root):
@@ -838,6 +839,30 @@ class ExactReleaseNoteSelectionTests(unittest.TestCase):
             source.write_text(json.dumps(tagged), encoding="utf-8")
             with self.assertRaisesRegex(release_notes.ReleaseNoteError, "unrecognized platforms"):
                 release_notes.validate_premerge_note(source, self.history_source, base_note)
+
+    def test_the_next_builds_note_joins_the_recorded_ones(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            base, head = root / "base", root / "head"
+            for directory in (base, head):
+                shutil.copytree(release_notes._default_notes_directory(), directory)
+            latest = release_notes.note_files(base)[-1]
+            following = json.loads(latest.read_text(encoding="utf-8"))
+            following["build"] += 1
+            added = head / f"{following['build']}.json"
+            added.write_text(json.dumps(following), encoding="utf-8")
+
+            note = release_notes.validate_premerge_note(head, self.history_source, base)
+            self.assertEqual(note.build, following["build"])
+            for build in (86, following["build"] - 1, following["build"]):
+                self.assertEqual(release_notes.note_for_build(head, self.history_source, build).build, build)
+            with self.assertRaises(release_notes.ReleaseNoteError):
+                release_notes.note_for_build(head, self.history_source, following["build"] + 1)
+
+            # Reusing the last build's file instead of adding one would drop that build.
+            (head / latest.name).unlink()
+            with self.assertRaisesRegex(release_notes.ReleaseNoteError, f"missing build {latest.stem}"):
+                release_notes.validate_premerge_note(head, self.history_source, base)
 
     def test_render_rejects_an_exported_ipa_with_a_different_bundle_build(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

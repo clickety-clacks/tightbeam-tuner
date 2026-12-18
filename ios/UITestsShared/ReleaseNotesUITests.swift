@@ -1,7 +1,7 @@
 import XCTest
 
-/// After an update, What's New and Settings show the current note's items for this device and the
-/// common ones, and none of the items for other platforms.
+/// After an update, What's New lists the builds since Tuner was last opened and Settings lists
+/// every build, each with this device's items and the common ones, and none for other platforms.
 @MainActor
 final class ReleaseNotesUITests: XCTestCase {
     private struct Note: Decodable {
@@ -10,7 +10,9 @@ final class ReleaseNotesUITests: XCTestCase {
             let detail: String
             let platforms: [String]?
         }
+        let version: String
         let build: Int
+        let date: String
         let items: [Item]
     }
 
@@ -22,26 +24,40 @@ final class ReleaseNotesUITests: XCTestCase {
 #endif
     }
 
+    private func items(_ note: Note) -> [Note.Item] {
+        note.items.filter { $0.platforms?.contains(platform) ?? true }
+    }
+
     func testNotesShowOnlyThisPlatformsItems() throws {
         continueAfterFailure = false
-        let source = URL(filePath: #filePath).deletingLastPathComponent()
-            .appending(path: "../TightbeamTuner/CurrentBuildReleaseNote.json")
-        let note = try JSONDecoder().decode(Note.self, from: Data(contentsOf: source))
-        let shown = note.items.filter { $0.platforms?.contains(platform) ?? true }
-        let hidden = note.items.filter { !($0.platforms?.contains(platform) ?? true) }
+        let folder = URL(filePath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "TightbeamTuner/ReleaseNotes")
+        let notes = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+            .map { try JSONDecoder().decode(Note.self, from: Data(contentsOf: $0)) }
+            .sorted { $0.build > $1.build }
+        let current = try XCTUnwrap(notes.first)
+        let lastSeen = current.build - 4
+        let shownDetails = Set(notes.flatMap(items).map(\.detail))
+        let hiddenDetails = Set(notes.flatMap(\.items).map(\.detail)).subtracting(shownDetails)
+        XCTAssertFalse(hiddenDetails.isEmpty)
 
         let app = XCUIApplication()
         app.launchArguments += UITestChat.seededDefaults()
-        // Updated from the build before this note's.
-        app.launchArguments += ["-releaseNotesLastSeenBuild", String(note.build - 1)]
-        app.launchEnvironment["TUNER_UITEST_BUILD"] = String(note.build)
+        app.launchArguments += ["-releaseNotesLastSeenBuild", String(lastSeen)]
+        app.launchEnvironment["TUNER_UITEST_BUILD"] = String(current.build)
         app.launch()
         defer { app.terminate() }
+        let hidden = app.staticTexts.matching(NSPredicate(format: "label IN %@", Array(hiddenDetails)))
 
         let done = app.buttons["Continue"]
         XCTAssertTrue(done.waitForExistence(timeout: 30), "What's New did not open")
-        for item in shown { XCTAssertTrue(text(item.detail, in: app).exists, "Missing: \(item.title)") }
-        for item in hidden { XCTAssertFalse(text(item.detail, in: app).exists, "Not for \(platform): \(item.title)") }
+        for note in notes {
+            for item in items(note) where note.build > lastSeen {
+                XCTAssertTrue(text(item.detail, in: app).exists, "Missing: \(note.build) \(item.title)")
+            }
+        }
+        XCTAssertEqual(hidden.count, 0, "What's New shows another platform's items")
         attachScreenshot(of: app, named: "whats-new-\(platform)")
         done.tap()
 
@@ -50,20 +66,19 @@ final class ReleaseNotesUITests: XCTestCase {
         if !app.buttons["Settings"].waitForExistence(timeout: 5), sidebar.exists { sidebar.tap() }
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
         app.buttons["Settings"].tap()
-        let compatibility = try XCTUnwrap(shown.first { $0.title == "Compatibility" })
+        let compatibility = try XCTUnwrap(items(current).first { $0.title == "Compatibility" })
         let releaseNotes = app.buttons["Release Notes"]
         scroll(app, to: releaseNotes)
         XCTAssertTrue(app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", compatibility.detail)).firstMatch.exists)
         releaseNotes.tap()
         XCTAssertTrue(app.navigationBars["Release Notes"].waitForExistence(timeout: 10))
-        for item in shown {
-            scroll(app, to: text(item.detail, in: app))
-            for other in hidden {
-                XCTAssertFalse(text(other.detail, in: app).exists, "Not for \(platform): \(other.title)")
-            }
+        for (index, note) in notes.enumerated() {
+            scroll(app, to: text("\(note.version) (\(note.build)) · \(note.date)", in: app))
+            if index % 3 == 0 { attachScreenshot(of: app, named: "release-notes-\(platform)-\(note.build)") }
+            for item in items(note) { scroll(app, to: text(item.detail, in: app)) }
+            XCTAssertEqual(hidden.count, 0, "Release Notes shows another platform's items near \(note.build)")
         }
-        attachScreenshot(of: app, named: "release-notes-\(platform)")
     }
 
     /// Details are longer than the 128 characters an element subscript accepts.
@@ -72,7 +87,7 @@ final class ReleaseNotesUITests: XCTestCase {
     }
 
     private func scroll(_ app: XCUIApplication, to element: XCUIElement) {
-        for _ in 0..<12 where !(element.exists && element.isHittable) { app.swipeUp() }
+        for _ in 0..<12 where !element.exists { app.swipeUp(velocity: .slow) }
         XCTAssertTrue(element.exists, "Not found: \(element)")
     }
 

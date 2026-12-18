@@ -1,0 +1,22 @@
+{
+  "version": "1.0",
+  "build": 88,
+  "date": "December 1, 2026",
+  "items": [
+    {
+      "symbol": "text.bubble",
+      "title": "Running model in the message field",
+      "detail": "The native message field shows the agent name and its reported running model when Chat provides one."
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "No version-specific compatibility is verified for this build. It has not been verified with Tightbeam CLI 0.1.17 or Chat v0.1.136."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
