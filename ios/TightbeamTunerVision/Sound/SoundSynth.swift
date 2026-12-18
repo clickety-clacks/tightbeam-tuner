@@ -249,6 +249,32 @@ enum SoundSynth {
         return mix.map { Float($0 * scale) }
     }
 
+    /// `samples` as a 16-bit mono WAV file.
+    static func wav(_ samples: [Float]) -> Data {
+        var data = Data()
+        func append<T: FixedWidthInteger>(_ value: T) {
+            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+        }
+        let rate = UInt32(sampleRate)
+        let bytes = UInt32(samples.count * 2)
+        data.append(contentsOf: Array("RIFF".utf8))
+        append(36 + bytes)
+        data.append(contentsOf: Array("WAVEfmt ".utf8))
+        append(UInt32(16))
+        append(UInt16(1))
+        append(UInt16(1))
+        append(rate)
+        append(rate * 2)
+        append(UInt16(2))
+        append(UInt16(16))
+        data.append(contentsOf: Array("data".utf8))
+        append(bytes)
+        for sample in samples {
+            append(Int16((max(-1, min(1, sample)) * 32767).rounded()))
+        }
+        return data
+    }
+
     private static func render(
         _ layer: SoundLayer,
         take: Take,

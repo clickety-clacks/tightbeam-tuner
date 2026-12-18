@@ -66,7 +66,7 @@ final class FlameWhooshTests: XCTestCase {
         let engine = SoundEngine(output: { sound, entity, gain in
             XCTAssertEqual(sound, .flameWhump)
             XCTAssertEqual(gain, 1)
-            played.append(entity)
+            if let entity { played.append(entity) }
         })
         var states = model.openChatFlameStates
         func step(_ change: () throws -> Void) rethrows -> [Entity] {

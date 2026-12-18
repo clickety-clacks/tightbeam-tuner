@@ -104,17 +104,19 @@ final class SoundEngineTests: XCTestCase {
     /// Every sound is low and quiet, starts from silence and ends in it.
     func testEverySoundIsLowAndQuietAndStartsAndEndsSilent() {
         for sound in TunerSound.allCases {
-            XCTAssertEqual(sound.patch.peak, TunerSound.peak)
+            // The list swooshes sound several at a time, so each is quieter and a little higher.
+            let subtle = sound == .listIn || sound == .listOut
+            XCTAssertEqual(sound.patch.peak, subtle ? TunerSound.subtlePeak : TunerSound.peak)
             XCTAssertEqual(sound.patch.variation, TunerSound.variation)
             for seed in UInt64(1)...6 {
                 let take = render(sound, seed: seed)
-                // -14 dBFS, give or take the level variation.
-                XCTAssertLessThan(SoundMeasure.peak(take), 0.23, "\(sound)")
+                // -14 dBFS, or -24 for the swooshes, give or take the level variation.
+                XCTAssertLessThan(SoundMeasure.peak(take), sound.patch.peak * 1.13, "\(sound)")
                 let power = SoundMeasure.spectrum(take[...], at: SoundMeasure.bins)
                 let total = power.reduce(0, +)
                 let centroid = zip(SoundMeasure.bins, power).reduce(0) { $0 + $1.0 * $1.1 } / total
                 let above1k = zip(SoundMeasure.bins, power).reduce(0) { $0 + ($1.0 > 1000 ? $1.1 : 0) } / total
-                XCTAssertLessThan(centroid, 400, "\(sound) sits too high")
+                XCTAssertLessThan(centroid, subtle ? 600 : 400, "\(sound) sits too high")
                 XCTAssertLessThan(above1k, 0.05, "\(sound) hisses")
                 XCTAssertLessThan(abs(take[0]), 0.002, "\(sound) starts with a click")
                 XCTAssertLessThan(abs(take[take.count - 1]), 0.0005, "\(sound) ends with a click")
@@ -140,6 +142,18 @@ final class SoundEngineTests: XCTestCase {
             XCTAssertGreaterThan(climb(gather), 1.4, "gather take \(seed) does not climb")
             XCTAssertLessThan(climb(release), 0.9, "release take \(seed) does not fall")
             XCTAssertGreaterThan(loudestStretch(gather), loudestStretch(release), "take \(seed)")
+            // The list swooshes are the same two gestures made small: in climbs, out falls, both
+            // shorter, quieter and higher than the wind they come from.
+            let listIn = render(.listIn, seed: seed)
+            let listOut = render(.listOut, seed: seed)
+            XCTAssertGreaterThan(climb(listIn), 1.15, "list in take \(seed) does not climb")
+            XCTAssertLessThan(climb(listOut), 0.9, "list out take \(seed) does not fall")
+            XCTAssertLessThan(listIn.count, gather.count / 2 + gather.count / 4)
+            XCTAssertLessThan(listOut.count, release.count / 2)
+            XCTAssertLessThan(SoundMeasure.peak(listIn), SoundMeasure.peak(gather) / 2)
+            XCTAssertLessThan(SoundMeasure.peak(listOut), SoundMeasure.peak(release) / 2)
+            XCTAssertGreaterThan(SoundMeasure.centroid(listIn[...]), SoundMeasure.centroid(gather[...]))
+            XCTAssertGreaterThan(SoundMeasure.centroid(listOut[...]), SoundMeasure.centroid(release[...]))
             XCTAssertLessThanOrEqual(loudestStretch(whump), 1, "take \(seed)")
             // The wind is air from end to end: higher than the whump, whose weight is its thud.
             XCTAssertGreaterThan(SoundMeasure.centroid(gather[...]), SoundMeasure.centroid(whump[...]), "take \(seed)")
@@ -162,6 +176,24 @@ final class SoundEngineTests: XCTestCase {
         // A source that is one of several is quieter by its gain.
         let quiet = try samples(try XCTUnwrap(engine.take(of: .gather, gain: 0.5)))
         XCTAssertLessThan(SoundMeasure.peak(quiet), 0.23 * 0.5)
+    }
+
+    /// With no entity to play from, as in the Shared Space, a take plays from the app's window: a
+    /// new mono take each time.
+    func testAPlayWithNoEntityPlaysANewTakeFromTheWindow() async throws {
+        let engine = SoundEngine()
+        var lengths: Set<TimeInterval> = []
+        for sound in [TunerSound.listIn, .listOut, .listIn, .listOut] {
+            let played = await engine.playFromWindow(sound).value
+            let player = try XCTUnwrap(played, "\(sound)")
+            XCTAssertEqual(player.numberOfChannels, 1)
+            XCTAssertEqual(player.format.sampleRate, SoundSynth.sampleRate)
+            let patch = sound.patch
+            XCTAssertEqual(player.duration, patch.duration, accuracy: patch.duration * patch.variation.time + 0.001)
+            lengths.insert(player.duration)
+            player.stop()
+        }
+        XCTAssertGreaterThan(lengths.count, 2)
     }
 
     /// A play is a spatial point source on its entity: a take just synthesized, heard from where
@@ -192,7 +224,7 @@ final class SoundEngineTests: XCTestCase {
 
     /// Each tap sounds once, from the indicator it was played on.
     func testEachPlayGoesToTheEntityItWasPlayedOn() {
-        var played: [(sound: TunerSound, entity: Entity)] = []
+        var played: [(sound: TunerSound, entity: Entity?)] = []
         let engine = SoundEngine(output: { sound, entity, _ in played.append((sound, entity)) })
         let left = Entity()
         let right = Entity()

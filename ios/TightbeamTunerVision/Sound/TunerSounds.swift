@@ -8,7 +8,8 @@ import Foundation
 /// - All are made of the same two things in different amounts: a soft tone that slides in pitch
 ///   as it sounds, and air, which is noise filtered low. The bonk is nearly all tone, the wind
 ///   nearly all air, the whump both.
-/// - All reach the same quiet peak, start without a click and die away to silence.
+/// - All reach the same quiet peak, start without a click and die away to silence. The list
+///   swooshes, which sound many at a time, are quieter still.
 /// - Each play varies by the same small amounts.
 enum TunerSound: String, CaseIterable, Sendable {
     /// A chat window catching fire, or its flame turning green as its agent answers: a gas grill
@@ -20,11 +21,18 @@ enum TunerSound: String, CaseIterable, Sendable {
     case gather
     /// The indicators let go as the fist opens: the same wind breathed back out.
     case release
+    /// A list item flying in to its place, out of the search field or the arm: a small swoosh up.
+    case listIn
+    /// A list item flying back out: the same small swoosh, down.
+    case listOut
 
     /// The family's root note, in hertz.
     static let root: Double = 50
     /// Every sound's loudest sample: -14 dBFS, quiet under the system's spatial mix.
     static let peak: Double = 0.2
+    /// The list swooshes' loudest sample: -24 dBFS. A list's items fly one after another, so
+    /// several swooshes sound at once, and together they should stay under the other sounds.
+    static let subtlePeak: Double = 0.06
     /// How much each play of a sound differs from the last: enough to hear it is alive, too
     /// little to hear it as a different sound.
     static let variation = SoundVariation(pitch: 0.6, time: 0.07, filter: 1.5, level: 1, balance: 1.5)
@@ -193,6 +201,89 @@ enum TunerSound: String, CaseIterable, Sendable {
                         ),
                         level: 0.2,
                         envelope: SoundEnvelope(attack: 0.04, decay: 0.22)
+                    ),
+                ],
+                variation: Self.variation
+            )
+
+        case .listIn:
+            // The gather's wind made small for a small thing: a short band of air an octave or so
+            // above it that swells and climbs as the item flies to its place, over a faint tone
+            // climbing between the bonk's two pitches.
+            return SoundPatch(
+                name: rawValue,
+                duration: 0.36,
+                peak: Self.subtlePeak,
+                contour: nil,
+                fade: 0.1,
+                layers: [
+                    SoundLayer(
+                        name: "air",
+                        source: .noise(
+                            filter: .bandPass(resonance: 1.8, steep: true),
+                            frequency: .rising(from: 5 * root, to: 9 * root, over: 0.18)
+                        ),
+                        level: 1,
+                        envelope: SoundEnvelope(attack: 0.07, swell: 1.2, decay: 0.07)
+                    ),
+                    SoundLayer(
+                        name: "breath",
+                        source: .noise(
+                            filter: .bandPass(resonance: 1.2, steep: true),
+                            frequency: .rising(from: 10 * root, to: 16 * root, over: 0.18)
+                        ),
+                        level: 0.25,
+                        envelope: SoundEnvelope(attack: 0.08, swell: 1.2, decay: 0.05)
+                    ),
+                    SoundLayer(
+                        name: "undertone",
+                        source: .tone(
+                            pitch: .rising(from: 3 * root, to: 3.8 * root, over: 0.15),
+                            harmonics: [.init(multiple: 3, level: 0.2)]
+                        ),
+                        level: 0.12,
+                        envelope: SoundEnvelope(attack: 0.05, decay: 0.07)
+                    ),
+                ],
+                variation: Self.variation
+            )
+
+        case .listOut:
+            // The release made small: the same band starts at once and falls as the item flies
+            // back, its faint tone dropping as the bonk's does.
+            return SoundPatch(
+                name: rawValue,
+                duration: 0.32,
+                peak: Self.subtlePeak,
+                contour: nil,
+                fade: 0.1,
+                layers: [
+                    SoundLayer(
+                        name: "air",
+                        source: .noise(
+                            filter: .bandPass(resonance: 1.5, steep: true),
+                            frequency: .settling(from: 9 * root, to: 4.5 * root, over: 0.09)
+                        ),
+                        level: 1,
+                        envelope: SoundEnvelope(attack: 0.025, decay: 0.08)
+                    ),
+                    SoundLayer(
+                        name: "breath",
+                        source: .noise(
+                            filter: .bandPass(resonance: 1.1, steep: true),
+                            frequency: .settling(from: 16 * root, to: 8 * root, over: 0.09)
+                        ),
+                        level: 0.25,
+                        envelope: SoundEnvelope(attack: 0.025, decay: 0.06)
+                    ),
+                    SoundLayer(
+                        name: "undertone",
+                        source: .tone(
+                            pitch: .settling(from: 3.8 * root, to: 3 * root, over: 0.06),
+                            harmonics: [.init(multiple: 3, level: 0.2)]
+                        ),
+                        level: 0.12,
+                        envelope: SoundEnvelope(attack: 0.02, decay: 0.08)
                     ),
                 ],
                 variation: Self.variation

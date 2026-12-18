@@ -28,7 +28,7 @@ final class FistingSoundTests: XCTestCase {
     /// as the Immersive Space does, with the head at the origin: three indicators in sight and one
     /// whose window is in view.
     func testEachIndicatorInSightSoundsFromItselfAsItTravelsToTheFistAndBack() throws {
-        var played: [(sound: TunerSound, entity: Entity, gain: Double)] = []
+        var played: [(sound: TunerSound, entity: Entity?, gain: Double)] = []
         let engine = SoundEngine(output: { played.append(($0, $1, $2)) })
         var gesture = FistingGesture()
         var animator = PeripheralIndicatorAnimator()
