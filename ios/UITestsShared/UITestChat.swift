@@ -7,9 +7,10 @@ enum UITestChat {
     static let agentName = "Copy Test Agent"
     static let replyText = "Copyable reply from the agent"
 
-    /// A complete connection and a cached roster with one agent, so the app opens straight to its
-    /// agent list. The roster refresh itself fails, which leaves the cached agents in place.
-    static func seededDefaults() -> [String] {
+    /// A complete connection and a cached roster with one agent, and any `extraAgentNames`, so the
+    /// app opens straight to its agent list. The roster refresh itself fails, which leaves the
+    /// cached agents in place.
+    static func seededDefaults(extraAgentNames: [String] = []) -> [String] {
         let connection: [String: Any] = [
             "chatServer": "https://chat.invalid",
             "gateway": "http://127.0.0.1:9",
@@ -23,7 +24,10 @@ enum UITestChat {
         let roster: [String: Any] = [
             "schemaVersion": 1,
             "connection": connection,
-            "agents": [["sessionKey": "s_uitest", "displayName": agentName, "state": "active", "archetype": "generic"]],
+            "agents": ([agentName] + extraAgentNames).enumerated().map { index, name in
+                ["sessionKey": index == 0 ? "s_uitest" : "s_uitest\(index + 1)", "displayName": name,
+                 "state": "active", "archetype": "generic"]
+            },
         ]
         func plistData(_ object: Any) -> String {
             let data = try! JSONSerialization.data(withJSONObject: object)

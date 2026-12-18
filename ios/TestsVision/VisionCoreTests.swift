@@ -257,6 +257,52 @@ final class VisionCoreTests: XCTestCase {
         try await waitUntil { bridge.webView == nil }
     }
 
+    /// Command-plus, Command-minus and Command-0 change the zoom of every open chat page together
+    /// and keep it for pages opened later. The visionOS simulator drops the Command key, so the
+    /// keys themselves are tested on iPad (ChatZoomKeyUITests).
+    func testKeyboardZoomReachesEveryOpenChatPageAndIsKept() async throws {
+        UserDefaults.standard.removeObject(forKey: "chatPageZoom")
+        defer { UserDefaults.standard.removeObject(forKey: "chatPageZoom") }
+        var pages: [WKWebView] = []
+        var windows: [UIWindow] = []
+        for name in ["one", "two"] {
+            let url = try XCTUnwrap(URL(string: "https://chat.example.test/\(name)"))
+            let bridge = ChatHostBridge(chatURL: url)
+            let window = try makeWindow()
+            window.rootViewController = UIHostingController(rootView: ChatWebView(url: url, reloadToken: 0, bridge: bridge))
+            window.isHidden = false
+            windows.append(window)
+            try await waitUntil { bridge.webView != nil }
+            pages.append(try XCTUnwrap(bridge.webView))
+        }
+        XCTAssertEqual(pages.map(\.pageZoom), [1, 1])
+
+        ChatWebView.Coordinator.changePageZoom(.zoomIn)
+        XCTAssertEqual(pages.map(\.pageZoom), [1.15, 1.15])
+        ChatWebView.Coordinator.changePageZoom(.zoomOut)
+        ChatWebView.Coordinator.changePageZoom(.zoomOut)
+        XCTAssertEqual(pages.map(\.pageZoom), [0.85, 0.85])
+        ChatWebView.Coordinator.changePageZoom(.actualSize)
+        XCTAssertEqual(pages.map(\.pageZoom), [1, 1])
+
+        // The steps stop at the pinch's range.
+        for _ in 0..<12 { ChatWebView.Coordinator.changePageZoom(.zoomIn) }
+        XCTAssertEqual(pages.map(\.pageZoom), [2, 2])
+        for _ in 0..<12 { ChatWebView.Coordinator.changePageZoom(.zoomOut) }
+        XCTAssertEqual(pages.map(\.pageZoom), [0.7, 0.7])
+
+        // A chat opened later starts at the kept size.
+        let url = try XCTUnwrap(URL(string: "https://chat.example.test/three"))
+        let bridge = ChatHostBridge(chatURL: url)
+        let window = try makeWindow()
+        window.rootViewController = UIHostingController(rootView: ChatWebView(url: url, reloadToken: 0, bridge: bridge))
+        window.isHidden = false
+        try await waitUntil { bridge.webView != nil }
+        XCTAssertEqual(bridge.webView?.pageZoom, 0.7)
+        windows.forEach { $0.rootViewController = UIViewController() }
+        window.rootViewController = UIViewController()
+    }
+
     func testPageHoldsChatsOwnReadUntilTheChatIsUsed() async throws {
         let url = try XCTUnwrap(URL(string: "https://chat.example.test/"))
         let bridge = ChatHostBridge(chatURL: url)
@@ -285,6 +331,44 @@ final class VisionCoreTests: XCTestCase {
 
         _ = try? await page.evaluateJavaScript(ChatWebView.releaseReadsScript)
         try await waitUntil { await Self.value("!!settled['read-marker-set']", in: page) }
+    }
+
+    /// A Shared Space browser window that goes to the background and comes back shows the same
+    /// page its controls drive: the page the model hands to the window bar and the Immersive panel.
+    func testBrowserWindowKeepsItsPageThroughTheBackground() async throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = VisionAppModel(store: TunerStore(defaults: defaults), repliedFeed: RepliedFeed(defaults: defaults),
+                                   defaults: defaults)
+        let request = model.openBrowser(try XCTUnwrap(URL(string: "https://browser.example.test/")))
+        func scene(_ phase: ScenePhase) -> some View {
+            VisionBrowserSceneView(model: model, request: request).environment(\.scenePhase, phase)
+        }
+        let window = try makeWindow()
+        let host = UIHostingController(rootView: scene(.active))
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.rootViewController = UIViewController() }
+        func shownWebView() -> WKWebView? {
+            func find(_ view: UIView) -> WKWebView? {
+                (view as? WKWebView) ?? view.subviews.lazy.compactMap(find).first
+            }
+            return find(window)
+        }
+        try await waitUntil { shownWebView() != nil }
+        let shown = try XCTUnwrap(shownWebView())
+        XCTAssertTrue(shown === model.browserPage(for: request).webView)
+
+        // In the background the window counts as closed, as chat windows do.
+        host.rootView = scene(.background)
+        try await waitUntil { model.openBrowsers.isEmpty }
+
+        host.rootView = scene(.active)
+        try await waitUntil { model.openBrowsers.map(\.id) == [request.id] }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(shownWebView() === shown, "The window kept its page")
+        XCTAssertTrue(model.browserPage(for: request).webView === shown,
+                      "The page the window bar and Immersive panel use is the page on screen")
     }
 
     private static func value(_ script: String, in page: WKWebView) async -> Bool {

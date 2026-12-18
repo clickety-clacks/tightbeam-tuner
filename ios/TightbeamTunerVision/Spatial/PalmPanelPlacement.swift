@@ -6,7 +6,7 @@ enum HandSide: String, Equatable, Sendable {
 }
 
 /// Decides when the arm list shows and where it goes: beside a hand that is open, its index finger
-/// free to pinch, with its palm turned toward the user's face, on the little-finger side, facing the user.
+/// free to pinch, with its palm turned toward the user's face, on the little-finger side, turning with the hand.
 struct PalmPanelDetector: Sendable {
     /// Fingertips farther from the palm than this, in hand lengths (wrist to middle knuckle), count
     /// as extended. A closed fist's are about half a hand length away; an open hand's well over one.
@@ -92,14 +92,31 @@ struct PalmPanelDetector: Sendable {
         return acos(min(max(simd_dot(normal, toHead / distance), -1), 1))
     }
 
-    /// Where the list goes: beside the hand on its little-finger side, upright, facing the head.
-    static func panelTransform(beside hand: HandJointSample, headPosition: SIMD3<Float>) -> simd_float4x4 {
-        var sideways = hand.littleKnuckle - hand.indexKnuckle
-        sideways.y = 0
-        let sidewaysLength = simd_length(sideways)
-        let direction = sidewaysLength > 1e-4 ? sideways / sidewaysLength : SIMD3<Float>(1, 0, 0)
-        let center = hand.palmCenter + direction * sideOffset
-        return facingTransform(at: center, toward: headPosition)
+    /// Where the list goes, held in the hand's own frame so that turning or tilting the hand turns
+    /// the list with it, as if it were fixed to the hand:
+    /// - its face (+Z) points where the palm faces, so it faces the user whenever the palm does;
+    /// - its up (+Y) runs from the wrist toward the middle knuckle, so tilting the hand sideways
+    ///   rolls the text with it;
+    /// - its center sits beside the palm's center on the little-finger side, in the palm's plane.
+    /// The list only shows while the palm faces the user (`facingAngle`, `stayFacingAngle`), so its
+    /// text always faces them. Without a palm direction (a degenerate sample) it stands upright and
+    /// faces the head.
+    static func panelTransform(beside hand: HandJointSample, side: HandSide, headPosition: SIMD3<Float>) -> simd_float4x4 {
+        let fingers = hand.middleKnuckle - hand.wrist
+        guard let forward = palmNormal(of: hand, side: side),
+              simd_length(fingers - simd_dot(fingers, forward) * forward) > 1e-6 else {
+            return facingTransform(at: hand.palmCenter, toward: headPosition)
+        }
+        let up = simd_normalize(fingers - simd_dot(fingers, forward) * forward)
+        let right = simd_cross(up, forward)
+        // Index and little knuckles both span the palm's plane, so this already lies in it.
+        let toLittle = simd_normalize(hand.littleKnuckle - hand.indexKnuckle)
+        return simd_float4x4(
+            SIMD4(right, 0),
+            SIMD4(up, 0),
+            SIMD4(forward, 0),
+            SIMD4(hand.palmCenter + toLittle * sideOffset, 1)
+        )
     }
 
     /// An upright transform at `position` whose +Z faces `target`.

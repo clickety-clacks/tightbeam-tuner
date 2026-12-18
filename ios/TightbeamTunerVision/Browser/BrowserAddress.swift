@@ -31,4 +31,11 @@ enum BrowserAddress {
 struct BrowserWindowRequest: Codable, Hashable, Sendable {
     var id = UUID()
     var url: URL
+
+    /// What the Immersive Space places this window by, beside the chats' agent IDs.
+    var windowKey: String { Self.windowKeyPrefix + id.uuidString }
+
+    static func isWindowKey(_ key: String) -> Bool { key.hasPrefix(windowKeyPrefix) }
+
+    private static let windowKeyPrefix = "browser:"
 }

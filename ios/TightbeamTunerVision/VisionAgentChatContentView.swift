@@ -140,31 +140,34 @@ struct VisionAgentChatContentView: View {
 
 /// A chat window's title, floating on its own above the window with no panel behind it: the
 /// agent's name with its reply state, and under it the harness maker's logo with the agent's
-/// archetype and model, as in the iPhone agent list.
+/// archetype and model, as in the iPhone agent list. Both lines are twice the list's size.
 struct ChatWindowTitle: View {
     let model: VisionAppModel
     let agentID: String
 
+    static let nameFont = Font.custom("DM Sans", size: 34, relativeTo: .headline).weight(.semibold)
+    static let detailsFont = Font.custom("DM Sans", size: 24, relativeTo: .caption).weight(.semibold)
+
     var body: some View {
         let agent = model.agent(for: agentID)
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
                 Text(model.displayName(for: agentID))
-                    .font(TunerTypography.title)
+                    .font(Self.nameFont)
                     .lineLimit(1)
                 statusBadge
             }
             if let agent, agent.rowDescription != nil || agent.harnessMaker != nil {
-                HStack(spacing: 4) {
+                HStack(spacing: 8) {
                     if let maker = agent.harnessMaker {
-                        HarnessMakerLogo(maker: maker, size: 11, relativeTo: .caption)
+                        HarnessMakerLogo(maker: maker, size: 22, relativeTo: .caption)
                     }
                     if let rowDescription = agent.rowDescription {
                         Text(rowDescription)
                             .lineLimit(1)
                     }
                 }
-                .font(TunerTypography.caption)
+                .font(Self.detailsFont)
                 .opacity(0.8)
             }
         }
@@ -178,11 +181,11 @@ struct ChatWindowTitle: View {
         switch model.flameState(for: agentID) {
         case .working:
             ProgressView()
-                .controlSize(.mini)
+                .controlSize(.small)
                 .accessibilityLabel("Waiting for reply")
         case .answered:
             Image(systemName: "arrowshape.turn.up.left.fill")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(Color.chatOk)
                 .accessibilityLabel("Replied")
         case .none:

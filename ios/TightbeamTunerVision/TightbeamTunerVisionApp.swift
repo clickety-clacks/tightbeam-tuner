@@ -27,6 +27,7 @@ struct TightbeamTunerVisionApp: App {
             }
         }
         .defaultSize(width: 780, height: 820)
+        .commands { ChatZoomCommands() }
         // Beside the Spotlight window, so its Replies stay in view while a chat is open.
         .defaultWindowPlacement { _, context in
             guard let spotlight = context.windows.first(where: { $0.id == VisionWindowID.spotlight }) else {
@@ -39,12 +40,11 @@ struct TightbeamTunerVisionApp: App {
             }
         }
 
-        // Each typed address opens its own window. Over the Immersive Space it is an ordinary
-        // window beside the panels, so the page keeps the system's window controls, keyboard and
-        // text editing.
+        // Each typed address opens its own window in the Shared Space. In the Immersive Space the
+        // same page is a panel among the chat windows instead.
         WindowGroup(id: VisionWindowID.browser, for: BrowserWindowRequest.self) { $request in
             if let request {
-                BrowserWindowView(url: request.url)
+                VisionBrowserSceneView(model: model, request: request)
                     .id(request.id)
                     .preferredColorScheme(preferredScheme)
             }
@@ -118,12 +118,30 @@ private struct VisionSpotlightSceneView: View {
                 for id in model.openChatIDs {
                     dismissWindow(id: VisionWindowID.chat, value: id)
                 }
+                for request in model.openBrowsers {
+                    dismissWindow(id: VisionWindowID.browser, value: request)
+                }
                 dismissWindow(id: VisionWindowID.spotlight)
             case .error, .userCancelled:
                 model.cancelEnteringImmersive()
             @unknown default:
                 model.cancelEnteringImmersive()
             }
+        }
+    }
+}
+
+/// Command-plus, Command-minus and Command-0 zoom every chat page at once, Shared Space and
+/// Immersive alike, as they zoom a page in Safari. They work whichever window or field has focus.
+private struct ChatZoomCommands: Commands {
+    var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Button("Zoom In") { ChatWebView.Coordinator.changePageZoom(.zoomIn) }
+                .keyboardShortcut("+", modifiers: .command)
+            Button("Zoom Out") { ChatWebView.Coordinator.changePageZoom(.zoomOut) }
+                .keyboardShortcut("-", modifiers: .command)
+            Button("Actual Size") { ChatWebView.Coordinator.changePageZoom(.actualSize) }
+                .keyboardShortcut("0", modifiers: .command)
         }
     }
 }
@@ -137,6 +155,8 @@ private struct VisionChatSceneView: View {
     @State private var isOpen = false
     @State private var reloadRequests = 0
     @State private var windowWidth: CGFloat = 780
+    /// The corner radius visionOS draws a window with.
+    private static let windowCornerRadius: CGFloat = 46
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
@@ -163,7 +183,9 @@ private struct VisionChatSceneView: View {
                     .buttonBorderShape(.circle)
                     .accessibilityLabel("Reload Chat")
                 }
-                .padding(.horizontal, 8)
+                // Inset by the window's corner radius, so the title starts where the window's
+                // straight top edge does.
+                .padding(.horizontal, Self.windowCornerRadius)
                 .padding(.bottom, 12)
                 .frame(width: windowWidth)
             }
@@ -195,6 +217,45 @@ private struct VisionChatSceneView: View {
         guard isOpen else { return }
         isOpen = false
         model.markSharedWindowClosed(agentID)
+    }
+}
+
+/// One browser window in the Shared Space.
+struct VisionBrowserSceneView: View {
+    let model: VisionAppModel
+    let request: BrowserWindowRequest
+    /// As for chat windows, each window reports its own close once.
+    @State private var isOpen = false
+    /// The page this window shows, for as long as the window lives. Going to the background
+    /// counts as closing, which drops the page from the model; coming back hands it this one.
+    @State private var page: BrowserPage?
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        BrowserWindowView(page: shownPage)
+            .onAppear(perform: markOpened)
+            .onDisappear(perform: markClosed)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { markClosed() } else { markOpened() }
+            }
+    }
+
+    private var shownPage: BrowserPage {
+        page ?? model.browserPage(for: request)
+    }
+
+    private func markOpened() {
+        guard !isOpen else { return }
+        isOpen = true
+        let shown = shownPage
+        page = shown
+        model.markSharedBrowserOpened(request, showing: shown)
+    }
+
+    private func markClosed() {
+        guard isOpen else { return }
+        isOpen = false
+        model.markSharedBrowserClosed(request)
     }
 }
 
@@ -231,6 +292,9 @@ private func restoreSharedWindows(of model: VisionAppModel, reopenSpotlight: Boo
         openWindow(id: VisionWindowID.spotlight)
     } else {
         openNextRestoredChat(of: model, with: openWindow)
+    }
+    for request in model.openBrowsers {
+        openWindow(id: VisionWindowID.browser, value: request)
     }
     return true
 }

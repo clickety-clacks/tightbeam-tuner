@@ -3,16 +3,17 @@ import SwiftUI
 /// Visual style mode passed to the Metal flame halo shaders.
 private enum FlameHaloShape: Sendable {
     case roundedRect(cornerRadius: CGFloat)
-    case capsule
+    /// An off-screen indicator's flag: rounded at one end, pointed at the other.
+    case pointerFlag(pointsLeft: Bool, pointLength: CGFloat)
 
-    /// Chat windows catch fire when their flame turns on; indicator pills fade in.
+    /// Chat windows catch fire when their flame turns on; indicator flags fade in.
     var catchesFire: Bool {
         if case .roundedRect = self { return true }
         return false
     }
 }
 
-/// Renders an animated GPU Metal flame halo around either a rounded rectangle or a capsule.
+/// Renders an animated GPU Metal flame halo around either a rounded rectangle or a pointer flag.
 /// Smoothly fades out to transparent when `state == .none` and pauses `TimelineView(.animation)`
 /// once faded so idle windows consume zero GPU.
 private struct FlameHaloBackdrop: View {
@@ -170,9 +171,11 @@ private struct FlameHaloBackdrop: View {
                 .float(mode),
                 .float(ignition)
             )
-        case .capsule:
-            ShaderLibrary.flameHaloCapsule(
+        case .pointerFlag(let pointsLeft, let pointLength):
+            ShaderLibrary.flameHaloPointerFlag(
                 .float2(Float(size.width), Float(size.height)),
+                .float(pointsLeft ? -1 : 1),
+                .float(Float(pointLength)),
                 .float(Float(haloWidth)),
                 .float(time),
                 .float(intensity),
@@ -187,17 +190,21 @@ struct FlameHaloFrameView<Content: View>: View {
     let state: ChatFlameState
     let cornerRadius: CGFloat
     let haloWidth: CGFloat
+    /// Lets the flame fade while a window grows out of its off-screen indicator.
+    let haloOpacity: Double
     private let content: Content
 
     init(
         state: ChatFlameState,
         cornerRadius: CGFloat = 28,
         haloWidth: CGFloat = 38,
+        haloOpacity: Double = 1,
         @ViewBuilder content: () -> Content
     ) {
         self.state = state
         self.cornerRadius = cornerRadius
         self.haloWidth = haloWidth
+        self.haloOpacity = haloOpacity
         self.content = content()
     }
 
@@ -208,6 +215,7 @@ struct FlameHaloFrameView<Content: View>: View {
                 shape: .roundedRect(cornerRadius: cornerRadius),
                 haloWidth: haloWidth
             )
+            .opacity(haloOpacity)
             content
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .padding(haloWidth)
@@ -215,47 +223,36 @@ struct FlameHaloFrameView<Content: View>: View {
     }
 }
 
-/// Standalone animated Metal flame glow sized to sit behind a capsule or circular indicator bubble.
-struct FlameHaloIndicatorGlow: View {
+/// Surrounds an off-screen indicator's pointer flag with the active Metal flame halo.
+struct FlameHaloPointerFlagModifier: ViewModifier {
     let state: ChatFlameState
+    let pointsLeft: Bool
+    let pointLength: CGFloat
     let haloWidth: CGFloat
-
-    init(state: ChatFlameState, haloWidth: CGFloat = 18) {
-        self.state = state
-        self.haloWidth = haloWidth
-    }
-
-    var body: some View {
-        FlameHaloBackdrop(
-            state: state,
-            shape: .capsule,
-            haloWidth: haloWidth
-        )
-    }
-}
-
-/// Applies the matching animated yellow/green Metal flame glow around a pill-shaped peripheral indicator.
-struct FlameHaloPillModifier: ViewModifier {
-    let state: ChatFlameState
-    let haloWidth: CGFloat
-
-    init(state: ChatFlameState, haloWidth: CGFloat = 18) {
-        self.state = state
-        self.haloWidth = haloWidth
-    }
 
     func body(content: Content) -> some View {
         content
             .padding(haloWidth)
             .background {
-                FlameHaloIndicatorGlow(state: state, haloWidth: haloWidth)
+                FlameHaloBackdrop(
+                    state: state,
+                    shape: .pointerFlag(pointsLeft: pointsLeft, pointLength: pointLength),
+                    haloWidth: haloWidth
+                )
             }
     }
 }
 
 extension View {
-    /// Surrounds a capsule or circular peripheral indicator with the active Metal flame halo.
-    func flameHaloPill(state: ChatFlameState, haloWidth: CGFloat = 18) -> some View {
-        modifier(FlameHaloPillModifier(state: state, haloWidth: haloWidth))
+    /// Surrounds a pointer-flag indicator with the active Metal flame halo, following its outline.
+    func flameHaloPointerFlag(
+        state: ChatFlameState,
+        pointsLeft: Bool,
+        pointLength: CGFloat,
+        haloWidth: CGFloat = 18
+    ) -> some View {
+        modifier(FlameHaloPointerFlagModifier(
+            state: state, pointsLeft: pointsLeft, pointLength: pointLength, haloWidth: haloWidth
+        ))
     }
 }
