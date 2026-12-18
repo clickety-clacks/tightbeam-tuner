@@ -47,7 +47,7 @@ struct ListItemMotionEvent {
 @MainActor
 enum ListItemMotionSound {
     static func itemMotionStarted(_ event: ListItemMotionEvent) {
-        // The sound engine plays the swoosh here.
+        ListItemSwoosh.play(event)
     }
 }
 

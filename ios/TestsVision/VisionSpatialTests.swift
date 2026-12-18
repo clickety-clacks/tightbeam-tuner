@@ -1127,6 +1127,99 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertTrue(PeripheralIndicatorRing.layout(natural: [], fist: fist).isEmpty)
     }
 
+    func testFistingRingSitsBetweenTheFistAndTheHeadClearOfTheArm() {
+        let natural = [
+            naturalTarget("l-low", .left, elevation: -12), naturalTarget("l-high", .left, elevation: 12),
+            naturalTarget("r-low", .right, elevation: -8), naturalTarget("r-high", .right, elevation: 8)
+        ]
+        // A fist raised in front of the head (at the origin, facing -z), the forearm running down
+        // from the wrist toward the body.
+        let wrist = SIMD3<Float>(0.05, -0.25, -0.4)
+        let upright = makeClosedFist(wrist: wrist)
+        let hand = HandJointSample(
+            wrist: upright.wrist, palmCenter: upright.palmCenter,
+            indexKnuckle: upright.indexKnuckle, indexTip: upright.indexTip,
+            middleKnuckle: upright.middleKnuckle, middleTip: upright.middleTip,
+            ringKnuckle: upright.ringKnuckle, ringTip: upright.ringTip,
+            littleKnuckle: upright.littleKnuckle, littleTip: upright.littleTip,
+            forearm: wrist + SIMD3(0, -0.12, 0.08)
+        )
+        let fist = hand.palmCenter
+        let arm = PeripheralIndicatorRing.armBalls(hand)
+        let atFist = PeripheralIndicatorRing.arrange(natural: natural, fist: fist)
+        let ring = PeripheralIndicatorRing.arrange(natural: natural, fist: fist, arm: arm)
+
+        // Between the fist and the head.
+        XCTAssertEqual(atFist.distance, simd_length(fist), accuracy: 1e-5)
+        XCTAssertLessThan(ring.distance, simd_length(fist))
+        XCTAssertGreaterThan(ring.distance, 0.1)
+        XCTAssertTrue(ring.targets.allSatisfy { $0.distance == ring.distance })
+        // Seen from the head it is the same ring round the fist.
+        XCTAssertEqual(ring.radius, atFist.radius)
+        XCTAssertEqual(ring.targets.map(\.angles), atFist.targets.map(\.angles))
+        assertNoIndicatorsOverlap(ring.targets)
+
+        // Every ray to the circle or an indicator meets the arm, if at all, behind the ring; at the
+        // fist's distance some would have been covered; and the ring is no nearer than it needs to be.
+        let center = HeadSpace.angles(of: fist)
+        let half = PeripheralIndicatorLayout.indicatorHalfAngles
+        var directions = (0..<48).map { step -> SIMD2<Float> in
+            let angle = 2 * Float.pi * Float(step) / 48
+            return center + SIMD2(cos(angle), sin(angle)) * ring.radius
+        }
+        for target in ring.targets {
+            for x in [-1, 0, 1] as [Float] {
+                for y in [-1, 0, 1] as [Float] { directions.append(target.angles + SIMD2(x, y) * half) }
+            }
+        }
+        let hits = directions.compactMap {
+            PeripheralIndicatorRing.nearestHit(along: HeadSpace.point(at: $0, distance: 1), arm: arm)
+        }
+        XCTAssertTrue(hits.allSatisfy { $0 > ring.distance })
+        XCTAssertTrue(hits.contains { $0 < simd_length(fist) })
+        XCTAssertEqual(hits.min() ?? 0, ring.distance + PeripheralIndicatorRing.armClearance, accuracy: 1e-4)
+
+        // With no arm in the way the ring stays at the fist.
+        let away = PeripheralIndicatorRing.arrange(
+            natural: natural, fist: fist,
+            arm: [PeripheralIndicatorRing.ArmBall(center: SIMD3(0.5, 0.5, 0.5), radius: 0.05)]
+        )
+        XCTAssertEqual(away.distance, simd_length(fist), accuracy: 1e-5)
+    }
+
+    func testGatherBadgesShowOnWindowsInViewAsTheHeadTurns() {
+        let windows = [
+            window("ahead", at: 0), window("edge", at: 50), window("right", at: 60),
+            window("far right", at: 90), window("behind", at: 180), window("left", at: -50),
+            window("above", at: 0, elevation: 45),
+        ]
+        func badged(yaw degrees: Float, pitch: Float = 0) -> Set<String> {
+            let turn = simd_quatf(angle: -degrees * .pi / 180, axis: SIMD3(0, 1, 0))
+                * simd_quatf(angle: pitch * .pi / 180, axis: SIMD3(1, 0, 0))
+            var head = simd_float4x4(turn)
+            head.columns.3 = SIMD4(0, 0, 0, 1)
+            return Set(windows.filter { GatherBadges.isInView($0.panel, headTransform: head) }.map(\.agentID))
+        }
+        // By the window's whole rectangle, not its center: "edge" is centered outside the view
+        // but its near side is in it; "right" is wholly outside.
+        XCTAssertEqual(badged(yaw: 0), ["ahead", "edge", "left"])
+        XCTAssertEqual(badged(yaw: 40), ["ahead", "edge", "right", "far right"])
+        XCTAssertEqual(badged(yaw: 180), ["behind"])
+        XCTAssertEqual(badged(yaw: 0, pitch: 20), ["ahead", "edge", "left", "above"])
+
+        // Badges fade in as windows come into view and out as they leave or the fist opens.
+        var fades = GatherBadgeFades()
+        fades.step(shown: badged(yaw: 0), deltaTime: GatherLook.fadeDuration / 2)
+        XCTAssertEqual(fades.amount(for: "edge"), 0.5, accuracy: 1e-5)
+        XCTAssertEqual(fades.amount(for: "right"), 0)
+        fades.step(shown: badged(yaw: 40), deltaTime: GatherLook.fadeDuration / 2)
+        XCTAssertEqual(fades.amount(for: "edge"), 1, accuracy: 1e-5)
+        XCTAssertEqual(fades.amount(for: "left"), 0, accuracy: 1e-5)
+        XCTAssertEqual(fades.amount(for: "right"), 0.5, accuracy: 1e-5)
+        fades.step(shown: [], deltaTime: GatherLook.fadeDuration)
+        for id in windows.map(\.agentID) { XCTAssertEqual(fades.amount(for: id), 0) }
+    }
+
     func testFistingSpreadMovesCollidingIndicatorsTheLeast() {
         let spacing: Float = 0.5
         // Already apart: unchanged.

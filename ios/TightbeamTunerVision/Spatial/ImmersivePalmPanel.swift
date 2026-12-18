@@ -41,6 +41,9 @@ struct ImmersivePalmPanel: View {
     static let armDistance = CGFloat(
         PalmPanelDetector.sideOffset / PalmPanelDetector.panelScale * ImmersiveSpotlightHUD.pointsPerMeter
     )
+    /// The list with clear room on both sides out to the arm. A view in the space is cut off at its
+    /// edges, so without it rows would appear at the list's edge instead of coming from the arm.
+    static let flightWidth = size.width + armDistance * 2
     /// Long enough for every row to fly back into the arm before the list hides.
     static let flightTime = ListItemMotion.duration + ListItemMotion.delay(forItemAt: rowLimit)
 

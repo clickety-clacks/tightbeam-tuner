@@ -4,7 +4,8 @@ import SwiftUI
 /// the field outlined in white and a button beside it that leaves Immersive. While something is
 /// typed, up to five matching agents float above it in white text, the best match nearest the
 /// field, and past web pages matching it fill any rows left above them. Each match rises out of
-/// the field to its row as it arrives and sinks back into the field as it goes. Recent agents are on the arm list instead (`ImmersivePalmPanel`).
+/// the field to its row as it arrives and sinks back into the field as it goes. Recent agents are
+/// on the arm list instead (`ImmersivePalmPanel`).
 ///
 /// The field sits at the center of the view, so the HUD's entity marks where the field is. The
 /// space above it holds any matches, and the space below holds the grab handle and then the
