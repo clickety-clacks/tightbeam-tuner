@@ -348,8 +348,8 @@ struct ImmersiveWorkspaceView: View {
         rig.indicatorHead.isEnabled = true
     }
 
-    /// Shows the arm list beside a hand held open with its palm toward the face, following it on a
-    /// spring, and hides it when the palm turns away.
+    /// Shows the arm list beside a hand held open with its palm toward the face, following the
+    /// hand's position and orientation on a spring, and hides it when the palm turns away.
     private func updatePalmPanel(deltaTime: Float) {
         let head = trackingCoordinator.headTransform
         let headPosition = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
@@ -363,7 +363,7 @@ struct ImmersiveWorkspaceView: View {
             rig.palmPanel.isEnabled = false
             return
         }
-        let target = PalmPanelDetector.panelTransform(beside: shown.hand, headPosition: headPosition)
+        let target = PalmPanelDetector.panelTransform(beside: shown.hand, side: shown.side, headPosition: headPosition)
         if wasShown != shown.side || !rig.palmPanel.isEnabled {
             // A list that just appeared, or moved to the other hand, starts beside it.
             rig.palmFollower.snap(to: target)

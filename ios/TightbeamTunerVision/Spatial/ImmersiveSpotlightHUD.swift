@@ -211,16 +211,18 @@ private struct ImmersiveAddressRow: View {
 struct ImmersiveAgentRow: View {
     let agent: Agent
     var rowHeight: CGFloat = ImmersiveSpotlightHUD.rowHeight
+    var nameSize: CGFloat = 16
+    var detailsSize: CGFloat = 12
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(agent.name)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: nameSize, weight: .semibold))
                 if let details = agent.immersiveHUDDetails {
                     Text(details)
-                        .font(.system(size: 12))
+                        .font(.system(size: detailsSize))
                         .opacity(0.85)
                 }
             }
