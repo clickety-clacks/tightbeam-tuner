@@ -586,6 +586,15 @@ struct ImmersiveWorkspaceView: View {
         )
         container.addChild(panelAttachment)
 
+        let title = Entity()
+        title.name = "chat-title-\(agentID)"
+        title.components.set(
+            ViewAttachmentComponent(
+                rootView: ImmersiveChatTitleAttachment(model: model, agentID: agentID, state: state)
+            )
+        )
+        container.addChild(title)
+
         let grabHandle = makeGrabHandleEntity(
             name: "chat-grab-handle-\(agentID)",
             width: ChatWindowControlLayout.barWidth,
@@ -636,6 +645,9 @@ struct ImmersiveWorkspaceView: View {
         let buttonX = ChatWindowControlLayout.barWidth / 2 + ChatWindowControlLayout.buttonSpacing
             + ChatWindowControlLayout.buttonDiameter / 2
         let front = ChatWindowControlLayout.frontOffset
+        let titleY = half.y + ChatWindowControlLayout.titleGap
+            + Float(ChatWindowControlLayout.titleHeight) / 2 / Self.pointsPerMeter
+        container.findEntity(named: "chat-title-\(agentID)")?.position = SIMD3(0, titleY, front)
         container.findEntity(named: "chat-grab-handle-\(agentID)")?.position = SIMD3(0, barY, front)
         container.findEntity(named: "chat-close-\(agentID)")?.position = SIMD3(-buttonX, barY, front)
         container.findEntity(named: "chat-reload-\(agentID)")?.position = SIMD3(buttonX, barY, front)
@@ -913,6 +925,11 @@ private enum ChatWindowControlLayout {
     static let resizeArcThickness: Float = 0.007
     /// In front of the window's halo, so the controls are what the eyes and hands reach.
     static let frontOffset: Float = 0.008
+    /// From the window's top edge to the bottom of its floating title.
+    static let titleGap: Float = 0.006
+    /// The title's two lines, in points, and its inset from the window's sides.
+    static let titleHeight: CGFloat = 60
+    static let titleInset: CGFloat = 8
 }
 
 /// Chat panel view mounted on each 3D window entity in `turntableRoot`.
@@ -948,20 +965,28 @@ private struct ImmersiveChatPanelAttachment: View {
                 }
             }
         }
-        // The title floats just above the window, in the band its halo leaves free.
-        .overlay(alignment: .topLeading) {
-            ChatWindowTitle(model: model, agentID: agentID)
-                .frame(width: state.size.width - 2 * Self.titleInset, height: haloWidth - 10, alignment: .bottomLeading)
-                .padding(.leading, haloWidth + Self.titleInset)
-        }
         .simultaneousGesture(
             TapGesture().onEnded {
                 model.recordWindowInteraction(for: agentID)
             }
         )
     }
+}
 
-    private static let titleInset: CGFloat = 8
+/// The window's title, floating just above it with nothing behind it.
+private struct ImmersiveChatTitleAttachment: View {
+    let model: VisionAppModel
+    let agentID: String
+    let state: ImmersiveChatPanelState
+
+    var body: some View {
+        ChatWindowTitle(model: model, agentID: agentID)
+            .frame(
+                width: max(0, state.size.width - 2 * ChatWindowControlLayout.titleInset),
+                height: ChatWindowControlLayout.titleHeight,
+                alignment: .bottomLeading
+            )
+    }
 }
 
 /// A popover drawn in front of the chat window, above the button it belongs to, as a presented
