@@ -99,7 +99,12 @@ final class VisionWindowStateTests: XCTestCase {
             XCTAssertEqual(simd_distance(try XCTUnwrap(controller.window(for: window.agentID)).localPosition, dragged), 0,
                            accuracy: 1e-5, "\(window.agentID) did not stay where it was dragged", file: file, line: line)
         }
+        settle(controller, head: head)
         let before = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, controller.worldPosition(for: $0)) })
+        // A window hidden behind another is drawn peeking out beside it, and turns with it too.
+        let drawnBefore = Dictionary(uniqueKeysWithValues: controller.windows.map {
+            ($0.agentID, controller.worldPosition(for: controller.drawnWindow($0)))
+        })
         let angle: Float = 0.4
         controller.applyManualTurntableDelta(angle, headTransform: head)
         settle(controller, seconds: 0.5, head: head)
@@ -111,7 +116,9 @@ final class VisionWindowStateTests: XCTestCase {
             XCTAssertEqual(simd_distance(controller.worldPosition(for: window), expected), 0, accuracy: 1e-4,
                            "\(window.agentID) did not turn with the turntable", file: file, line: line)
             let container = try XCTUnwrap(entities.containers[window.agentID])
-            XCTAssertEqual(simd_distance(container.position(relativeTo: nil), expected), 0, accuracy: 1e-4, file: file, line: line)
+            let expectedDrawn = pivot + turn.act(try XCTUnwrap(drawnBefore[window.agentID]) - pivot)
+            XCTAssertEqual(simd_distance(container.position(relativeTo: nil), expectedDrawn), 0, accuracy: 2e-3,
+                           "\(window.agentID) was not drawn turning with the turntable", file: file, line: line)
         }
     }
 

@@ -23,6 +23,14 @@ final class SoundEngine {
     private var seeds = SystemRandomNumberGenerator()
     /// Sounds playing from the app's window, kept until they finish.
     private var windowPlayers: [AVAudioPlayer] = []
+    /// Window sounds play over the user's music. The system's default category would stop it.
+    private lazy var mixesWithOtherAudio: Void = {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.ambient)
+        } catch {
+            Self.log.error("Could not mix with other audio: \(error.localizedDescription, privacy: .public)")
+        }
+    }()
 
     init(output: ((TunerSound, Entity?, Double) -> Void)? = nil) {
         self.output = output
@@ -59,6 +67,7 @@ final class SoundEngine {
             let file = await Task.detached(priority: .userInitiated) {
                 SoundSynth.wav(SoundSynth.render(sound.patch, seed: seed, gain: gain))
             }.value
+            _ = mixesWithOtherAudio
             do {
                 let player = try AVAudioPlayer(data: file, fileTypeHint: AVFileType.wav.rawValue)
                 windowPlayers.removeAll { !$0.isPlaying }

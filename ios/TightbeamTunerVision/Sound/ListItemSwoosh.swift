@@ -32,7 +32,10 @@ enum ListItemSwoosh {
                 source.removeFromParent()
                 return
             }
-            playback.completionHandler = { source.removeFromParent() }
+            // RealityKit does not say which thread it calls this on.
+            playback.completionHandler = { @Sendable in
+                Task { @MainActor in source.removeFromParent() }
+            }
         }
     }
 }

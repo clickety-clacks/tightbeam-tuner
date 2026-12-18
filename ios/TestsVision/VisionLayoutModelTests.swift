@@ -187,12 +187,19 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(controller.drawnScale("new"), 1)
 
         let new = SpatialTurntableController.quad(of: try home(controller, "new"))
+        // Windows moved aside, by the new window or by one it moved: nothing else moves.
+        let movedQuads = try ["a", "b", "c"].filter {
+            simd_distance(try home(controller, $0).localPosition, before[$0]!.localPosition) > 1e-4
+        }.reduce(into: [String: WindowQuad]()) { $0[$1] = SpatialTurntableController.quad(of: try home(controller, $1)) }
+        XCTAssertLessThan(movedQuads.count, 3, "a window out of the way stays put")
         for id in ["a", "b", "c"] {
             let now = try home(controller, id)
             XCTAssertFalse(SpatialTurntableController.overlap(SpatialTurntableController.quad(of: now), new, from: eye), "\(id) is clear of the new window")
-            let moved = simd_distance(now.localPosition, before[id]!.localPosition) > 1e-4
-            let wasCovered = SpatialTurntableController.overlap(SpatialTurntableController.quad(of: before[id]!), new, from: eye)
-            if !wasCovered { XCTAssertFalse(moved, "\(id) was not in the way and stays put") }
+            let old = SpatialTurntableController.quad(of: before[id]!)
+            let wasInTheWay = ([new] + movedQuads.filter { $0.key != id }.map(\.value)).contains {
+                SpatialTurntableController.overlap(old, $0, from: eye)
+            }
+            XCTAssertEqual(movedQuads[id] != nil, wasInTheWay, "\(id) moves only if it was in the way")
             // Same distance and height around the user, still facing them.
             XCTAssertEqual(simd_distance(now.localPosition, eye), simd_distance(before[id]!.localPosition, eye), accuracy: 1e-3)
         }

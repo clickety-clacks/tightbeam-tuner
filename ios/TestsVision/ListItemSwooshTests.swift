@@ -1,3 +1,4 @@
+import AVFoundation
 import RealityKit
 import XCTest
 import simd
@@ -66,6 +67,19 @@ final class ListItemSwooshTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertTrue(source.components.has(SpatialAudioComponent.self))
+
+        let finished = Date().addingTimeInterval(10)
+        while source.parent != nil, Date() < finished {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNil(source.parent)
+    }
+
+    /// A sound from the window mixes with the user's music instead of stopping it.
+    func testAWindowSoundMixesWithOtherAudio() async throws {
+        let player = await SoundEngine().playFromWindow(.listIn).value
+        XCTAssertNotNil(player)
+        XCTAssertEqual(AVAudioSession.sharedInstance().category, .ambient)
     }
 
     /// The Shared Space has no entity to carry the sound, so the swoosh plays from the window.

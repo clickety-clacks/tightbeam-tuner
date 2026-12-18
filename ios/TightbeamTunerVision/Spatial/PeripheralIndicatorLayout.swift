@@ -321,7 +321,14 @@ struct PeripheralIndicatorAnimator: Sendable {
         for (agentID, current) in items {
             var item = current
             let onItsSide = byID[agentID].flatMap { $0.side == item.side ? $0 : nil }
-            // Back in view, closed, or moving to another edge: leave this edge first.
+            // Back in view, closed, or moving to another edge: leave this edge first, until a
+            // frame has been drawn without it.
+            if onItsSide == nil, current.opacity < Self.hidden {
+                items[agentID] = byID[agentID].map {
+                    Item(side: $0.side, angles: $0.angles, opacity: 0, distance: $0.distance)
+                }
+                continue
+            }
             let goal = onItsSide.map { SIMD4($0.angles.x, $0.angles.y, $0.opacity, $0.distance) }
                 ?? SIMD4(item.angles.x, item.angles.y, 0, item.distance)
             var state = SIMD4(item.angles.x, item.angles.y, item.opacity, item.distance)
@@ -329,14 +336,6 @@ struct PeripheralIndicatorAnimator: Sendable {
             item.angles = SIMD2(state.x, state.y)
             item.opacity = min(max(state.z, 0), 1)
             item.distance = state.w
-            if onItsSide == nil, item.opacity < Self.hidden {
-                if let target = byID[agentID] {
-                    item = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance)
-                } else {
-                    items[agentID] = nil
-                    continue
-                }
-            }
             items[agentID] = item
         }
     }
