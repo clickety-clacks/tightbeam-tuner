@@ -473,10 +473,12 @@ struct NativeChatComposer: View {
 
     /// Reads each picked file's own bytes, in the order picked, and stages those Chat accepts.
     private func addFiles(_ urls: [URL]) {
+        // fileImporter has no selection limit; picks beyond Chat's count are reported, not dropped silently.
+        let dropped = remainingAttachments.map { max(0, urls.count - $0) } ?? 0
         let urls = remainingAttachments.map { Array(urls.prefix($0)) } ?? urls
         loadingPhotos += urls.count
         Task { @MainActor in
-            var failed = 0
+            var failed = dropped
             for url in urls {
                 let attachment = await ComposerPasteItem.file(at: url, maxBytes: fileByteAllowance)
                 if let attachment, offersFiles, bridge.acceptsAttachments(attachments + [attachment]) {

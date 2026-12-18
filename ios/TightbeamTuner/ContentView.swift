@@ -109,13 +109,15 @@ struct ContentView: View {
         }
     }
 
+    /// Shared files join only a chat that is on screen. While the agent list replaces the chat in
+    /// compact width, they wait for the next chat opened, even if it is the one selected before.
     private func stageSharedFiles() {
         guard !sharedFiles.isEmpty, let agent = store.selectedAgent,
-              store.connection.chatURL(for: agent) != nil else { return }
+              store.connection.chatURL(for: agent) != nil,
+              horizontalSizeClass != .compact || preferredCompactColumn == .detail else { return }
         let files = sharedFiles
         sharedFiles = []
         attachmentsBinding(for: agent.id).wrappedValue += files
-        preferredCompactColumn = .detail
         if horizontalSizeClass == .regular && portrait { columnVisibility = .detailOnly }
     }
 
@@ -190,6 +192,8 @@ struct ContentView: View {
         .onOpenURL(perform: receiveSharedFile)
         // A cold launch from a share can arrive before the agent list has loaded the open chat.
         .onChange(of: store.selectedAgent?.id) { stageSharedFiles() }
+        // Opening a chat in compact width, including the one already selected.
+        .onChange(of: preferredCompactColumn) { stageSharedFiles() }
         .alert("Couldn't add the shared file", isPresented: $sharedFileUnreadable) {
             Button("OK", role: .cancel) {}
         } message: {
