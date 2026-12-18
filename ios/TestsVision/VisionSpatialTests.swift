@@ -136,54 +136,208 @@ final class VisionSpatialTests: XCTestCase {
 
     // MARK: - TwoHandTurntableGesture Tests
 
-    func testTwoHandTurntableRequiresBothFistsAndComputesSmoothYawDelta() {
-        var gesture = TwoHandTurntableGesture(gain: 1.35, smoothingAlpha: 1.0)
-        let head = SIMD3<Float>(0, 1.35, 0)
+    /// Both fists at the given points, as the gesture sees them.
+    private func fists(_ left: SIMD3<Float>, _ right: SIMD3<Float>) -> TwoHandInput {
+        TwoHandInput(leftHand: makeClosedFist(wrist: left), rightHand: makeClosedFist(wrist: right))
+    }
 
-        let leftStart = SIMD3<Float>(-0.22, 1.10, -0.45)
-        let rightStart = SIMD3<Float>(0.22, 1.10, -0.45)
+    /// The pair of fists turned by `angle` about +Y around the point between them.
+    private func turned(
+        _ pair: (left: SIMD3<Float>, right: SIMD3<Float>),
+        by angle: Float
+    ) -> (left: SIMD3<Float>, right: SIMD3<Float>) {
+        let center = (pair.left + pair.right) * 0.5
+        let turn = simd_quatf(angle: angle, axis: SIMD3<Float>(0, 1, 0))
+        return (center + turn.act(pair.left - center), center + turn.act(pair.right - center))
+    }
 
-        // Single fist alone must not engage.
+    private let grabPair = (left: SIMD3<Float>(-0.2, 1.1, -0.45), right: SIMD3<Float>(0.2, 1.1, -0.45))
+
+    func testTwoHandTurntableNeedsBothFistsAndStartsWithoutAJump() {
+        var gesture = TwoHandTurntableGesture()
+
         let singleLeft = gesture.update(TwoHandInput(
-            leftHand: makeClosedFist(wrist: leftStart),
-            rightHand: makeOpenPalm(wrist: rightStart),
-            headPosition: head
+            leftHand: makeClosedFist(wrist: grabPair.left),
+            rightHand: makeOpenPalm(wrist: grabPair.right)
         ))
-        XCTAssertFalse(singleLeft.isEngaged)
-        XCTAssertEqual(singleLeft.yawDelta, 0, accuracy: 1e-6)
+        XCTAssertEqual(singleLeft, .released)
 
-        // Both fists engage cleanly on first frame with zero jump.
-        let engage = gesture.update(TwoHandInput(
-            leftHand: makeClosedFist(wrist: leftStart),
-            rightHand: makeClosedFist(wrist: rightStart),
-            headPosition: head
-        ))
-        XCTAssertTrue(engage.isEngaged)
-        XCTAssertEqual(engage.yawDelta, 0, accuracy: 1e-6)
+        let engage = gesture.update(fists(grabPair.left, grabPair.right))
+        XCTAssertEqual(engage, TurntableGestureUpdate(isEngaged: true, rotation: 0, separationScale: 1))
 
-        // Rotate both wrists 15 degrees clockwise around the head (pulling air to the right).
-        let sweepRightRadians: Float = 15.0 * .pi / 180.0
-        let rotRight = simd_quatf(angle: -sweepRightRadians, axis: SIMD3<Float>(0, 1, 0))
-        let leftMovedRight = head + rotRight.act(leftStart - head)
-        let rightMovedRight = head + rotRight.act(rightStart - head)
-
-        let moveRight = gesture.update(TwoHandInput(
-            leftHand: makeClosedFist(wrist: leftMovedRight),
-            rightHand: makeClosedFist(wrist: rightMovedRight),
-            headPosition: head
-        ))
-        XCTAssertTrue(moveRight.isEngaged)
-        // Dragging right produces negative turntableYaw so windows shift right (+X) with the hands.
-        XCTAssertEqual(moveRight.yawDelta, -sweepRightRadians * 1.35, accuracy: 0.02)
-
-        // Releasing one hand cleanly disengages and emits zero delta.
         let release = gesture.update(TwoHandInput(
-            leftHand: makeClosedFist(wrist: leftMovedRight),
-            rightHand: makeOpenPalm(wrist: rightMovedRight),
-            headPosition: head
+            leftHand: makeClosedFist(wrist: grabPair.left),
+            rightHand: makeOpenPalm(wrist: grabPair.right)
         ))
-        XCTAssertFalse(release.isEngaged)
-        XCTAssertEqual(release.yawDelta, 0, accuracy: 1e-6)
+        XCTAssertEqual(release, .released)
+    }
+
+    func testTwistingTheFistsTurnsTheTurntableOneToOneInTheSameDirection() {
+        for angleDegrees: Float in [20, -35] {
+            var gesture = TwoHandTurntableGesture()
+            _ = gesture.update(fists(grabPair.left, grabPair.right))
+            // In small steps, as tracking reports it.
+            var update = TurntableGestureUpdate.released
+            for step in 1...10 {
+                let pair = turned(grabPair, by: angleDegrees * .pi / 180 * Float(step) / 10)
+                update = gesture.update(fists(pair.left, pair.right))
+            }
+            XCTAssertTrue(update.isEngaged)
+            XCTAssertEqual(update.rotation, angleDegrees * .pi / 180, accuracy: 1e-4)
+            XCTAssertEqual(update.separationScale, 1, accuracy: 1e-4)
+        }
+
+        // The spindle is the point between the fists wherever they are: twisting off to one side
+        // of the head and low down turns the table just the same.
+        var gesture = TwoHandTurntableGesture()
+        let offside = (left: SIMD3<Float>(0.3, 0.8, -0.2), right: SIMD3<Float>(0.6, 0.8, -0.5))
+        _ = gesture.update(fists(offside.left, offside.right))
+        let pair = turned(offside, by: 0.4)
+        XCTAssertEqual(gesture.update(fists(pair.left, pair.right)).rotation, 0.4, accuracy: 1e-4)
+    }
+
+    func testTheTurnKeepsCountingPastHalfATurn() {
+        var gesture = TwoHandTurntableGesture()
+        _ = gesture.update(fists(grabPair.left, grabPair.right))
+        var update = TurntableGestureUpdate.released
+        for step in 1...24 {
+            let pair = turned(grabPair, by: 240 * .pi / 180 * Float(step) / 24)
+            update = gesture.update(fists(pair.left, pair.right))
+        }
+        XCTAssertEqual(update.rotation, 240 * .pi / 180, accuracy: 1e-3)
+    }
+
+    func testMovingTheFistsWithoutTwistingDoesNotTurn() {
+        let moves: [SIMD3<Float>] = [
+            SIMD3(0.3, 0, 0),      // sideways
+            SIMD3(0, 0.25, 0),     // raised
+            SIMD3(0, -0.3, 0),     // lowered
+            SIMD3(0, 0, -0.2),     // pushed forward
+            SIMD3(-0.25, 0.1, 0.15) // all at once
+        ]
+        for move in moves {
+            var gesture = TwoHandTurntableGesture()
+            _ = gesture.update(fists(grabPair.left, grabPair.right))
+            var update = TurntableGestureUpdate.released
+            for step in 1...5 {
+                let offset = move * Float(step) / 5
+                update = gesture.update(fists(grabPair.left + offset, grabPair.right + offset))
+            }
+            XCTAssertTrue(update.isEngaged)
+            XCTAssertEqual(update.rotation, 0, accuracy: 1e-5, "move \(move)")
+            XCTAssertEqual(update.separationScale, 1, accuracy: 1e-5, "move \(move)")
+        }
+
+        // Raising one fist above the other is not a turn about a vertical axis either.
+        var gesture = TwoHandTurntableGesture()
+        _ = gesture.update(fists(grabPair.left, grabPair.right))
+        let tilted = gesture.update(fists(grabPair.left, grabPair.right + SIMD3(0, 0.15, 0)))
+        XCTAssertEqual(tilted.rotation, 0, accuracy: 1e-5)
+    }
+
+    func testSpreadingTheFistsScalesByTheSeparationSinceTheGrab() {
+        var gesture = TwoHandTurntableGesture()
+        _ = gesture.update(fists(grabPair.left, grabPair.right)) // 0.4 m apart
+        let apart = gesture.update(fists(grabPair.left - SIMD3(0.1, 0, 0), grabPair.right + SIMD3(0.1, 0, 0)))
+        XCTAssertEqual(apart.separationScale, 1.5, accuracy: 1e-4)
+        XCTAssertEqual(apart.rotation, 0, accuracy: 1e-5)
+        let together = gesture.update(fists(grabPair.left + SIMD3(0.1, 0, 0), grabPair.right - SIMD3(0.1, 0, 0)))
+        XCTAssertEqual(together.separationScale, 0.5, accuracy: 1e-4)
+
+        // Twisting and spreading at once gives both.
+        let pair = turned((grabPair.left - SIMD3(0.05, 0, 0), grabPair.right + SIMD3(0.05, 0, 0)), by: -0.3)
+        let both = gesture.update(fists(pair.left, pair.right))
+        XCTAssertEqual(both.rotation, -0.3, accuracy: 1e-4)
+        XCTAssertEqual(both.separationScale, 1.25, accuracy: 1e-4)
+
+        // Opening a hand and grabbing again starts a new grab from the new spread.
+        _ = gesture.update(TwoHandInput(leftHand: makeOpenPalm(wrist: pair.left), rightHand: makeClosedFist(wrist: pair.right)))
+        let regrab = gesture.update(fists(pair.left, pair.right))
+        XCTAssertEqual(regrab, TurntableGestureUpdate(isEngaged: true, rotation: 0, separationScale: 1))
+    }
+
+    @MainActor
+    func testGrabTurnsAndScalesEveryWindowAboutTheUser() throws {
+        let controller = SpatialTurntableController()
+        let head = makeHeadTransform(position: SIMD3(0.3, 1.4, -0.2), yawRadians: 0.5)
+        let headPoint = SIMD3<Float>(0.3, 1.4, -0.2)
+        controller.arrangeAroundHead(agentIDs: ["a", "b", "c"], headTransform: head)
+        controller.applyManualTurntableDelta(0.7, headTransform: head)
+        let before = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, controller.worldPosition(for: $0)) })
+
+        XCTAssertFalse(controller.isTurntableGrabbed)
+        controller.beginTwoHandGrab(headTransform: head)
+        XCTAssertTrue(controller.isTurntableGrabbed)
+
+        let angle: Float = 25 * .pi / 180
+        let turn = simd_quatf(angle: angle, axis: SIMD3<Float>(0, 1, 0))
+        controller.updateTwoHandGrab(rotation: angle, separationScale: 1.6, headTransform: head)
+        for window in controller.windows {
+            let start = try XCTUnwrap(before[window.agentID])
+            let expected = headPoint + turn.act(start - headPoint) * 1.6
+            let now = controller.worldPosition(for: window)
+            XCTAssertEqual(simd_distance(now, expected), 0, accuracy: 1e-4)
+            XCTAssertEqual(simd_distance(now, headPoint), simd_distance(start, headPoint) * 1.6, accuracy: 1e-4)
+        }
+
+        // Back to where the grab began puts every window back exactly.
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 1, headTransform: head)
+        for window in controller.windows {
+            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), try XCTUnwrap(before[window.agentID])), 0, accuracy: 1e-4)
+        }
+
+        // Pulling in hard stops each window at the head clearance, and spreading again restores
+        // the proportions from the grab.
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 0.05, headTransform: head)
+        for window in controller.windows {
+            XCTAssertEqual(
+                simd_distance(controller.worldPosition(for: window), headPoint),
+                SpatialTurntableController.headClearance,
+                accuracy: 1e-4
+            )
+        }
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 0.8, headTransform: head)
+        for window in controller.windows {
+            let start = try XCTUnwrap(before[window.agentID])
+            XCTAssertEqual(
+                simd_distance(controller.worldPosition(for: window), headPoint),
+                simd_distance(start, headPoint) * 0.8,
+                accuracy: 1e-4
+            )
+        }
+
+        // Letting go leaves everything where it is; a later grab starts from there.
+        let released = controller.windows.map { controller.worldPosition(for: $0) }
+        controller.endTwoHandGrab()
+        XCTAssertFalse(controller.isTurntableGrabbed)
+        XCTAssertEqual(controller.windows.map { controller.worldPosition(for: $0) }, released)
+        controller.beginTwoHandGrab(headTransform: head)
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 1, headTransform: head)
+        for (window, position) in zip(controller.windows, released) {
+            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), position), 0, accuracy: 1e-4)
+        }
+    }
+
+    @MainActor
+    func testTwistingTheFistsTurnsTheWindowsTheSameWayAsTheFists() throws {
+        // Seen from above, turning the fists clockwise (right fist toward the user, left fist away)
+        // carries the window in front of the user to the right, like the far side of a turntable.
+        var gesture = TwoHandTurntableGesture()
+        _ = gesture.update(fists(grabPair.left, grabPair.right))
+        let clockwise = gesture.update(fists(
+            grabPair.left + SIMD3(0, 0, -0.05),
+            grabPair.right + SIMD3(0, 0, 0.05)
+        ))
+        XCTAssertLessThan(clockwise.rotation, 0)
+
+        let controller = SpatialTurntableController()
+        let head = makeHeadTransform(position: SIMD3(0, 1.4, 0))
+        controller.arrangeAroundHead(agentIDs: ["front"], headTransform: head)
+        let front = try XCTUnwrap(controller.window(for: "front"))
+        XCTAssertEqual(controller.worldPosition(for: front).x, 0, accuracy: 1e-4)
+        controller.beginTwoHandGrab(headTransform: head)
+        controller.updateTwoHandGrab(rotation: clockwise.rotation, separationScale: 1, headTransform: head)
+        XCTAssertGreaterThan(controller.worldPosition(for: try XCTUnwrap(controller.window(for: "front"))).x, 0.1)
     }
 
     func testTwoHandTurntableInhibitedWhileDraggingIndividualWindow() {
@@ -200,17 +354,16 @@ final class VisionSpatialTests: XCTestCase {
             isDraggingIndividualWindow: true
         ))
         XCTAssertFalse(inhibited.isEngaged)
-        XCTAssertEqual(inhibited.yawDelta, 0, accuracy: 1e-6)
+        XCTAssertEqual(inhibited, .released)
     }
 
     func testOnlyTwoClosedFistsGrabTheTurntable() {
-        let head = SIMD3<Float>(0, 1.2, 0)
         let raised = (left: SIMD3<Float>(-0.2, 0.95, -0.4), right: SIMD3<Float>(0.2, 0.95, -0.4))
         let low = (left: SIMD3<Float>(-0.12, 0.62, -0.25), right: SIMD3<Float>(0.12, 0.62, -0.25))
 
         func grabs(_ left: HandJointSample, _ right: HandJointSample) -> Bool {
             var gesture = TwoHandTurntableGesture()
-            return gesture.update(TwoHandInput(leftHand: left, rightHand: right, headPosition: head)).isEngaged
+            return gesture.update(TwoHandInput(leftHand: left, rightHand: right)).isEngaged
         }
         for curled in [false, true] {
             XCTAssertFalse(grabs(

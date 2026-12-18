@@ -95,15 +95,14 @@ struct ImmersiveWorkspaceView: View {
         .gesture(spatialDragGesture)
         .onAppear {
             model.isImmersiveActive = true
-            trackingCoordinator.onTurntableYawDelta = { deltaYaw in
-                turntableController.isTurntableGrabbed = trackingCoordinator.isTwoHandFistEngaged
-                rotateTurntable(by: deltaYaw)
+            trackingCoordinator.onTwoHandGrab = { event in
+                handleTwoHandGrab(event)
             }
             trackingCoordinator.start()
         }
         .onDisappear {
             trackingCoordinator.stop()
-            trackingCoordinator.onTurntableYawDelta = nil
+            trackingCoordinator.onTwoHandGrab = nil
             turntableController.windows = []
             rig.tearDown()
             model.isImmersiveActive = false
@@ -178,13 +177,25 @@ struct ImmersiveWorkspaceView: View {
             guard trackingCoordinator.hasHeadPose else { return }
             arrangeWindowsOnEntry()
         }
-        if turntableController.isTurntableGrabbed != trackingCoordinator.isTwoHandFistEngaged {
-            turntableController.isTurntableGrabbed = trackingCoordinator.isTwoHandFistEngaged
-        }
-
         turntableController.step(deltaTime: deltaTime)
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
+    }
+
+    private func handleTwoHandGrab(_ event: TwoHandGrabEvent) {
+        let head = trackingCoordinator.headTransform
+        switch event {
+        case .began:
+            turntableController.beginTwoHandGrab(headTransform: head)
+        case .changed(let rotation, let separationScale):
+            turntableController.updateTwoHandGrab(
+                rotation: rotation,
+                separationScale: separationScale,
+                headTransform: head
+            )
+        case .ended:
+            turntableController.endTwoHandGrab()
+        }
     }
 
     private func rotateTurntable(by deltaYaw: Float) {

@@ -68,6 +68,16 @@ final class SpatialTurntableController {
 
     /// Remembers custom dragged placements across transient close/reopen within a session.
     private var savedCustomPlacements: [String: (position: SIMD3<Float>, yaw: Float)] = [:]
+    /// Where the turntable and windows were when the two-fist grab began.
+    private var grabStart: TwoHandGrabStart?
+
+    private struct TwoHandGrabStart {
+        let yaw: Float
+        let origin: SIMD3<Float>
+        /// The user's head in world space at the grab: the turn and the push and pull are about it.
+        let head: SIMD3<Float>
+        let windowPositions: [String: SIMD3<Float>]
+    }
 
     /// Exponential damping rate (1/seconds) for smooth focus swing animations.
     private let focusResponseRate: Float = 9.5
@@ -209,8 +219,8 @@ final class SpatialTurntableController {
         return delta
     }
 
-    /// Applies an immediate manual rotation increment (from two-hand fist grab or the rotate
-    /// buttons). The windows turn around the user, wherever they now are.
+    /// Applies an immediate manual rotation increment (from the rotate buttons). The windows turn
+    /// around the user, wherever they now are.
     func applyManualTurntableDelta(
         _ deltaYaw: Float,
         headTransform: simd_float4x4 = matrix_identity_float4x4
@@ -222,6 +232,62 @@ final class SpatialTurntableController {
         let pivot = Self.floorPoint(below: headTransform)
         let turn = simd_quatf(angle: deltaYaw, axis: SIMD3<Float>(0, 1, 0))
         turntableOrigin = pivot + turn.act(turntableOrigin - pivot)
+    }
+
+    // MARK: - Two-Fist Grab
+
+    /// Takes hold of the turntable: later grab updates are measured from where everything is now.
+    func beginTwoHandGrab(headTransform: simd_float4x4) {
+        isTurntableGrabbed = true
+        isAnimatingFocus = false
+        targetYaw = turntableYaw
+        let head = headTransform.columns.3
+        grabStart = TwoHandGrabStart(
+            yaw: turntableYaw,
+            origin: turntableOrigin,
+            head: SIMD3(head.x, head.y, head.z),
+            windowPositions: Dictionary(uniqueKeysWithValues: windows.map { ($0.agentID, $0.localPosition) })
+        )
+    }
+
+    /// Turns every window around the user by `rotation` (radians about +Y) and scales each
+    /// window's distance from the user's head by `separationScale`, both since the grab began.
+    /// No window comes nearer the head than `headClearance`.
+    func updateTwoHandGrab(rotation: Float, separationScale: Float, headTransform: simd_float4x4) {
+        guard let start = grabStart, rotation.isFinite, separationScale.isFinite else { return }
+
+        // Turn about the vertical line through the head, as the turntable is about the user.
+        let pivot = SIMD3<Float>(start.head.x, 0, start.head.z)
+        let turn = simd_quatf(angle: rotation, axis: SIMD3<Float>(0, 1, 0))
+        turntableYaw = start.yaw + rotation
+        targetYaw = turntableYaw
+        turntableOrigin = pivot + turn.act(start.origin - pivot)
+
+        // The turn leaves the head where it was in the turntable's own space, so the push and pull
+        // about the head can be done there.
+        let startTransform = Self.worldTransform(yaw: start.yaw, origin: start.origin)
+        let headAtGrab = startTransform.inverse * SIMD4(start.head, 1)
+        let grabHead = SIMD3(headAtGrab.x, headAtGrab.y, headAtGrab.z)
+        let headNow = turntableWorldTransform.inverse * headTransform.columns.3
+        let currentHead = SIMD3(headNow.x, headNow.y, headNow.z)
+
+        for index in windows.indices {
+            guard let startPosition = start.windowPositions[windows[index].agentID] else { continue }
+            let placed = Self.clearOfHead(
+                grabHead + (startPosition - grabHead) * separationScale,
+                head: currentHead
+            )
+            windows[index].localPosition = placed
+            if windows[index].hasCustomPlacement {
+                savedCustomPlacements[windows[index].agentID] = (placed, windows[index].localYaw)
+            }
+        }
+    }
+
+    /// Lets go of the turntable; everything stays where the grab left it.
+    func endTwoHandGrab() {
+        isTurntableGrabbed = false
+        grabStart = nil
     }
 
     /// Advances smooth damped turntable animation by `deltaTime` seconds.
@@ -254,9 +320,12 @@ final class SpatialTurntableController {
 
     /// The world-space 4x4 transform matrix of `turntableRoot`.
     var turntableWorldTransform: simd_float4x4 {
-        let rotation = simd_float4x4(simd_quatf(angle: turntableYaw, axis: SIMD3<Float>(0, 1, 0)))
-        var transform = rotation
-        transform.columns.3 = SIMD4<Float>(turntableOrigin.x, turntableOrigin.y, turntableOrigin.z, 1.0)
+        Self.worldTransform(yaw: turntableYaw, origin: turntableOrigin)
+    }
+
+    nonisolated static func worldTransform(yaw: Float, origin: SIMD3<Float>) -> simd_float4x4 {
+        var transform = simd_float4x4(simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0)))
+        transform.columns.3 = SIMD4<Float>(origin.x, origin.y, origin.z, 1.0)
         return transform
     }
 
