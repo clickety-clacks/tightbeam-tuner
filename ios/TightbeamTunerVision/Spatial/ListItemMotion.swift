@@ -38,6 +38,8 @@ struct ListItemMotionEvent {
     let from: SIMD3<Float>
     let to: SIMD3<Float>
     let duration: TimeInterval
+    /// Scales the swoosh, for an item that is one of many sounding together.
+    var gain: Double = 1
 }
 
 /// The call point for the swooshes: called once for each item at the moment its motion starts.
@@ -54,6 +56,7 @@ struct ListItemMotionPoints {
     let direction: ListItemMotionEvent.Direction
     let from: CGPoint
     let to: CGPoint
+    var gain: Double = 1
 
     func event(
         list: ListItemMotionEvent.List,
@@ -69,7 +72,8 @@ struct ListItemMotionPoints {
             entity: entity,
             from: meters(from),
             to: meters(to),
-            duration: ListItemMotion.duration
+            duration: ListItemMotion.duration,
+            gain: gain
         )
     }
 }
