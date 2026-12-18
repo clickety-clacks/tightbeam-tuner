@@ -186,6 +186,7 @@ private struct VisionChatSceneView: View {
                     }
                     .buttonBorderShape(.circle)
                     .accessibilityLabel("Reload Chat")
+                    ChatUsagePie(model: model, agentID: agentID)
                 }
                 // Inset by the window's corner radius, so the title starts where the window's
                 // straight top edge does.
