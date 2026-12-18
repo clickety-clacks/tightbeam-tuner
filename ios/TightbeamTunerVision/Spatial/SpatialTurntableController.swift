@@ -315,28 +315,35 @@ final class SpatialTurntableController {
         windows.firstIndex { $0.agentID == agentID }
     }
 
-    /// The hand takes a window by its bar. Whatever was moving it lets go of it.
+    /// The hand takes a window by its bar. Whatever was moving it lets go of it, and any other
+    /// window still held by its bar or a corner is put down: one drag moves one window, so a hold
+    /// whose end never arrived cannot outlive the next drag.
     @discardableResult
     func beginDrag(agentID: String) -> Bool {
         guard let index = index(of: agentID) else { return false }
+        endHandMoves()
         windows[index].activity = .dragging
         focusAims[agentID] = nil
         return true
     }
 
-    /// The hand takes a window by a bottom corner to resize it.
+    /// The hand takes a window by a bottom corner to resize it. Any other window still held by its
+    /// bar or a corner is put down, as for `beginDrag`.
     @discardableResult
     func beginResize(agentID: String) -> Bool {
         guard let index = index(of: agentID) else { return false }
+        endHandMoves()
         windows[index].activity = .resizing
         focusAims[agentID] = nil
         return true
     }
 
-    /// The hand lets go of a window it was dragging or resizing: it rests on the turntable again.
-    func endHandMove(agentID: String) {
-        guard let index = index(of: agentID), windows[index].activity.isHeldByHand else { return }
-        windows[index].activity = .resting
+    /// The hand lets go: every window held by its bar or a corner rests on the turntable again,
+    /// including one whose own drag ended without telling us.
+    func endHandMoves() {
+        for index in windows.indices where windows[index].activity.isHeldByHand {
+            windows[index].activity = .resting
+        }
     }
 
     /// A long pinch on a window's indicator picks the window up. One window at a time.

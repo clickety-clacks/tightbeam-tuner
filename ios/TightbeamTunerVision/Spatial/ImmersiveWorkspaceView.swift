@@ -1075,12 +1075,12 @@ struct ImmersiveWorkspaceView: View {
     /// Lets go of whatever the drag held, when the hand opens or the system cancels the drag.
     private func finishSpatialDrag() {
         switch rig.activeDrag {
-        case .chatWindow(let agentID, _, _), .chatResize(let agentID, _, _):
-            turntableController.endHandMove(agentID: agentID)
-            saveChatLayout()
+        case .chatWindow, .chatResize: saveChatLayout()
         case .spotlightHUD: turntableController.saveSpotlightHUDOffset()
         case nil: break
         }
+        // Every held window, not only this drag's: an earlier drag whose end never came is let go too.
+        turntableController.endHandMoves()
         rig.activeDrag = nil
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand
     }
