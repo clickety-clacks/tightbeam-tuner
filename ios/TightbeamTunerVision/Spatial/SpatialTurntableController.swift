@@ -68,6 +68,18 @@ final class SpatialTurntableController {
 
     /// Remembers custom dragged placements across transient close/reopen within a session.
     private var savedCustomPlacements: [String: (position: SIMD3<Float>, yaw: Float)] = [:]
+    /// Turning speed (radians per second about +Y) the turntable keeps after a two-fist grab lets
+    /// go while turning, slowing to a stop like a flicked scroll view. Zero when not coasting.
+    private(set) var coastAngularVelocity: Float = 0
+    /// The vertical line the coast turns about: through the user's head at the grab.
+    private var coastPivot: SIMD3<Float> = .zero
+    /// How fast a coast slows, per second: iOS's normal scroll deceleration rate of 0.998 per
+    /// millisecond, so the speed halves about every 0.35 s and a coast travels half a second's
+    /// worth of its release speed.
+    nonisolated static let coastDecelerationPerSecond: Float = -1000 * log(0.998)
+    /// Below this speed (radians per second) a coast has come to rest.
+    nonisolated static let coastRestSpeed: Float = 0.005
+
     /// Where the turntable and windows were when the two-fist grab began.
     private var grabStart: TwoHandGrabStart?
 
@@ -216,6 +228,7 @@ final class SpatialTurntableController {
         targetYaw = turntableYaw + delta
         targetOrigin = Self.floorPoint(below: headTransform)
         isAnimatingFocus = true
+        coastAngularVelocity = 0
         return delta
     }
 
@@ -227,19 +240,26 @@ final class SpatialTurntableController {
     ) {
         guard deltaYaw.isFinite, abs(deltaYaw) > 0 else { return }
         isAnimatingFocus = false
+        coastAngularVelocity = 0
+        turn(by: deltaYaw, about: Self.floorPoint(below: headTransform))
+    }
+
+    /// Turns the turntable by `deltaYaw` about the vertical line through `pivot`.
+    private func turn(by deltaYaw: Float, about pivot: SIMD3<Float>) {
         turntableYaw += deltaYaw
         targetYaw = turntableYaw
-        let pivot = Self.floorPoint(below: headTransform)
         let turn = simd_quatf(angle: deltaYaw, axis: SIMD3<Float>(0, 1, 0))
         turntableOrigin = pivot + turn.act(turntableOrigin - pivot)
     }
 
     // MARK: - Two-Fist Grab
 
-    /// Takes hold of the turntable: later grab updates are measured from where everything is now.
+    /// Takes hold of the turntable, stopping any coast where it is: later grab updates are
+    /// measured from where everything is now.
     func beginTwoHandGrab(headTransform: simd_float4x4) {
         isTurntableGrabbed = true
         isAnimatingFocus = false
+        coastAngularVelocity = 0
         targetYaw = turntableYaw
         let head = headTransform.columns.3
         grabStart = TwoHandGrabStart(
@@ -284,17 +304,26 @@ final class SpatialTurntableController {
         }
     }
 
-    /// Lets go of the turntable; everything stays where the grab left it.
-    func endTwoHandGrab() {
+    /// Lets go of the turntable. The windows stay as far away as the grab left them; if the fists
+    /// were turning, the turntable coasts on at `releaseAngularVelocity` and slows to a stop.
+    func endTwoHandGrab(releaseAngularVelocity: Float = 0) {
         isTurntableGrabbed = false
+        if let start = grabStart, releaseAngularVelocity.isFinite,
+           abs(releaseAngularVelocity) >= Self.coastRestSpeed {
+            coastPivot = SIMD3(start.head.x, 0, start.head.z)
+            coastAngularVelocity = releaseAngularVelocity
+        }
         grabStart = nil
     }
 
     /// Advances smooth damped turntable animation by `deltaTime` seconds.
     func step(deltaTime: Float) {
-        guard isAnimatingFocus, !isTurntableGrabbed else { return }
         let clampedDt = min(max(deltaTime, 0), 0.1)
-        guard clampedDt > 0 else { return }
+        guard clampedDt > 0, !isTurntableGrabbed else { return }
+        if coastAngularVelocity != 0 {
+            stepCoast(deltaTime: clampedDt)
+        }
+        guard isAnimatingFocus else { return }
 
         let alpha = 1.0 - exp(-focusResponseRate * clampedDt)
         turntableYaw += (targetYaw - turntableYaw) * alpha
@@ -305,6 +334,18 @@ final class SpatialTurntableController {
             turntableYaw = targetYaw
             turntableOrigin = targetOrigin
             isAnimatingFocus = false
+        }
+    }
+
+    /// Advances a coast by `deltaTime`: the speed decays exponentially, and the turn is the
+    /// exact distance that decaying speed covers in the step.
+    private func stepCoast(deltaTime: Float) {
+        let k = Self.coastDecelerationPerSecond
+        let decay = exp(-k * deltaTime)
+        turn(by: coastAngularVelocity * (1 - decay) / k, about: coastPivot)
+        coastAngularVelocity *= decay
+        if abs(coastAngularVelocity) < Self.coastRestSpeed {
+            coastAngularVelocity = 0
         }
     }
 

@@ -214,8 +214,8 @@ struct ImmersiveWorkspaceView: View {
                 separationScale: separationScale,
                 headTransform: head
             )
-        case .ended:
-            turntableController.endTwoHandGrab()
+        case .ended(let releaseAngularVelocity):
+            turntableController.endTwoHandGrab(releaseAngularVelocity: releaseAngularVelocity)
         }
     }
 

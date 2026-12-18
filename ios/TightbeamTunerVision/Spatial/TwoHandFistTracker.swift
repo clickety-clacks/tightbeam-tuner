@@ -139,15 +139,19 @@ struct TwoHandInput: Equatable, Sendable {
     let leftHand: HandJointSample?
     let rightHand: HandJointSample?
     let isDraggingIndividualWindow: Bool
+    /// When the hands were sampled, in seconds; used to measure how fast the fists were turning.
+    let timestamp: TimeInterval
 
     init(
         leftHand: HandJointSample?,
         rightHand: HandJointSample?,
-        isDraggingIndividualWindow: Bool = false
+        isDraggingIndividualWindow: Bool = false,
+        timestamp: TimeInterval = 0
     ) {
         self.leftHand = leftHand
         self.rightHand = rightHand
         self.isDraggingIndividualWindow = isDraggingIndividualWindow
+        self.timestamp = timestamp
     }
 }
 
@@ -160,6 +164,16 @@ struct TurntableGestureUpdate: Equatable, Sendable {
     let rotation: Float
     /// The distance between the fists now, divided by the distance at the grab.
     let separationScale: Float
+    /// On the frame the grab lets go: how fast the fists were turning just before, in radians per
+    /// second about +Y. Zero otherwise.
+    let releaseAngularVelocity: Float
+
+    init(isEngaged: Bool, rotation: Float, separationScale: Float, releaseAngularVelocity: Float = 0) {
+        self.isEngaged = isEngaged
+        self.rotation = rotation
+        self.separationScale = separationScale
+        self.releaseAngularVelocity = releaseAngularVelocity
+    }
 
     static let released = TurntableGestureUpdate(isEngaged: false, rotation: 0, separationScale: 1)
 }
@@ -175,11 +189,15 @@ struct TwoHandTurntableGesture: Sendable {
     /// Below this horizontal distance between the fists (one almost above the other) the line
     /// between them has no usable direction, so the turn holds until they spread again.
     static let minimumHorizontalSeparation: Float = 0.05
+    /// How far back the turning speed at release is measured, as a scroll view measures a flick.
+    static let velocityWindow: TimeInterval = 0.1
 
     private(set) var isEngaged: Bool = false
     private var previousLineYaw: Float?
     private var rotation: Float = 0
     private var separationAtGrab: Float = 0
+    /// The turn over the last `velocityWindow`, oldest first.
+    private var recentTurn: [(time: TimeInterval, rotation: Float)] = []
 
     init(detector: FistDetector = FistDetector()) {
         self.detector = detector
@@ -191,6 +209,13 @@ struct TwoHandTurntableGesture: Sendable {
         previousLineYaw = nil
         rotation = 0
         separationAtGrab = 0
+        recentTurn = []
+    }
+
+    /// How fast the fists have been turning over the last `velocityWindow`, in radians per second.
+    var angularVelocity: Float {
+        guard let first = recentTurn.first, let last = recentTurn.last, last.time > first.time else { return 0 }
+        return (last.rotation - first.rotation) / Float(last.time - first.time)
     }
 
     /// Evaluates one frame of hand tracking and returns the turn and spread since the grab.
@@ -202,8 +227,11 @@ struct TwoHandTurntableGesture: Sendable {
             detector.isClosedFist(left, wasClosed: isEngaged),
             detector.isClosedFist(right, wasClosed: isEngaged)
         else {
+            let velocity = isEngaged ? angularVelocity : 0
             reset()
-            return .released
+            return TurntableGestureUpdate(
+                isEngaged: false, rotation: 0, separationScale: 1, releaseAngularVelocity: velocity
+            )
         }
 
         let line = right.palmCenter - left.palmCenter
@@ -215,6 +243,7 @@ struct TwoHandTurntableGesture: Sendable {
             previousLineYaw = lineYaw
             rotation = 0
             separationAtGrab = separation
+            recentTurn = [(input.timestamp, 0)]
             return TurntableGestureUpdate(isEngaged: true, rotation: 0, separationScale: 1)
         }
 
@@ -223,6 +252,12 @@ struct TwoHandTurntableGesture: Sendable {
                 rotation += SpatialTurntableController.shortestAngleDelta(from: previousLineYaw, to: lineYaw)
             }
             previousLineYaw = lineYaw
+        }
+
+        recentTurn.append((input.timestamp, rotation))
+        // Keep the newest sample at or before the window's start, so the window is always spanned.
+        while recentTurn.count > 2, recentTurn[1].time <= input.timestamp - Self.velocityWindow {
+            recentTurn.removeFirst()
         }
 
         let scale = separationAtGrab > 0 ? separation / separationAtGrab : 1
@@ -242,7 +277,8 @@ struct TwoHandTurntableGesture: Sendable {
 enum TwoHandGrabEvent: Equatable, Sendable {
     case began
     case changed(rotation: Float, separationScale: Float)
-    case ended
+    /// The grab let go while the fists turned at `releaseAngularVelocity` radians per second.
+    case ended(releaseAngularVelocity: Float)
 }
 
 /// Coordinates ARKit `WorldTrackingProvider` (head pose) and `HandTrackingProvider` (two-hand fist
@@ -265,8 +301,8 @@ final class SpatialTrackingCoordinator {
     var onTwoHandGrab: ((TwoHandGrabEvent) -> Void)?
 
     private var gestureMachine = TwoHandTurntableGesture()
-    private var latestLeftHand: HandJointSample?
-    private var latestRightHand: HandJointSample?
+    private(set) var latestLeftHand: HandJointSample?
+    private(set) var latestRightHand: HandJointSample?
 
     #if os(visionOS) && canImport(ARKit)
     /// Head and hands run in separate sessions: the head pose needs no permission, and must not
@@ -366,7 +402,7 @@ final class SpatialTrackingCoordinator {
         latestRightHand = nil
         if isTwoHandFistEngaged {
             isTwoHandFistEngaged = false
-            onTwoHandGrab?(.ended)
+            onTwoHandGrab?(.ended(releaseAngularVelocity: 0))
         }
         hasHeadPose = false
         gestureMachine.reset()
@@ -389,7 +425,8 @@ final class SpatialTrackingCoordinator {
             TwoHandInput(
                 leftHand: latestLeftHand,
                 rightHand: latestRightHand,
-                isDraggingIndividualWindow: isDraggingIndividualWindow
+                isDraggingIndividualWindow: isDraggingIndividualWindow,
+                timestamp: timestamp
             )
         )
 
@@ -403,7 +440,7 @@ final class SpatialTrackingCoordinator {
         case (true, true):
             onTwoHandGrab?(.changed(rotation: update.rotation, separationScale: update.separationScale))
         case (true, false):
-            onTwoHandGrab?(.ended)
+            onTwoHandGrab?(.ended(releaseAngularVelocity: update.releaseAngularVelocity))
         case (false, false):
             break
         }

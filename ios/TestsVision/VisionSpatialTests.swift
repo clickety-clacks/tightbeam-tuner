@@ -340,6 +340,95 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertGreaterThan(controller.worldPosition(for: try XCTUnwrap(controller.window(for: "front"))).x, 0.1)
     }
 
+    /// Turns the fists at `speed` radians per second for `duration` seconds at 90 frames a second,
+    /// optionally holds them still, then opens the right hand. Returns the release update.
+    private func flick(speed: Float, duration: Double, holdStill: Double = 0) -> TurntableGestureUpdate {
+        var gesture = TwoHandTurntableGesture()
+        let frame = 1.0 / 90
+        var time = 0.0
+        _ = gesture.update(TwoHandInput(leftHand: makeClosedFist(wrist: grabPair.left), rightHand: makeClosedFist(wrist: grabPair.right), timestamp: time))
+        var angle: Float = 0
+        while time < duration + holdStill - frame / 2 {
+            time += frame
+            if time <= duration + frame / 2 { angle = speed * Float(time) }
+            let pair = turned(grabPair, by: angle)
+            _ = gesture.update(TwoHandInput(leftHand: makeClosedFist(wrist: pair.left), rightHand: makeClosedFist(wrist: pair.right), timestamp: time))
+        }
+        let pair = turned(grabPair, by: angle)
+        return gesture.update(TwoHandInput(leftHand: makeClosedFist(wrist: pair.left), rightHand: makeOpenPalm(wrist: pair.right), timestamp: time + frame))
+    }
+
+    func testOpeningTheFistsWhileTurningReportsTheTurningSpeed() {
+        let release = flick(speed: 2.0, duration: 0.4)
+        XCTAssertFalse(release.isEngaged)
+        XCTAssertEqual(release.releaseAngularVelocity, 2.0, accuracy: 0.02)
+        XCTAssertEqual(flick(speed: -1.2, duration: 0.3).releaseAngularVelocity, -1.2, accuracy: 0.02)
+        // Fists that stopped before opening do not throw the turntable.
+        XCTAssertEqual(flick(speed: 2.0, duration: 0.4, holdStill: 0.2).releaseAngularVelocity, 0, accuracy: 1e-5)
+    }
+
+    @MainActor
+    func testReleasedTurnCoastsAndSlowsToAStopLikeAScrollView() throws {
+        let controller = SpatialTurntableController()
+        let head = makeHeadTransform(position: SIMD3(0.2, 1.4, -0.1))
+        let headPoint = SIMD3<Float>(0.2, 1.4, -0.1)
+        controller.arrangeAroundHead(agentIDs: ["a", "b"], headTransform: head)
+        controller.beginTwoHandGrab(headTransform: head)
+        controller.updateTwoHandGrab(rotation: 0.3, separationScale: 1.4, headTransform: head)
+        let distances = controller.windows.map { simd_distance(controller.worldPosition(for: $0), headPoint) }
+        let yawAtRelease = controller.turntableYaw
+        controller.endTwoHandGrab(releaseAngularVelocity: 1.5)
+        XCTAssertFalse(controller.isTurntableGrabbed)
+        XCTAssertEqual(controller.coastAngularVelocity, 1.5)
+
+        // Speed falls by iOS's 0.998 per millisecond.
+        controller.step(deltaTime: 0.1)
+        XCTAssertEqual(controller.coastAngularVelocity, 1.5 * Float(pow(0.998, 100.0)), accuracy: 1e-3)
+        var previousSpeed = controller.coastAngularVelocity
+        var seconds: Float = 0.1
+        while controller.coastAngularVelocity != 0 && seconds < 10 {
+            controller.step(deltaTime: 1.0 / 90)
+            seconds += 1.0 / 90
+            XCTAssertLessThan(abs(controller.coastAngularVelocity), abs(previousSpeed) + 1e-6)
+            previousSpeed = controller.coastAngularVelocity
+        }
+        XCTAssertEqual(controller.coastAngularVelocity, 0, "the coast comes to rest")
+        XCTAssertLessThan(seconds, 5)
+        // A coast covers half a second's worth of its release speed, in the turn's direction.
+        XCTAssertEqual(controller.turntableYaw - yawAtRelease, 1.5 / SpatialTurntableController.coastDecelerationPerSecond, accuracy: 0.01)
+        XCTAssertEqual(controller.turntableYaw - yawAtRelease, 0.75, accuracy: 0.01)
+        // Only the turn coasts: every window keeps its distance from the user, turning about the head.
+        for (window, distance) in zip(controller.windows, distances) {
+            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), headPoint), distance, accuracy: 1e-4)
+        }
+    }
+
+    @MainActor
+    func testGrabbingAgainCatchesTheCoast() {
+        let controller = SpatialTurntableController()
+        let head = makeHeadTransform(position: SIMD3(0, 1.4, 0))
+        controller.arrangeAroundHead(agentIDs: ["a"], headTransform: head)
+        controller.beginTwoHandGrab(headTransform: head)
+        controller.endTwoHandGrab(releaseAngularVelocity: -2)
+        controller.step(deltaTime: 0.05)
+        XCTAssertNotEqual(controller.coastAngularVelocity, 0)
+        controller.beginTwoHandGrab(headTransform: head)
+        XCTAssertEqual(controller.coastAngularVelocity, 0)
+        let caught = controller.turntableYaw
+        controller.step(deltaTime: 0.05)
+        XCTAssertEqual(controller.turntableYaw, caught)
+        // Letting go with still fists leaves it there.
+        controller.endTwoHandGrab(releaseAngularVelocity: 0)
+        controller.step(deltaTime: 0.05)
+        XCTAssertEqual(controller.turntableYaw, caught)
+
+        // A tap on an edge indicator, or a rotate button, takes over from a coast too.
+        controller.beginTwoHandGrab(headTransform: head)
+        controller.endTwoHandGrab(releaseAngularVelocity: 2)
+        controller.applyManualTurntableDelta(0.1, headTransform: head)
+        XCTAssertEqual(controller.coastAngularVelocity, 0)
+    }
+
     func testTwoHandTurntableInhibitedWhileDraggingIndividualWindow() {
         var gesture = TwoHandTurntableGesture()
         let left = makeClosedFist(wrist: SIMD3<Float>(-0.22, 1.1, -0.45))
