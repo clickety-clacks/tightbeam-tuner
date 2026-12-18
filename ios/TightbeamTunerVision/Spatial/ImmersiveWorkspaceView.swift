@@ -227,6 +227,7 @@ struct ImmersiveWorkspaceView: View {
         .onChange(of: model.openChatFlameStates) { old, new in
             FlameWhoosh.shared.soundIgnitions(from: old, to: new, windows: rig.chatPanelEntities)
         }
+        .task { await FlameWhoosh.shared.prepare() }
     }
 
     // MARK: - Scene Assembly

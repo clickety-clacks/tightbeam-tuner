@@ -15,7 +15,9 @@ final class FlameWhoosh {
 
     /// Stands in for playing the sound, in tests.
     private let player: ((Entity) -> Void)?
-    private var resource: AudioFileResource?
+    private var loading: Task<AudioFileResource?, Never>?
+    /// The sound once loaded, so a fire whooshes without waiting a turn.
+    private var loaded: AudioFileResource?
 
     init(player: ((Entity) -> Void)? = nil) {
         self.player = player
@@ -59,15 +61,27 @@ final class FlameWhoosh {
     func play(on entity: Entity) {
         if let player {
             player(entity)
+        } else if let loaded {
+            start(loaded, on: entity)
         } else {
-            playFromEntity(entity)
+            Task { await playFromEntity(entity) }
         }
+    }
+
+    /// Loads the sound ahead of the first fire, so that one is not late.
+    func prepare() async {
+        _ = await sound()
     }
 
     /// Starts the whoosh on `entity` and returns its playback, or nil if the sound cannot load.
     @discardableResult
-    func playFromEntity(_ entity: Entity) -> AudioPlaybackController? {
-        guard let resource = loadResource() else { return nil }
+    func playFromEntity(_ entity: Entity) async -> AudioPlaybackController? {
+        guard let resource = await sound() else { return nil }
+        return start(resource, on: entity)
+    }
+
+    @discardableResult
+    private func start(_ resource: AudioFileResource, on entity: Entity) -> AudioPlaybackController {
         if !entity.components.has(SpatialAudioComponent.self) {
             entity.components.set(SpatialAudioComponent())
         }
@@ -80,20 +94,23 @@ final class FlameWhoosh {
         return playback
     }
 
-    private func loadResource() -> AudioFileResource? {
-        if let resource { return resource }
-        guard let url = Bundle.main.url(forResource: "FlameWhoosh", withExtension: "wav") else {
-            Self.log.error("FlameWhoosh.wav is missing from the app")
-            return nil
+    private func sound() async -> AudioFileResource? {
+        if let loading { return await loading.value }
+        let task = Task { @MainActor () -> AudioFileResource? in
+            guard let url = Bundle.main.url(forResource: "FlameWhoosh", withExtension: "wav") else {
+                Self.log.error("FlameWhoosh.wav is missing from the app")
+                return nil
+            }
+            do {
+                return try await AudioFileResource(contentsOf: url, configuration: .init(loadingStrategy: .preload))
+            } catch {
+                Self.log.error("FlameWhoosh.wav did not load: \(error.localizedDescription, privacy: .public)")
+                return nil
+            }
         }
-        do {
-            let loaded = try AudioFileResource.load(contentsOf: url, inputMode: .spatial, loadingStrategy: .preload)
-            resource = loaded
-            return loaded
-        } catch {
-            Self.log.error("FlameWhoosh.wav did not load: \(error.localizedDescription, privacy: .public)")
-            return nil
-        }
+        loading = task
+        loaded = await task.value
+        return loaded
     }
 }
 
@@ -104,16 +121,20 @@ struct FlameWhooshWindowSource: View {
     let state: ChatFlameState
 
     @State private var source = Entity()
+    /// Entering the Immersive Space only moves the window to the background, where the panel
+    /// standing in for it sounds instead.
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         RealityView { content in
             source.name = "chat-window-whoosh-\(agentID)"
             content.add(source)
+            await FlameWhoosh.shared.prepare()
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .onChange(of: state) { old, new in
-            guard FlameWhoosh.ignites(from: old, to: new) else { return }
+            guard scenePhase != .background, FlameWhoosh.ignites(from: old, to: new) else { return }
             FlameWhoosh.shared.play(on: source)
         }
     }

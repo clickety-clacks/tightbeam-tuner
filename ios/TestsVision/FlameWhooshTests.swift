@@ -132,12 +132,13 @@ final class FlameWhooshTests: XCTestCase {
     }
 
     /// The real whoosh plays from the window's entity itself, as a spatial point source.
-    func testWhooshPlaysAsASpatialSourceOnTheWindowEntity() throws {
+    func testWhooshPlaysAsASpatialSourceOnTheWindowEntity() async throws {
         let window = Entity()
         window.name = "chat-panel-agent:behind"
         window.position = [0, 1.5, 1]
 
-        let playback = try XCTUnwrap(FlameWhoosh().playFromEntity(window))
+        let played = await FlameWhoosh().playFromEntity(window)
+        let playback = try XCTUnwrap(played)
         XCTAssertTrue(playback.entity === window)
         XCTAssertTrue(window.components.has(SpatialAudioComponent.self))
         playback.stop()
