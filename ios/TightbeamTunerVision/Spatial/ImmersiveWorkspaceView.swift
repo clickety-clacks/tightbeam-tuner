@@ -583,15 +583,22 @@ struct ImmersiveWorkspaceView: View {
             isCarryingFromIndicator: rig.carry != nil,
             timestamp: CACurrentMediaTime()
         )
-        let fistInHead: SIMD3<Float>? = fist.map { fist in
-            let local = head.inverse * SIMD4(fist.hand.palmCenter, 1)
+        func inHead(_ point: SIMD3<Float>) -> SIMD3<Float> {
+            let local = head.inverse * SIMD4(point, 1)
             return SIMD3(local.x, local.y, local.z)
-        } ?? Self.uiTestGatherFist
-        let ring = fistInHead.map { PeripheralIndicatorRing.arrange(natural: targets, fist: $0) }
+        }
+        let fistInHead: SIMD3<Float>? = fist.map { inHead($0.hand.palmCenter) } ?? Self.uiTestGatherFist
+        // The hand and forearm, so the ring is drawn in front of them.
+        let arm = fist.map { fist in
+            PeripheralIndicatorRing.armBalls(fist.hand).map {
+                PeripheralIndicatorRing.ArmBall(center: inHead($0.center), radius: $0.radius)
+            }
+        } ?? []
+        let ring = fistInHead.map { PeripheralIndicatorRing.arrange(natural: targets, fist: $0, arm: arm) }
         let shown = ring?.targets ?? targets
         rig.indicatorAnimator.step(toward: shown, deltaTime: deltaTime)
         if let fistInHead, let ring {
-            rig.gatherRingPlacement = (HeadSpace.angles(of: fistInHead), ring.radius, max(simd_length(fistInHead), 0.1))
+            rig.gatherRingPlacement = (HeadSpace.angles(of: fistInHead), ring.radius, ring.distance)
         }
         // A gather begins when the ring forms and ends when the fist lets it go.
         rig.gatherLook.step(gathering: fistInHead != nil, deltaTime: deltaTime)
