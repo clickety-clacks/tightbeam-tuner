@@ -63,7 +63,7 @@ struct IndicatorPinchHold: Sendable {
 /// same way. At `1` it is the full window. In between the outline, size, place and turn all move
 /// together, and the window's chat fades in inside the outline while the flag's fill and name
 /// fade out, so something always fills the outline and nothing pops.
-struct IndicatorWindowMorph: Sendable {
+struct IndicatorWindowMorph: Equatable, Sendable {
     /// Natural frequency in radians per second, critically damped so it never overshoots: about
     /// 0.35 s to be most of the way there.
     static let stiffness: Float = 14

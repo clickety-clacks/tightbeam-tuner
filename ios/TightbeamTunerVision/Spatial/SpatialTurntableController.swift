@@ -18,6 +18,27 @@ struct SpatialChatWindow: Identifiable, Equatable, Sendable {
     var size: CGSize
     /// True once the user has manually dragged this window to a custom 3D position.
     var hasCustomPlacement: Bool
+    /// What decides where the window is this frame.
+    var activity: SpatialWindowActivity = .resting
+
+    var pose: SpatialWindowPose {
+        get { SpatialWindowPose(localPosition: localPosition, localYaw: localYaw, localPitch: localPitch, hasCustomPlacement: hasCustomPlacement) }
+        set {
+            localPosition = newValue.localPosition
+            localYaw = newValue.localYaw
+            localPitch = newValue.localPitch
+            hasCustomPlacement = newValue.hasCustomPlacement
+        }
+    }
+
+    /// Where the window rests on the turntable: for a window being carried out of its indicator,
+    /// where it was picked up from.
+    var restingWindow: SpatialChatWindow {
+        guard let carry = activity.carry else { return self }
+        var window = self
+        window.pose = carry.original
+        return window
+    }
 
     init(
         agentID: String,
@@ -72,8 +93,19 @@ final class SpatialTurntableController {
     var windows: [SpatialChatWindow] = []
     /// Head-local position of the draggable Spotlight HUD (does not rotate with the turntable).
     var spotlightHUDOffset: SIMD3<Float> = SpatialTurntableController.defaultSpotlightHUDOffset
-    /// Agent ID currently being individually dragged, used to inhibit two-hand turntable grabs.
-    var draggingWindowAgentID: String?
+    /// The window the user is moving by hand, if any: dragging, resizing or carrying it.
+    var draggingWindowAgentID: String? {
+        windows.first { $0.activity != .resting }?.agentID
+    }
+    /// Whether a window is held by its bar or a corner, which keeps the two-fist turntable from
+    /// taking hold.
+    var isHoldingWindowByHand: Bool {
+        windows.contains { $0.activity.isHeldByHand }
+    }
+    /// The window coming out of its indicator, if any.
+    var carriedWindow: SpatialChatWindow? {
+        windows.first { $0.activity.carry != nil }
+    }
     /// Whether the two-hand fist turntable grab is currently engaged.
     var isTurntableGrabbed: Bool = false
     /// True while smoothly rotating `turntableYaw` toward `targetYaw`.
@@ -266,15 +298,136 @@ final class SpatialTurntableController {
         focusAims[agentID] = nil
     }
 
-    /// Puts a window back exactly as it was, as a carry that was cancelled leaves it.
-    func restoreWindow(_ window: SpatialChatWindow) {
-        guard let index = windows.firstIndex(where: { $0.agentID == window.agentID }) else { return }
-        windows[index] = window
-        if window.hasCustomPlacement {
-            savedCustomPlacements[window.agentID] = window.localPosition
-        } else {
-            savedCustomPlacements[window.agentID] = nil
+    /// Puts a window back exactly where it was, as a carry that was cancelled leaves it.
+    private func restore(_ index: Int, to pose: SpatialWindowPose) {
+        windows[index].pose = pose
+        savedCustomPlacements[windows[index].agentID] = pose.hasCustomPlacement ? pose.localPosition : nil
+    }
+
+    // MARK: - Moving Windows by Hand
+
+    private func index(of agentID: String) -> Int? {
+        windows.firstIndex { $0.agentID == agentID }
+    }
+
+    /// The hand takes a window by its bar. Whatever was moving it lets go of it.
+    @discardableResult
+    func beginDrag(agentID: String) -> Bool {
+        guard let index = index(of: agentID) else { return false }
+        windows[index].activity = .dragging
+        focusAims[agentID] = nil
+        return true
+    }
+
+    /// The hand takes a window by a bottom corner to resize it.
+    @discardableResult
+    func beginResize(agentID: String) -> Bool {
+        guard let index = index(of: agentID) else { return false }
+        windows[index].activity = .resizing
+        focusAims[agentID] = nil
+        return true
+    }
+
+    /// The hand lets go of a window it was dragging or resizing: it rests on the turntable again.
+    func endHandMove(agentID: String) {
+        guard let index = index(of: agentID), windows[index].activity.isHeldByHand else { return }
+        windows[index].activity = .resting
+    }
+
+    /// A long pinch on a window's indicator picks the window up. One window at a time.
+    @discardableResult
+    func beginCarry(
+        agentID: String,
+        flagSize: CGSize,
+        pointsLeft: Bool,
+        grabOffset: SIMD3<Float>,
+        hand: SIMD3<Float>
+    ) -> Bool {
+        guard carriedWindow == nil, let index = index(of: agentID) else { return false }
+        focusAims[agentID] = nil
+        windows[index].activity = .carried(SpatialWindowCarry(
+            flagSize: flagSize,
+            pointsLeft: pointsLeft,
+            original: windows[index].pose,
+            grabOffset: grabOffset,
+            hand: hand
+        ))
+        return true
+    }
+
+    /// The pinch carrying a window has moved.
+    func moveCarry(agentID: String, hand: SIMD3<Float>) {
+        updateCarry(agentID) { carry in
+            if carry.phase == .carrying { carry.hand = hand }
         }
+    }
+
+    /// The pinch carrying a window opened: the window finishes where it was let go.
+    func releaseCarry(agentID: String, hand: SIMD3<Float>? = nil) {
+        updateCarry(agentID) { carry in
+            guard carry.phase == .carrying else { return }
+            if let hand { carry.hand = hand }
+            carry.phase = .placing
+        }
+    }
+
+    /// The system took the pinch away: the window goes back into its indicator.
+    func cancelCarry(agentID: String) {
+        updateCarry(agentID) { carry in
+            if carry.phase == .carrying { carry.phase = .returning }
+        }
+    }
+
+    /// Indicators no longer shown take their pinches with them, and no pinch will open on them:
+    /// a window still held by one of them is put down where it is.
+    func indicatorsRemoved(_ agentIDs: some Sequence<String>) {
+        for agentID in agentIDs { releaseCarry(agentID: agentID) }
+    }
+
+    private func updateCarry(_ agentID: String, _ change: (inout SpatialWindowCarry) -> Void) {
+        guard let index = index(of: agentID), var carry = windows[index].activity.carry else { return }
+        change(&carry)
+        windows[index].activity = .carried(carry)
+    }
+
+    /// Moves every carried window toward the hand (or back into its indicator, at
+    /// `indicatorCenter`), growing it out of its flag as it goes, and puts down each one whose
+    /// growth has settled.
+    @discardableResult
+    func stepCarries(
+        deltaTime: Float,
+        headTransform: simd_float4x4,
+        indicatorCenter: (String) -> SIMD3<Float>?
+    ) -> [SpatialCarryOutcome] {
+        var outcomes: [SpatialCarryOutcome] = []
+        for index in windows.indices {
+            guard var carry = windows[index].activity.carry else { continue }
+            let agentID = windows[index].agentID
+            carry.morph.target = carry.phase == .returning ? 0 : 1
+            carry.morph.step(deltaTime: deltaTime)
+            let target = carry.hand - carry.grabOffset
+            let world = IndicatorWindowMorph.position(
+                carry.morph.progress,
+                from: indicatorCenter(agentID) ?? target,
+                to: target
+            )
+            windows[index].activity = .carried(carry)
+            moveWindow(agentID: agentID, toLocalPosition: Self.localPoint(world, in: turntableWorldTransform), headTransform: headTransform)
+
+            guard carry.morph.isSettled else { continue }
+            switch carry.phase {
+            case .carrying:
+                break
+            case .placing:
+                windows[index].activity = .resting
+                outcomes.append(.placed(agentID: agentID))
+            case .returning:
+                restore(index, to: carry.original)
+                windows[index].activity = .resting
+                outcomes.append(.returned(agentID: agentID))
+            }
+        }
+        return outcomes
     }
 
     // MARK: - Turntable Rotation & Shortest-Path Focus
@@ -305,7 +458,7 @@ final class SpatialTurntableController {
         let endTransform = Self.worldTransform(yaw: targetYaw, origin: targetOrigin)
         let eye = Self.localPoint(Self.eyePoint(from: headTransform), in: endTransform)
         focusAims = [:]
-        for window in windows where window.agentID != draggingWindowAgentID {
+        for window in windows where window.activity == .resting {
             var aimed = window
             Self.aim(&aimed, at: eye)
             focusAims[window.agentID] = (aimed.localYaw, aimed.localPitch)
@@ -338,6 +491,11 @@ final class SpatialTurntableController {
     /// Takes hold of the turntable, stopping any coast or settling push where it is: later grab
     /// updates are measured from where everything is now.
     func beginTwoHandGrab(headTransform: simd_float4x4) {
+        // Both hands are fists, so neither is pinching: a window still waiting on a pinch to open
+        // is put down where it is.
+        for window in windows where window.activity.carry?.phase == .carrying {
+            releaseCarry(agentID: window.agentID)
+        }
         isTurntableGrabbed = true
         isAnimatingFocus = false
         isSettlingPushPull = false
@@ -414,7 +572,7 @@ final class SpatialTurntableController {
         let currentHead = SIMD3(headNow.x, headNow.y, headNow.z)
         let scale = grabSpring.scale
 
-        for index in windows.indices where windows[index].agentID != draggingWindowAgentID {
+        for index in windows.indices where windows[index].activity == .resting {
             guard let startPosition = start.windowPositions[windows[index].agentID] else { continue }
             let placed = Self.clearOfHead(grabHead + (startPosition - grabHead) * scale, head: currentHead)
             windows[index].localPosition = placed
@@ -444,7 +602,7 @@ final class SpatialTurntableController {
             && simd_distance(targetOrigin, turntableOrigin) <= focusSnapEpsilon
         for index in windows.indices {
             let agentID = windows[index].agentID
-            guard agentID != draggingWindowAgentID, let aim = focusAims[agentID] else { continue }
+            guard windows[index].activity == .resting, let aim = focusAims[agentID] else { continue }
             if settled {
                 windows[index].localYaw = aim.yaw
                 windows[index].localPitch = aim.pitch
