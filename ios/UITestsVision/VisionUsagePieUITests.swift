@@ -9,45 +9,36 @@ final class VisionUsagePieUITests: XCTestCase {
 
     override func setUp() async throws {
         continueAfterFailure = false
-        let later = (Date.now.timeIntervalSince1970 + 86_400) * 1000
+    }
+
+    /// Serves the chat page, two accounts, one for each agent, and `capacity`'s results for them.
+    private func serve(capacity results: String) async throws {
         server = try await PageServer.start(pages: [
             "/chat": UITestChat.page,
             "/usage/accounts": """
                 {"accounts":[{"id":"a","harness":"claude","host":"one","serving":true},
                              {"id":"b","harness":"codex","host":"one","serving":true}]}
                 """,
-            "/usage/capacity": """
-                {"results":[{"accountId":"a","sample":{"windows":[{"usedPercent":28,"resetsAt":\(later),"model":null}]}},
-                            {"accountId":"b","sample":{"windows":[{"usedPercent":20,"resetsAt":\(later),"model":null},
-                                                                  {"usedPercent":91,"resetsAt":\(later),"model":null}]}}]}
-                """,
+            "/usage/capacity": #"{"results":[\#(results)]}"#,
         ])
     }
+
+    /// Milliseconds since 1970, as the CLI writes times.
+    private func time(_ secondsFromNow: TimeInterval) -> Double { (Date.now.timeIntervalSince1970 + secondsFromNow) * 1000 }
 
     override func tearDown() async throws {
         app?.terminate()
         server?.stop()
     }
 
-    func testEachChatWindowShowsItsAccountsRemainingUsageAtItsUpperRight() throws {
-        app = XCUIApplication()
-        app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
-        app.launchEnvironment["TUNER_UITEST_USAGE"] = server.url("/usage").absoluteString
-        app.launchArguments += UITestChat.seededDefaults(
-            extraAgentNames: ["Pie Test Agent"],
-            agentDetails: [["harness": "claude", "host": "one"], ["harness": "codex", "host": "one"]]
-        )
-        app.launch()
-        let pies = app.descendants(matching: .any).matching(identifier: "chat-usage-pie")
-        if !waitFor(timeout: 8, { pies.count == 2 }) {
-            for query in ["Copy", "Pie"] {
-                let search = app.textFields["Search agents or URL"]
-                XCTAssertTrue(search.waitForExistence(timeout: 20))
-                search.tap()
-                search.typeText(query + "\n")
-                sleep(3)
-            }
-        }
+    func testEachChatWindowShowsItsAccountsRemainingUsageAtItsUpperRight() async throws {
+        let later = time(86_400), now = time(0)
+        try await serve(capacity: """
+            {"accountId":"a","sample":{"observedAt":\(now),"windows":[{"usedPercent":28,"resetsAt":\(later),"model":null}]}},
+            {"accountId":"b","sample":{"observedAt":\(now),"windows":[{"usedPercent":20,"resetsAt":\(later),"model":null},
+                                                                     {"usedPercent":91,"resetsAt":\(later),"model":null}]}}
+            """)
+        try openTwoChats()
         XCTAssertTrue(waitFor { pies.count == 2 }, "Expected a pie on each of two chat windows, found \(pies.count)")
         XCTAssertEqual(Set(pies.allElementsBoundByIndex.compactMap { $0.value as? String }), ["72%", "9%"])
         XCTAssertEqual(Set(pies.allElementsBoundByIndex.map(\.label)), ["Plan usage left"])
@@ -58,6 +49,47 @@ final class VisionUsagePieUITests: XCTestCase {
             XCTAssertTrue(reloads.contains { $0.maxX <= pie.minX && pie.minX - $0.maxX < 60 && abs($0.midY - pie.midY) < 20 },
                           "Pie \(pie) is not beside a reload button \(reloads)")
         }
+    }
+
+    /// One account's login has expired; the other's reading gets too old while the app is open and
+    /// the gateway has stopped answering.
+    func testPieGoesWhenItsReadingGetsTooOldAndNeverShowsForAnExpiredLogin() async throws {
+        let later = time(86_400)
+        try await serve(capacity: """
+            {"accountId":"a","sample":{"observedAt":\(time(150 - 30 * 60)),"windows":[{"usedPercent":28,"resetsAt":\(later),"model":null}]}},
+            {"accountId":"b","error":{"code":"CREDENTIAL_EXPIRED"},
+             "sample":{"observedAt":\(time(0)),"windows":[{"usedPercent":7,"resetsAt":\(later),"model":null}]}}
+            """)
+        try openTwoChats()
+        XCTAssertTrue(waitFor { pies.count == 1 }, "Expected one pie, found \(pies.count)")
+        XCTAssertEqual(pies.firstMatch.value as? String, "72%")
+        server.stop()
+        XCTAssertTrue(waitFor(timeout: 170) { pies.count == 0 }, "The old reading is still shown")
+        XCTAssertEqual(replies.count, 2, "The chat windows stay")
+    }
+
+    private var pies: XCUIElementQuery { app.descendants(matching: .any).matching(identifier: "chat-usage-pie") }
+    private var replies: XCUIElementQuery { app.staticTexts.matching(identifier: UITestChat.replyText) }
+
+    private func openTwoChats() throws {
+        app = XCUIApplication()
+        app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchEnvironment["TUNER_UITEST_USAGE"] = server.url("/usage").absoluteString
+        app.launchArguments += UITestChat.seededDefaults(
+            extraAgentNames: ["Pie Test Agent"],
+            agentDetails: [["harness": "claude", "host": "one"], ["harness": "codex", "host": "one"]]
+        )
+        app.launch()
+        if !waitFor(timeout: 8, { replies.count == 2 }) {
+            for query in ["Copy", "Pie"] {
+                let search = app.textFields["Search agents or URL"]
+                XCTAssertTrue(search.waitForExistence(timeout: 20))
+                search.tap()
+                search.typeText(query + "\n")
+                sleep(3)
+            }
+        }
+        XCTAssertTrue(waitFor { replies.count == 2 }, "Expected two chat windows")
     }
 
     private func waitFor(timeout: TimeInterval = 15, _ condition: () -> Bool) -> Bool {

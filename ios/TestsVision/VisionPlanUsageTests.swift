@@ -14,6 +14,8 @@ final class VisionPlanUsageTests: XCTestCase {
     nonisolated private static let later = (Date.now.timeIntervalSince1970 + 86_400) * 1000
     nonisolated private static let earlier = (Date.now.timeIntervalSince1970 - 60) * 1000
 
+    nonisolated private static func ago(_ minutes: Double) -> Double { (Date.now.timeIntervalSince1970 - minutes * 60) * 1000 }
+
     nonisolated private static let accounts = """
         {"accounts":[
           {"id":"acct_a","harness":"claude","host":"one","serving":true,"label":"default","lastError":null},
@@ -23,17 +25,24 @@ final class VisionPlanUsageTests: XCTestCase {
         ]}
         """
 
-    nonisolated private static func capacity(weeklyUsed: Double = 30) -> String {
+    /// The gateway calls a healthy account's reading "stale" as soon as another is due, so that word
+    /// alone says nothing about whether the login works.
+    nonisolated private static func capacity(weeklyUsed: Double = 30, observedAt: Double = ago(10),
+                                             error: String? = nil, subscription: String = "active") -> String {
         """
         {"counts":{"live":1},"generatedAt":1,"results":[
-          {"accountId":"acct_a","status":"stale","error":null,"sample":{"plan":"max","windows":[
+          {"accountId":"acct_a","status":"stale","error":\(error.map { #"{"code":"\#($0)","message":""}"# } ?? "null"),
+           "summary":{"subscriptionStatus":"\(subscription)","usageFreshness":"stale"},
+           "sample":{"plan":"max","observedAt":\(observedAt),"windows":[
             {"id":"five_hour","model":null,"resetsAt":\(later),"scope":"account","usedPercent":12.0,"windowSeconds":18000},
             {"id":"seven_day","model":null,"resetsAt":\(later),"scope":"account","usedPercent":\(weeklyUsed),"windowSeconds":604800},
             {"id":"limit:Fable","model":"Fable","resetsAt":\(later),"scope":"model","usedPercent":90.0,"windowSeconds":null}]}},
-          {"accountId":"acct_b","status":"live","error":null,"sample":{"windows":[
+          {"accountId":"acct_b","status":"live","error":null,"summary":{"subscriptionStatus":"free"},
+           "sample":{"observedAt":\(ago(0)),"windows":[
             {"id":"seven_day","model":null,"resetsAt":\(later),"scope":"account","usedPercent":55.0,"windowSeconds":604800}]}},
           {"accountId":"acct_c","status":"error","error":{"code":"CREDENTIAL_MISSING","message":""},"sample":null},
-          {"accountId":"acct_d","status":"stale","error":null,"sample":{"windows":[
+          {"accountId":"acct_d","status":"stale","error":null,"summary":{"subscriptionStatus":"unknown"},
+           "sample":{"observedAt":\(ago(10)),"windows":[
             {"id":"seven_day","model":null,"resetsAt":\(earlier),"scope":"account","usedPercent":100.0,"windowSeconds":604800}]}}
         ]}
         """
@@ -48,12 +57,35 @@ final class VisionPlanUsageTests: XCTestCase {
         return try JSONDecoder().decode(Agent.self, from: JSONSerialization.data(withJSONObject: payload))
     }
 
-    private func reading(weeklyUsed: Double = 30) throws -> PlanUsage {
-        try PlanUsage(accountsJSON: Data(Self.accounts.utf8), capacityJSON: Data(Self.capacity(weeklyUsed: weeklyUsed).utf8))
+    nonisolated private static func reading(_ capacity: String) throws -> PlanUsage {
+        try PlanUsage(accountsJSON: Data(accounts.utf8), capacityJSON: Data(capacity.utf8))
+    }
+
+    /// An app model with one chat on account `acct_a`.
+    private func makeModel(connection: Connection, interval: Duration,
+                           fetcher: @escaping VisionAppModel.PlanUsageFetcher = { try await PlanUsage.fetch(connection: $0) }) throws -> VisionAppModel {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PlanUsage-\(UUID().uuidString)"))
+        let store = TunerStore(defaults: defaults)
+        store.connection = connection
+        store.agents = [try makeAgent("s_1")]
+        return VisionAppModel(store: store, repliedFeed: RepliedFeed(defaults: defaults), defaults: defaults,
+                              planUsageFetcher: fetcher, planUsageInterval: interval)
+    }
+
+    private func makeConnection(port: Int = 9, hostKey: NIOSSHPrivateKey = NIOSSHPrivateKey(ed25519Key: .init())) -> Connection {
+        var connection = Connection()
+        connection.chatServer = "https://chat.invalid"
+        connection.gateway = "http://127.0.0.1:9"
+        connection.sshHost = "127.0.0.1"
+        connection.sshPort = port
+        connection.sshUser = "tester"
+        connection.sshHostKey = String(openSSHPublicKey: hostKey.publicKey)
+        connection.tightbeamUser = "it's me"
+        return connection
     }
 
     func testEachChatShowsTheLimitWithTheLeastLeftOnItsOwnAccount() throws {
-        let usage = try reading()
+        let usage = try Self.reading(Self.capacity())
         func left(_ agent: Agent) -> Double? { usage.remaining(for: agent).map { ($0 * 100).rounded() } }
         XCTAssertEqual(left(try makeAgent("weekly")), 70)
         XCTAssertEqual(left(try makeAgent("fable", model: "claude-fable-5-2")), 10, "A model's own limit counts for its chats only")
@@ -63,6 +95,44 @@ final class VisionPlanUsageTests: XCTestCase {
         XCTAssertNil(left(try makeAgent("reset", host: "two")), "The limit has reset since it was read")
         XCTAssertNil(left(try makeAgent("no account", harness: "antigravity")))
         XCTAssertNil(left(try makeAgent("no host", host: nil)))
+    }
+
+    func testOldReadingsAndAccountsThatNoLongerWorkShowNothing() throws {
+        let agent = try makeAgent("s_1")
+        func left(_ capacity: String) throws -> Double? { try Self.reading(capacity).remaining(for: agent).map { ($0 * 100).rounded() } }
+        XCTAssertEqual(try left(Self.capacity(observedAt: Self.ago(29))), 70)
+        XCTAssertNil(try left(Self.capacity(observedAt: Self.ago(30))))
+        XCTAssertNil(try left(Self.capacity(observedAt: Self.ago(600))))
+        // One failed try keeps the last reading, for as long as it counts.
+        XCTAssertEqual(try left(Self.capacity(observedAt: Self.ago(20), error: "UPSTREAM_RATE_LIMITED")), 70)
+        XCTAssertNil(try left(Self.capacity(observedAt: Self.ago(31), error: "UPSTREAM_RATE_LIMITED")))
+        for code in ["CREDENTIAL_EXPIRED", "CREDENTIAL_REJECTED", "REFRESH_REJECTED", "CREDENTIAL_MISSING"] {
+            XCTAssertNil(try left(Self.capacity(observedAt: Self.ago(0), error: code)), code)
+        }
+        XCTAssertNil(try left(Self.capacity(observedAt: Self.ago(0), subscription: "lapsed")))
+    }
+
+    /// While every later read fails, the pie stays until its reading is 30 minutes old, and then the
+    /// model changes, which is what redraws the window.
+    func testReadingIsDroppedWhenItGetsTooOldWhileReadsFail() async throws {
+        let observedAt = Self.ago(30) + 8_000
+        let reads = Reads()
+        let model = try makeModel(connection: makeConnection(), interval: .milliseconds(100)) { _ in
+            guard reads.next() == 1 else { throw URLError(.cannotConnectToHost) }
+            return try Self.reading(Self.capacity(observedAt: observedAt))
+        }
+        model.syncFeed()
+        try await waitUntil { model.planUsageRemaining(for: "s_1") != nil }
+        try await waitUntil { reads.count > 3 }
+        XCTAssertNotNil(model.planUsageRemaining(for: "s_1"), "Failed reads do not hide a reading that still counts")
+
+        let redrawn = expectation(description: "The pie is redrawn")
+        withObservationTracking { _ = model.planUsage } onChange: { redrawn.fulfill() }
+        await fulfillment(of: [redrawn], timeout: 20)
+        try await waitUntil { model.planUsageRemaining(for: "s_1") == nil }
+        XCTAssertGreaterThanOrEqual(Date.now.timeIntervalSince1970 * 1000, observedAt + 30 * 60_000)
+        model.store.save(Connection())
+        model.syncFeed()
     }
 
     func testColorFollowsDepletion() {
@@ -80,37 +150,29 @@ final class VisionPlanUsageTests: XCTestCase {
                                               authenticationDelegate: AcceptEveryone())
         server.enableExec(withDelegate: gateway)
 
-        var connection = Connection()
-        connection.chatServer = "https://chat.invalid"
-        connection.gateway = "http://127.0.0.1:9"
-        connection.sshHost = "127.0.0.1"
-        connection.sshPort = port
-        connection.sshUser = "tester"
-        connection.sshHostKey = String(openSSHPublicKey: hostKey.publicKey)
-        connection.tightbeamUser = "it's me"
+        let connection = makeConnection(port: port, hostKey: hostKey)
         XCTAssertTrue(connection.isComplete)
 
         let roster = try JSONDecoder().decode(Roster.self, from: try await SSHRoster.fetch(connection: connection))
         XCTAssertEqual(roster.sessions.map(\.name), ["Listed"])
 
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "PlanUsage-\(UUID().uuidString)"))
-        let store = TunerStore(defaults: defaults)
-        store.connection = connection
-        store.agents = [try makeAgent("s_1")]
-        let model = VisionAppModel(store: store, repliedFeed: RepliedFeed(defaults: defaults), defaults: defaults,
-                                   planUsageInterval: .milliseconds(200))
+        let model = try makeModel(connection: connection, interval: .seconds(6))
         XCTAssertNil(model.planUsageRemaining(for: "s_1"))
         model.syncFeed()
         try await waitUntil { model.planUsageRemaining(for: "s_1").map { abs($0 - 0.7) < 0.001 } ?? false }
 
-        gateway.capacity = Self.capacity(weeklyUsed: 85)
-        try await waitUntil { model.planUsageRemaining(for: "s_1").map { abs($0 - 0.15) < 0.001 } ?? false }
+        // A command that fails leaves up a reading that still counts.
+        var asked = gateway.capacityReads
+        gateway.answer = .failure
+        try await waitUntil { gateway.capacityReads >= asked + 2 }
+        XCTAssertEqual(try XCTUnwrap(model.planUsageRemaining(for: "s_1")), 0.7, accuracy: 0.001)
 
-        // A gateway that stops answering leaves the last reading up.
-        let asked = gateway.commands.count
-        gateway.capacity = nil
-        try await waitUntil { gateway.commands.count >= asked + 4 }
-        XCTAssertEqual(try XCTUnwrap(model.planUsageRemaining(for: "s_1")), 0.15, accuracy: 0.001)
+        // One that never returns does not hold up the next minute's read.
+        asked = gateway.capacityReads
+        gateway.answer = .never
+        try await waitUntil { gateway.capacityReads >= asked + 2 }
+        gateway.answer = .output(Self.capacity(weeklyUsed: 85))
+        try await waitUntil { model.planUsageRemaining(for: "s_1").map { abs($0 - 0.15) < 0.001 } ?? false }
 
         XCTAssertEqual(Set(gateway.commands), [
             #"'tightbeam' 'list' '--as-user' 'it'"'"'s me'"#,
@@ -118,7 +180,8 @@ final class VisionPlanUsageTests: XCTestCase {
             #"'tightbeam' 'capacity' '--json' '--as-user' 'it'"'"'s me'"#,
         ])
 
-        store.save(Connection())
+        model.store.save(Connection())
+        model.store.agents = [try makeAgent("s_1")]
         model.syncFeed()
         XCTAssertNil(model.planUsageRemaining(for: "s_1"), "Another gateway's usage is not shown")
         try? await server.close()
@@ -157,7 +220,7 @@ final class VisionPlanUsageTests: XCTestCase {
         return Int(UInt16(bigEndian: address.sin_port))
     }
 
-    private func waitUntil(timeout: TimeInterval = 20, _ condition: () -> Bool) async throws {
+    private func waitUntil(timeout: TimeInterval = 60, _ condition: () -> Bool) async throws {
         let end = Date().addingTimeInterval(timeout)
         while !condition() {
             guard Date() < end else { return XCTFail("Timed out") }
@@ -166,43 +229,58 @@ final class VisionPlanUsageTests: XCTestCase {
     }
 }
 
-/// Answers the Tightbeam CLI commands Tuner runs. A nil `capacity` makes that command fail.
+/// Counts reads, from any thread.
+private final class Reads: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _count = 0
+    var count: Int { lock.withLock { _count } }
+    func next() -> Int { lock.withLock { _count += 1; return _count } }
+}
+
+/// Answers the Tightbeam CLI commands Tuner runs.
 private final class GatewayHost: ExecDelegate, @unchecked Sendable {
+    /// What the capacity command does.
+    enum Answer {
+        case output(String), failure, never
+    }
+
     private struct Running: ExecCommandContext {
         func terminate() async throws {}
     }
 
     private let lock = NSLock()
     private let accounts: String
-    private var _capacity: String?
+    private var _answer: Answer
     private var _commands: [String] = []
 
     init(accounts: String, capacity: String) {
         self.accounts = accounts
-        _capacity = capacity
+        _answer = .output(capacity)
     }
 
-    var capacity: String? {
-        get { lock.withLock { _capacity } }
-        set { lock.withLock { _capacity = newValue } }
+    var answer: Answer {
+        get { lock.withLock { _answer } }
+        set { lock.withLock { _answer = newValue } }
     }
     var commands: [String] { lock.withLock { _commands } }
+    var capacityReads: Int { commands.count { $0.contains("'capacity'") } }
 
     func setEnvironmentValue(_ value: String, forKey key: String) async throws {}
 
     func start(command: String, outputHandler: ExecOutputHandler) async throws -> ExecCommandContext {
         lock.withLock { _commands.append(command) }
-        let answer = command.contains("'list' '--as-user'")
-            ? #"{"sessions":[{"sessionKey":"s_listed","displayName":"Listed","state":"active"}]}"#
-            : command.contains("'accounts'") ? accounts : capacity
+        let answer: Answer = command.contains("'list' '--as-user'")
+            ? .output(#"{"sessions":[{"sessionKey":"s_listed","displayName":"Listed","state":"active"}]}"#)
+            : command.contains("'accounts'") ? .output(accounts) : self.answer
+        if case .never = answer { return Running() }
         DispatchQueue.global().async {
             let output = outputHandler.stdoutPipe.fileHandleForWriting
-            output.write(Data((answer ?? "").utf8))
+            if case .output(let text) = answer { output.write(Data(text.utf8)) }
             try? output.close()
             try? outputHandler.stderrPipe.fileHandleForWriting.close()
             // Citadel's server drops output still in the pipe when the command ends.
             Thread.sleep(forTimeInterval: 0.2)
-            outputHandler.succeed(exitCode: answer == nil ? 1 : 0)
+            if case .failure = answer { outputHandler.succeed(exitCode: 1) } else { outputHandler.succeed(exitCode: 0) }
         }
         return Running()
     }

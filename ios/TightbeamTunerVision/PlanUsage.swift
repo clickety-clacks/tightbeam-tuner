@@ -2,7 +2,8 @@ import Foundation
 import SwiftUI
 
 /// How much of each provider account's plan the gateway last saw used, and which account each
-/// harness runs on, host by host.
+/// harness runs on, host by host. An account whose login has expired or whose subscription has
+/// lapsed has no reading here, however recent the gateway's last one is.
 struct PlanUsage: Equatable, Sendable {
     struct Account: Decodable, Equatable, Sendable {
         let id: String
@@ -19,10 +20,39 @@ struct PlanUsage: Equatable, Sendable {
         let resetsAt: Double?
         /// Set when the limit counts only one model's use, such as "Fable".
         let model: String?
+
+        var resetDate: Date? { resetsAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
     }
 
+    struct Reading: Equatable, Sendable {
+        let observedAt: Date
+        var limits: [Limit]
+    }
+
+    /// How long after it was observed a reading still counts, as on the gateway. The gateway takes
+    /// one about every 15 minutes, so a single failed try does not hide the pie.
+    static let readingLifetime: TimeInterval = 30 * 60
+
     var accounts: [Account]
-    var limits: [String: [Limit]]
+    var readings: [String: Reading]
+
+    /// This without what no longer counts at `now`: readings observed too long ago, and limits that
+    /// have reset since they were read, which say nothing about what is left now.
+    func current(at now: Date) -> PlanUsage {
+        var current = self
+        current.readings = readings.compactMapValues { reading in
+            guard now < reading.observedAt + Self.readingLifetime else { return nil }
+            var reading = reading
+            reading.limits.removeAll { limit in limit.resetDate.map { $0 <= now } ?? false }
+            return reading
+        }
+        return current
+    }
+
+    /// The times at which a reading or a limit stops counting, in order.
+    var endDates: [Date] {
+        readings.values.flatMap { [$0.observedAt + Self.readingLifetime] + $0.limits.compactMap(\.resetDate) }.sorted()
+    }
 
     /// The share of its plan, from 0 to 1, that the account `agent` runs on has left, or nil when
     /// that is not known. Of the limits that can stop this chat it is the one with the least left.
@@ -30,9 +60,7 @@ struct PlanUsage: Equatable, Sendable {
         let candidates = accounts.filter { $0.harness == agent.harness && $0.host == agent.host }
         guard let account = candidates.first(where: { $0.id == agent.pinnedAccountID })
             ?? candidates.first(where: \.serving) else { return nil }
-        return limits[account.id, default: []]
-            // A limit that has reset since it was read says nothing about what is left now.
-            .filter { limit in limit.resetsAt.map { $0 / 1000 > now.timeIntervalSince1970 } ?? true }
+        return (current(at: now).readings[account.id]?.limits ?? [])
             .filter { limit in limit.model.map { Self.counts($0, toward: agent.model) } ?? true }
             .map { min(max(1 - $0.usedPercent / 100, 0), 1) }
             .min()
@@ -50,16 +78,31 @@ struct PlanUsage: Equatable, Sendable {
         struct Accounts: Decodable { let accounts: [Account] }
         struct Capacity: Decodable {
             struct Result: Decodable {
-                struct Sample: Decodable { let windows: [Limit] }
+                struct Sample: Decodable {
+                    let windows: [Limit]
+                    /// Milliseconds since 1970.
+                    let observedAt: Double
+                }
+                struct Failure: Decodable { let code: String }
+                struct Summary: Decodable { let subscriptionStatus: String? }
                 let accountId: String
                 let sample: Sample?
+                /// Why the gateway's latest try at a reading failed. It keeps the one before.
+                let error: Failure?
+                let summary: Summary?
             }
             let results: [Result]
         }
+        /// The failures that mean the account's login no longer works.
+        let expiredLogin: Set = ["CREDENTIAL_EXPIRED", "CREDENTIAL_REJECTED", "REFRESH_REJECTED", "CREDENTIAL_MISSING"]
         accounts = try JSONDecoder().decode(Accounts.self, from: accountsJSON).accounts
-        limits = Dictionary(
-            try JSONDecoder().decode(Capacity.self, from: capacityJSON).results
-                .map { ($0.accountId, $0.sample?.windows ?? []) },
+        readings = Dictionary(
+            try JSONDecoder().decode(Capacity.self, from: capacityJSON).results.compactMap { result in
+                guard let sample = result.sample, result.summary?.subscriptionStatus != "lapsed",
+                      !expiredLogin.contains(result.error?.code ?? "") else { return nil }
+                return (result.accountId, Reading(observedAt: Date(timeIntervalSince1970: sample.observedAt / 1000),
+                                                  limits: sample.windows))
+            },
             uniquingKeysWith: { _, last in last }
         )
     }
