@@ -22,7 +22,7 @@ from pathlib import Path
 
 RATE = 48_000
 DURATION = 1.0
-PEAK = 0.5  # -6 dBFS, leaving the level to the system's spatial mix.
+PEAK = 0.2  # -14 dBFS: a quiet sound, under the system's spatial mix.
 SEED = 19
 
 ROOT = Path(__file__).resolve().parent.parent

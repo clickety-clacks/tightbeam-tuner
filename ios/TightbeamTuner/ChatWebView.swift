@@ -294,8 +294,8 @@ struct ChatWebView: UIViewControllerRepresentable {
         // pinch text size and multiplies with it, so neither undoes the other.
         private static let pageZoomKey = "chatPageZoom"
         private static let pageZoomDidChange = Notification.Name("ChatPageZoomDidChange")
-        /// Safari's page zoom steps within the pinch's range, and its ends.
-        static let pageZoomSteps: [Double] = [0.7, 0.75, 0.85, 1, 1.15, 1.25, 1.5, 1.75, 2]
+        /// Page zoom steps of 5% each across the pinch's range, finer than Safari's.
+        static let pageZoomSteps: [Double] = stride(from: 70, through: 200, by: 5).map { Double($0) / 100 }
 
         static var savedPageZoom: Double {
             let value = UserDefaults.standard.double(forKey: pageZoomKey)
