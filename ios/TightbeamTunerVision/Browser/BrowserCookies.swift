@@ -27,7 +27,11 @@ enum BrowserCookies {
 
         let store = WKWebsiteDataStore.default().httpCookieStore
         Task {
-            for cookie in savedCookies() {
+            // A page already open, such as Chat, may hold a newer cookie of the same name.
+            let current = await store.allCookies()
+            for cookie in savedCookies() where !current.contains(where: {
+                $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path
+            }) {
                 await store.setCookie(cookie)
             }
             store.add(observer)
