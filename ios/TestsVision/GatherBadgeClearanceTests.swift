@@ -115,11 +115,11 @@ final class GatherBadgeClearanceTests: XCTestCase {
     /// No shorter move in any direction clears everything.
     func testABadgeMovesNoFurtherThanItMust() throws {
         let only = [badge("b", azimuth: 0, width: 420)]
-        for fist in [SIMD3<Float>(0.06, -0.12, -0.42), SIMD3(0, 0, -0.42), SIMD3(-0.1, 0.06, -0.5)] {
+        for fist in [SIMD3<Float>(0.06, -0.06, -0.42), SIMD3(0, 0, -0.42), SIMD3(-0.1, 0.06, -0.5)] {
             let blockers = try blockers(fist: fist)
             let offset = try XCTUnwrap(GatherBadgeClearance.offsets(for: only, past: blockers, from: eye)["b"])
             let length = simd_length(offset)
-            XCTAssertGreaterThan(length, 0.01)
+            XCTAssertGreaterThan(length, 0.01, "Not in the way with the fist at \(fist)")
             for step in 0..<180 {
                 let angle = 2 * Float.pi * Float(step) / 180
                 for part in stride(from: Float(0.02), through: 0.98, by: 0.04) {
