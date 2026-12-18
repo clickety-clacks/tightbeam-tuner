@@ -147,7 +147,7 @@ struct ImmersiveSpotlightHUD: View {
 
     private func openAddress(_ url: URL) {
         query = ""
-        openBrowserWindow(url, with: openWindow)
+        openBrowserWindow(url, model: model, with: openWindow)
     }
 
     private var rotateButtons: some View {

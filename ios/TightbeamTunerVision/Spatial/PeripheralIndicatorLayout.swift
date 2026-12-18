@@ -154,8 +154,11 @@ enum PeripheralIndicatorLayout {
     /// How far past straight behind a window must swing before its indicator changes sides.
     static let sideSwitchMargin: Float = 8 * .pi / 180
 
+    /// `otherWindows` are windows with no indicator of their own, such as browser windows, which
+    /// indicators keep clear of in the same way when they are in front.
     static func layout(
         windows: [PeripheralWindowInput],
+        otherWindows: [SpatialPanel] = [],
         agentList: SpatialPanel?,
         headTransform: simd_float4x4,
         previous: [String: PeripheralIndicatorTarget] = [:]
@@ -165,9 +168,9 @@ enum PeripheralIndicatorLayout {
             panels.append(rect)
         }
         // Windows behind the indicators are drawn over; only those in front are kept clear of.
-        panels += windows.compactMap { window in
-            guard window.panel.nearestDistance(from: headTransform) < distance else { return nil }
-            return AngularRect(panel: window.panel, headTransform: headTransform)
+        panels += (windows.map(\.panel) + otherWindows).compactMap { panel in
+            guard panel.nearestDistance(from: headTransform) < distance else { return nil }
+            return AngularRect(panel: panel, headTransform: headTransform)
         }
 
         var wanted: [(agentID: String, side: PeripheralEdgeSide, along: Float, opacity: Float)] = []

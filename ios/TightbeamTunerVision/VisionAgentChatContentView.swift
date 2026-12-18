@@ -145,8 +145,8 @@ struct ChatWindowTitle: View {
     let model: VisionAppModel
     let agentID: String
 
-    private static let nameFont = Font.custom("DM Sans", size: 34, relativeTo: .headline).weight(.semibold)
-    private static let detailsFont = Font.custom("DM Sans", size: 24, relativeTo: .caption).weight(.semibold)
+    static let nameFont = Font.custom("DM Sans", size: 34, relativeTo: .headline).weight(.semibold)
+    static let detailsFont = Font.custom("DM Sans", size: 24, relativeTo: .caption).weight(.semibold)
 
     var body: some View {
         let agent = model.agent(for: agentID)
