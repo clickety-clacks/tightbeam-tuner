@@ -1251,18 +1251,131 @@ final class VisionSpatialTests: XCTestCase {
         }
     }
 
-    func testArmListSitsBesideTheHandOnTheLittleFingerSideFacingTheUser() {
+    /// The hand turned by `rotation` about its palm's center, as if the whole hand moved rigidly.
+    private func rotated(_ hand: HandJointSample, by rotation: simd_quatf) -> HandJointSample {
+        let pivot = hand.palmCenter
+        func r(_ point: SIMD3<Float>) -> SIMD3<Float> { pivot + rotation.act(point - pivot) }
+        return HandJointSample(
+            wrist: r(hand.wrist), palmCenter: r(hand.palmCenter),
+            indexKnuckle: r(hand.indexKnuckle), indexTip: r(hand.indexTip),
+            middleKnuckle: r(hand.middleKnuckle), middleTip: r(hand.middleTip),
+            ringKnuckle: r(hand.ringKnuckle), ringTip: r(hand.ringTip),
+            littleKnuckle: r(hand.littleKnuckle), littleTip: r(hand.littleTip)
+        )
+    }
+
+    private func axes(_ m: simd_float4x4) -> (right: SIMD3<Float>, up: SIMD3<Float>, forward: SIMD3<Float>, center: SIMD3<Float>) {
+        func v(_ c: SIMD4<Float>) -> SIMD3<Float> { SIMD3(c.x, c.y, c.z) }
+        return (v(m.columns.0), v(m.columns.1), v(m.columns.2), v(m.columns.3))
+    }
+
+    func testArmListSitsBesideTheHandOnTheLittleFingerSideFacingWhereThePalmFaces() throws {
         for side in [HandSide.left, .right] {
             let hand = makeHand(side, open: true, towardFace: true, x: side == .left ? -0.15 : 0.15)
-            let transform = PalmPanelDetector.panelTransform(beside: hand, headPosition: .zero)
-            let center = SIMD3(transform.columns.3.x, transform.columns.3.y, transform.columns.3.z)
+            let panel = axes(PalmPanelDetector.panelTransform(beside: hand, side: side, headPosition: .zero))
             // Toward the middle of the view: right of a left hand, left of a right hand.
-            let sideways = center.x - hand.palmCenter.x
+            let sideways = panel.center.x - hand.palmCenter.x
             XCTAssertEqual(sideways, side == .left ? PalmPanelDetector.sideOffset : -PalmPanelDetector.sideOffset, accuracy: 1e-4)
-            XCTAssertEqual(center.y, hand.palmCenter.y, accuracy: 1e-4)
-            let facing = SIMD3(transform.columns.2.x, transform.columns.2.y, transform.columns.2.z)
-            XCTAssertGreaterThan(simd_dot(facing, simd_normalize(-center)), 0.999)
-            XCTAssertEqual(transform.columns.0.y, 0, accuracy: 1e-5)
+            XCTAssertEqual(panel.center.y, hand.palmCenter.y, accuracy: 1e-4)
+            // Fingers up and the palm toward the user: the list faces where the palm does, its top
+            // along the fingers (this hand's lean a few degrees off vertical), its text running
+            // left to right as the user sees it.
+            let palm = try XCTUnwrap(PalmPanelDetector.palmNormal(of: hand, side: side))
+            let fingers = simd_normalize(hand.middleKnuckle - hand.wrist)
+            XCTAssertGreaterThan(simd_dot(panel.forward, palm), 0.9999)
+            XCTAssertGreaterThan(simd_dot(panel.forward, SIMD3(0, 0, 1)), 0.9999)
+            XCTAssertGreaterThan(simd_dot(panel.up, fingers), 0.9999)
+            XCTAssertGreaterThan(simd_dot(panel.up, SIMD3(0, 1, 0)), cos(5 * Float.pi / 180))
+            XCTAssertGreaterThan(simd_dot(panel.right, SIMD3(1, 0, 0)), cos(5 * Float.pi / 180))
         }
+    }
+
+    func testArmListTurnsAndTiltsWithTheHand() {
+        let deg: Float = .pi / 180
+        // Each is a turn of the whole hand about its palm's center: tilting the fingers toward the
+        // thumb or the little finger, turning the palm about the forearm, and bending at the wrist,
+        // and all three together.
+        let turns: [(String, simd_quatf)] = [
+            ("tilt 35° sideways", simd_quatf(angle: 35 * deg, axis: SIMD3(0, 0, 1))),
+            ("tilt 35° the other way", simd_quatf(angle: -35 * deg, axis: SIMD3(0, 0, 1))),
+            ("turn 40° about the forearm", simd_quatf(angle: 40 * deg, axis: SIMD3(0, 1, 0))),
+            ("bend 30° at the wrist", simd_quatf(angle: -30 * deg, axis: SIMD3(1, 0, 0))),
+            ("all three", simd_quatf(angle: 25 * deg, axis: SIMD3(0, 0, 1))
+                * simd_quatf(angle: -30 * deg, axis: SIMD3(0, 1, 0))
+                * simd_quatf(angle: 20 * deg, axis: SIMD3(1, 0, 0))),
+        ]
+        for side in [HandSide.left, .right] {
+            let hand = makeHand(side, open: true, towardFace: true, x: side == .left ? -0.15 : 0.15)
+            let neutral = axes(PalmPanelDetector.panelTransform(beside: hand, side: side, headPosition: .zero))
+            for (name, turn) in turns {
+                let turnedHand = rotated(hand, by: turn)
+                let panel = axes(PalmPanelDetector.panelTransform(beside: turnedHand, side: side, headPosition: .zero))
+                // The list moves exactly as if it were fixed to the hand.
+                let message = "\(side) hand, \(name)"
+                XCTAssertGreaterThan(simd_dot(panel.right, turn.act(neutral.right)), 0.9999, message)
+                XCTAssertGreaterThan(simd_dot(panel.up, turn.act(neutral.up)), 0.9999, message)
+                XCTAssertGreaterThan(simd_dot(panel.forward, turn.act(neutral.forward)), 0.9999, message)
+                let expectedCenter = hand.palmCenter + turn.act(neutral.center - hand.palmCenter)
+                XCTAssertLessThan(simd_distance(panel.center, expectedCenter), 1e-4, message)
+            }
+        }
+    }
+
+    func testArmListFacesTheUserWheneverItShows() {
+        // Sweep the hand through turns and tilts. Whenever the list shows, its face is toward the
+        // head (never its back, so text is never mirrored) and its up stays within the hand's tilt.
+        let deg: Float = .pi / 180
+        for side in [HandSide.left, .right] {
+            let hand = makeHand(side, open: true, towardFace: true, x: side == .left ? -0.15 : 0.15)
+            var shownCount = 0
+            for yaw in stride(from: -90, through: 90, by: 15) {
+                for pitch in stride(from: -60, through: 60, by: 15) {
+                    for roll in stride(from: -45, through: 45, by: 15) {
+                        let turn = simd_quatf(angle: Float(roll) * deg, axis: SIMD3(0, 0, 1))
+                            * simd_quatf(angle: Float(yaw) * deg, axis: SIMD3(0, 1, 0))
+                            * simd_quatf(angle: Float(pitch) * deg, axis: SIMD3(1, 0, 0))
+                        let turnedHand = rotated(hand, by: turn)
+                        var detector = PalmPanelDetector()
+                        let shown = detector.update(
+                            left: side == .left ? turnedHand : nil,
+                            right: side == .right ? turnedHand : nil,
+                            headPosition: .zero
+                        )
+                        guard shown != nil else { continue }
+                        shownCount += 1
+                        let panel = axes(PalmPanelDetector.panelTransform(beside: turnedHand, side: side, headPosition: .zero))
+                        let toHead = simd_normalize(-panel.center)
+                        // Within the angle that shows the list, give or take the step to the side.
+                        XCTAssertGreaterThan(simd_dot(panel.forward, toHead), cos(PalmPanelDetector.facingAngle + 20 * deg))
+                        XCTAssertGreaterThan(simd_dot(panel.up, turn.act(SIMD3(0, 1, 0))), 0.95)
+                    }
+                }
+            }
+            XCTAssertGreaterThan(shownCount, 20, "The sweep should include many poses that show the list")
+        }
+    }
+
+    func testArmListTurnFollowsOnTheSpringAndSettlesOnTheHand() {
+        let deg: Float = .pi / 180
+        let hand = makeHand(.right, open: true, towardFace: true, x: 0.15)
+        let tilted = rotated(hand, by: simd_quatf(angle: 35 * deg, axis: SIMD3(0, 0, 1)))
+        let start = PalmPanelDetector.panelTransform(beside: hand, side: .right, headPosition: .zero)
+        let target = PalmPanelDetector.panelTransform(beside: tilted, side: .right, headPosition: .zero)
+        func roll(_ m: simd_float4x4) -> Float { atan2(m.columns.0.y, m.columns.0.x) }
+        // Turned 35 degrees in its own plane, from the hand's slight lean.
+        let startRoll = roll(start), targetRoll = roll(target)
+        XCTAssertEqual(targetRoll - startRoll, 35 * deg, accuracy: 0.1 * deg)
+
+        var follower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.palmPanel.defaultStiffness)
+        follower.snap(to: start)
+        var rolls: [Float] = []
+        for _ in 0..<270 {
+            rolls.append(roll(follower.step(toward: target, deltaTime: 1.0 / 90.0)))
+        }
+        // It swings after the hand rather than jumping, passes a little beyond and settles.
+        XCTAssertLessThan(rolls[0] - startRoll, 2 * deg)
+        XCTAssertGreaterThan((rolls.max() ?? 0) - targetRoll, 0.2 * deg)
+        XCTAssertLessThan((rolls.max() ?? 0) - targetRoll, 5 * deg)
+        XCTAssertEqual(rolls.last ?? 0, targetRoll, accuracy: 0.5 * deg)
     }
 }
