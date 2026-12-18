@@ -24,7 +24,6 @@ final class VisionWindowStateTests: XCTestCase {
     private func settle(_ controller: SpatialTurntableController, seconds: Float = 3, head: simd_float4x4) {
         for _ in 0..<Int(seconds * 90) {
             controller.step(deltaTime: 1.0 / 90, headTransform: head)
-            controller.stepCarries(deltaTime: 1.0 / 90, headTransform: head, indicatorCenter: { _ in nil })
         }
     }
 
@@ -107,7 +106,7 @@ final class VisionWindowStateTests: XCTestCase {
         })
         let angle: Float = 0.4
         controller.applyManualTurntableDelta(angle, headTransform: head)
-        settle(controller, seconds: 0.5, head: head)
+        settle(controller, head: head)
         entities.apply(controller)
         let pivot = SIMD3<Float>(head.columns.3.x, 0, head.columns.3.z)
         let turn = simd_quatf(angle: angle, axis: SIMD3(0, 1, 0))
@@ -142,7 +141,6 @@ final class VisionWindowStateTests: XCTestCase {
             let t = Float(step) / 30
             controller.moveCarry(agentID: agentID, hand: start + (handPoint(head) - start) * t)
             controller.step(deltaTime: 1.0 / 90)
-            controller.stepCarries(deltaTime: 1.0 / 90, headTransform: head, indicatorCenter: { _ in start })
         }
     }
 
@@ -459,7 +457,6 @@ final class VisionWindowStateTests: XCTestCase {
             }
             for _ in 0..<Int.random(in: 0...6, using: &rng) {
                 controller.step(deltaTime: 1.0 / 90, headTransform: head)
-                controller.stepCarries(deltaTime: 1.0 / 90, headTransform: head, indicatorCenter: { _ in nil })
             }
 
             // Always: on the turntable, at most one window held by hand, and held only by a hand
