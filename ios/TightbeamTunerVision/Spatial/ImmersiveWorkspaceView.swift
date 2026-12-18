@@ -130,6 +130,12 @@ private final class ImmersiveSceneRig {
     let palmPanel = Entity()
     var palmFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.palmPanel.defaultStiffness)
     var palmDetector = PalmPanelDetector()
+    /// The arm list's own view, scaled down to arm's-length size, where its rows move.
+    let palmList = Entity()
+    /// Whether the arm list's rows are out, and from which arm.
+    let armList = ArmListPresence()
+    /// While the rows fly back into the arm, how long until the list is hidden, in seconds.
+    var palmHideRemaining: Float?
     let turntableRoot = Entity()
     let spotlightContainer = Entity()
     /// Chat and browser windows, by agent ID or browser window key.
@@ -292,15 +298,19 @@ struct ImmersiveWorkspaceView: View {
 
         rig.palmPanel.name = "palm-panel"
         rig.palmPanel.isEnabled = false
-        let palmList = Entity()
+        let palmList = rig.palmList
         palmList.name = "palm-list"
         palmList.scale = SIMD3(repeating: PalmPanelDetector.panelScale)
         palmList.components.set(
             ViewAttachmentComponent(
                 rootView: ImmersivePalmPanel(
                     model: model,
+                    presence: rig.armList,
                     onOpenAgent: { agent in
                         handleSpotlightSelect(agent)
+                    },
+                    onItemMotion: { motion in
+                        ListItemMotionSound.itemMotionStarted(motion.event(list: .armRecents, entity: palmList))
                     }
                 )
             )
@@ -322,7 +332,10 @@ struct ImmersiveWorkspaceView: View {
                         handleSpotlightSelect(agent)
                     },
                     onExitImmersive: onExitImmersive,
-                    onRotateTurntableStep: { rotateTurntable(by: $0) }
+                    onRotateTurntableStep: { rotateTurntable(by: $0) },
+                    onItemMotion: { motion in
+                        ListItemMotionSound.itemMotionStarted(motion.event(list: .immersiveSearch, entity: spotlightPanel))
+                    }
                 )
             )
         )
@@ -412,7 +425,8 @@ struct ImmersiveWorkspaceView: View {
     }
 
     /// Shows the arm list beside a hand held open with its palm toward the face, following the
-    /// hand's position and orientation on a spring, and hides it when the palm turns away.
+    /// hand's position and orientation on a spring, and hides it when the palm turns away. Its
+    /// rows fly out from the arm as it shows, and back into the arm before it hides, where it was.
     private func updatePalmPanel(deltaTime: Float) {
         let head = trackingCoordinator.headTransform
         let headPosition = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
@@ -423,7 +437,16 @@ struct ImmersiveWorkspaceView: View {
                 right: trackingCoordinator.latestRightHand,
                 headPosition: headPosition
               ) else {
-            rig.palmPanel.isEnabled = false
+            if rig.armList.shown {
+                rig.armList.shown = false
+                rig.palmHideRemaining = Float(ImmersivePalmPanel.flightTime)
+            }
+            if let remaining = rig.palmHideRemaining {
+                rig.palmHideRemaining = remaining - deltaTime > 0 ? remaining - deltaTime : nil
+            }
+            if rig.palmHideRemaining == nil {
+                rig.palmPanel.isEnabled = false
+            }
             return
         }
         let target = PalmPanelDetector.panelTransform(beside: shown.hand, side: shown.side, headPosition: headPosition)
@@ -434,6 +457,9 @@ struct ImmersiveWorkspaceView: View {
         rig.palmFollower.stiffness = ImmersiveFollowSpring.palmPanel.stiffness()
         rig.palmPanel.transform = Transform(matrix: rig.palmFollower.step(toward: target, deltaTime: deltaTime))
         rig.palmPanel.isEnabled = true
+        rig.palmHideRemaining = nil
+        rig.armList.side = shown.side
+        rig.armList.shown = true
     }
 
     private func rotateTurntable(by deltaYaw: Float) {

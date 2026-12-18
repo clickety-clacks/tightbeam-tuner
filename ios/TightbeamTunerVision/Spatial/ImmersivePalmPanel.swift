@@ -1,11 +1,26 @@
 import SwiftUI
 
+/// Whether the arm list's rows are out, and beside which hand, set each frame by the Immersive
+/// Space as the hand opens toward the face and turns away.
+@MainActor
+@Observable
+final class ArmListPresence {
+    var shown = false
+    var side: HandSide = .left
+}
+
 /// The arm list: shown beside a hand held open with its palm toward the face. Up to five recently
 /// opened agents, in white text inside a thin rounded border with nothing filled in behind it. Tapping one opens or
 /// focuses its chat window. Replies are in the Shared Space list and the off-screen indicators.
+///
+/// As the list shows, its rows fade in while flying out from the arm to their places, top row
+/// first; as it hides, they fly back into the arm, bottom row first.
 struct ImmersivePalmPanel: View {
     let model: VisionAppModel
+    let presence: ArmListPresence
     let onOpenAgent: (Agent) -> Void
+    /// Called as each row starts to fly out of the arm or back into it.
+    var onItemMotion: (ListItemMotionPoints) -> Void = { _ in }
 
     nonisolated static let rowLimit = 5
     /// About a fifth larger than the search field's matches, with rows, headers and width grown
@@ -22,8 +37,26 @@ struct ImmersivePalmPanel: View {
         height: headerHeight + rowHeight * CGFloat(rowLimit) + listPadding * 2
     )
 
+    /// How far the hand is from the list's center, sideways, in the list's view points.
+    static let armDistance = CGFloat(
+        PalmPanelDetector.sideOffset / PalmPanelDetector.panelScale * ImmersiveSpotlightHUD.pointsPerMeter
+    )
+    /// Long enough for every row to fly back into the arm before the list hides.
+    static let flightTime = ListItemMotion.duration + ListItemMotion.delay(forItemAt: rowLimit)
+
     private var recents: [Agent] {
         Array(model.store.recentAgents.prefix(Self.rowLimit))
+    }
+
+    /// The list is on the little-finger side of the hand: left of a left hand, right of a right
+    /// hand, as the user sees it. Rows come from, and go back to, the arm on the other side.
+    private var towardArm: CGSize {
+        CGSize(width: presence.side == .left ? Self.armDistance : -Self.armDistance, height: 0)
+    }
+
+    /// Top row first on the way out; bottom row first on the way back.
+    private func delay(forRowAt index: Int, of count: Int) -> TimeInterval {
+        ListItemMotion.delay(forItemAt: presence.shown ? index : count - 1 - index)
     }
 
     var body: some View {
@@ -33,6 +66,7 @@ struct ImmersivePalmPanel: View {
                     .font(.system(size: 16))
                     .opacity(0.8)
                     .padding(.horizontal, 14)
+                    .listItemFlight(shown: presence.shown, offset: towardArm, delay: 0)
             }
             section("Recent", recents)
         }
@@ -40,10 +74,43 @@ struct ImmersivePalmPanel: View {
         .padding(Self.listPadding)
         .background {
             ImmersiveListBorder(cornerRadius: 16)
+                .opacity(presence.shown ? 1 : 0)
+                .animation(
+                    ListItemMotion.animation.delay(presence.shown ? 0 : ListItemMotion.delay(forItemAt: max(recents.count - 1, 0))),
+                    value: presence.shown
+                )
         }
         .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.55), radius: 2)
+        .onChange(of: presence.shown) { _, shown in
+            announceMotion(shown: shown)
+        }
+    }
+
+    /// Where row `index` rests, from the list's center in view points, y up.
+    static func rowCenter(index: Int) -> CGPoint {
+        CGPoint(x: 0, y: size.height / 2 - listPadding - headerHeight - (CGFloat(index) + 0.5) * rowHeight)
+    }
+
+    /// Reports each row as it starts to fly out of the arm or back into it.
+    private func announceMotion(shown: Bool) {
+        let count = recents.count
+        let arm = CGPoint(x: towardArm.width, y: 0)
+        for index in 0..<count {
+            let place = Self.rowCenter(index: index)
+            let from = CGPoint(x: arm.x, y: place.y)
+            let points = ListItemMotionPoints(
+                direction: shown ? .appear : .disappear,
+                from: shown ? from : place,
+                to: shown ? place : from
+            )
+            let wait = delay(forRowAt: index, of: count)
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(wait))
+                onItemMotion(points)
+            }
+        }
     }
 
     @ViewBuilder
@@ -57,7 +124,8 @@ struct ImmersivePalmPanel: View {
                     .frame(height: Self.headerHeight, alignment: .bottom)
                     .padding(.horizontal, 14)
                     .accessibilityAddTraits(.isHeader)
-                ForEach(agents) { agent in
+                    .listItemFlight(shown: presence.shown, offset: .zero, delay: 0)
+                ForEach(Array(agents.enumerated()), id: \.element.id) { index, agent in
                     ImmersiveAgentRow(
                         agent: agent,
                         rowHeight: Self.rowHeight,
@@ -66,6 +134,11 @@ struct ImmersivePalmPanel: View {
                     ) {
                         onOpenAgent(agent)
                     }
+                    .listItemFlight(
+                        shown: presence.shown,
+                        offset: towardArm,
+                        delay: delay(forRowAt: index, of: agents.count)
+                    )
                 }
             }
         }
