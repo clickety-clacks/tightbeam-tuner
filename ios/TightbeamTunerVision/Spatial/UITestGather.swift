@@ -8,6 +8,7 @@ import simd
 ///
 /// With `TUNER_UITEST_GATHER_REPORT` set to an address, the app asks for it twice a second with
 /// what it measures in the query's `state`.
+@MainActor
 struct UITestGather {
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_GATHER_REPORT"]
 
