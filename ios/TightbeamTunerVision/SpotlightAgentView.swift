@@ -12,8 +12,11 @@ struct SpotlightAgentView: View {
     /// Measured in the window, to fly results between the search field and their rows.
     @State private var windowSize: CGSize = .zero
     @State private var fieldCenterY: CGFloat = 0
-    @State private var resultRowsTop: CGFloat = 0
+    @State private var resultsSectionTop: CGFloat = 0
+    @State private var resultsHeaderHeight: CGFloat = 22
     @State private var resultRowHeight: CGFloat = 52
+    /// Where each listed result rests, so one that goes flies back from where it was.
+    @State private var resultCenters: [String: CGFloat] = [:]
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
@@ -255,6 +258,7 @@ struct SpotlightAgentView: View {
         return VStack(alignment: .leading, spacing: 6) {
             if showingResults {
                 sectionHeader("Results", count: searchResults.count)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { resultsHeaderHeight = $0 }
 
                 if searchResults.isEmpty {
                     Text("No matching agents")
@@ -273,18 +277,22 @@ struct SpotlightAgentView: View {
                     ) {
                         selectAgent(agent)
                     }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { resultRowHeight = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { frame in
+                        resultRowHeight = frame.height
+                        resultCenters[agent.id] = frame.midY
+                    }
                     .transition(resultFlight(index: index, count: results.count))
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).minY } action: { resultRowsTop = $0 }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).minY } action: { resultsSectionTop = $0 }
         .animation(ListItemMotion.animation, value: results.map(\.id))
     }
 
-    /// Where result `index` rests, in the window's points.
+    /// Where result `index` rests, in the window's points, under the Results header.
     private func resultCenterY(index: Int) -> CGFloat {
-        resultRowsTop + CGFloat(index) * (resultRowHeight + Self.resultRowSpacing) + resultRowHeight / 2
+        resultsSectionTop + resultsHeaderHeight + 6
+            + CGFloat(index) * (resultRowHeight + Self.resultRowSpacing) + resultRowHeight / 2
     }
 
     private func resultFlight(index: Int, count: Int) -> some Transition {
@@ -300,14 +308,15 @@ struct SpotlightAgentView: View {
     private func announceResultMotion(from old: [String], to new: [String]) {
         let inserted = new.enumerated().filter { !old.contains($0.element) }
         let removed = old.enumerated().filter { !new.contains($0.element) }
-        let motions = inserted.map { (index: $0.offset, appear: true, delay: ListItemMotion.delay(forItemAt: $0.offset)) }
-            + removed.map { (index: $0.offset, appear: false, delay: ListItemMotion.delay(forItemAt: old.count - 1 - $0.offset)) }
+        let motions = inserted.map { (id: $0.element, index: $0.offset, appear: true, delay: ListItemMotion.delay(forItemAt: $0.offset)) }
+            + removed.map { (id: $0.element, index: $0.offset, appear: false, delay: ListItemMotion.delay(forItemAt: old.count - 1 - $0.offset)) }
         func centered(_ y: CGFloat) -> CGPoint {
             CGPoint(x: 0, y: windowSize.height / 2 - y)
         }
         for motion in motions {
             let field = centered(fieldCenterY)
-            let place = centered(resultCenterY(index: motion.index))
+            let restY = motion.appear ? resultCenterY(index: motion.index) : (resultCenters[motion.id] ?? resultCenterY(index: motion.index))
+            let place = centered(restY)
             let points = ListItemMotionPoints(
                 direction: motion.appear ? .appear : .disappear,
                 from: motion.appear ? field : place,
