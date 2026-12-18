@@ -70,7 +70,7 @@ struct PeripheralIndicatorBubble: View {
     let onPinch: (IndicatorPinchEvent) -> Void
 
     static let pointLength: CGFloat = 22
-    private static let haloWidth: CGFloat = 18
+    nonisolated static let haloWidth: CGFloat = 18
 
     @GestureState private var isPinching = false
     @State private var pinchEnded = false

@@ -86,7 +86,7 @@ extension HandJointSample {
 ///
 /// The ring lies flat on top of the arm. The indicators do not tilt with it: they face the eye,
 /// level with the floor, and stand round it on their own sides, the lowest just above the line and
-/// each of the others above the one before it, leaning in over the fist. What the eye sees of the
+/// each of the others on the one before it, all as close in round the fist as they fit. What the eye sees of the
 /// line and of each indicator is worked out in 3D, so the line never crosses one, however the arm
 /// points: seen edge-on, the ring is a line with the indicators standing on it.
 extension PeripheralIndicatorRing {
@@ -154,32 +154,33 @@ extension PeripheralIndicatorRing {
                 spacing: pitch / angularRadius, within: Self.heights
             )
             // Everything from here on is measured outward from the fist to this side, and up.
-            let outline = seenLine.map { SIMD2($0.x * sign, $0.y) }
-            let end = outline.max { $0.x < $1.x } ?? .zero
-            var floor = -Float.infinity
-            for (item, height) in zip(items, heights) {
-                let height = min(height, Self.heights.upperBound)
-                let room = halfSize(item.item) + flameAngle
-                let inner = max(end.x * (1 - height * height).squareRoot(), 0)
-                var place = SIMD2(inner + room.x, end.y + room.y)
-                var bounds = (low: SIMD2<Float>.zero, high: SIMD2<Float>.zero)
+            let outline = SeenLine(seenLine.map { SIMD2($0.x * sign, $0.y) })
+            // The lowest stands on the line, and each of the others on the one before it.
+            let lowest = min(heights.first ?? 0, Self.heights.upperBound)
+            var floor = outline.top(outward: outline.end.x * (1 - lowest * lowest).squareRoot()) + GatherRingEntity.strokeAngle / 2
+            for (item, _) in items {
+                let room = halfSize(item) + flameAngle
+                var place = SIMD2(fistRadius + room.x, floor + room.y)
+                var inner: Float = 0
                 // An indicator's outline depends a little on where it is, so settle on its place.
                 for _ in 0..<8 {
-                    bounds = view.bounds(of: SIMD2(place.x * sign, place.y) + fistAngles, half: room)
-                    let sides = [bounds.low.x - fistAngles.x, bounds.high.x - fistAngles.x].map { $0 * sign }.sorted()
-                    let below = outline.filter { $0.x >= sides[0] - 0.01 && $0.x <= sides[1] + 0.01 }.map(\.y).max() ?? end.y
-                    let bottom = max(below + GatherRingEntity.strokeAngle / 2, floor)
-                    // Off the fist: its nearest edge no nearer than the fist's own room.
-                    let clear = max(fistRadius * fistRadius - max(bottom, 0) * max(bottom, 0), 0).squareRoot()
-                    place += SIMD2(max(inner, clear) - sides[0], bottom - (bounds.low.y - fistAngles.y))
+                    let bounds = view.bounds(of: SIMD2(place.x * sign, place.y) + fistAngles, half: room)
+                    // In toward the fist until it meets the line, the fist's own room or the other side.
+                    let beside = max(floor, fistAngles.y - bounds.high.y, 0)
+                    inner = max(
+                        outline.reach(above: floor - GatherRingEntity.strokeAngle / 2),
+                        max(fistRadius * fistRadius - beside * beside, 0).squareRoot()
+                    )
+                    let nearest = min((bounds.low.x - fistAngles.x) * sign, (bounds.high.x - fistAngles.x) * sign)
+                    place += SIMD2(inner - nearest, floor - (bounds.low.y - fistAngles.y))
                 }
-                bounds = view.bounds(of: SIMD2(place.x * sign, place.y) + fistAngles, half: room)
-                floor = bounds.high.y - fistAngles.y
+                floor = view.bounds(of: SIMD2(place.x * sign, place.y) + fistAngles, half: room).high.y - fistAngles.y
                 // As far away as the part of the ring it stands by. Edge-on, the near and far side
                 // of the ring look alike, and it stands between them.
-                let by = across * sign * (1 - height * height).squareRoot()
-                    + upward * height * GatherRing.smooth(openness, from: 0, to: 0.25)
-                places[item.item.agentID] = (SIMD2(place.x * sign, place.y) + fistAngles, simd_length(fist + by * ring.radius))
+                let out = min(inner / max(outline.end.x, 1e-4), 1)
+                let by = across * sign * out
+                    + upward * (1 - out * out).squareRoot() * GatherRing.smooth(openness, from: 0, to: 0.25)
+                places[item.agentID] = (SIMD2(place.x * sign, place.y) + fistAngles, simd_length(fist + by * ring.radius))
             }
         }
 
@@ -208,6 +209,38 @@ extension PeripheralIndicatorRing {
             )
         }
         return (targets, ring)
+    }
+}
+
+/// The ring's line as the eye sees it from one side: how far outward from the fist, and how far up.
+private struct SeenLine {
+    /// The point furthest out.
+    let end: SIMD2<Float>
+    private let segments: [(SIMD2<Float>, SIMD2<Float>)]
+
+    init(_ points: [SIMD2<Float>]) {
+        end = points.max { $0.x < $1.x } ?? .zero
+        segments = points.indices.map { (points[$0], points[($0 + 1) % points.count]) }
+    }
+
+    /// The highest the line gets from `x` outward.
+    func top(outward x: Float) -> Float {
+        segments.reduce(end.y) { top, segment in
+            let (near, far) = segment.0.x < segment.1.x ? segment : (segment.1, segment.0)
+            guard far.x >= x else { return top }
+            let from = near.x >= x ? near.y : near.y + (far.y - near.y) * (x - near.x) / (far.x - near.x)
+            return max(top, from, far.y)
+        }
+    }
+
+    /// The furthest out the line gets above `y`, or zero.
+    func reach(above y: Float) -> Float {
+        segments.reduce(0) { reach, segment in
+            let (low, high) = segment.0.y < segment.1.y ? segment : (segment.1, segment.0)
+            guard high.y > y else { return reach }
+            let from = low.y > y ? low.x : low.x + (high.x - low.x) * (y - low.y) / (high.y - low.y)
+            return max(reach, from, high.x)
+        }
     }
 }
 

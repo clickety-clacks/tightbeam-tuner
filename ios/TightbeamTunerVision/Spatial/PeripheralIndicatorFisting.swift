@@ -121,8 +121,8 @@ enum PeripheralIndicatorRing {
     /// far toward its own side, so it stays on that side of the fist.
     static let minimumSideward: Float = 10 * .pi / 180
 
-    /// Room left round a flag for its flame.
-    static let flameAngle: Float = 1 * .pi / 180
+    /// Room left round a flag for its flame, lit or not.
+    static let flameAngle = atan(Float(PeripheralIndicatorBubble.haloWidth) / ImmersiveSpotlightHUD.pointsPerMeter / PeripheralIndicatorLayout.distance)
 
     /// Part of a hand or arm, as a ball.
     struct ArmBall: Equatable, Sendable {

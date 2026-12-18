@@ -1,7 +1,7 @@
 import XCTest
 import simd
 
-/// Enters Immersive with seven chats floating and holds one fist closed with the arm in several
+/// Enters Immersive with ten chats floating and holds one fist closed with the arm in several
 /// poses, which the app does when launched for this test since the simulator tracks no hands. The
 /// app draws the arm and reports what it has drawn in 3D, and the test looks at it from the eye:
 /// the ring lies flat on the arm, the arm covers nothing, and the indicators stand just above the
@@ -14,11 +14,12 @@ final class VisionGatherArmUITests: XCTestCase {
     private var app: XCUIApplication!
     private let reports = Reports()
 
-    private static let agents = ["Ring Second", "Ring Third Agent", "Ring Fourth", "Ring Fifth Long Agent", "Ring Sixth", "Ring Seventh Agent"]
+    private static let agents = ["Ring Second", "Ring Third Agent", "Ring Fourth", "Ring Fifth Long Agent", "Ring Sixth", "Ring Seventh Agent",
+                                  "Ring Eighth", "Ring Ninth Agent", "Ring Tenth"]
 
     /// The palm's place from the eye in meters, and the way the forearm points.
     private static let poses = [
-        ("level and pointing away", "0.05,-0.2,-0.4,0,0,-1"),
+        ("level and pointing away", "0.05,-0.15,-0.42,0,0,-1"),
         ("tilted up 45 degrees", "0.05,-0.16,-0.42,0,1,-1"),
         ("level, across the body", "0,-0.18,-0.4,-1,0,-0.3"),
         ("pointing almost at the eye", "0.05,-0.15,-0.42,-0.05,0.17,0.38"),
@@ -43,28 +44,47 @@ final class VisionGatherArmUITests: XCTestCase {
     }
 
     func testTheRingLiesOnTheArmWithTheIndicatorsStandingClearOfItsLine() throws {
+        try checkDrawn(Self.poses, agents: Self.agents)
+    }
+
+    /// More windows out of view, so five or more indicators share a side.
+    func testManyIndicatorsOnASideStandCloseRoundTheFist() throws {
+        let most = try checkDrawn([Self.poses[1], Self.poses[0]], agents: (2...14).map { "Ring Agent \($0)" })
+        XCTAssertGreaterThanOrEqual(most, 5)
+    }
+
+    /// Holds the arm in each of `poses` and checks what is drawn. Returns the most indicators
+    /// there were on a side.
+    @discardableResult
+    private func checkDrawn(_ poses: [(String, String)], agents: [String]) throws -> Int {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
-        app.launchEnvironment["TUNER_UITEST_GATHER_ARM"] = Self.poses.map(\.1).joined(separator: " ")
+        app.launchEnvironment["TUNER_UITEST_GATHER_ARM"] = poses.map(\.1).joined(separator: " ")
         app.launchEnvironment["TUNER_UITEST_GATHER_ARM_REPORT"] = server.url("/arm").absoluteString
-        app.launchArguments += UITestChat.seededDefaults(extraAgentNames: Self.agents)
+        app.launchArguments += UITestChat.seededDefaults(extraAgentNames: agents)
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
         immersive.tap()
         XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
 
-        for (index, (name, _)) in Self.poses.enumerated() {
+        var most = 0
+        for (index, (name, _)) in poses.enumerated() {
             // Each pose is held for 10 seconds; by 6 everything is at rest.
             let end = Date().addingTimeInterval(60)
             func settled() -> [ArmReport] { reports.all.filter { $0.pose == index && $0.held > 6 } }
             while settled().count < 3, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
             let seen = settled()
             XCTAssertGreaterThanOrEqual(seen.count, 3, "No reports with the arm \(name)")
-            for report in seen { check(report, name) }
+            for report in seen {
+                check(report, name)
+                let shown = report.flags.filter { $0.opacity > 0.5 }
+                most = max(most, shown.filter(\.isRight).count, shown.filter { !$0.isRight }.count)
+            }
         }
         XCTAssertEqual(app.state, .runningForeground)
+        return most
     }
 
     private func check(_ report: ArmReport, _ pose: String) {
@@ -138,12 +158,35 @@ final class VisionGatherArmUITests: XCTestCase {
                 XCTAssertGreaterThan(max(apart.x, apart.y), 0, "\(pose): \(one.name) overlaps \(other.name)")
             }
         }
-        // On each side, the lowest stands just above the line.
+        // Each is as close in as it fits, with room for its flame: the lowest on each side just
+        // above the line and each of the others just above the one below it, with its near end
+        // against the line, the fist's room or the middle.
+        let flame = 0.76 * Float.pi / 180, slack = 0.6 * Float.pi / 180
+        let fistRadius = atan(0.05 / simd_distance(palm, eye)) + .pi / 180, fistHeight = seen(palm).y
         for isRight in [true, false] {
-            let end = isRight ? line.max { $0.x < $1.x }! : line.min { $0.x < $1.x }!
-            guard let lowest = zip(flags, boxes).filter({ $0.0.isRight == isRight }).map(\.1).min(by: { $0.low.y < $1.low.y }) else { continue }
-            let under = line.filter { $0.x > lowest.low.x - 0.01 && $0.x < lowest.high.x + 0.01 }.map(\.y).max() ?? end.y
-            XCTAssertLessThan(lowest.low.y - under, 10 * .pi / 180, "\(pose): \(lowest.name) is far above the line")
+            let sign: Float = isRight ? 1 : -1
+            let outline = line.map { SIMD2($0.x * sign, $0.y) }
+            let side = zip(flags, boxes).filter { $0.0.isRight == isRight }.map(\.1).sorted { $0.low.y < $1.low.y }
+            var below: Float?
+            for box in side {
+                let name = "\(pose): \(box.name)"
+                let near = min(box.low.x * sign, box.high.x * sign) - flame
+                let bottom = box.low.y - flame
+                if let below {
+                    XCTAssertEqual(bottom - flame, below, accuracy: slack, "\(name) does not stand on the one below it")
+                } else {
+                    let end = outline.max { $0.x < $1.x }!
+                    let top = outline.filter { $0.x > near - slack }.map(\.y).max() ?? end.y
+                    XCTAssertLessThan(bottom, top + slack, "\(name) is far above the line")
+                }
+                let beside = max(bottom - fistHeight, fistHeight - (box.high.y + flame), 0)
+                let reach = max(
+                    outline.filter { $0.y > bottom - slack }.map(\.x).max() ?? 0,
+                    max(fistRadius * fistRadius - beside * beside, 0).squareRoot(), 0
+                )
+                XCTAssertLessThan(near, reach + 2 * slack, "\(name) stands off to the side")
+                below = box.high.y
+            }
         }
     }
 
