@@ -309,8 +309,8 @@ final class SpatialTrackingCoordinator {
     var onTurntableYawDelta: ((Float) -> Void)?
 
     private var gestureMachine = TwoHandTurntableGesture()
-    private var latestLeftHand: HandJointSample?
-    private var latestRightHand: HandJointSample?
+    private(set) var latestLeftHand: HandJointSample?
+    private(set) var latestRightHand: HandJointSample?
 
     #if os(visionOS) && canImport(ARKit)
     /// Head and hands run in separate sessions: the head pose needs no permission, and must not

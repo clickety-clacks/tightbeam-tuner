@@ -62,7 +62,16 @@ private struct ImmersiveChatPopover {
 /// Mutable RealityKit scene graph holder kept in `@State` across SwiftUI view updates.
 @MainActor
 private final class ImmersiveSceneRig {
-    let headAnchor = AnchorEntity(.head)
+    /// Follows the head on a spring; the search field HUD rides on it.
+    let hudHead = Entity()
+    var hudFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.hud.defaultStiffness)
+    /// Follows the head on its own spring; the off-screen indicators ride on it.
+    let indicatorHead = Entity()
+    var indicatorFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.indicators.defaultStiffness)
+    /// The arm list, following the open hand it is beside on a spring.
+    let palmPanel = Entity()
+    var palmFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.palmPanel.defaultStiffness)
+    var palmDetector = PalmPanelDetector()
     let turntableRoot = Entity()
     let spotlightContainer = Entity()
     var chatPanelEntities: [String: Entity] = [:]
@@ -80,7 +89,7 @@ private final class ImmersiveSceneRig {
     func tearDown() {
         updateSubscription?.cancel()
         updateSubscription = nil
-        for root in [headAnchor, turntableRoot, spotlightContainer] {
+        for root in [hudHead, indicatorHead, palmPanel, turntableRoot, spotlightContainer] {
             for child in Array(root.children) { release(child) }
             root.removeFromParent()
         }
@@ -89,6 +98,10 @@ private final class ImmersiveSceneRig {
         indicatorEntities = [:]
         indicatorTargets = [:]
         indicatorAnimator = PeripheralIndicatorAnimator()
+        hudFollower.reset()
+        indicatorFollower.reset()
+        palmFollower.reset()
+        palmDetector.reset()
         activeDrag = nil
     }
 
@@ -100,7 +113,7 @@ private final class ImmersiveSceneRig {
 }
 
 /// Official Apple Vision Pro Immersive Space workspace hosting:
-/// - A head-anchored draggable Spotlight HUD that stays where dragged as the user looks around
+/// - A draggable Spotlight HUD that lazily follows the head, staying where dragged relative to it
 /// - A 3D turntable of individually placeable chat windows wrapped in animated Metal flame halos
 /// - ARKit two-hand fist turntable rotation
 /// - An indicator at the edge of view for every chat window outside it
@@ -119,7 +132,10 @@ struct ImmersiveWorkspaceView: View {
     private static let chatCornerRadius: CGFloat = 28
     /// Attachment points in a meter.
     private static let pointsPerMeter: Float = 1360
-    private static let spotlightHandleYOffset: Float = -0.23
+    /// The HUD's grab handle sits just under its search field.
+    private static let spotlightHandleYOffset = -Float(
+        ImmersiveSpotlightHUD.fieldHeight / 2 + ImmersiveSpotlightHUD.handleGap / 2
+    ) / ImmersiveSpotlightHUD.pointsPerMeter
     private static let indicatorDistance: Float = 1.0
     /// What a chat window of `size` covers around its center in meters, with its halo and the
     /// window bar under it.
@@ -128,7 +144,17 @@ struct ImmersiveWorkspaceView: View {
         let halo = Float(chatHaloWidth) / pointsPerMeter
         return (SIMD2(-half.x - halo, -half.y - halo - 0.025), SIMD2(half.x + halo, half.y + halo))
     }
-    private static let spotlightPanelExtents = (lower: SIMD2<Float>(-0.16, -0.25), upper: SIMD2<Float>(0.16, 0.21))
+    /// The HUD covers its field and exit button.
+    private static let spotlightPanelExtents = (
+        lower: SIMD2<Float>(
+            -Float(ImmersiveSpotlightHUD.width / 2),
+            -Float(ImmersiveSpotlightHUD.fieldHeight / 2)
+        ) / ImmersiveSpotlightHUD.pointsPerMeter,
+        upper: SIMD2<Float>(
+            Float(ImmersiveSpotlightHUD.width / 2),
+            Float(ImmersiveSpotlightHUD.fieldHeight / 2)
+        ) / ImmersiveSpotlightHUD.pointsPerMeter
+    )
 
     var body: some View {
         RealityView { content in
@@ -172,17 +198,35 @@ struct ImmersiveWorkspaceView: View {
         rig.turntableRoot.name = "turntable-root"
         content.add(rig.turntableRoot)
 
-        rig.headAnchor.name = "head-anchor"
-        content.add(rig.headAnchor)
+        // Hidden until the head is found, so nothing shows at the floor first.
+        for (entity, name) in [(rig.hudHead, "hud-head"), (rig.indicatorHead, "indicator-head")] {
+            entity.name = name
+            entity.isEnabled = false
+            content.add(entity)
+        }
 
-        // Head-anchored Spotlight HUD (stays at relative dragged offset; ignores turntable rotation).
+        rig.palmPanel.name = "palm-panel"
+        rig.palmPanel.isEnabled = false
+        rig.palmPanel.components.set(
+            ViewAttachmentComponent(
+                rootView: ImmersivePalmPanel(
+                    model: model,
+                    onOpenAgent: { agent in
+                        handleSpotlightSelect(agent)
+                    }
+                )
+            )
+        )
+        content.add(rig.palmPanel)
+
+        // Spotlight HUD riding on the spring-following head (stays at relative dragged offset; ignores turntable rotation).
         rig.spotlightContainer.name = "spotlight-hud-container"
 
         let spotlightPanel = Entity()
         spotlightPanel.name = "spotlight-hud-panel"
         spotlightPanel.components.set(
             ViewAttachmentComponent(
-                rootView: ImmersiveSpotlightHUDPanel(
+                rootView: ImmersiveSpotlightHUD(
                     model: model,
                     trackingCoordinator: trackingCoordinator,
                     onOpenAgent: { agent in
@@ -197,12 +241,12 @@ struct ImmersiveWorkspaceView: View {
 
         let spotlightHandle = makeGrabHandleEntity(
             name: "spotlight-grab-handle",
-            width: 0.16,
+            width: 0.1,
             role: .spotlightHUD
         )
         spotlightHandle.position = SIMD3<Float>(0, Self.spotlightHandleYOffset, 0.008)
         rig.spotlightContainer.addChild(spotlightHandle)
-        rig.headAnchor.addChild(rig.spotlightContainer)
+        rig.hudHead.addChild(rig.spotlightContainer)
 
         applySceneTransforms()
 
@@ -223,6 +267,8 @@ struct ImmersiveWorkspaceView: View {
             guard trackingCoordinator.hasHeadPose else { return }
             arrangeWindowsOnEntry()
         }
+        followHead(deltaTime: deltaTime)
+        updatePalmPanel(deltaTime: deltaTime)
         if turntableController.isTurntableGrabbed != trackingCoordinator.isTwoHandFistEngaged {
             turntableController.isTurntableGrabbed = trackingCoordinator.isTwoHandFistEngaged
         }
@@ -230,6 +276,43 @@ struct ImmersiveWorkspaceView: View {
         turntableController.step(deltaTime: deltaTime)
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
+    }
+
+    /// Springs the HUD's and the indicators' heads toward the tracked head, each as tight as set.
+    private func followHead(deltaTime: Float) {
+        guard trackingCoordinator.hasHeadPose else { return }
+        let head = trackingCoordinator.headTransform
+        rig.hudFollower.stiffness = ImmersiveFollowSpring.hud.stiffness()
+        rig.indicatorFollower.stiffness = ImmersiveFollowSpring.indicators.stiffness()
+        rig.hudHead.transform = Transform(matrix: rig.hudFollower.step(toward: head, deltaTime: deltaTime))
+        rig.indicatorHead.transform = Transform(matrix: rig.indicatorFollower.step(toward: head, deltaTime: deltaTime))
+        rig.hudHead.isEnabled = true
+        rig.indicatorHead.isEnabled = true
+    }
+
+    /// Shows the arm list beside a hand held open with its palm toward the face, following it on a
+    /// spring, and hides it when the palm turns away.
+    private func updatePalmPanel(deltaTime: Float) {
+        let head = trackingCoordinator.headTransform
+        let headPosition = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
+        let wasShown = rig.palmDetector.shownHand
+        guard trackingCoordinator.hasHeadPose,
+              let shown = rig.palmDetector.update(
+                left: trackingCoordinator.latestLeftHand,
+                right: trackingCoordinator.latestRightHand,
+                headPosition: headPosition
+              ) else {
+            rig.palmPanel.isEnabled = false
+            return
+        }
+        let target = PalmPanelDetector.panelTransform(beside: shown.hand, headPosition: headPosition)
+        if wasShown != shown.side || !rig.palmPanel.isEnabled {
+            // A list that just appeared, or moved to the other hand, starts beside it.
+            rig.palmFollower.snap(to: target)
+        }
+        rig.palmFollower.stiffness = ImmersiveFollowSpring.palmPanel.stiffness()
+        rig.palmPanel.transform = Transform(matrix: rig.palmFollower.step(toward: target, deltaTime: deltaTime))
+        rig.palmPanel.isEnabled = true
     }
 
     private func rotateTurntable(by deltaYaw: Float) {
@@ -276,11 +359,13 @@ struct ImmersiveWorkspaceView: View {
 
     // MARK: - Off-Screen Indicators
 
+    /// Laid out from the spring-following head they ride on, so they swing after the head too.
     private func updatePeripheralIndicators(deltaTime: Float) {
-        let head = trackingCoordinator.headTransform
+        let head = rig.indicatorFollower.transform ?? trackingCoordinator.headTransform
+        let hudHead = rig.hudFollower.transform ?? trackingCoordinator.headTransform
         let offset = turntableController.spotlightHUDOffset
         let agentList = SpatialPanel(
-            transform: head * Transform(rotation: Self.orientationFacingHead(from: offset), translation: offset).matrix,
+            transform: hudHead * Transform(rotation: Self.orientationFacingHead(from: offset), translation: offset).matrix,
             lower: Self.spotlightPanelExtents.lower,
             upper: Self.spotlightPanelExtents.upper
         )
@@ -339,7 +424,7 @@ struct ImmersiveWorkspaceView: View {
                 )
             )
         )
-        rig.headAnchor.addChild(indicator.entity)
+        rig.indicatorHead.addChild(indicator.entity)
         rig.indicatorEntities[agentID] = indicator
         return indicator
     }
@@ -659,12 +744,10 @@ struct ImmersiveWorkspaceView: View {
     }
 
     private func handleSpotlightHUDDrag(value: EntityTargetValue<DragGesture.Value>) {
-        // Measured against the tracked head rather than the head anchor, whose transform the
-        // system does not share with the app.
-        let headFromScene = trackingCoordinator.headTransform.inverse
+        // Measured in the HUD's spring-following head space, where the offset applies. If the head moves during the
+        // drag, the HUD stays with the hand.
         func headPoint(_ point: Point3D) -> SIMD3<Float> {
-            let local = headFromScene * SIMD4(value.convert(point, from: .local, to: .scene), 1)
-            return SIMD3(local.x, local.y, local.z)
+            value.convert(point, from: .local, to: rig.hudHead)
         }
         if case .spotlightHUD = rig.activeDrag {} else {
             rig.activeDrag = .spotlightHUD(
@@ -827,61 +910,5 @@ private struct ChatWindowControlButton: View {
         .hoverEffect()
         .glassBackgroundEffect(in: .circle)
         .accessibilityLabel(accessibilityLabel)
-    }
-}
-
-/// Head-anchored Spotlight HUD view, with buttons to rotate the windows when the two-fist gesture
-/// cannot work.
-private struct ImmersiveSpotlightHUDPanel: View {
-    let model: VisionAppModel
-    let trackingCoordinator: SpatialTrackingCoordinator
-    let onOpenAgent: (Agent) -> Void
-    let onExitImmersive: () -> Void
-    let onRotateTurntableStep: (Float) -> Void
-
-    private static let rotateStepRadians: Float = 30.0 * .pi / 180.0
-
-    var body: some View {
-        VStack(spacing: 10) {
-            SpotlightAgentView(
-                model: model,
-                isImmersive: true,
-                onOpenAgent: onOpenAgent,
-                onToggleImmersive: onExitImmersive
-            )
-            .frame(width: 420, height: 500)
-            .glassBackgroundEffect()
-
-            if trackingCoordinator.isHandTrackingUnavailable {
-                HStack(spacing: 12) {
-                    Button {
-                        onRotateTurntableStep(-Self.rotateStepRadians)
-                    } label: {
-                        Label("Rotate Left", systemImage: "rotate.left")
-                            .labelStyle(.iconOnly)
-                            .frame(width: 34, height: 28)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityLabel("Rotate workspace left")
-
-                    Text("Turntable")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-
-                    Button {
-                        onRotateTurntableStep(Self.rotateStepRadians)
-                    } label: {
-                        Label("Rotate Right", systemImage: "rotate.right")
-                            .labelStyle(.iconOnly)
-                            .frame(width: 34, height: 28)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityLabel("Rotate workspace right")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .glassBackgroundEffect()
-            }
-        }
     }
 }

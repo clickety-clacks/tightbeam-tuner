@@ -41,6 +41,24 @@ inline float sdRoundedBox(float2 p, float2 halfSize, float radius) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+/// Where a point lies around the window's outline, measured from the middle of the bottom edge
+/// (`0`) up either side to the middle of the top edge (`1`). In SwiftUI coordinates +Y is down.
+inline float outlineFraction(float2 p, float2 innerHalf) {
+    float w = innerHalf.x;
+    float h = innerHalf.y;
+    float2 a = abs(p);
+    float alongOutline;
+    if (w - a.x < h - a.y) {
+        // Nearest a side edge: along the bottom half-edge, then up the side.
+        alongOutline = w + (h - clamp(p.y, -h, h));
+    } else if (p.y > 0.0) {
+        alongOutline = min(a.x, w);
+    } else {
+        alongOutline = w + 2.0 * h + (w - min(a.x, w));
+    }
+    return alongOutline / (2.0 * w + 2.0 * h);
+}
+
 inline half3 flamePalette(float heat, float mode) {
     float h = clamp(heat, 0.0, 1.0);
 
@@ -70,6 +88,7 @@ inline half4 evaluateFlameHalo(
     float time,
     float intensity,
     float mode,
+    float ignition,
     float noiseScale,
     float flowSpeed
 ) {
@@ -143,6 +162,21 @@ inline half4 evaluateFlameHalo(
     float innerMask = smoothstep(-0.24, 0.02, normDist);
 
     float rawDensity = (bodyFlame * 0.95 + rimGlow * 0.82 + ambientBloom) * innerMask * flicker;
+
+    // Catching fire: the flame takes hold at the middle of the bottom edge and runs up both sides
+    // to meet at the top, with a bright, ragged front where it is spreading.
+    float ignitionFlare = 0.0;
+    if (ignition < 0.999) {
+        float ragged = (valueNoise(p * 0.045 + float2(0.0, time * 2.1)) - 0.5) * 0.06;
+        float along = outlineFraction(p, innerHalf) + ragged;
+        float softness = 0.07;
+        float front = ignition * (1.0 + 2.0 * softness) - softness;
+        float lit = 1.0 - smoothstep(front - softness, front, along);
+        float distanceBehindFront = (front - along) / 0.045;
+        ignitionFlare = exp(-distanceBehindFront * distanceBehindFront) * (1.0 - smoothstep(0.85, 1.0, ignition));
+        rawDensity = rawDensity * lit + (outerFlame * 1.3 + rimGlow) * ignitionFlare * innerMask * flicker;
+    }
+
     float alpha = clamp(rawDensity * intensity, 0.0, 1.0);
 
     if (alpha <= 0.001) {
@@ -151,7 +185,7 @@ inline half4 evaluateFlameHalo(
 
     // Heat is hottest near the inner border and inside bright tongue cores.
     float heat = clamp(
-        (1.0 - outerProgress) * 0.62 + rimGlow * 0.55 + (flameTongues - 0.35) * 0.48,
+        (1.0 - outerProgress) * 0.62 + rimGlow * 0.55 + (flameTongues - 0.35) * 0.48 + ignitionFlare * 0.45,
         0.0,
         1.0
     );
@@ -168,6 +202,8 @@ inline half4 evaluateFlameHalo(
 
 /// Animated multi-octave Metal flame halo around a rounded rectangle window border.
 /// - `mode`: `0.0` for `.working` (yellow/amber) through `1.0` for `.answered` (emerald/green).
+/// - `ignition`: how far the flame has spread around the outline as the window catches fire,
+///   from `0.0` (just lit at the middle of the bottom edge) to `1.0` (all the way round).
 [[ stitchable ]] half4 flameHaloRect(
     float2 position,
     half4 currentColor,
@@ -176,7 +212,8 @@ inline half4 evaluateFlameHalo(
     float haloWidth,
     float time,
     float intensity,
-    float mode
+    float mode,
+    float ignition
 ) {
     (void)currentColor;
     return evaluateFlameHalo(
@@ -187,6 +224,7 @@ inline half4 evaluateFlameHalo(
         time,
         intensity,
         mode,
+        ignition,
         0.024,
         1.15
     );
@@ -214,6 +252,7 @@ inline half4 evaluateFlameHalo(
         time,
         intensity,
         mode,
+        1.0,
         0.052,
         1.45
     );
