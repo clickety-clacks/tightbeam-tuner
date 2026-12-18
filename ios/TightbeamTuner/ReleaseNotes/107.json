@@ -1,0 +1,41 @@
+{
+    "version": "1.0",
+    "build": 107,
+    "date": "December 18, 2026",
+    "items": [
+        {
+            "symbol": "safari",
+            "title": "Web pages have indicators too",
+            "detail": "In Immersive, a web page outside your view now shows a small blue-grey tab at the side with the site's icon and name, and a thin line while it loads. Tap it to bring the page in front of you, or pinch and hold it to pick the page up.",
+            "platforms": [
+                "vision"
+            ]
+        },
+        {
+            "symbol": "hand.raised",
+            "title": "Web pages join the one-fist gather",
+            "detail": "Close one hand into a fist and web page tabs gather in the ring with your agents' flags. A web page in view shows its site's name in large text.",
+            "platforms": [
+                "vision"
+            ]
+        },
+        {
+            "symbol": "checklist",
+            "title": "What to Test",
+            "detail": "In Immersive, open two or three web pages and a few chats, then turn away from them. Tap a page's tab, pinch and hold another to place it, and gather them all with a fist. Play a video or sound on a page, turn away until its tab appears, then close the page: the sound should stop.",
+            "platforms": [
+                "vision"
+            ]
+        },
+        {
+            "symbol": "info.circle",
+            "title": "Compatibility",
+            "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only web page indicators in Vision Pro's Immersive."
+        },
+        {
+            "symbol": "exclamationmark.triangle",
+            "title": "Breaking changes",
+            "detail": "None."
+        }
+    ]
+}

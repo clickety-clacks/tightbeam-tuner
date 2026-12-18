@@ -141,7 +141,7 @@ targets:
   TightbeamTunerVisionTests:
     type: bundle.unit-test
     platform: visionOS
-    sources: [TestsVision, UITestsShared]
+    sources: [TestsVision, UITestsShared/UITestChat.swift]
     dependencies:
       - target: TightbeamTunerVision
     settings:
