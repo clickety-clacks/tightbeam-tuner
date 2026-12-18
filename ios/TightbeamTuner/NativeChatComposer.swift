@@ -183,7 +183,8 @@ struct NativeChatComposer: View {
                             text: $draft,
                             focused: $focused,
                             onPaste: acquirePaste,
-                            onUserInteraction: onUserInteraction
+                            onUserInteraction: onUserInteraction,
+                            onReturn: send
                         )
                             .overlay(alignment: .leading) {
                                 if draft.isEmpty {
@@ -917,6 +918,8 @@ struct ComposerPasteInput: UIViewRepresentable {
     @Binding var focused: Bool
     let onPaste: ([ComposerPasteItem], @escaping (String) -> Bool) -> Void
     var onUserInteraction: (() -> Void)? = nil
+    /// Return on a hardware keyboard with no modifier, as in Chat's own composer.
+    var onReturn: (() -> Void)? = nil
 
     func makeUIView(context: Context) -> Input {
         let view = Input()
@@ -935,6 +938,7 @@ struct ComposerPasteInput: UIViewRepresentable {
     func updateUIView(_ view: Input, context: Context) {
         context.coordinator.parent = self
         view.onPaste = onPaste
+        view.onReturn = onReturn
         if view.text != text {
             let selection = view.selectedRange
             let length = (text as NSString).length
@@ -981,6 +985,49 @@ struct ComposerPasteInput: UIViewRepresentable {
 
     final class Input: UITextView {
         var onPaste: (([ComposerPasteItem], @escaping (String) -> Bool) -> Void)?
+        var onReturn: (() -> Void)?
+        private var handledPresses = Set<UIPress>()
+
+        // Hardware keys arrive here; the on-screen keyboard's Return still types a newline.
+        // Return sends, Shift+Return and Control+Return start a new line, and Return while
+        // composing with an input method, or with Option or Command, stays with UIKit.
+        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let handled = presses.filter(handleReturn)
+            handledPresses.formUnion(handled)
+            let rest = presses.subtracting(handled)
+            if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+        }
+
+        override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let rest = presses.subtracting(handledPresses)
+            if !rest.isEmpty { super.pressesChanged(rest, with: event) }
+        }
+
+        override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let rest = presses.subtracting(handledPresses)
+            handledPresses.subtract(presses)
+            if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+        }
+
+        override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            let rest = presses.subtracting(handledPresses)
+            handledPresses.subtract(presses)
+            if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
+        }
+
+        private func handleReturn(_ press: UIPress) -> Bool {
+            guard let key = press.key, key.keyCode == .keyboardReturnOrEnter, markedTextRange == nil else { return false }
+            switch key.modifierFlags.intersection([.shift, .control, .alternate, .command]) {
+            case []:
+                guard let onReturn else { return false }
+                onReturn()
+            case .shift, .control:
+                insertText("\n")
+            default:
+                return false
+            }
+            return true
+        }
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             if action == #selector(paste(_:)), isEditable, UIPasteboard.general.types.contains(where: {

@@ -222,15 +222,7 @@ final class VisionAppModel {
     }
 
     func chatURL(for agentID: String) -> URL? {
-#if DEBUG
-        // UI tests serve a stand-in Chat page from the test runner.
-        if let page = ProcessInfo.processInfo.environment["TUNER_UITEST_CHAT_PAGE"],
-           var components = URLComponents(string: page) {
-            components.queryItems = [URLQueryItem(name: "session", value: agentID)]
-            return components.url
-        }
-#endif
-        return store.connection.chatURL(forSessionKey: agentID)
+        store.connection.chatURL(forSessionKey: agentID)
     }
 
     func searchAgents(matching query: String) -> [Agent] {

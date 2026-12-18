@@ -64,6 +64,17 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner.tests
         GENERATE_INFOPLIST_FILE: YES
+  TightbeamTunerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests, UITestsShared]
+    dependencies:
+      - target: TightbeamTuner
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: TightbeamTuner
   TightbeamTunerVision:
     type: application
     platform: visionOS
@@ -123,7 +134,7 @@ targets:
   TightbeamTunerVisionUITests:
     type: bundle.ui-testing
     platform: visionOS
-    sources: [UITestsVision]
+    sources: [UITestsVision, UITestsShared]
     dependencies:
       - target: TightbeamTunerVision
     settings:
@@ -139,9 +150,11 @@ schemes:
       targets:
         TightbeamTuner: all
         TightbeamTunerTests: [test]
+        TightbeamTunerUITests: [test]
     test:
       targets:
         - TightbeamTunerTests
+        - TightbeamTunerUITests
   TightbeamTunerVision:
     build:
       targets:

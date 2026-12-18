@@ -34,6 +34,14 @@ struct Connection: Codable, Equatable, Sendable {
     }
 
     func chatURL(forSessionKey sessionKey: String) -> URL? {
+#if DEBUG
+        // UI tests serve a stand-in Chat page from the test runner.
+        if let page = ProcessInfo.processInfo.environment["TUNER_UITEST_CHAT_PAGE"],
+           var components = URLComponents(string: page) {
+            components.queryItems = [URLQueryItem(name: "session", value: sessionKey)]
+            return components.url
+        }
+#endif
         guard let base = origin(chatServer),
               var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
         components.path = "/"
