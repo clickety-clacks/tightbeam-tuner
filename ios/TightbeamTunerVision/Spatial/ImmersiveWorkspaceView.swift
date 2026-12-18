@@ -590,7 +590,12 @@ struct ImmersiveWorkspaceView: View {
         title.name = "chat-title-\(agentID)"
         title.components.set(
             ViewAttachmentComponent(
-                rootView: ImmersiveChatTitleAttachment(model: model, agentID: agentID, state: state)
+                rootView: ImmersiveChatTitleAttachment(
+                    model: model,
+                    agentID: agentID,
+                    state: state,
+                    inset: Self.chatCornerRadius
+                )
             )
         )
         container.addChild(title)
@@ -927,9 +932,8 @@ private enum ChatWindowControlLayout {
     static let frontOffset: Float = 0.008
     /// From the window's top edge to the bottom of its floating title.
     static let titleGap: Float = 0.006
-    /// The title's two lines, in points, and its inset from the window's sides.
-    static let titleHeight: CGFloat = 60
-    static let titleInset: CGFloat = 8
+    /// The title's two lines, in points.
+    static let titleHeight: CGFloat = 120
 }
 
 /// Chat panel view mounted on each 3D window entity in `turntableRoot`.
@@ -973,16 +977,18 @@ private struct ImmersiveChatPanelAttachment: View {
     }
 }
 
-/// The window's title, floating just above it with nothing behind it.
+/// The window's title, floating just above it with nothing behind it. It is inset from each side
+/// by the window's corner radius, so it lines up with where the window's straight top edge starts.
 private struct ImmersiveChatTitleAttachment: View {
     let model: VisionAppModel
     let agentID: String
     let state: ImmersiveChatPanelState
+    let inset: CGFloat
 
     var body: some View {
         ChatWindowTitle(model: model, agentID: agentID)
             .frame(
-                width: max(0, state.size.width - 2 * ChatWindowControlLayout.titleInset),
+                width: max(0, state.size.width - 2 * inset),
                 height: ChatWindowControlLayout.titleHeight,
                 alignment: .bottomLeading
             )
