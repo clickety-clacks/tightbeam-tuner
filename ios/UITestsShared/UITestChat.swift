@@ -9,8 +9,9 @@ enum UITestChat {
 
     /// A complete connection and a cached roster with one agent, and any `extraAgentNames`, so the
     /// app opens straight to its agent list. The roster refresh itself fails, which leaves the
-    /// cached agents in place.
-    static func seededDefaults(extraAgentNames: [String] = []) -> [String] {
+    /// cached agents in place. Nothing is open, whatever an earlier test left open, unless
+    /// `reopening` asks for what was open at the last quit.
+    static func seededDefaults(extraAgentNames: [String] = [], reopening: Bool = false) -> [String] {
         let connection: [String: Any] = [
             "chatServer": "https://chat.invalid",
             "gateway": "http://127.0.0.1:9",
@@ -39,7 +40,7 @@ enum UITestChat {
             "-releaseNotesLastSeenBuild", "1000000",
             // Each test starts with empty message fields.
             "-composerDrafts", plistData([String: String]()),
-        ]
+        ] + (reopening ? [] : ["-openEnvironment.v1", ""])
     }
 
     static let style = """

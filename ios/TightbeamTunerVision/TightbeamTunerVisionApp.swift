@@ -42,21 +42,43 @@ private struct VisionMainSceneView: View {
     let model: VisionAppModel
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        VisionMainWindow(model: model) {
-            Task { await enterImmersive() }
-        }
-        .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
+        VisionMainWindow(model: model) { enterImmersive() }
+            .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
+            .onAppear(perform: windowAppeared)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { windowAppeared() }
+            }
+            #if DEBUG
+            // UI tests cannot reach the close button, which the system draws outside the window, and
+            // `dismissWindow` leaves an app's only window open.
+            .overlay(alignment: .bottomTrailing) {
+                if ProcessInfo.processInfo.environment["TUNER_UITEST_CLOSE_BUTTON"] != nil {
+                    Button("Close Window") {
+                        for scene in UIApplication.shared.connectedScenes where scene is UIWindowScene {
+                            UIApplication.shared.requestSceneSessionDestruction(scene.session, options: nil)
+                        }
+                    }
+                    .padding(60)
+                }
+            }
+            #endif
     }
 
-    @MainActor
-    private func enterImmersive() async {
-        guard let visit = model.prepareToEnterImmersive() else { return }
-        var opened = false
-        if case .opened = await openImmersiveSpace(id: VisionWindowID.immersive) { opened = true }
-        if model.didEnterImmersive(visit: visit, opened: opened) {
-            dismissWindow(id: VisionWindowID.main)
+    private func windowAppeared() {
+        if model.windowAppeared() { enterImmersive(resuming: true) }
+    }
+
+    private func enterImmersive(resuming: Bool = false) {
+        guard let visit = model.prepareToEnterImmersive(resuming: resuming) else { return }
+        Task {
+            var opened = false
+            if case .opened = await openImmersiveSpace(id: VisionWindowID.immersive) { opened = true }
+            if model.didEnterImmersive(visit: visit, opened: opened) {
+                dismissWindow(id: VisionWindowID.main)
+            }
         }
     }
 }
