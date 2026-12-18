@@ -31,6 +31,9 @@ struct ImmersiveSpotlightHUD: View {
     static let rowLimit = 5
     /// Between the field and the nearest match above it.
     static let listGap: CGFloat = 8 * scale
+    /// Inside the thin rounded border around the matches.
+    static let listPadding: CGFloat = 4
+    static let listCornerRadius: CGFloat = 12
     static let spacing: CGFloat = 8 * scale
     static let horizontalPadding: CGFloat = 14 * scale
     static let strokeWidth: CGFloat = 1.5 * scale
@@ -40,7 +43,7 @@ struct ImmersiveSpotlightHUD: View {
     static let detailsSize: CGFloat = 12 * scale
     static let placeholder = "Search agents or URL"
     /// The matches above the field: a typed web address's row and up to `rowLimit` agents.
-    static let listHeight: CGFloat = listGap + rowHeight * CGFloat(rowLimit + 1)
+    static let listHeight: CGFloat = listGap + listPadding * 2 + rowHeight * CGFloat(rowLimit + 1)
     static let size = CGSize(width: width, height: fieldHeight + listHeight * 2)
     /// How many view points make a meter in the space.
     nonisolated static let pointsPerMeter: Float = 1360
@@ -64,21 +67,10 @@ struct ImmersiveSpotlightHUD: View {
     var body: some View {
         VStack(spacing: 0) {
             // Listed upward from the field: what Return opens sits just above it.
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                ForEach(rows.reversed()) { agent in
-                    ImmersiveAgentRow(
-                        agent: agent,
-                        nameSize: Self.nameSize,
-                        detailsSize: Self.detailsSize,
-                        horizontalPadding: Self.horizontalPadding
-                    ) {
-                        query = ""
-                        onOpenAgent(agent)
-                    }
-                }
-                if let queryURL {
-                    ImmersiveAddressRow(url: queryURL) { openAddress(queryURL) }
+                if !rows.isEmpty || queryURL != nil {
+                    matchList
                 }
             }
             .padding(.bottom, Self.listGap)
@@ -107,6 +99,30 @@ struct ImmersiveSpotlightHUD: View {
         }
         .task {
             model.startIfNeeded()
+        }
+    }
+
+    /// The matches in a thin rounded border, so they read as one object standing on its own.
+    private var matchList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows.reversed()) { agent in
+                ImmersiveAgentRow(
+                    agent: agent,
+                    nameSize: Self.nameSize,
+                    detailsSize: Self.detailsSize,
+                    horizontalPadding: Self.horizontalPadding
+                ) {
+                    query = ""
+                    onOpenAgent(agent)
+                }
+            }
+            if let queryURL {
+                ImmersiveAddressRow(url: queryURL) { openAddress(queryURL) }
+            }
+        }
+        .padding(Self.listPadding)
+        .background {
+            ImmersiveListBorder(cornerRadius: Self.listCornerRadius)
         }
     }
 
@@ -176,6 +192,17 @@ struct ImmersiveSpotlightHUD: View {
                 onRotateTurntableStep(Self.rotateStepRadians)
             }
         }
+    }
+}
+
+/// The thin, faint white rounded border around a list floating in the Immersive Space, with
+/// nothing filled in behind it.
+struct ImmersiveListBorder: View {
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(.white.opacity(0.4), lineWidth: 1)
     }
 }
 

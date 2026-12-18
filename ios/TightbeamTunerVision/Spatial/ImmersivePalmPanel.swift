@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The arm list: shown beside a hand held open with its palm toward the face. Up to five recently
-/// opened agents, in white text floating in space with no panel behind it. Tapping one opens or
+/// opened agents, in white text inside a thin rounded border with nothing filled in behind it. Tapping one opens or
 /// focuses its chat window. Replies are in the Shared Space list and the off-screen indicators.
 struct ImmersivePalmPanel: View {
     let model: VisionAppModel
@@ -15,9 +15,11 @@ struct ImmersivePalmPanel: View {
     nonisolated static let headerSize: CGFloat = 13
     nonisolated static let rowHeight: CGFloat = 48
     nonisolated static let headerHeight: CGFloat = 28
+    /// Inside the thin rounded border around the list.
+    nonisolated static let listPadding: CGFloat = 6
     nonisolated static let size = CGSize(
         width: 360,
-        height: headerHeight + rowHeight * CGFloat(rowLimit)
+        height: headerHeight + rowHeight * CGFloat(rowLimit) + listPadding * 2
     )
 
     private var recents: [Agent] {
@@ -33,7 +35,11 @@ struct ImmersivePalmPanel: View {
                     .padding(.horizontal, 14)
             }
             section("Recent", recents)
-            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Self.listPadding)
+        .background {
+            ImmersiveListBorder(cornerRadius: 16)
         }
         .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
         .foregroundStyle(.white)

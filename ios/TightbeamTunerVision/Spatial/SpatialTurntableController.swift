@@ -476,9 +476,20 @@ final class SpatialTurntableController {
 
     // MARK: - Spotlight HUD Head-Space Offset
 
-    /// Puts the head-anchored Spotlight HUD wherever the user drags it, short of their own head.
+    /// The lowest the search field HUD may be dragged in view, in radians below eye level: the
+    /// bottom of the band the off-screen indicators stack in, 27° below eye level.
+    static var lowestSpotlightHUDElevation: Float {
+        -(PeripheralIndicatorLayout.stackReach + PeripheralIndicatorLayout.indicatorHalfAngles.y)
+    }
+
+    /// Puts the head-anchored Spotlight HUD wherever the user drags it, short of their own head
+    /// and with the bottom of its field no lower in view than the indicators' band.
     func setSpotlightHUDOffset(_ offset: SIMD3<Float>) {
         guard offset.x.isFinite, offset.y.isFinite, offset.z.isFinite else { return }
+        let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
+        let lowestY = hypot(offset.x, offset.z) * tan(Self.lowestSpotlightHUDElevation) + fieldHalfHeight
+        var offset = offset
+        offset.y = max(offset.y, lowestY)
         spotlightHUDOffset = Self.clearOfHead(offset, head: .zero)
     }
 

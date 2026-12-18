@@ -675,6 +675,8 @@ final class VisionSpatialTests: XCTestCase {
         for far in [SIMD3<Float>(7, 4, -9), SIMD3<Float>(-0.4, -1, 0.6)] {
             controller.moveWindow(agentID: "a", toLocalPosition: far, headTransform: head)
             XCTAssertEqual(controller.window(for: "a")?.localPosition, far)
+        }
+        for far in [SIMD3<Float>(7, 4, -9), SIMD3<Float>(-0.4, 0.3, 0.6)] {
             controller.setSpotlightHUDOffset(far)
             XCTAssertEqual(controller.spotlightHUDOffset, far)
         }
@@ -1348,6 +1350,34 @@ final class VisionSpatialTests: XCTestCase {
         defaults.set(14.0, forKey: ImmersiveFollowSpring.indicators.defaultsKey)
         XCTAssertEqual(ImmersiveFollowSpring.indicators.stiffness(in: defaults), 14)
         XCTAssertEqual(ImmersiveFollowSpring.hud.stiffness(in: defaults), ImmersiveFollowSpring.hud.defaultStiffness)
+    }
+
+    @MainActor
+    func testHUDStartsLowInFrontAndCannotBeDraggedBelowTheIndicatorBand() {
+        let controller = SpatialTurntableController()
+        let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
+        func bottomElevation(_ offset: SIMD3<Float>) -> Float {
+            HeadSpace.angles(of: offset - SIMD3(0, fieldHalfHeight, 0)).y
+        }
+        let lowest = SpatialTurntableController.lowestSpotlightHUDElevation
+        XCTAssertEqual(lowest, -27 * .pi / 180, accuracy: 1e-5)
+
+        // The default spot, straight ahead and 22 degrees down, is inside the limit.
+        let start = SpatialTurntableController.defaultSpotlightHUDOffset
+        XCTAssertEqual(start.x, 0)
+        XCTAssertEqual(HeadSpace.angles(of: start).y, -22 * .pi / 180, accuracy: 1e-5)
+        controller.setSpotlightHUDOffset(start)
+        XCTAssertLessThan(simd_distance(controller.spotlightHUDOffset, start), 1e-6)
+        XCTAssertGreaterThan(bottomElevation(start), lowest)
+
+        // Dragged far down, ahead or off to a side, it stops with the field's bottom on the band's.
+        for low in [SIMD3<Float>(0, -1.2, -1.0), SIMD3<Float>(0.5, -0.9, -0.6), SIMD3<Float>(-0.3, -2, 0.4)] {
+            controller.setSpotlightHUDOffset(low)
+            let placed = controller.spotlightHUDOffset
+            XCTAssertEqual(bottomElevation(placed), lowest, accuracy: 1e-3)
+            XCTAssertEqual(placed.x, low.x, accuracy: 1e-5)
+            XCTAssertEqual(placed.z, low.z, accuracy: 1e-5)
+        }
     }
 
     @MainActor
