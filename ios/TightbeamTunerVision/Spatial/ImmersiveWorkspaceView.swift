@@ -153,6 +153,10 @@ private final class ImmersiveSceneRig {
     let gatherRing = GatherRingEntity()
     /// Where the gather circle was last drawn, kept while it fades out after the fist opens.
     var gatherRingPlacement: (center: SIMD2<Float>, radius: Float, distance: Float)?
+    /// Agent name badges over the windows in view during a gather, by agent ID.
+    let gatherBadgeRoot = Entity()
+    var gatherBadges: [String: Entity] = [:]
+    var gatherBadgeFades = GatherBadgeFades()
     /// Pinches on indicators, telling short from long.
     var pinchHolds: [String: IndicatorPinchHold] = [:]
     /// The latest pinch on each indicator, until it is picked up or let go.
@@ -175,7 +179,7 @@ private final class ImmersiveSceneRig {
     func tearDown() {
         updateSubscription?.cancel()
         updateSubscription = nil
-        for root in [hudHead, indicatorHead, palmPanel, turntableRoot, spotlightContainer] {
+        for root in [hudHead, indicatorHead, palmPanel, turntableRoot, spotlightContainer, gatherBadgeRoot] {
             for child in Array(root.children) { release(child) }
             root.removeFromParent()
         }
@@ -188,6 +192,8 @@ private final class ImmersiveSceneRig {
         fistingSound.reset()
         gatherLook.reset()
         gatherRingPlacement = nil
+        gatherBadges = [:]
+        gatherBadgeFades.reset()
         pinchHolds = [:]
         pinchLocations = [:]
         carry = nil
@@ -307,6 +313,8 @@ struct ImmersiveWorkspaceView: View {
             content.add(entity)
         }
         rig.indicatorHead.addChild(rig.gatherRing.entity)
+        rig.gatherBadgeRoot.name = "gather-badges"
+        content.add(rig.gatherBadgeRoot)
 
         rig.palmPanel.name = "palm-panel"
         rig.palmPanel.isEnabled = false
@@ -626,6 +634,7 @@ struct ImmersiveWorkspaceView: View {
         // A gather begins when the ring forms and ends when the fist lets it go.
         rig.gatherLook.step(gathering: fistInHead != nil, deltaTime: deltaTime)
         applyGatherLook(head: head)
+        updateGatherBadges(deltaTime: deltaTime)
 
         for (agentID, indicator) in rig.indicatorEntities where rig.indicatorAnimator.items[agentID] == nil {
             indicator.entity.removeFromParent()
@@ -680,6 +689,51 @@ struct ImmersiveWorkspaceView: View {
                 opacity: rig.gatherLook.amount,
                 head: head
             )
+        }
+    }
+
+    /// During a gather, an opaque badge with the agent's name over each chat window in view from
+    /// the head, facing it and level with the floor. Not over a window being carried out of the ring.
+    private func updateGatherBadges(deltaTime: Float) {
+        let head = trackingCoordinator.headTransform
+        var shown: Set<String> = []
+        if rig.gatherLook.isGathering {
+            for (key, entity) in rig.chatPanelEntities
+            where !BrowserWindowRequest.isWindowKey(key) && rig.carry?.agentID != key {
+                let extents = Self.chatPanelExtents(for: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize)
+                let panel = SpatialPanel(
+                    transform: entity.transformMatrix(relativeTo: nil), lower: extents.lower, upper: extents.upper
+                )
+                if GatherBadges.isInView(panel, headTransform: head) { shown.insert(key) }
+            }
+        }
+        rig.gatherBadgeFades.step(shown: shown, deltaTime: deltaTime)
+
+        let headPosition = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
+        for (key, badge) in rig.gatherBadges {
+            let amount = rig.gatherBadgeFades.amount(for: key)
+            guard amount > 0, let window = rig.chatPanelEntities[key] else {
+                badge.removeFromParent()
+                badge.components.remove(ViewAttachmentComponent.self)
+                rig.gatherBadges[key] = nil
+                continue
+            }
+            // Just in front of the window's center, toward the head.
+            let center = window.position(relativeTo: nil)
+            let position = center + simd_normalize(headPosition - center) * 0.03
+            badge.position = position
+            badge.orientation = HeadSpace.levelOrientationFacingHead(
+                from: position - headPosition, in: Transform(translation: headPosition).matrix
+            )
+            badge.components.set(OpacityComponent(opacity: amount))
+        }
+        for key in shown where rig.gatherBadges[key] == nil {
+            let badge = Entity()
+            badge.name = "gather-badge-\(key)"
+            badge.components.set(ViewAttachmentComponent(rootView: GatherBadgeView(model: model, agentID: key)))
+            badge.components.set(OpacityComponent(opacity: 0))
+            rig.gatherBadgeRoot.addChild(badge)
+            rig.gatherBadges[key] = badge
         }
     }
 

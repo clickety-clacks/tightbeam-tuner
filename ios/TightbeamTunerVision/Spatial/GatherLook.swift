@@ -106,3 +106,67 @@ final class GatherRingEntity {
         return try? MeshResource.generate(from: [descriptor])
     }
 }
+
+/// While a fist gathers the indicators, each chat window in the field of view shows its agent's
+/// name on an opaque badge over the dimmed window. Badges fade in as windows come into view and
+/// out as they leave it, and all fade out when the fist opens.
+enum GatherBadges {
+    /// Whether any part of `panel` is in the headset's field of view from `headTransform`: the
+    /// panel's rectangle, clipped to the space in front of the head and inside the view's edges,
+    /// is not empty.
+    static func isInView(_ panel: SpatialPanel, headTransform: simd_float4x4) -> Bool {
+        let headFromPanel = headTransform.inverse * panel.transform
+        var polygon = [
+            SIMD2(panel.lower.x, panel.lower.y), SIMD2(panel.upper.x, panel.lower.y),
+            SIMD2(panel.upper.x, panel.upper.y), SIMD2(panel.lower.x, panel.upper.y)
+        ].map { corner -> SIMD3<Float> in
+            let point = headFromPanel * SIMD4(corner.x, corner.y, 0, 1)
+            return SIMD3(point.x, point.y, point.z)
+        }
+        let slope = SIMD2(tan(PeripheralIndicatorLayout.viewHalfAngles.x), tan(PeripheralIndicatorLayout.viewHalfAngles.y))
+        // Each edge of the view as a test that is positive inside it; the head looks down -z.
+        let inside: [(SIMD3<Float>) -> Float] = [
+            { -$0.z - 0.01 },
+            { slope.x * -$0.z - $0.x },
+            { slope.x * -$0.z + $0.x },
+            { slope.y * -$0.z - $0.y },
+            { slope.y * -$0.z + $0.y },
+        ]
+        for test in inside {
+            var clipped: [SIMD3<Float>] = []
+            for (index, point) in polygon.enumerated() {
+                let next = polygon[(index + 1) % polygon.count]
+                let here = test(point)
+                let there = test(next)
+                if here >= 0 { clipped.append(point) }
+                if (here >= 0) != (there >= 0) {
+                    clipped.append(point + (next - point) * (here / (here - there)))
+                }
+            }
+            polygon = clipped
+            if polygon.isEmpty { return false }
+        }
+        return true
+    }
+}
+
+/// How far each window's badge has faded in, `0` to `1`, eased.
+struct GatherBadgeFades: Sendable {
+    private var progress: [String: Float] = [:]
+
+    mutating func reset() { progress = [:] }
+
+    /// Fades the badges of `shown` in and every other badge out, one frame.
+    mutating func step(shown: Set<String>, deltaTime: Float) {
+        let step = deltaTime / GatherLook.fadeDuration
+        for key in Set(progress.keys).union(shown) {
+            let value = shown.contains(key) ? min(1, (progress[key] ?? 0) + step) : max(0, (progress[key] ?? 0) - step)
+            progress[key] = value > 0 ? value : nil
+        }
+    }
+
+    func amount(for key: String) -> Float {
+        let value = progress[key] ?? 0
+        return value * value * (3 - 2 * value)
+    }
+}
