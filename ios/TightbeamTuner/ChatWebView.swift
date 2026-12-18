@@ -572,16 +572,32 @@ struct ChatWebView: UIViewControllerRepresentable {
 
 /// The Chat page. Tapping a web page normally takes the keyboard from whatever field had it.
 /// While Tuner's message field is typing, a tap on the conversation (or on Latest messages)
-/// leaves the keyboard with it, as in Messages.
+/// leaves the keyboard with it, as in Messages. Pressing and holding to select text still
+/// gives the page the keyboard focus, so the selection can be copied.
 private final class ChatPageView: WKWebView {
     weak var bridge: ChatHostBridge?
 
     override func becomeFirstResponder() -> Bool {
         // When Chat's own composer is in use, the page takes the keyboard as usual.
-        guard let bridge, bridge.hostComposerActive, bridge.nativeComposerFocused else {
+        guard let bridge, bridge.hostComposerActive, bridge.nativeComposerFocused, !isSelectingText else {
             return super.becomeFirstResponder()
         }
         return false
     }
-}
 
+    /// A press-and-hold is under way in the page: that is how text is selected, while a tap has
+    /// already ended by the time the page asks for focus.
+    private var isSelectingText: Bool {
+        var views: [UIView] = [self]
+        while let view = views.popLast() {
+            if view.gestureRecognizers?.contains(where: { recognizer in
+                recognizer is UILongPressGestureRecognizer
+                    && (recognizer.state == .began || recognizer.state == .changed)
+            }) == true {
+                return true
+            }
+            views.append(contentsOf: view.subviews)
+        }
+        return false
+    }
+}
