@@ -9,7 +9,7 @@ import os
 /// spatial audio (`AudioBufferResource`). RealityKit can also stream from a render callback
 /// (`AudioGeneratorController`), but that callback runs on the real-time audio thread, where Swift
 /// may not allocate or lock, and what it produced could not be rendered again for a test or a
-/// listening file. The sounds are a second or less and take about a millisecond to render, so a
+/// listening file. The sounds are a second or less and take a few milliseconds to render, so a
 /// buffer costs nothing a listener can notice, and the same seed always renders the same take.
 @MainActor
 final class SoundEngine {
