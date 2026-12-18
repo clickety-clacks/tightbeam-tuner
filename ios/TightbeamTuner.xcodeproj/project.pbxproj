@@ -24,10 +24,12 @@
 		2C6636203A5F5248CA669D62 /* Replied.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF57441B6732A2AF8915BA63 /* Replied.swift */; };
 		2E95B1C72DAAE4C299269530 /* ComposerReturnKeyUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3824BC949999392959A7B65D /* ComposerReturnKeyUITests.swift */; };
 		2FD7202EB3B33F53E56C8B21 /* Agent.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0025914401F3E615BEC3509 /* Agent.swift */; };
+		2FEFECDB0A97A23698199032 /* SpatialWindowActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0E65BD46BA365FA35C8D74 /* SpatialWindowActivity.swift */; };
 		332157C26058828D3E596BB2 /* VisionCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 426F20B171FEBC20EB6C51F6 /* VisionCoreTests.swift */; };
 		38C55F326AD9CFF80CE49692 /* DM-Sans-Variable.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8318D8CA40201C4FB5225388 /* DM-Sans-Variable.ttf */; };
 		3DC652A813958C2B5F5E4382 /* CurrentBuildReleaseNote.json in Resources */ = {isa = PBXBuildFile; fileRef = E4A935E4BCC41B51AA264932 /* CurrentBuildReleaseNote.json */; };
 		3FA347EB8A603721DE29F8E0 /* NativeChatComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A6346F05A278BDFB5CD929E /* NativeChatComposer.swift */; };
+		3FF111DEFABD04DDB14E7C33 /* VisionWindowStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F27B21FCAF9E6E917F1DA2A /* VisionWindowStateTests.swift */; };
 		4386413AFABEE4B28BB261C3 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0290CD0850842496E03BFF8 /* SettingsView.swift */; };
 		43D38907D152C1F58A8E141A /* TwoHandFistTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 757EA37424EB39858CDF2560 /* TwoHandFistTracker.swift */; };
 		444D33536659366994116865 /* FlameHaloView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 524E1EEAAADD1F4C358AE0CD /* FlameHaloView.swift */; };
@@ -66,6 +68,7 @@
 		A9F9EB7DE84A5BC0377C7C3F /* PeripheralIndicatorLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BA7834E6789DBCB5879198C /* PeripheralIndicatorLayout.swift */; };
 		ABBBDB1B2AB2C57E40F84348 /* SpringPoseFollower.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA1021F18124CDF64FC213D0 /* SpringPoseFollower.swift */; };
 		B5233FD0895A88BF3E93F66F /* IndicatorCarry.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE2356843C5E5F2AEF0E7E8 /* IndicatorCarry.swift */; };
+		BDEAD2F79386D0AE69E592B4 /* TurntableWindowEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D88A2E36210B50BDF242028 /* TurntableWindowEntities.swift */; };
 		BFD33986031B52EFA16F83F3 /* Replied.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF57441B6732A2AF8915BA63 /* Replied.swift */; };
 		C0A111621DAC966D7FDE41E3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E849A636E74EE986F0D51A87 /* Assets.xcassets */; };
 		C13E3A5AEB0AC4048B4D7818 /* Citadel in Frameworks */ = {isa = PBXBuildFile; productRef = 3F79AD618C35E38ED961FCC7 /* Citadel */; };
@@ -137,18 +140,21 @@
 		43CC7B3106FAD04288027279 /* TightbeamTuner.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TightbeamTuner.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		47ECE0E38055BCFCF3C028F7 /* ImmersiveSpotlightHUD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveSpotlightHUD.swift; sourceTree = "<group>"; };
 		4B27FF03A215A345C45C5928 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		4D88A2E36210B50BDF242028 /* TurntableWindowEntities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurntableWindowEntities.swift; sourceTree = "<group>"; };
 		4F8C9A284C202A3A34D858E7 /* UITestChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestChat.swift; sourceTree = "<group>"; };
 		504EAD276D7C297968E985BD /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		51A223A372FEA4339231AA77 /* RosterCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RosterCacheTests.swift; sourceTree = "<group>"; };
 		524E1EEAAADD1F4C358AE0CD /* FlameHaloView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlameHaloView.swift; sourceTree = "<group>"; };
 		5350E142479B8CF41D9E7FF2 /* VisionArmPanelRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionArmPanelRenderTests.swift; sourceTree = "<group>"; };
 		53D3923635A58ACEFD594A57 /* ChatHostBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHostBridge.swift; sourceTree = "<group>"; };
+		5A0E65BD46BA365FA35C8D74 /* SpatialWindowActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialWindowActivity.swift; sourceTree = "<group>"; };
 		6A666A52CAC7700AD1617AB5 /* IndicatorMorphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndicatorMorphView.swift; sourceTree = "<group>"; };
 		6E5C99F34C2EB0117B642314 /* RepliedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepliedTests.swift; sourceTree = "<group>"; };
 		757EA37424EB39858CDF2560 /* TwoHandFistTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TwoHandFistTracker.swift; sourceTree = "<group>"; };
 		7917D2A64E4B69A3DE3BB76E /* SpatialTurntableController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpatialTurntableController.swift; sourceTree = "<group>"; };
 		7B8D9D4A9AF12962904C5141 /* TightbeamTunerVision.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TightbeamTunerVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7C8C2B8084C731EADD32FC87 /* VisionChatZoomUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionChatZoomUITests.swift; sourceTree = "<group>"; };
+		7F27B21FCAF9E6E917F1DA2A /* VisionWindowStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionWindowStateTests.swift; sourceTree = "<group>"; };
 		8318D8CA40201C4FB5225388 /* DM-Sans-Variable.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DM-Sans-Variable.ttf"; sourceTree = "<group>"; };
 		866B62E75167768615835766 /* TightbeamTunerUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TightbeamTunerUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		871CCBB6F96EE5C39A56AA51 /* TightbeamTunerVisionTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TightbeamTunerVisionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -237,7 +243,9 @@
 				DAE16A40C7D3EC982D1A9830 /* PeripheralIndicatorFisting.swift */,
 				2BA7834E6789DBCB5879198C /* PeripheralIndicatorLayout.swift */,
 				7917D2A64E4B69A3DE3BB76E /* SpatialTurntableController.swift */,
+				5A0E65BD46BA365FA35C8D74 /* SpatialWindowActivity.swift */,
 				EA1021F18124CDF64FC213D0 /* SpringPoseFollower.swift */,
+				4D88A2E36210B50BDF242028 /* TurntableWindowEntities.swift */,
 				757EA37424EB39858CDF2560 /* TwoHandFistTracker.swift */,
 			);
 			path = Spatial;
@@ -305,6 +313,7 @@
 				1D9C527E3D2255E179026053 /* VisionFlameRenderTests.swift */,
 				2E87E8960B343B7797DDC113 /* VisionIndicatorCarryTests.swift */,
 				1EB9081F0C52E7331FE52C84 /* VisionSpatialTests.swift */,
+				7F27B21FCAF9E6E917F1DA2A /* VisionWindowStateTests.swift */,
 			);
 			path = TestsVision;
 			sourceTree = "<group>";
@@ -628,9 +637,11 @@
 				7B3479179B242422574C365B /* SSHRoster.swift in Sources */,
 				4386413AFABEE4B28BB261C3 /* SettingsView.swift in Sources */,
 				0F7A57CC4C1369C76D72F0C0 /* SpatialTurntableController.swift in Sources */,
+				2FEFECDB0A97A23698199032 /* SpatialWindowActivity.swift in Sources */,
 				A415E7805B55C57E4D65AC5E /* SpotlightAgentView.swift in Sources */,
 				ABBBDB1B2AB2C57E40F84348 /* SpringPoseFollower.swift in Sources */,
 				1A078E5FB9ADB8AC49314145 /* TightbeamTunerVisionApp.swift in Sources */,
+				BDEAD2F79386D0AE69E592B4 /* TurntableWindowEntities.swift in Sources */,
 				43D38907D152C1F58A8E141A /* TwoHandFistTracker.swift in Sources */,
 				668D199101ED7482CB7468AD /* VisionAgentChatContentView.swift in Sources */,
 				142DABF003AB6D0150046527 /* VisionAppModel.swift in Sources */,
@@ -677,6 +688,7 @@
 				DCFA8E844BB5EB4B567CFF45 /* VisionFlameRenderTests.swift in Sources */,
 				A55A4C9F42666F7B6B068D45 /* VisionIndicatorCarryTests.swift in Sources */,
 				EC4C716AD8C09EC3F601B724 /* VisionSpatialTests.swift in Sources */,
+				3FF111DEFABD04DDB14E7C33 /* VisionWindowStateTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
