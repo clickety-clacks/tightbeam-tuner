@@ -15,6 +15,8 @@ func openBrowserWindow(_ url: URL, model: VisionAppModel, with openWindow: OpenW
 /// window's toolbar, and the page below.
 struct BrowserWindowView: View {
     let page: BrowserPage
+    /// Brings back the agent list, as the Show Agents button over a chat window does.
+    var onShowAgents: () -> Void = {}
 
     var body: some View {
         NavigationStack {
@@ -22,6 +24,9 @@ struct BrowserWindowView: View {
                 .ignoresSafeArea(.container, edges: .bottom)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarLeading) {
+                        Button(action: onShowAgents) {
+                            Label("Show Agents", systemImage: "magnifyingglass")
+                        }
                         BrowserBackButton(page: page)
                         BrowserForwardButton(page: page)
                     }
