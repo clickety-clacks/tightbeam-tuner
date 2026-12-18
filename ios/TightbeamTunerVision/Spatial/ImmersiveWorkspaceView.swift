@@ -241,7 +241,6 @@ struct ImmersiveWorkspaceView: View {
             turntableController.windows = []
             turntableController.indicators.reset()
             rig.tearDown()
-            model.isImmersiveActive = false
         }
         .onChange(of: model.openWindowKeys) { _, newIDs in
             guard rig.hasArrangedWindows else { return }
