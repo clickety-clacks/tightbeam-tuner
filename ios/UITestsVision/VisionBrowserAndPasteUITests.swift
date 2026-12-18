@@ -48,6 +48,21 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         attachScreenshot("one-window-chat")
     }
 
+    /// Return in the list's field opens the best match, also from a page on the right.
+    func testReturnOpensTheBestMatchingAgent() throws {
+        app.launch()
+        let filter = filterField()
+        filter.tap()
+        filter.typeText(server.url("/page").absoluteString + "\n")
+        XCTAssertTrue(app.staticTexts[Self.browserText].waitForExistence(timeout: 20))
+        filter.tap()
+        filter.typeText("copy test")
+        XCTAssertEqual(filter.value as? String, "copy test")
+        filter.typeText("\n")
+        XCTAssertTrue(app.staticTexts[Self.replyText].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.staticTexts[Self.browserText].exists)
+    }
+
     // MARK: - Web addresses typed in the list
 
     func testTypedAddressShowsItsPageOnTheRightWithNavigation() throws {

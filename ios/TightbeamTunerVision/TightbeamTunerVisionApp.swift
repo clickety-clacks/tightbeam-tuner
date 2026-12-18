@@ -52,10 +52,10 @@ private struct VisionMainSceneView: View {
 
     @MainActor
     private func enterImmersive() async {
-        model.prepareToEnterImmersive()
-        let visit = model.immersiveVisit
-        if case .opened = await openImmersiveSpace(id: VisionWindowID.immersive),
-           model.didEnterImmersive(visit: visit) {
+        guard let visit = model.prepareToEnterImmersive() else { return }
+        var opened = false
+        if case .opened = await openImmersiveSpace(id: VisionWindowID.immersive) { opened = true }
+        if model.didEnterImmersive(visit: visit, opened: opened) {
             dismissWindow(id: VisionWindowID.main)
         }
     }

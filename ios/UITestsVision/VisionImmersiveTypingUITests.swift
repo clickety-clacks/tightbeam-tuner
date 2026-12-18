@@ -31,7 +31,8 @@ final class VisionImmersiveTypingUITests: XCTestCase {
             // Straight back in as soon as the list returns, while the last visit may still be closing.
             let immersive = app.buttons["Immersive"]
             XCTAssertTrue(immersive.waitForExistence(timeout: 30), "Visit \(visit): typing did not arrive")
-            immersive.tap()
+            // A second tap while Immersive is opening must not leave the window open.
+            if visit.isMultiple(of: 3) { immersive.doubleTap() } else { immersive.tap() }
 
             // Everything outside closes for the visit. The system can bring a window back a moment
             // later, which Tuner closes again: one left open takes the keyboard.

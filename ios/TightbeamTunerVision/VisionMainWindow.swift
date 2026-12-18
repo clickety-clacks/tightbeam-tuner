@@ -17,7 +17,7 @@ struct VisionMainWindow: View {
             AgentSidebar(
                 store: model.store,
                 repliedFeed: model.repliedFeed,
-                openRepliedAgent: openRepliedAgent,
+                openRepliedAgent: openAgent,
                 query: $sidebarQuery,
                 selectedArchetypes: $selectedArchetypes,
                 isRegularWidthIPad: false,
@@ -26,7 +26,10 @@ struct VisionMainWindow: View {
             .onSubmit(of: .search) {
                 if let url = BrowserAddress.url(from: sidebarQuery) {
                     openAddress(url)
-                } else if model.searchAgents(matching: sidebarQuery).isEmpty, let page = pastPages(sidebarQuery).first {
+                } else if let top = model.searchAgents(matching: sidebarQuery).first {
+                    sidebarQuery = ""
+                    openAgent(top.id)
+                } else if let page = pastPages(sidebarQuery).first {
                     openAddress(page.url)
                 }
             }
@@ -37,6 +40,7 @@ struct VisionMainWindow: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color.chatAccent)
+                .disabled(model.isOpeningImmersive)
                 .padding(16)
             }
             .navigationTitle("Agents")
@@ -67,7 +71,6 @@ struct VisionMainWindow: View {
         .onChange(of: shownChatSessionKey, initial: true) { _, key in
             model.repliedFeed.updateShownSessionKey(key)
         }
-        .onDisappear { model.repliedFeed.updateShownSessionKey(nil) }
         .onChange(of: scenePhase) { oldPhase, newPhase in
             if oldPhase != .active && newPhase == .active {
                 Task { await model.store.refresh() }
@@ -110,8 +113,9 @@ struct VisionMainWindow: View {
         return agent.id
     }
 
-    /// Tapping a Replies row whose chat is already chosen still shows it and reads it.
-    private func openRepliedAgent(_ id: String) {
+    /// Choosing an agent whose chat is already chosen, from Replies or with Return, still shows it
+    /// and reads it.
+    private func openAgent(_ id: String) {
         if model.store.selectedID == id {
             model.showSelectedChat()
             model.repliedFeed.markOpened(id)
