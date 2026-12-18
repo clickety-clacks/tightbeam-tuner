@@ -78,6 +78,8 @@ struct ChatWebView: UIViewControllerRepresentable {
     /// Height of the native composer floating over the bottom of the page.
     var composerInset: CGFloat = 0
     var onUserInteraction: (() -> Void)? = nil
+    /// Opens a web link tapped in the chat. Without it, links open in the system's browser.
+    var onOpenLink: ((URL) -> Void)? = nil
 
     static let pinchHandlerName = "tunerPinch"
 
@@ -221,6 +223,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         context.coordinator.bridge = bridge
         context.coordinator.webView = webView
         context.coordinator.onUserInteraction = onUserInteraction
+        context.coordinator.onOpenLink = onOpenLink
         bridge.recoveryStateObserver = { [weak coordinator = context.coordinator] in
             coordinator?.bridgeStateDidChange()
         }
@@ -243,6 +246,7 @@ struct ChatWebView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: UIViewController, context: Context) {
         context.coordinator.onUserInteraction = onUserInteraction
+        context.coordinator.onOpenLink = onOpenLink
         if let pageController = context.coordinator.pageController,
            pageController.additionalSafeAreaInsets.bottom != composerInset {
             pageController.additionalSafeAreaInsets.bottom = composerInset
@@ -272,6 +276,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         var pageController: UIViewController?
         weak var bridge: ChatHostBridge?
         var onUserInteraction: (() -> Void)?
+        var onOpenLink: ((URL) -> Void)?
         private var wasInactive = false
         private var recoveryTask: Task<Void, Never>?
         private var recoveryGeneration = 0
@@ -601,7 +606,7 @@ struct ChatWebView: UIViewControllerRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             if action.navigationType == .linkActivated, let url = action.request.url {
-                await UIApplication.shared.open(url)
+                if !openInApp(url) { await UIApplication.shared.open(url) }
                 return .cancel
             } else {
                 return .allow
@@ -610,8 +615,17 @@ struct ChatWebView: UIViewControllerRepresentable {
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if let url = action.request.url { UIApplication.shared.open(url) }
+            if let url = action.request.url, !openInApp(url) { UIApplication.shared.open(url) }
             return nil
+        }
+
+        /// Hands a web page to `onOpenLink`, where there is one. Other links, such as mail, are
+        /// for the system.
+        private func openInApp(_ url: URL) -> Bool {
+            guard let onOpenLink, let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else { return false }
+            onOpenLink(url)
+            return true
         }
     }
 }
