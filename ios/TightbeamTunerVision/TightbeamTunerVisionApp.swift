@@ -137,6 +137,8 @@ private struct VisionChatSceneView: View {
     @State private var isOpen = false
     @State private var reloadRequests = 0
     @State private var windowWidth: CGFloat = 780
+    /// The corner radius visionOS draws a window with.
+    private static let windowCornerRadius: CGFloat = 46
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
@@ -163,7 +165,9 @@ private struct VisionChatSceneView: View {
                     .buttonBorderShape(.circle)
                     .accessibilityLabel("Reload Chat")
                 }
-                .padding(.horizontal, 8)
+                // Inset by the window's corner radius, so the title starts where the window's
+                // straight top edge does.
+                .padding(.horizontal, Self.windowCornerRadius)
                 .padding(.bottom, 12)
                 .frame(width: windowWidth)
             }
