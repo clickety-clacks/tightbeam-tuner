@@ -5,7 +5,7 @@ import XCTest
 /// simulator tracks no hands. It checks that the open pages' site icon is fetched and that the
 /// windows survive entering the space: the space's panels are not exposed to UI tests, and a UI
 /// test's screenshots are blank on visionOS. To see the browser windows' tabs beside the chats'
-/// flags, at rest and round the fist, capture the simulator with
+/// flags, at rest and round the fist, and a browser window's name badge, capture the simulator with
 /// `xcrun simctl io <device> screenshot` while this test runs.
 @MainActor
 final class VisionBrowserIndicatorUITests: XCTestCase {
@@ -30,6 +30,7 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
                 <!doctype html><html><head><title>Site With Icon</title>\(UITestChat.style)
                 <link rel="icon" sizes="64x64" href="/icon.png"></head><body><h1>Site with an icon</h1></body></html>
                 """,
+            "/front": "<!doctype html><html><head><title>Front Page</title>\(UITestChat.style)</head><body><h1>In front</h1></body></html>",
             // Keeps loading for as long as the test looks.
             "/loading": """
                 <!doctype html><html><head><title>Loading Site</title>\(UITestChat.style)</head>
@@ -62,6 +63,8 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Site with an icon"].waitForExistence(timeout: 20))
         XCTAssertTrue(waitFor { requests.count > 0 }, "The site's icon was not fetched")
         for query in ["Copy", "Second", "Third", "Fourth"] { open(query) }
+        // Last, so it is in front: its badge shows the site's name during the gather.
+        if gathering { open(server.url("/front").absoluteString) }
         showAgents()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 10))
