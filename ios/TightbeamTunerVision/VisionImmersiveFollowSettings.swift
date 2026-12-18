@@ -47,9 +47,9 @@ private struct FollowSpringSlider: View {
             Slider(value: position, in: 0...1) {
                 Text(spring.title)
             } minimumValueLabel: {
-                Text("Loose").font(.caption)
+                Text("Loose").font(.caption).fixedSize()
             } maximumValueLabel: {
-                Text("Tight").font(.caption)
+                Text("Tight").font(.caption).fixedSize()
             }
             .accessibilityValue(Text(String(format: "%.0f%%", position.wrappedValue * 100)))
         }
