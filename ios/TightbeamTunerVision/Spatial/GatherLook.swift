@@ -73,14 +73,21 @@ final class GatherRingEntity {
             entity.model?.mesh = mesh
             meshRadius = radius
         }
-        // Built for a unit distance and scaled out, so the line keeps its apparent width. Across,
-        // an azimuth step is narrower the further up or down the ring is, as the indicators' are.
-        let position = HeadSpace.point(at: center, distance: distance * cos(radius))
-        entity.position = position
-        entity.orientation = HeadSpace.levelOrientationFacingHead(from: position, in: head)
-        entity.scale = SIMD3(distance * cos(center.y), distance, distance)
+        entity.transform = Self.placement(center: center, radius: radius, distance: distance, head: head)
         entity.components.set(OpacityComponent(opacity: opacity))
         entity.isEnabled = true
+    }
+
+    /// Where the circle is, in head space. It is built for a unit distance and scaled out, so the
+    /// line keeps its apparent width. Across, an azimuth step is narrower the further up or down
+    /// the ring is, as the indicators' are.
+    static func placement(center: SIMD2<Float>, radius: Float, distance: Float, head: simd_float4x4) -> Transform {
+        let position = HeadSpace.point(at: center, distance: distance * cos(radius))
+        return Transform(
+            scale: SIMD3(distance * cos(center.y), distance, distance),
+            rotation: HeadSpace.levelOrientationFacingHead(from: position, in: head),
+            translation: position
+        )
     }
 
     /// A flat closed ring facing +Z.

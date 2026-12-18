@@ -1,0 +1,152 @@
+import RealityKit
+import XCTest
+import simd
+@testable import TightbeamTunerVision
+
+/// Name badges keep clear of the gather ring and its flags wherever the fist is, moving no
+/// further than they must. The ring is laid out by the app's own code.
+final class GatherBadgeClearanceTests: XCTestCase {
+    private let eye = SIMD3<Float>(0, 1.5, 0)
+    private var head: simd_float4x4 { Transform(translation: eye).matrix }
+    private let flagSizes = ["left": CGSize(width: 150, height: 38), "right": CGSize(width: 190, height: 38), "site": CGSize(width: 130, height: 40)]
+
+    private func quad(azimuth: Float, height: Float = 0, distance: Float, size: CGSize) -> GatherBadgeClearance.Quad {
+        let position = SIMD3(sin(azimuth) * distance, height, -cos(azimuth) * distance)
+        return GatherBadgeClearance.Quad(
+            position: eye + position,
+            orientation: HeadSpace.levelOrientationFacingHead(from: position, in: head),
+            size: size
+        )
+    }
+
+    private func badge(_ key: String, azimuth: Float, distance: Float = 1.4, width: CGFloat = 700) -> GatherBadgeClearance.Badge {
+        GatherBadgeClearance.Badge(
+            key: key,
+            quad: quad(azimuth: azimuth, distance: distance - 0.03, size: CGSize(width: width, height: 144)),
+            window: quad(azimuth: azimuth, distance: distance, size: CGSize(width: 680, height: 760))
+        )
+    }
+
+    private var badges: [GatherBadgeClearance.Badge] {
+        [badge("a", azimuth: -0.62), badge("b", azimuth: 0, width: 420), badge("c", azimuth: 0.62, distance: 1.1)]
+    }
+
+    private func blockers(fist: SIMD3<Float>) throws -> [[SIMD3<Float>]] {
+        let windows = [("left", Float(-2.2)), ("right", 1.9), ("site", 2.8)].map { key, azimuth in
+            let direction = SIMD3(sin(azimuth), 0, -cos(azimuth)) * 1.4
+            let turn = simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0))
+            return PeripheralWindowInput(agentID: key, panel: SpatialPanel(
+                transform: Transform(rotation: turn, translation: eye + direction).matrix,
+                lower: SIMD2(-0.25, -0.28), upper: SIMD2(0.25, 0.28)
+            ))
+        }
+        let natural = PeripheralIndicatorLayout.layout(windows: windows, agentList: nil, headTransform: head)
+        let ring = PeripheralIndicatorRing.arrange(
+            natural: natural, fist: fist,
+            flags: flagSizes.mapValues { SIMD2(atan(Float($0.width) / 2720), atan(Float($0.height) / 2720)) }
+        )
+        let gathered = GatheredPlaces(
+            targets: ring.targets, center: HeadSpace.angles(of: fist), radius: ring.radius, distance: ring.distance
+        )
+        XCTAssertEqual(gathered.targets.count, 3)
+        return GatherBadgeClearance.blockers(gathered, flagSizes: flagSizes, head: head)
+    }
+
+    /// How much of `quad`, in square meters, the ring and flags hide from the eye.
+    private func hidden(_ quad: GatherBadgeClearance.Quad, by blockers: [[SIMD3<Float>]]) -> Float {
+        blockers.reduce(0) { $0 + GatherBadgeClearance.hiddenArea(of: quad, by: $1, from: eye) }
+    }
+
+    private var fists: [SIMD3<Float>] {
+        stride(from: Float(-0.36), through: 0.36, by: 0.04).flatMap { x in
+            stride(from: Float(-0.24), through: 0.16, by: 0.04).map { SIMD3(x, $0, -0.42) }
+        }
+    }
+
+    func testBadgesAreClearWhereverTheFistIsAndOnlyThoseInTheWayMove() throws {
+        var moved = 0
+        for fist in fists {
+            let blockers = try blockers(fist: fist)
+            let offsets = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eye)
+            var drawn: [GatherBadgeClearance.Quad] = []
+            for badge in badges {
+                let offset = try XCTUnwrap(offsets[badge.key])
+                let quad = badge.quad.moved(by: offset)
+                XCTAssertLessThan(hidden(quad, by: blockers), 1e-5, "\(badge.key) with the fist at \(fist)")
+                if hidden(badge.quad, by: blockers) == 0 {
+                    XCTAssertEqual(offset, .zero, "\(badge.key) was not in the way with the fist at \(fist)")
+                }
+                if offset != .zero { moved += 1 }
+                // Its center is still over its own window, as the eye sees them.
+                let window = GatherBadgeClearance.seen(badge.window.corners, against: badge.quad, from: eye, inFrontOnly: false)
+                XCTAssertEqual(Self.distance(from: offset, to: window), 0, accuracy: 1e-4, "\(badge.key) with the fist at \(fist)")
+                for other in drawn {
+                    XCTAssertLessThan(GatherBadgeClearance.hiddenArea(of: quad, by: other.corners, from: eye)
+                        + GatherBadgeClearance.hiddenArea(of: other, by: quad.corners, from: eye), 1e-5, "Badges meet with the fist at \(fist)")
+                }
+                drawn.append(quad)
+            }
+        }
+        XCTAssertGreaterThan(moved, 50, "The fists were in the way of the badges")
+    }
+
+    /// No shorter move in any direction clears everything.
+    func testABadgeMovesNoFurtherThanItMust() throws {
+        let only = [badge("b", azimuth: 0, width: 420)]
+        for fist in [SIMD3<Float>(0.06, -0.12, -0.42), SIMD3(0, 0, -0.42), SIMD3(-0.1, 0.06, -0.5)] {
+            let blockers = try blockers(fist: fist)
+            let offset = try XCTUnwrap(GatherBadgeClearance.offsets(for: only, past: blockers, from: eye)["b"])
+            let length = simd_length(offset)
+            XCTAssertGreaterThan(length, 0.01)
+            for step in 0..<180 {
+                let angle = 2 * Float.pi * Float(step) / 180
+                for part in stride(from: Float(0.02), through: 0.98, by: 0.04) {
+                    let shorter = SIMD2(cos(angle), sin(angle)) * length * part
+                    XCTAssertGreaterThan(hidden(only[0].quad.moved(by: shorter), by: blockers), 0, "\(shorter) is shorter than \(offset)")
+                }
+            }
+        }
+    }
+
+    /// Two windows near each other, both badges behind the ring.
+    func testMovedBadgesDoNotLandOnEachOther() throws {
+        let pair = [badge("a", azimuth: -0.16, width: 420), badge("b", azimuth: 0.16, distance: 1.2, width: 420)]
+        for x in stride(from: Float(-0.1), through: 0.1, by: 0.01) {
+            let blockers = try blockers(fist: SIMD3(x, 0, -0.42))
+            let offsets = GatherBadgeClearance.offsets(for: pair, past: blockers, from: eye)
+            let drawn = try pair.map { $0.quad.moved(by: try XCTUnwrap(offsets[$0.key])) }
+            XCTAssertLessThan(GatherBadgeClearance.hiddenArea(of: drawn[0], by: drawn[1].corners, from: eye)
+                + GatherBadgeClearance.hiddenArea(of: drawn[1], by: drawn[0].corners, from: eye), 1e-5, "fist at \(x)")
+            for quad in drawn { XCTAssertLessThan(hidden(quad, by: blockers), 1e-5, "fist at \(x)") }
+        }
+    }
+
+    /// As the fist crosses the view the badge swings on its spring and never jumps.
+    func testBadgesSwingAsTheFistMoves() throws {
+        var offsets = GatherBadgeOffsets()
+        var last: [String: SIMD2<Float>] = [:]
+        for frame in 0..<270 {
+            let x = -0.3 + 0.6 * min(Float(frame) / 180, 1)
+            offsets.step(badges, past: try blockers(fist: SIMD3(x, -0.1, -0.42)), from: eye, stiffness: 12, deltaTime: 1 / 90)
+            for badge in badges {
+                let offset = try XCTUnwrap(offsets[badge.key])
+                if let before = last[badge.key] { XCTAssertLessThan(simd_distance(before, offset), 0.06, "\(badge.key), frame \(frame)") }
+                last[badge.key] = offset
+            }
+        }
+        // At rest, each is clear.
+        let blockers = try blockers(fist: SIMD3(0.3, -0.1, -0.42))
+        for badge in badges {
+            XCTAssertLessThan(hidden(badge.quad.moved(by: try XCTUnwrap(last[badge.key])), by: blockers), 1e-4, badge.key)
+        }
+    }
+
+    /// How far `point` is outside the convex `shape`, either way round.
+    private static func distance(from point: SIMD2<Float>, to shape: [SIMD2<Float>]) -> Float {
+        let turn: Float = zip(shape, shape.dropFirst() + shape.prefix(1)).reduce(0) { $0 + $1.0.x * $1.1.y - $1.0.y * $1.1.x } < 0 ? -1 : 1
+        return zip(shape, shape.dropFirst() + shape.prefix(1)).map { a, b in
+            let along = simd_normalize(b - a)
+            return turn * simd_dot(SIMD2(along.y, -along.x), point - a)
+        }.reduce(0, max)
+    }
+}

@@ -1,17 +1,18 @@
 import XCTest
 
 /// Enters Immersive with two browser windows and four chats floating, first with no fist and then
-/// holding one in front of the head with a third page in front, which the app does when launched
-/// for this test since the simulator tracks no hands. It checks that an open page's site icon is
-/// fetched and that the window outside gives way: the Immersive Space's panels are not exposed to
-/// UI tests, and a UI test's screenshots are blank on visionOS. To see the browser windows' tabs
-/// beside the chats' flags, at rest and round the fist, and a browser window's name badge, capture
-/// the simulator with `xcrun simctl io <device> screenshot` while this test runs.
+/// holding one low in front of the head and then off to the left, which the app does when launched
+/// for this test since the simulator tracks no hands. The space's panels are not exposed to UI
+/// tests, so during the gather the app measures what it has drawn and reports it: every name badge
+/// must be clear of the ring, its flags and the other badges, and one nothing is in front of must
+/// be where it belongs. To see it, with the browser windows' tabs beside the chats' flags, capture
+/// the simulator with `xcrun simctl io <device> screenshot` while this test runs; a UI test's
+/// own screenshots are blank on visionOS.
 @MainActor
 final class VisionBrowserIndicatorUITests: XCTestCase {
     private var server: PageServer!
     private var app: XCUIApplication!
-    private let requests = IconRequests()
+    private let requests = Requests()
 
     private static let agents = ["Tabs Second Agent", "Tabs Third Agent", "Tabs Fourth Agent"]
 
@@ -37,7 +38,11 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
                 <body><h1>Still loading</h1><img src="/never.png"></body></html>
                 """,
         ], routes: [
-            "/icon.png": { _ in requests.add(); return PageServer.Response(png: icon) },
+            "/icon.png": { _ in requests.addIcon(); return PageServer.Response(png: icon) },
+            "/gather": { request in
+                requests.addReport(request.query["state"] ?? "")
+                return PageServer.Response(body: "")
+            },
             "/never.png": { _ in PageServer.Response(body: "", delay: 600) },
         ])
     }
@@ -47,14 +52,56 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
         server?.stop()
     }
 
-    func testBrowserWindowsBesideChatsInImmersiveAtRest() throws { try openImmersive(gathering: false) }
+    func testBrowserWindowsBesideChatsInImmersiveAtRest() throws {
+        try openImmersive()
+        // Time for the windows to be arranged, for captures.
+        sleep(12)
+        XCTAssertEqual(app.state, .runningForeground)
+    }
 
-    func testBrowserWindowsBesideChatsInImmersiveRoundAFist() throws { try openImmersive(gathering: true) }
+    func testBadgesStayClearOfTheRingWithAChatInFront() throws {
+        try openImmersive(gatherAt: Self.fists)
+        try checkBadges(front: "Tabs Fourth Agent")
+    }
 
-    private func openImmersive(gathering: Bool) throws {
+    func testBadgesStayClearOfTheRingWithABrowserWindowInFront() throws {
+        try openImmersive(gatherAt: Self.fists, browserInFront: true)
+        try checkBadges(front: "127.0.0.1")
+    }
+
+    /// Low in front of the middle window, then in front of the one on the left.
+    private static let fists = "0.06,-0.12,-0.42 -0.24,-0.1,-0.42"
+
+    private func checkBadges(front: String) throws {
+        // Each fist is held for 8 seconds; by 5 everything is at rest.
+        for fist in 0...1 {
+            XCTAssertTrue(
+                waitFor(timeout: 40) { requests.reports.filter { $0.fist == fist && $0.held > 5 }.count >= 3 },
+                "No reports with the fist at place \(fist): \(String(describing: requests.reports.last))"
+            )
+            for report in requests.reports where report.fist == fist && report.held > 5 {
+                XCTAssertEqual(report.badges.count, 3, "\(report)")
+                XCTAssertGreaterThanOrEqual(report.flags, 3, "\(report)")
+                for badge in report.badges { XCTAssertLessThan(badge.covered, 0.0001, "\(badge) in \(report)") }
+                let moved = report.badges.filter { $0.moved > 0.005 }.map(\.name)
+                if fist == 0 {
+                    XCTAssertEqual(moved, [front], "Only the window behind the fist moves its badge: \(report)")
+                } else {
+                    XCTAssertFalse(moved.contains(front), "Nothing is in front of it now: \(report)")
+                    XCTAssertEqual(moved.count, 1, "The badge on the left moves: \(report)")
+                }
+            }
+        }
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    private func openImmersive(gatherAt fists: String? = nil, browserInFront: Bool = false) throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
-        if gathering { app.launchEnvironment["TUNER_UITEST_FORCE_GATHER"] = "1" }
+        if let fists {
+            app.launchEnvironment["TUNER_UITEST_FORCE_GATHER"] = fists
+            app.launchEnvironment["TUNER_UITEST_GATHER_REPORT"] = server.url("/gather").absoluteString
+        }
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] =
             "http://localhost:\(server.port)/loading \(server.url("/site").absoluteString)"
@@ -62,7 +109,7 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
-        if gathering {
+        if browserInFront {
             // The page shown in the window goes in front: its badge shows the site's name.
             let search = app.searchFields["Search agents or URL"]
             XCTAssertTrue(search.waitForExistence(timeout: 20))
@@ -72,10 +119,7 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
         }
         immersive.tap()
         XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
-        XCTAssertTrue(waitFor { requests.count > 0 }, "The site's icon was not fetched")
-        // Time for the windows to be arranged and the gather to ease in, for captures.
-        sleep(10)
-        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(waitFor { requests.icons > 0 }, "The site's icon was not fetched")
     }
 
     private func waitFor(timeout: TimeInterval = 15, _ condition: () -> Bool) -> Bool {
@@ -88,10 +132,33 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
     }
 }
 
-/// Requests for the site's icon. The server's routes run on its own queue.
-private final class IconRequests: @unchecked Sendable {
+/// What the app told the test during a gather.
+private struct GatherReport: Decodable {
+    struct Badge: Decodable {
+        let name: String
+        let covered: Float
+        let moved: Float
+    }
+
+    let fist: Int
+    let held: Float
+    let flags: Int
+    let badges: [Badge]
+}
+
+/// What the test's server was asked for. Its routes run on its own queue.
+private final class Requests: @unchecked Sendable {
     private let lock = NSLock()
-    private var requests = 0
-    var count: Int { lock.withLock { requests } }
-    func add() { lock.withLock { requests += 1 } }
+    private var iconRequests = 0
+    private var gatherReports: [GatherReport] = []
+
+    var icons: Int { lock.withLock { iconRequests } }
+    var reports: [GatherReport] { lock.withLock { gatherReports } }
+
+    func addIcon() { lock.withLock { iconRequests += 1 } }
+
+    func addReport(_ state: String) {
+        guard let report = try? JSONDecoder().decode(GatherReport.self, from: Data(state.utf8)) else { return }
+        lock.withLock { gatherReports.append(report) }
+    }
 }
