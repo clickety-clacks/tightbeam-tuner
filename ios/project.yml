@@ -129,7 +129,7 @@ targets:
   TightbeamTunerVisionTests:
     type: bundle.unit-test
     platform: visionOS
-    sources: [TestsVision]
+    sources: [TestsVision, UITestsShared]
     dependencies:
       - target: TightbeamTunerVision
     settings:

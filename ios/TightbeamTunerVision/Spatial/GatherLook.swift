@@ -107,7 +107,7 @@ final class GatherRingEntity {
     }
 }
 
-/// While a fist gathers the indicators, each chat window in the field of view shows its agent's
+/// While a fist gathers the indicators, each window in the field of view shows its agent's or site's
 /// name on an opaque badge over the dimmed window. Badges fade in as windows come into view and
 /// out as they leave it, and all fade out when the fist opens.
 enum GatherBadges {

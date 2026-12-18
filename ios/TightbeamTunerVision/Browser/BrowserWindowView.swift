@@ -247,12 +247,20 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var canGoBack = false
     private(set) var canGoForward = false
     private(set) var isLoading = false
+    /// How much of the page has loaded, from 0 to 1.
+    private(set) var loadProgress = 0.0
+    /// The icon of the site the page is on, once found.
+    private(set) var siteIcon: UIImage?
     /// A window the page opened with script, such as a site's sign-in pop-up, shown over the page
     /// until it closes itself or is closed.
     private(set) var popup: BrowserPage?
     @ObservationIgnored private weak var opener: BrowserPage?
     @ObservationIgnored private let history: BrowserHistory?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var iconSearch: Task<Void, Never>?
+
+    /// The name of the site the page is on.
+    var siteName: String { BrowserSite.name(of: url) ?? title ?? "Browser" }
 
     /// A page in a window of its own, loading `url`.
     convenience init(url: URL, history: BrowserHistory?) {
@@ -282,7 +290,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         webView.isInspectable = true
         observations = [
             webView.observe(\.url, options: [.new]) { [weak self] view, _ in
-                MainActor.assumeIsolated { if let url = view.url { self?.url = url } }
+                MainActor.assumeIsolated { if let url = view.url { self?.urlChanged(url) } }
             },
             webView.observe(\.title, options: [.new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.titleChanged(view.title) }
@@ -296,11 +304,14 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             webView.observe(\.isLoading, options: [.new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.isLoading = view.isLoading }
             },
+            webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
+                MainActor.assumeIsolated { self?.loadProgress = view.estimatedProgress }
+            },
         ]
     }
 
     func load(_ url: URL) {
-        self.url = url
+        urlChanged(url)
         webView.load(URLRequest(url: url))
     }
 
@@ -317,6 +328,24 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         popup = nil
     }
 
+    /// An icon belongs to its site, so it goes when the page moves to another.
+    private func urlChanged(_ newURL: URL) {
+        if newURL.host() != url?.host() {
+            iconSearch?.cancel()
+            siteIcon = nil
+        }
+        url = newURL
+    }
+
+    private func findSiteIcon() {
+        iconSearch?.cancel()
+        iconSearch = Task { [weak self, webView] in
+            let icon = await BrowserSite.icon(for: webView)
+            guard !Task.isCancelled, let icon else { return }
+            self?.siteIcon = icon
+        }
+    }
+
     private func titleChanged(_ newTitle: String?) {
         title = newTitle.flatMap { $0.isEmpty ? nil : $0 }
         // A page that names itself after it loads keeps that name in the history.
@@ -327,6 +356,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let url = webView.url { history?.record(url, title: title) }
+        if opener == nil { findSiteIcon() }
     }
 
     /// A window the page opens with script opens over it, keeping its link to the page, which

@@ -72,10 +72,6 @@ struct PeripheralIndicatorBubble: View {
     static let pointLength: CGFloat = 22
     private static let haloWidth: CGFloat = 18
 
-    @GestureState private var isPinching = false
-    @State private var pinchEnded = false
-    @State private var flagSize: CGSize = .zero
-
     private var flameState: ChatFlameState { model.flameState(for: agentID) }
 
     var accentColor: Color {
@@ -96,27 +92,6 @@ struct PeripheralIndicatorBubble: View {
         PointerFlagShape(pointsLeft: pointsLeft, pointLength: Self.pointLength)
     }
 
-    private func fromCenter(_ point: Point3D) -> SIMD3<Float> {
-        SIMD3(
-            Float(point.x - flagSize.width / 2),
-            Float(point.y - flagSize.height / 2),
-            Float(point.z)
-        )
-    }
-
-    private var pinch: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .updating($isPinching) { _, pinching, _ in pinching = true }
-            .onChanged { value in
-                pinchEnded = false
-                onPinch(.changed(location: fromCenter(value.location3D), flagSize: flagSize))
-            }
-            .onEnded { value in
-                pinchEnded = true
-                onPinch(.ended(location: fromCenter(value.location3D), flagSize: flagSize))
-            }
-    }
-
     var body: some View {
         Text(model.displayName(for: agentID))
             .font(.system(size: 17, weight: .semibold, design: .rounded))
@@ -133,28 +108,18 @@ struct PeripheralIndicatorBubble: View {
                 flag.fill(Color.black.opacity(0.62))
                 flag.stroke(accentColor.opacity(flameState == .none ? 0.3 : 0.75), lineWidth: 1.25)
             }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: {
-                flagSize = $0
-                indicator.flagSize = $0
-            }
-            .contentShape(flag)
-            .contentShape(.hoverEffect, flag)
-            .hoverEffect()
-            .gesture(pinch)
-            .onChange(of: isPinching) { _, pinching in
-                // The pinch ended without `onEnded`: the system took it away.
-                if !pinching && !pinchEnded { onPinch(.cancelled) }
-            }
+            .indicatorPinch(on: flag, indicator: indicator, onPinch: onPinch)
             .flameHaloPointerFlag(
                 state: flameState,
                 pointsLeft: pointsLeft,
                 pointLength: Self.pointLength,
                 haloWidth: Self.haloWidth
             )
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { onTap() }
-            .accessibilityLabel("\(model.displayName(for: agentID)), off-screen \(indicator.side.rawValue)")
-            .accessibilityHint("Rotates workspace to center this agent chat window")
+            .indicatorAccessibility(
+                name: model.displayName(for: agentID),
+                side: indicator.side,
+                hint: "Rotates workspace to center this agent chat window",
+                onTap: onTap
+            )
     }
 }

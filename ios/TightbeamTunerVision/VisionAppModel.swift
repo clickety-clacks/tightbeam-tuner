@@ -242,6 +242,15 @@ final class VisionAppModel {
         return page
     }
 
+    /// The name an open window goes by: its agent's, or its site's for a browser window.
+    func windowName(forKey key: String) -> String {
+        browserPage(forWindowKey: key)?.siteName ?? displayName(for: key)
+    }
+
+    func browserPage(forWindowKey key: String) -> BrowserPage? {
+        browserRequest(forWindowKey: key).map(browserPage(for:))
+    }
+
     func browserRequest(forWindowKey key: String) -> BrowserWindowRequest? {
         openBrowsers.first { $0.windowKey == key }
     }
@@ -345,6 +354,10 @@ final class VisionAppModel {
         immersiveVisit += 1
 #if DEBUG
         // UI tests of the layout need several chats floating, which take several visits to collect.
+        // The pages at the addresses in `TUNER_UITEST_FLOAT_PAGES` go behind them.
+        for address in ProcessInfo.processInfo.environment["TUNER_UITEST_FLOAT_PAGES"]?.split(separator: " ") ?? [] {
+            if let url = URL(string: String(address)) { addImmersiveBrowser(BrowserWindowRequest(url: url)) }
+        }
         if ProcessInfo.processInfo.environment["TUNER_UITEST_FLOAT_ALL_CHATS"] != nil {
             for agent in store.agents { openAgent(id: agent.id) }
         }
