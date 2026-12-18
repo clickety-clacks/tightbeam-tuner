@@ -5,8 +5,10 @@ import simd
 
 /// Name badges keep clear of the gather ring and its flags wherever the fist is, moving no
 /// further than they must. The ring is laid out by the app's own code.
+@MainActor
 final class GatherBadgeClearanceTests: XCTestCase {
     private let eye = SIMD3<Float>(0, 1.5, 0)
+    private let circle = GatherRingEntity()
     private var head: simd_float4x4 { Transform(translation: eye).matrix }
     private let flagSizes = ["left": CGSize(width: 150, height: 38), "right": CGSize(width: 190, height: 38), "site": CGSize(width: 130, height: 40)]
 
@@ -31,7 +33,8 @@ final class GatherBadgeClearanceTests: XCTestCase {
         [badge("a", azimuth: -0.62), badge("b", azimuth: 0, width: 420), badge("c", azimuth: 0.62, distance: 1.1)]
     }
 
-    private func blockers(fist: SIMD3<Float>) throws -> [[SIMD3<Float>]] {
+    /// The ring and flags drawn round `fist` as the app draws them, the ring then turned by `tilt`.
+    private func blockers(fist: SIMD3<Float>, tilt: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)) throws -> [[SIMD3<Float>]] {
         let windows = [("left", Float(-2.2)), ("right", 1.9), ("site", 2.8)].map { key, azimuth in
             let direction = SIMD3(sin(azimuth), 0, -cos(azimuth)) * 1.4
             let turn = simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0))
@@ -45,11 +48,21 @@ final class GatherBadgeClearanceTests: XCTestCase {
             natural: natural, fist: fist,
             flags: flagSizes.mapValues { SIMD2(atan(Float($0.width) / 2720), atan(Float($0.height) / 2720)) }
         )
-        let gathered = GatheredPlaces(
-            targets: ring.targets, center: HeadSpace.angles(of: fist), radius: ring.radius, distance: ring.distance
-        )
-        XCTAssertEqual(gathered.targets.count, 3)
-        return GatherBadgeClearance.blockers(gathered, flagSizes: flagSizes, head: head)
+        XCTAssertEqual(ring.targets.count, 3)
+        let root = Entity()
+        root.transform = Transform(matrix: head)
+        root.addChild(circle.entity)
+        circle.update(center: HeadSpace.angles(of: fist), radius: ring.radius, distance: ring.distance, opacity: 1, head: head)
+        circle.entity.orientation *= tilt
+        let flags = ring.targets.map { target -> GatherBadgeClearance.Quad in
+            let flag = Entity()
+            root.addChild(flag)
+            flag.position = HeadSpace.point(at: target.angles, distance: target.distance)
+            flag.scale = SIMD3(repeating: target.distance / PeripheralIndicatorLayout.distance)
+            flag.orientation = HeadSpace.levelOrientationFacingHead(from: flag.position, in: head)
+            return GatherBadgeClearance.Quad(flag, size: flagSizes[target.agentID] ?? .zero)
+        }
+        return GatherBadgeClearance.blockers(ring: try XCTUnwrap(circle.outline), flags: flags, from: eye)
     }
 
     /// How much of `quad`, in square meters, the ring and flags hide from the eye.
@@ -64,9 +77,18 @@ final class GatherBadgeClearanceTests: XCTestCase {
     }
 
     func testBadgesAreClearWhereverTheFistIsAndOnlyThoseInTheWayMove() throws {
+        try checkBadges()
+    }
+
+    /// The ring need not face the eye.
+    func testBadgesAreClearOfATiltedRing() throws {
+        try checkBadges(tilt: simd_quatf(angle: -1.1, axis: SIMD3(1, 0, 0)) * simd_quatf(angle: 0.5, axis: SIMD3(0, 1, 0)))
+    }
+
+    private func checkBadges(tilt: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)) throws {
         var moved = 0
         for fist in fists {
-            let blockers = try blockers(fist: fist)
+            let blockers = try blockers(fist: fist, tilt: tilt)
             let offsets = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eye)
             var drawn: [GatherBadgeClearance.Quad] = []
             for badge in badges {

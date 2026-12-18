@@ -78,17 +78,4 @@ struct UITestGather {
         if let url = components.url { URLSession.shared.dataTask(with: url).resume() }
     }
 }
-
-extension GatherBadgeClearance.Quad {
-    /// An entity's view, `size` points across, where it is drawn.
-    @MainActor
-    init(_ entity: Entity, size: CGSize) {
-        let scale = entity.scale(relativeTo: nil).x
-        self.init(
-            position: entity.position(relativeTo: nil),
-            orientation: entity.orientation(relativeTo: nil),
-            size: CGSize(width: size.width * CGFloat(scale), height: size.height * CGFloat(scale))
-        )
-    }
-}
 #endif

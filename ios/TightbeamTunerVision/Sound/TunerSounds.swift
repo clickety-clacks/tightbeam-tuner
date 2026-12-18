@@ -3,291 +3,254 @@ import Foundation
 /// Every sound the Vision Pro app makes, each a patch of the sound engine.
 ///
 /// They are one family, low and quiet:
-/// - All sit in the same low register, on one root note. Tones come to rest on the root or a
-///   simple multiple of it, and the wind's bands are centered on multiples of it.
-/// - All are made of the same two things in different amounts: a soft tone that slides in pitch
-///   as it sounds, and air, which is noise filtered low. The bonk is nearly all tone, the wind
-///   nearly all air, the whump both.
-/// - All reach the same quiet peak, start without a click and die away to silence. The list
-///   swooshes, which sound many at a time, are quieter still.
+/// - All are tuned to one scale: notes a fourth apart, upward from one low root. Notes a fourth
+///   apart share no fundamental, so sounding together they stay a chord of separate things and
+///   never fuse into one voice.
+/// - All are made of the same two things in different amounts. A grain is a tiny note of struck
+///   glass that rings for a few hundredths of a second. Air is noise through a filter. The tap is
+///   grains alone, the wind air alone, the flame and the list swooshes both.
+/// - No tone slides in pitch or wavers slowly: a held tone that does either is heard as a voice.
+///   Notes are steady. Motion comes from loudness and from notes entering in order, upward for
+///   what arrives and downward for what leaves.
+/// - Only the tap starts sharply. Every other sound swells in, so nothing thumps.
 /// - Each play varies by the same small amounts.
+///
+/// To change a sound, change the numbers in its patch below; `scripts/render_tuner_sounds.sh`
+/// writes takes of every sound to listen to.
 enum TunerSound: String, CaseIterable, Sendable {
     /// A chat window catching fire, or its flame turning green as its agent answers: a gas grill
-    /// lighting.
+    /// lighting. A soft whump of gas, a fluttering burn, and a crackle of grains.
     case flameWhump
-    /// An off-screen indicator being tapped: a flat, low holographic button.
+    /// An off-screen indicator being tapped: one firm grain. The one sound with a crisp front.
     case indicatorBonk
-    /// The off-screen indicators being pulled into a ring around a fist: low wind drawn in.
+    /// The off-screen indicators being pulled into a ring around a fist: low wind drawn in, four
+    /// notes of air entering from the bottom up.
     case gather
-    /// The indicators let go as the fist opens: the same wind breathed back out.
+    /// The indicators let go as the fist opens: the same four notes from the top down.
     case release
-    /// A list item flying in to its place, out of the search field or the arm: a small swoosh up.
+    /// A list item flying in to its place, out of the search field or the arm: a small swish of
+    /// air rising, with three grains riding up it.
     case listIn
-    /// A list item flying back out: the same small swoosh, down.
+    /// A list item flying back out: the same swish falling, the grains riding down it.
     case listOut
 
-    /// The family's root note, in hertz.
-    static let root: Double = 50
-    /// Every sound's loudest sample: -14 dBFS, quiet under the system's spatial mix.
-    static let peak: Double = 0.2
-    /// The list swooshes' loudest sample: -24 dBFS. A list's items fly one after another, so
-    /// several swooshes sound at once, and together they should stay under the other sounds.
-    static let subtlePeak: Double = 0.06
+    /// The family's root note, in hertz: the lowest note of the wind.
+    static let root: Double = 196
+
+    /// A note of the family's scale, in hertz: `step` fourths above the root.
+    static func note(_ step: Int) -> Double {
+        root * pow(2, 5 * Double(step) / 12)
+    }
+
     /// How much each play of a sound differs from the last: enough to hear it is alive, too
     /// little to hear it as a different sound.
-    static let variation = SoundVariation(pitch: 0.6, time: 0.07, filter: 1.5, level: 1, balance: 1.5)
+    static let variation = SoundVariation(pitch: 0.6, time: 0.07, filter: 1, level: 1, balance: 1.5)
+    /// The same for a sound of several grains: the grains also stray from each other, more in
+    /// level and a little in time, so no two flurries are alike.
+    static let grainVariation = SoundVariation(pitch: 0.6, time: 0.07, filter: 1, level: 1, balance: 2.5, scatter: 0.012)
 
     var patch: SoundPatch {
-        let root = Self.root
         switch self {
         case .flameWhump:
-            // A soft thud as the gas catches, a short rush of low air as the flame spreads, and a
-            // quiet burning roar that flickers and dies away.
+            // The gas catches with a soft whump that swells in over an eighth of a second, a
+            // fluttering band of air burns after it, and a dozen crackles scatter as it dies.
+            let crackles: [(at: Double, step: Int, level: Double)] = [
+                (0.05, 2, 0.5), (0.09, 1, 0.7), (0.12, 3, 0.9), (0.15, 2, 1.0), (0.17, 1, 0.9), (0.20, 4, 0.8),
+                (0.24, 2, 0.7), (0.29, 1, 0.6), (0.35, 3, 0.5), (0.43, 1, 0.4), (0.52, 2, 0.3), (0.63, 1, 0.25),
+            ]
             return SoundPatch(
                 name: rawValue,
                 duration: 1.0,
-                peak: Self.peak,
-                contour: SoundEnvelope(attack: 0.04, decay: 0.22),
-                fade: 0.15,
+                peak: 0.19,
+                contour: nil,
+                fade: 0.2,
                 layers: [
                     SoundLayer(
-                        name: "thud",
-                        source: .tone(pitch: .settling(from: 1.7 * root, to: root, over: 0.06)),
-                        level: 0.44,
-                        envelope: SoundEnvelope(attack: 0.018, decay: 0.09)
-                    ),
-                    SoundLayer(
-                        name: "pressure",
-                        source: .noise(filter: .lowPass, frequency: .steady(2.4 * root)),
-                        level: 0.6,
-                        envelope: SoundEnvelope(attack: 0.018, decay: 0.09)
-                    ),
-                    SoundLayer(
-                        name: "rush",
-                        source: .noise(
-                            filter: .bandPass(resonance: 1.1),
-                            frequency: SoundSweep(start: 2.2 * root, peak: 7.6 * root, rise: 0.08, end: 4 * root, fall: 0.2)
-                        ),
-                        level: 0.2,
-                        envelope: SoundEnvelope(attack: 0.03)
-                    ),
-                    SoundLayer(
-                        name: "roar",
+                        name: "whump",
                         source: .noise(
                             filter: .lowPass,
-                            frequency: .steady(6.4 * root),
-                            flutter: .init(rate: 9, smoothing: 0.0104, depth: 0.4)
+                            frequency: SoundSweep(start: 70, peak: 160, rise: 0.13, end: 110, fall: 0.3)
                         ),
-                        level: 0.38,
-                        envelope: SoundEnvelope(delay: 0.05, attack: 0.1)
+                        level: 1,
+                        envelope: SoundEnvelope(attack: 0.13, swell: 1.2, decay: 0.26)
                     ),
-                ],
-                variation: Self.variation
+                    SoundLayer(
+                        name: "burn",
+                        source: .noise(
+                            filter: .bandPass(resonance: 1.3, steep: true),
+                            frequency: .steady(380),
+                            flutter: .init(rate: 18, smoothing: 0.012, depth: 0.5)
+                        ),
+                        level: 0.5,
+                        envelope: SoundEnvelope(delay: 0.03, attack: 0.18, decay: 0.3)
+                    ),
+                ] + crackles.enumerated().map { index, crackle in
+                    // A crackle is a duller, shorter grain, a fourth under its note.
+                    SoundLayer(
+                        name: "crackle\(index)",
+                        source: .tone(
+                            pitch: .steady(0.75 * Self.note(crackle.step)),
+                            harmonics: [
+                                .init(multiple: 2.76, level: 0.4, decay: 0.008),
+                                .init(multiple: 5.4, level: 0.15, decay: 0.004),
+                            ]
+                        ),
+                        level: 0.5 * crackle.level,
+                        envelope: SoundEnvelope(delay: crackle.at, attack: 0.003, decay: 0.012)
+                    )
+                },
+                variation: Self.grainVariation
             )
 
         case .indicatorBonk:
-            // A low tone that drops a little as it fades, hollow from soft odd overtones, with a
-            // quick flat decay and a breath of the family's air on its start.
+            // One firm grain, with a quieter, shorter one two notes above it.
             return SoundPatch(
                 name: rawValue,
-                duration: 0.25,
-                peak: Self.peak,
+                duration: 0.2,
+                peak: 0.2,
                 contour: nil,
                 fade: 0.04,
                 layers: [
-                    SoundLayer(
-                        name: "bonk",
-                        source: .tone(
-                            pitch: .settling(from: 3.8 * root, to: 3 * root, over: 0.03),
-                            harmonics: [
-                                .init(multiple: 3, level: 0.22),
-                                .init(multiple: 5, level: 0.08, decay: 0.02),
-                            ]
-                        ),
-                        level: 1,
-                        envelope: SoundEnvelope(attack: 0.004, decay: 0.055)
-                    ),
-                    SoundLayer(
-                        name: "breath",
-                        source: .noise(
-                            filter: .bandPass(resonance: 1.2),
-                            frequency: .settling(from: 9 * root, to: 6 * root, over: 0.03)
-                        ),
-                        level: 0.1,
-                        envelope: SoundEnvelope(attack: 0.004, decay: 0.03)
-                    ),
+                    Self.grain("grain0", step: 1, level: 1, at: 0, attack: 0.002, decay: 0.04),
+                    Self.grain("grain1", step: 3, level: 0.3, at: 0, attack: 0.002, decay: 0.02),
                 ],
                 variation: Self.variation
             )
 
         case .gather:
-            // Wind drawn in: a hollow band of air that swells and climbs an octave as the
-            // indicators are pulled toward the fist, then stops short as they arrive. No thud and
-            // no flicker, so it is air moving, not a flame.
+            // Wind drawn in: the scale's four lowest notes, each a narrow band of air, come in
+            // one after another from the bottom up and swell, over a broad breath of air, then
+            // stop short as the indicators arrive.
             return SoundPatch(
                 name: rawValue,
-                duration: 0.65,
-                peak: Self.peak,
+                duration: 0.7,
+                peak: 0.2,
                 contour: nil,
                 fade: 0.12,
                 layers: [
-                    SoundLayer(
-                        name: "wind",
-                        source: .noise(
-                            filter: .bandPass(resonance: 2.2, steep: true),
-                            frequency: .rising(from: 3 * root, to: 6 * root, over: 0.35),
-                            flutter: .init(rate: 6, smoothing: 0.05, depth: 0.2, filterDepth: 0.05)
-                        ),
-                        level: 1,
-                        envelope: SoundEnvelope(attack: 0.16, swell: 1.4, decay: 0.14)
-                    ),
-                    SoundLayer(
-                        name: "air",
-                        source: .noise(
-                            filter: .bandPass(resonance: 1.4, steep: true),
-                            frequency: .rising(from: 6 * root, to: 12 * root, over: 0.35)
-                        ),
-                        level: 0.3,
-                        envelope: SoundEnvelope(attack: 0.18, swell: 1.4, decay: 0.11)
-                    ),
-                    SoundLayer(
-                        name: "undertone",
-                        source: .tone(
-                            pitch: .rising(from: root, to: 1.5 * root, over: 0.3),
-                            harmonics: [.init(multiple: 3, level: 0.2)]
-                        ),
-                        level: 0.2,
-                        envelope: SoundEnvelope(attack: 0.12, decay: 0.14)
-                    ),
+                    Self.windNote(step: 0, level: 0.8, at: 0, attack: 0.22, decay: 0.10),
+                    Self.windNote(step: 1, level: 0.9, at: 0.09, attack: 0.24, decay: 0.09),
+                    Self.windNote(step: 2, level: 1.0, at: 0.18, attack: 0.22, decay: 0.08),
+                    Self.windNote(step: 3, level: 0.8, at: 0.27, attack: 0.20, decay: 0.07),
+                    Self.breath(level: 0.3, attack: 0.42, decay: 0.08),
                 ],
                 variation: Self.variation
             )
 
         case .release:
-            // The same wind breathed out: it starts at once, where the gather ended, and falls
-            // back down the octave, broader and breathier, trailing off as the indicators drift
-            // home. Its undertone comes to rest on the root.
+            // The same wind let out: the same four notes from the top down, each lasting longer
+            // than the one before, trailing off as the indicators drift home.
             return SoundPatch(
                 name: rawValue,
-                duration: 0.85,
-                peak: Self.peak,
+                duration: 0.9,
+                peak: 0.19,
                 contour: nil,
                 fade: 0.2,
                 layers: [
-                    SoundLayer(
-                        name: "wind",
-                        source: .noise(
-                            filter: .bandPass(resonance: 1.6, steep: true),
-                            frequency: .settling(from: 6 * root, to: 2.5 * root, over: 0.22),
-                            flutter: .init(rate: 5, smoothing: 0.06, depth: 0.25, filterDepth: 0.05)
-                        ),
-                        level: 1,
-                        envelope: SoundEnvelope(attack: 0.05, decay: 0.22)
-                    ),
-                    SoundLayer(
-                        name: "air",
-                        source: .noise(
-                            filter: .bandPass(resonance: 1.2, steep: true),
-                            frequency: .settling(from: 12 * root, to: 5 * root, over: 0.22)
-                        ),
-                        level: 0.3,
-                        envelope: SoundEnvelope(attack: 0.05, decay: 0.16)
-                    ),
-                    SoundLayer(
-                        name: "undertone",
-                        source: .tone(
-                            pitch: .settling(from: 1.5 * root, to: root, over: 0.2),
-                            harmonics: [.init(multiple: 3, level: 0.2)]
-                        ),
-                        level: 0.2,
-                        envelope: SoundEnvelope(attack: 0.04, decay: 0.22)
-                    ),
+                    Self.windNote(step: 3, level: 0.8, at: 0, attack: 0.14, decay: 0.10),
+                    Self.windNote(step: 2, level: 1.0, at: 0.05, attack: 0.15, decay: 0.16),
+                    Self.windNote(step: 1, level: 0.9, at: 0.12, attack: 0.16, decay: 0.22),
+                    Self.windNote(step: 0, level: 0.8, at: 0.20, attack: 0.18, decay: 0.28),
+                    Self.breath(level: 0.3, attack: 0.16, decay: 0.25),
                 ],
                 variation: Self.variation
             )
 
         case .listIn:
-            // The gather's wind made small for a small thing: a short band of air an octave or so
-            // above it that swells and climbs as the item flies to its place, over a faint tone
-            // climbing between the bonk's two pitches.
+            // A short swish of air that rises as the item flies to its place, with three grains
+            // riding up it. Far quieter than the rest: a list's items fly one after another, so
+            // several swooshes sound at once.
             return SoundPatch(
                 name: rawValue,
-                duration: 0.36,
-                peak: Self.subtlePeak,
+                duration: 0.34,
+                peak: 0.064,
                 contour: nil,
                 fade: 0.1,
                 layers: [
+                    Self.grain("grain0", step: 3, level: 0.6, at: 0.06, decay: 0.018),
+                    Self.grain("grain1", step: 4, level: 0.8, at: 0.10, decay: 0.018),
+                    Self.grain("grain2", step: 5, level: 1.0, at: 0.14, decay: 0.018),
                     SoundLayer(
-                        name: "air",
-                        source: .noise(
-                            filter: .bandPass(resonance: 1.8, steep: true),
-                            frequency: .rising(from: 5 * root, to: 9 * root, over: 0.18)
-                        ),
-                        level: 1,
-                        envelope: SoundEnvelope(attack: 0.07, swell: 1.2, decay: 0.07)
-                    ),
-                    SoundLayer(
-                        name: "breath",
+                        name: "swish",
                         source: .noise(
                             filter: .bandPass(resonance: 1.2, steep: true),
-                            frequency: .rising(from: 10 * root, to: 16 * root, over: 0.18)
+                            frequency: .rising(from: 450, to: 800, over: 0.2)
                         ),
-                        level: 0.25,
-                        envelope: SoundEnvelope(attack: 0.08, swell: 1.2, decay: 0.05)
-                    ),
-                    SoundLayer(
-                        name: "undertone",
-                        source: .tone(
-                            pitch: .rising(from: 3 * root, to: 3.8 * root, over: 0.15),
-                            harmonics: [.init(multiple: 3, level: 0.2)]
-                        ),
-                        level: 0.12,
-                        envelope: SoundEnvelope(attack: 0.05, decay: 0.07)
+                        level: 0.9,
+                        envelope: SoundEnvelope(attack: 0.17, swell: 1.5, decay: 0.06)
                     ),
                 ],
-                variation: Self.variation
+                variation: Self.grainVariation
             )
 
         case .listOut:
-            // The release made small: the same band starts at once and falls as the item flies
-            // back, its faint tone dropping as the bonk's does.
+            // The same swish falling as the item flies back, the grains riding down it.
             return SoundPatch(
                 name: rawValue,
-                duration: 0.32,
-                peak: Self.subtlePeak,
+                duration: 0.34,
+                peak: 0.059,
                 contour: nil,
                 fade: 0.1,
                 layers: [
+                    Self.grain("grain0", step: 5, level: 0.7, at: 0.05, decay: 0.018),
+                    Self.grain("grain1", step: 4, level: 0.8, at: 0.09, decay: 0.018),
+                    Self.grain("grain2", step: 3, level: 0.5, at: 0.14, decay: 0.018),
                     SoundLayer(
-                        name: "air",
+                        name: "swish",
                         source: .noise(
-                            filter: .bandPass(resonance: 1.5, steep: true),
-                            frequency: .settling(from: 9 * root, to: 4.5 * root, over: 0.09)
+                            filter: .bandPass(resonance: 1.2, steep: true),
+                            frequency: .settling(from: 800, to: 420, over: 0.1)
                         ),
-                        level: 1,
-                        envelope: SoundEnvelope(attack: 0.025, decay: 0.08)
-                    ),
-                    SoundLayer(
-                        name: "breath",
-                        source: .noise(
-                            filter: .bandPass(resonance: 1.1, steep: true),
-                            frequency: .settling(from: 16 * root, to: 8 * root, over: 0.09)
-                        ),
-                        level: 0.25,
-                        envelope: SoundEnvelope(attack: 0.025, decay: 0.06)
-                    ),
-                    SoundLayer(
-                        name: "undertone",
-                        source: .tone(
-                            pitch: .settling(from: 3.8 * root, to: 3 * root, over: 0.06),
-                            harmonics: [.init(multiple: 3, level: 0.2)]
-                        ),
-                        level: 0.12,
-                        envelope: SoundEnvelope(attack: 0.02, decay: 0.08)
+                        level: 0.9,
+                        envelope: SoundEnvelope(attack: 0.12, swell: 1.3, decay: 0.09)
                     ),
                 ],
-                variation: Self.variation
+                variation: Self.grainVariation
             )
         }
+    }
+
+    /// A grain: a tiny note of struck glass on the scale's `step`, starting `delay` seconds into
+    /// the sound. Its overtones are glass's, not whole multiples, and die sooner than the note.
+    private static func grain(
+        _ name: String, step: Int, level: Double, at delay: Double, attack: Double = 0.005, decay: Double = 0.022
+    ) -> SoundLayer {
+        SoundLayer(
+            name: name,
+            source: .tone(
+                pitch: .steady(note(step)),
+                harmonics: [
+                    .init(multiple: 2.32, level: 0.3, decay: 0.015),
+                    .init(multiple: 4.25, level: 0.08, decay: 0.008),
+                ]
+            ),
+            level: level,
+            envelope: SoundEnvelope(delay: delay, attack: attack, decay: decay)
+        )
+    }
+
+    /// A note of wind: air through a band so narrow that it sounds the scale's `step`, the way
+    /// wind sings across an opening. It flutters too fast to be heard as a wavering voice.
+    private static func windNote(step: Int, level: Double, at delay: Double, attack: Double, decay: Double) -> SoundLayer {
+        SoundLayer(
+            name: "wind\(step)",
+            source: .noise(
+                filter: .bandPass(resonance: 9, steep: true),
+                frequency: .steady(note(step)),
+                flutter: .init(rate: 24 + 3 * Double(step), smoothing: 0.012, depth: 0.25)
+            ),
+            level: level,
+            envelope: SoundEnvelope(delay: delay, attack: attack, swell: 1.3, decay: decay)
+        )
+    }
+
+    /// The broad, unpitched breath of air under the wind's notes.
+    private static func breath(level: Double, attack: Double, decay: Double) -> SoundLayer {
+        SoundLayer(
+            name: "breath",
+            source: .noise(filter: .bandPass(resonance: 0.9), frequency: .steady(450)),
+            level: level,
+            envelope: SoundEnvelope(attack: attack, swell: 1.4, decay: decay)
+        )
     }
 }

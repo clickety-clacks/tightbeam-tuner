@@ -73,21 +73,27 @@ final class GatherRingEntity {
             entity.model?.mesh = mesh
             meshRadius = radius
         }
-        entity.transform = Self.placement(center: center, radius: radius, distance: distance, head: head)
+        // Built for a unit distance and scaled out, so the line keeps its apparent width. Across,
+        // an azimuth step is narrower the further up or down the ring is, as the indicators' are.
+        let position = HeadSpace.point(at: center, distance: distance * cos(radius))
+        entity.position = position
+        entity.orientation = HeadSpace.levelOrientationFacingHead(from: position, in: head)
+        entity.scale = SIMD3(distance * cos(center.y), distance, distance)
         entity.components.set(OpacityComponent(opacity: opacity))
         entity.isEnabled = true
     }
 
-    /// Where the circle is, in head space. It is built for a unit distance and scaled out, so the
-    /// line keeps its apparent width. Across, an azimuth step is narrower the further up or down
-    /// the ring is, as the indicators' are.
-    static func placement(center: SIMD2<Float>, radius: Float, distance: Float, head: simd_float4x4) -> Transform {
-        let position = HeadSpace.point(at: center, distance: distance * cos(radius))
-        return Transform(
-            scale: SIMD3(distance * cos(center.y), distance, distance),
-            rotation: HeadSpace.levelOrientationFacingHead(from: position, in: head),
-            translation: position
-        )
+    /// The outer edge of the line as drawn, in world space and in order round it. Nil while it is
+    /// not drawn.
+    var outline: [SIMD3<Float>]? {
+        guard entity.isEnabled, let meshRadius else { return nil }
+        let toWorld = entity.transformMatrix(relativeTo: nil)
+        let radius = sin(meshRadius) + Self.strokeAngle / 2
+        return (0..<48).map { step in
+            let angle = 2 * Float.pi * Float(step) / 48
+            let point = toWorld * SIMD4(cos(angle) * radius, sin(angle) * radius, 0, 1)
+            return SIMD3(point.x, point.y, point.z)
+        }
     }
 
     /// A flat closed ring facing +Z.

@@ -3,14 +3,6 @@ import Foundation
 import RealityKit
 import simd
 
-/// Where a gather's ring and the indicators on it are going, in the space of the head they ride on.
-struct GatheredPlaces: Sendable {
-    var targets: [PeripheralIndicatorTarget]
-    var center: SIMD2<Float>
-    var radius: Float
-    var distance: Float
-}
-
 /// Keeps each window's name badge clear of the gather ring and the indicators on it, as seen from
 /// the eye. The ring and indicators are nearer than the windows, so what they hide is worked out
 /// in 3D: rays from the eye past each of them onto the badge's own plane.
@@ -94,38 +86,22 @@ enum GatherBadgeClearance {
 
     // MARK: - What is in the way
 
-    /// The ring and its indicators where they are going, as outlines in world space. The space
-    /// inside the ring counts too: the fist is there. `flagSizes` are the indicators' drawn sizes
-    /// in points, and `head` the space they ride in.
-    static func blockers(_ gathered: GatheredPlaces, flagSizes: [String: CGSize], head: simd_float4x4) -> [[SIMD3<Float>]] {
-        let place = GatherRingEntity.placement(center: gathered.center, radius: gathered.radius, distance: gathered.distance, head: head)
-        let toWorld = head * place.matrix
-        let sides = 24
-        // Round the outside of the circle, so the circle is inside the outline.
-        let radius = (sin(gathered.radius) + GatherRingEntity.strokeAngle / 2 + ringGap) / cos(.pi / Float(sides))
-        let ring = (0..<sides).map { side -> SIMD3<Float> in
-            let angle = 2 * Float.pi * Float(side) / Float(sides)
-            let point = toWorld * SIMD4(cos(angle) * radius, sin(angle) * radius, 0, 1)
-            return SIMD3(point.x, point.y, point.z)
+    /// The ring's outer edge and the indicators on it where they are drawn, with some room round
+    /// each, as outlines in world space. Any pose does: the ring need not face the eye. The space
+    /// inside the ring counts too, since the fist is there.
+    static func blockers(ring: [SIMD3<Float>], flags: [Quad], from eye: SIMD3<Float>) -> [[SIMD3<Float>]] {
+        let center = ring.reduce(.zero, +) / Float(max(ring.count, 1))
+        let grown = ring.map { point in
+            point + simd_normalize(point - center) * simd_distance(point, eye) * tan(ringGap)
         }
-        let flags = gathered.targets.compactMap { target -> [SIMD3<Float>]? in
-            guard let size = flagSizes[target.agentID], size.width > 0, target.opacity > 0 else { return nil }
-            let position = HeadSpace.point(at: target.angles, distance: target.distance)
-            let turn = simd_float4x4(HeadSpace.levelOrientationFacingHead(from: position, in: head))
-            let world = head * SIMD4(position, 1)
-            let right = head * turn.columns.0, up = head * turn.columns.1
-            let scale = target.distance / PeripheralIndicatorLayout.distance / pointsPerMeter / 2
+        return (grown.isEmpty ? [] : [grown]) + flags.map { flag in
+            var flag = flag
             // The same room for its flame as the ring leaves round it.
-            let flame = target.distance * tan(PeripheralIndicatorRing.flameAngle)
-            return Quad(
-                center: SIMD3(world.x, world.y, world.z),
-                right: SIMD3(right.x, right.y, right.z),
-                up: SIMD3(up.x, up.y, up.z),
-                halfWidth: Float(size.width) * scale + flame,
-                halfHeight: Float(size.height) * scale + flame
-            ).corners
+            let flame = simd_distance(flag.center, eye) * tan(PeripheralIndicatorRing.flameAngle)
+            flag.halfWidth += flame
+            flag.halfHeight += flame
+            return flag.corners
         }
-        return [ring] + flags
     }
 
     /// What the eye sees of `outline` against `plane`, in the plane's own coordinates. With
@@ -297,6 +273,19 @@ enum GatherBadgeClearance {
             }
             return half(sorted) + half(sorted.reversed())
         }
+    }
+}
+
+extension GatherBadgeClearance.Quad {
+    /// An entity's view, `size` points across, where it is drawn.
+    @MainActor
+    init(_ entity: Entity, size: CGSize) {
+        let scale = entity.scale(relativeTo: nil).x
+        self.init(
+            position: entity.position(relativeTo: nil),
+            orientation: entity.orientation(relativeTo: nil),
+            size: CGSize(width: size.width * CGFloat(scale), height: size.height * CGFloat(scale))
+        )
     }
 }
 

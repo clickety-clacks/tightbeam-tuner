@@ -1,44 +1,36 @@
 {
     "version": "1.0",
-    "build": 104,
+    "build": 105,
     "date": "December 18, 2026",
     "items": [
         {
-            "symbol": "keyboard",
-            "title": "Typing works every time in Immersive",
-            "detail": "On Apple Vision Pro, text fields in Immersive sometimes looked ready but got no typing, most often after leaving and coming back. Typing now works on every visit.",
+            "symbol": "macwindow",
+            "title": "One window, like on iPad",
+            "detail": "On Apple Vision Pro, Tuner outside Immersive is now a single window: your agents on the left, and the chat or web page you choose on the right. The Immersive button is at the foot of the list.",
             "platforms": [
                 "vision"
             ]
         },
         {
-            "symbol": "safari",
-            "title": "Stay signed in to websites",
-            "detail": "On Apple Vision Pro, Tuner's browser forgot many sign-ins whenever visionOS closed Tuner. It now keeps them until you sign out or they expire. Sign-ins that open a pop-up now report back to the page that asked.",
+            "symbol": "square.stack.3d.up",
+            "title": "Immersive keeps its own windows",
+            "detail": "The windows you arrange in Immersive are there again on your next visit. The chat or page open in the window outside joins them.",
             "platforms": [
                 "vision"
             ]
         },
         {
-            "symbol": "clock.arrow.circlepath",
-            "title": "Pages you've visited",
-            "detail": "Tuner's browser remembers the pages you open. Type part of a page's name or address in either search field to open it again.",
+            "symbol": "hand.raised",
+            "title": "Ten recent agents on your arm",
+            "detail": "The list beside your raised hand shows your ten most recent agents instead of five.",
             "platforms": [
                 "vision"
             ]
         },
         {
-            "symbol": "link",
-            "title": "Chat links stay in Tuner",
-            "detail": "Tapping a web link in a chat opens it in Tuner's own browser instead of Safari, so you no longer leave Immersive.",
-            "platforms": [
-                "vision"
-            ]
-        },
-        {
-            "symbol": "circle.circle",
-            "title": "Indicators sit on the ring",
-            "detail": "While you gather indicators into your fist, each one now touches the white ring, however long its name is.",
+            "symbol": "speaker.wave.2",
+            "title": "New sounds in Immersive",
+            "detail": "The flame, taps, lists and one-fist gather have new sounds: tiny glassy notes for the flame, taps and lists, and tuned air for the gather and release.",
             "platforms": [
                 "vision"
             ]
@@ -46,7 +38,7 @@
         {
             "symbol": "checklist",
             "title": "What to Test",
-            "detail": "On Vision Pro, enter Immersive and type in a chat and in the search field. Leave and enter again several times, quickly and slowly, and type each time. After leaving, check that your windows are back. Sign in to a website in Tuner's browser, quit Tuner and open the page again: you should still be signed in. Try a sign-in that opens a pop-up, and in Immersive use Paste in the browser's bar to fill it in. Type part of a visited page's name in search. Tap a web link in a chat in Immersive. Gather the indicators with one fist: each should touch the ring.",
+            "detail": "On Vision Pro, choose agents and open a web address in the window outside Immersive. Enter Immersive, open a few chats, leave and come back: the window should return each time, and your Immersive windows should be where you left them. Press the Digital Crown just as Immersive opens. Raise an open hand and pinch agents all the way down the list of ten. Listen to a flame catching, a tap on an off-screen indicator, a list appearing, and the one-fist gather and release.",
             "platforms": [
                 "vision"
             ]
@@ -54,12 +46,12 @@
         {
             "symbol": "info.circle",
             "title": "Compatibility",
-            "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Vision Pro's typing in Immersive, browser, chat links and fist gather."
+            "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Vision Pro's window outside Immersive, the list beside your arm and the sounds in Immersive."
         },
         {
             "symbol": "exclamationmark.triangle",
             "title": "Breaking changes",
-            "detail": "On Vision Pro, web links in chats open in Tuner's browser instead of Safari. Use Open in Safari in the browser's bar to move a page there."
+            "detail": "On Vision Pro, Tuner is one window outside Immersive. Chats and web pages no longer open in windows of their own there; they still do in Immersive."
         }
     ]
 }
