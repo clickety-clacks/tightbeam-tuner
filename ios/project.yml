@@ -35,6 +35,13 @@ targets:
         UIAppFonts:
           - DM-Sans-Variable.ttf
         NSCameraUsageDescription: Take a photo to send to an agent.
+        # Lists Tuner in other apps' share sheets for any file; a shared file is copied in and
+        # staged in the open chat's message field.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: File
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.item]
+        LSSupportsOpeningDocumentsInPlace: false
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
     dependencies:
