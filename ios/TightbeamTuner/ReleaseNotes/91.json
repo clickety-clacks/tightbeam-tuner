@@ -1,0 +1,27 @@
+{
+  "version": "1.0",
+  "build": 91,
+  "date": "December 6, 2026",
+  "items": [
+    {
+      "symbol": "doc.on.clipboard",
+      "title": "Paste text and links normally",
+      "detail": "Text, links and formatted text copied from Safari or other apps paste as words in the message field again, instead of being added as a .webarchive attachment. Files copied in Files and images still attach as before."
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Copy a link and some formatted text in Safari, and text from Notes or Mail, then use Paste in the message field. Each should appear as text with no attachment. Also paste a PDF copied in Files, and an image from Add attachment > Paste, to confirm they still attach."
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.17 or Chat v0.1.127."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

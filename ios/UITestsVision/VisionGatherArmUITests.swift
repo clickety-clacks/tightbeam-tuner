@@ -1,7 +1,7 @@
 import XCTest
 import simd
 
-/// Enters Immersive with ten chats floating and holds one fist closed with the arm in several
+/// Enters Immersive with many windows floating and holds one fist closed with the arm in several
 /// poses, which the app does when launched for this test since the simulator tracks no hands. The
 /// app draws the arm and reports what it has drawn in 3D, and the test looks at it from the eye:
 /// the ring lies flat on the arm, the arm covers nothing, and the indicators stand just above the
@@ -53,15 +53,26 @@ final class VisionGatherArmUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(most, 5)
     }
 
-    /// Holds the arm in each of `poses` and checks what is drawn. Returns the most indicators
-    /// there were on a side.
+    /// Browser windows out of view too, so flags and tabs share each side.
+    func testFlagsAndBrowserTabsStandRoundTheFistTogether() throws {
+        try checkDrawn([Self.poses[0], Self.poses[4], Self.poses[5]], agents: Array(Self.agents.prefix(6)), pages: 4)
+    }
+
+    /// Holds the arm in each of `poses` and checks what is drawn. With `pages`, that many browser
+    /// windows float behind the chats. Returns the most indicators there were on a side.
     @discardableResult
-    private func checkDrawn(_ poses: [(String, String)], agents: [String]) throws -> Int {
+    private func checkDrawn(_ poses: [(String, String)], agents: [String], pages: Int = 0) throws -> Int {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment["TUNER_UITEST_GATHER_ARM"] = poses.map(\.1).joined(separator: " ")
         app.launchEnvironment["TUNER_UITEST_GATHER_ARM_REPORT"] = server.url("/arm").absoluteString
+        if pages > 0 {
+            // Two sites, so the tabs differ in width.
+            app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] = (0..<pages).map {
+                "http://\($0 % 2 == 0 ? "localhost" : "127.0.0.1"):\(server.port)/chat"
+            }.joined(separator: " ")
+        }
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: agents)
         app.launch()
         let immersive = app.buttons["Immersive"]
@@ -80,6 +91,12 @@ final class VisionGatherArmUITests: XCTestCase {
             for report in seen {
                 check(report, name)
                 let shown = report.flags.filter { $0.opacity > 0.5 }
+                if pages > 0 {
+                    for isRight in [true, false] {
+                        let looks = Set(shown.filter { $0.isRight == isRight }.map(\.isTab))
+                        XCTAssertEqual(looks, [true, false], "\(name): no mix of flags and tabs on the \(isRight ? "right" : "left")")
+                    }
+                }
                 most = max(most, shown.filter(\.isRight).count, shown.filter { !$0.isRight }.count)
             }
         }
@@ -200,6 +217,9 @@ private struct ArmReport: Decodable {
         let isRight: Bool
         let opacity: Float
         let corners: [[Float]]
+
+        /// A browser window's tab, not a chat's flag.
+        var isTab: Bool { name.hasPrefix("browser:") }
     }
 
     let pose: Int
