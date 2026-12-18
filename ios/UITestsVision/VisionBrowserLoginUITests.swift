@@ -85,14 +85,9 @@ final class VisionBrowserLoginUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Stored"].waitForExistence(timeout: 10))
     }
 
-    /// Opens `url` from the agent list's search field in a new browser window.
+    /// Opens `url` from the agent list's search field, on the right of the window.
     private func open(_ url: URL) throws {
-        let search = app.textFields["Search agents or URL"]
-        if !search.waitForExistence(timeout: 5) {
-            let showAgents = app.buttons["Show Agents"].firstMatch
-            XCTAssertTrue(showAgents.waitForExistence(timeout: 15))
-            showAgents.tap()
-        }
+        let search = app.searchFields["Search agents or URL"]
         XCTAssertTrue(search.waitForExistence(timeout: 20))
         search.tap()
         search.typeText(url.absoluteString + "\n")
