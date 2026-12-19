@@ -105,10 +105,10 @@ final class VisionSettingsUITests: XCTestCase {
             // The window outside can take a moment to go, and has the same chat's message field.
             wait("the chat to open in Immersive") { !$0.windowsOpen.isEmpty }
             sleep(3)
-            try typeIn(Self.message, "a", ifFirst: visit == 1)
-            // On a new visit the field starts with its cursor before the text the last one left.
-            let before = "a" + String(repeating: "ab", count: visit - 1)
-            wait("typing to reach the chat on visit \(visit)") { $0.fields[Self.message]?.lowercased() == before }
+            // The cursor starts at either end of what the chat's message held, so count the keys.
+            try choose(Self.message)
+            var keys = count(Self.message)
+            typeFirst("a", "The chat, on visit \(visit)") { count(Self.message) > keys }
             try press("Menu")
             wait("the menu") { $0.buttons.contains("Exit Immersive") && $0.buttons.contains("Settings…") }
             sleep(2) // For captures.
@@ -121,20 +121,21 @@ final class VisionSettingsUITests: XCTestCase {
             wait("the menu to close") { !$0.buttons.contains("Exit Immersive") }
             sleep(3) // For captures.
 
-            try typeIn(Self.host, "x")
-            wait("the key to arrive in Settings") { $0.fields[Self.host]?.contains("x") == true }
+            try choose(Self.host)
+            typeFirst("x", "Settings") { controls.report?.fields[Self.host]?.contains("x") == true }
+            keys = count(Self.message)
             try press("Close Settings")
             wait("Settings to close and the chat to have the keyboard again") {
                 $0.windowsOpen[Self.settings] == nil && !$0.windowsOpen.isEmpty && $0.keyboard == Self.message
             }
-            type("b")
-            let typed = String(repeating: "ab", count: visit)
-            wait("typing to reach the chat after Settings closed") { $0.fields[Self.message]?.lowercased() == typed }
+            typeFirst("b", "The chat, after Settings closed") { count(Self.message) > keys }
 
             if visit == 1 {
                 // Typing is how this visit ends: in the simulator, after one that ends with a
                 // button, with or without Settings opened in it, keys reach no field on the next.
-                try typeIn(Self.search, Self.leaving + "\n")
+                try choose(Self.search)
+                typeFirst(String(Self.leaving.prefix(1)), "The search field") { count(Self.search) > 0 }
+                type(Self.leaving.dropFirst() + "\n")
                 XCTAssertTrue(immersive.waitForExistence(timeout: 20), "Typing did not leave Immersive")
                 controls.startOver()
                 continue
@@ -147,11 +148,29 @@ final class VisionSettingsUITests: XCTestCase {
         }
     }
 
-    private func type(_ text: String) {
+    private func count(_ field: String) -> Int { controls.report?.fields[field]?.count ?? 0 }
+
+    private func type(_ text: some StringProtocol) {
         for key in text { app.typeKey(XCUIKeyboardKey(rawValue: String(key)), modifierFlags: []) }
     }
 
-    private func typeIn(_ field: String, _ text: String, ifFirst: Bool = false) throws {
+    /// Types `key` first in a field, until it arrives. The system's keyboard is slow with the first
+    /// key in a field, in any app, and loses it when it is let go before that is done. Where typing
+    /// does not work, none arrives.
+    private func typeFirst(_ key: String, _ what: String, arrived: () -> Bool) {
+        for _ in 0..<3 {
+            type(key)
+            let end = Date().addingTimeInterval(3)
+            while Date() < end {
+                if arrived() { return }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+        }
+        XCTFail("\(what): typing did not arrive; \(String(describing: controls.report))")
+    }
+
+    /// Puts the keyboard in a field.
+    private func choose(_ field: String) throws {
         // A window that has just opened may not have made its fields yet.
         for _ in 0..<10 where controls.report?.keyboard != field {
             let number = controls.next(type: field)
@@ -159,9 +178,6 @@ final class VisionSettingsUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(1))
         }
         wait("\(field) to have the keyboard") { $0.keyboard == field }
-        // The first key typed into an Immersive field after a launch can be lost, in any app.
-        if ifFirst { app.typeKey(.delete, modifierFlags: []) }
-        type(text)
     }
 
     private func press(_ label: String) throws {
