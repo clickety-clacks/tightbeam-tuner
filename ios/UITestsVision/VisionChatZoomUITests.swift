@@ -5,8 +5,8 @@ import XCTest
 /// simulator drops the Command key. So the zoom is set as saved defaults, as the keys save it, and
 /// read when the windows open, or the app asks this runner's server what to do as if keys had been
 /// pressed (`UITestZoomKeys`). Every page tells the server how wide it finds its window, which
-/// shrinks as the page is zoomed, also in the Immersive Space, whose panels UI tests cannot see. A
-/// web page also tells it how far its content runs past the window's side.
+/// shrinks as the page is zoomed, also in the Immersive Space, whose panels UI tests cannot see, and
+/// how far its content runs past the window's side.
 @MainActor
 final class VisionChatZoomUITests: XCTestCase {
     private var server: PageServer!
@@ -85,7 +85,7 @@ final class VisionChatZoomUITests: XCTestCase {
         for (before, after) in zip(normal, zoomed) {
             XCTAssertEqual(after.height / before.height, 1.5, accuracy: 0.08, "Text: \(before) -> \(after)")
             XCTAssertEqual(after.width / before.width, 1.5, accuracy: 0.08, "Text: \(before) -> \(after)")
-            XCTAssertGreaterThan(after.minY / before.minY, 1.3, "Layout: \(before) -> \(after)")
+            XCTAssertEqual(after.minY / before.minY, 1.5, accuracy: 0.08, "Layout: \(before) -> \(after)")
         }
     }
 
@@ -113,7 +113,7 @@ final class VisionChatZoomUITests: XCTestCase {
         pages.send("focus page0")
         sleep(1)
         XCTAssertTrue(waitFor { app.typeKey(XCUIKeyboardKey(rawValue: "z"), modifierFlags: []); return !pages.text(first).isEmpty }, "Typing did not reach the page")
-        for page in [first, second] { XCTAssertEqual(pages.overflow(page), 0, "\(page) runs past its window's side") }
+        for page in [first, second] + chats { XCTAssertEqual(pages.overflow(page), 0, "\(page) runs past its window's side") }
         try press(["in"], zooms: [first: 1.25, second: 0.9, chats[0]: 1.1, chats[1]: 1.1], from: start)
         try press(["actual"], zooms: [second: 0.9, chats[0]: 1.1, chats[1]: 1.1], from: start)
         // Leaves the chats at their usual size, which is kept, for other tests.
@@ -133,6 +133,7 @@ final class VisionChatZoomUITests: XCTestCase {
         sleep(1)
         try press(["in", "in"], zooms: ["s_uitest": 1.1], from: pages.allWidths)
         let chatWidth = pages.allWidths["s_uitest"]
+        XCTAssertEqual(pages.overflow("s_uitest"), 0, "The zoomed chat runs past the window's side")
 
         field.tap()
         field.typeText(server.url("/first").absoluteString + "\n")
@@ -187,7 +188,7 @@ final class VisionChatZoomUITests: XCTestCase {
         print("After \(commands): " + start.keys.sorted().map { "\($0) \(String(format: "%.2f", start[$0]! / (pages.allWidths[$0] ?? 0)))" }.joined(separator: ", "))
     }
 
-    /// The reply's frame in each of two agents' chats, chosen one after the other in the list.
+    /// The reply's frame on the page in each of two agents' chats, chosen one after the other in the list.
     private func chatFrames(zoom: String) throws -> [CGRect] {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
@@ -201,7 +202,8 @@ final class VisionChatZoomUITests: XCTestCase {
             let reply = app.staticTexts[UITestChat.replyText]
             XCTAssertTrue(waitFor { reply.exists }, "Expected \(name)'s chat")
             sleep(2)
-            return reply.frame
+            let page = app.webViews.firstMatch.frame.origin
+            return reply.frame.offsetBy(dx: -page.x, dy: -page.y)
         }
     }
 
