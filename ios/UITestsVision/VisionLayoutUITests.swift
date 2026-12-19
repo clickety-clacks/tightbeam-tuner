@@ -420,7 +420,8 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertEqual(away(pushed.windows[key]!), away(place) * 1.3, accuracy: 0.02, "T2: \(key)")
         }
 
-        // Leaving and coming back, and quitting, leave everything where it is.
+        // Quitting, and leaving and coming back, leave everything where it is. Quitting first: the places
+        // a test launches with would stand in for the saved ones until then.
         func check(_ name: String) throws {
             XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
             let now = try XCTUnwrap(places.resting)
@@ -429,19 +430,23 @@ final class VisionLayoutUITests: XCTestCase {
                 for (was, now) in zip(place, now.windows[key] ?? []) { XCTAssertEqual(was, now, accuracy: 0.005, "\(name), L6: \(key) moved") }
             }
         }
+        app.terminate()
+        launchTileRow(chats: nil, around: eye, every: 0.1)
+        try check("After a relaunch")
         for button in ["Menu", "Exit Immersive"] {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "no \(button)")
             buttons.press(button)
         }
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 30), "Tuner did not leave Immersive")
-        places.reset()
+        let left = try XCTUnwrap(places.all.last).time
         buttons.reset()
+        places.reset()
         immersive.tap()
+        // The clock of each visit starts anew.
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.all.contains { $0.time < left } }, "Tuner did not go back into Immersive")
+        places.reset()
         try check("Coming back")
-        app.terminate()
-        launchTileRow(chats: nil, around: eye, every: 0.1)
-        try check("After a relaunch")
 
         // The indicator of a window in another row brings its row, and turns only that one.
         let before = try XCTUnwrap(places.resting), window = keys[4]
