@@ -48,8 +48,6 @@ struct UITestLayoutScript {
         case ..<30: return .nothing
         case ..<38.5: return dragging(time - 30)
         case ..<40.5: return .letGo
-        // Time for Tile Row, if the test asks for it, to come to rest.
-        case ..<44: return .nothing
         default: return .report
         }
     }

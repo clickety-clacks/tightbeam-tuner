@@ -75,7 +75,13 @@ final class VisionAppModel {
     private(set) var isOpeningImmersive = false
     /// The window to bring in front in the Immersive Space: an agent ID, or a browser window's key.
     var pendingFocusAgentID: String?
+    /// Settings is open over the window outside the Immersive Space.
     var showingSettings = false
+    /// Settings is open in the Immersive Space, as a window floating among the chats. It closes
+    /// with the space.
+    private(set) var isSettingsFloating = false
+    /// What the Immersive Space places Settings by, beside the chats' agent IDs.
+    static let settingsWindowKey = "settings"
     var whatsNew: [ReleaseNote] = []
     /// The last reading of every account's plan usage, for the pie on each chat window.
     private(set) var planUsage: PlanUsage?
@@ -335,6 +341,23 @@ final class VisionAppModel {
         pendingFocusAgentID = id
     }
 
+    /// Opens Settings where Tuner is now: in front in the Immersive Space, as a new window or
+    /// wherever it is already open there, or over the window outside it.
+    func openSettings() {
+        guard isImmersiveActive || isOpeningImmersive else {
+            showingSettings = true
+            return
+        }
+        isSettingsFloating = true
+        noteChatUse(Self.settingsWindowKey)
+        pendingFocusAgentID = Self.settingsWindowKey
+    }
+
+    func closeFloatingSettings() {
+        isSettingsFloating = false
+        if pendingFocusAgentID == Self.settingsWindowKey { pendingFocusAgentID = nil }
+    }
+
     func closeChatWindow(for agentID: String) {
         openChatIDs.removeAll { $0 == agentID }
         if pendingFocusAgentID == agentID {
@@ -413,9 +436,9 @@ final class VisionAppModel {
         }
     }
 
-    /// Every open window, chats then browsers, by the key the Immersive Space places it by.
+    /// Every open window, chats, browsers, then Settings, by the key the Immersive Space places it by.
     var openWindowKeys: [String] {
-        openChatIDs + openBrowsers.map(\.windowKey)
+        openChatIDs + openBrowsers.map(\.windowKey) + (isSettingsFloating ? [Self.settingsWindowKey] : [])
     }
 
     /// Every open window, the most recently used one first.
@@ -447,6 +470,7 @@ final class VisionAppModel {
     }
 
     func displayName(for agentID: String) -> String {
+        if agentID == Self.settingsWindowKey { return "Settings" }
         if let current = store.agents.first(where: { $0.id == agentID }) {
             knownAgentNames[agentID] = current.name
             return current.name
@@ -543,6 +567,7 @@ final class VisionAppModel {
             endedImmersiveVisit = visit
             isImmersiveActive = false
             wasInImmersive = false
+            closeFloatingSettings()
             return false
         }
         isImmersiveActive = true
@@ -563,6 +588,7 @@ final class VisionAppModel {
         isOpeningImmersive = false
         resumesImmersive = false
         isImmersiveActive = false
+        closeFloatingSettings()
         guard isWindowClosedForImmersive else { return false }
         isWindowClosedForImmersive = false
         let lastUsed = openWindowKeysByRecentUse.first

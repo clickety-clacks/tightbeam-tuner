@@ -32,7 +32,6 @@ final class VisionLayoutUITests: XCTestCase {
             var drawn: [String: [Double]]
             /// The eye's place, and the azimuth it faces.
             var eye: [Double]
-            var isTiled: Bool
         }
 
         private let lock = NSLock()
@@ -44,18 +43,49 @@ final class VisionLayoutUITests: XCTestCase {
                 try? JSONDecoder().decode([String: [Double]].self, from: Data((query[name] ?? "").utf8))
             }
             guard let windows = read("windows"), let drawn = read("drawn"), let eye = read("eye")?["eye"] else { return }
-            lock.withLock { places.append(Place(windows: windows, drawn: drawn, eye: eye, isTiled: query["tiled"] == "1")) }
+            lock.withLock { places.append(Place(windows: windows, drawn: drawn, eye: eye)) }
         }
 
-        /// The last report before Tile Row was chosen, or the last since, once nothing moves.
-        func resting(isTiled: Bool) -> Place? {
-            let since = lock.withLock { places.filter { $0.isTiled == isTiled } }.suffix(2)
-            guard since.count == 2, let last = since.last, let first = since.first, !last.windows.isEmpty,
+        /// The last report, once nothing moves.
+        var resting: Place? {
+            let latest = lock.withLock { places }.suffix(2)
+            guard latest.count == 2, let last = latest.last, let first = latest.first, !last.windows.isEmpty,
                   last.windows == first.windows, last.drawn == first.drawn else { return nil }
             return last
         }
     }
 
+    /// Presses the space's buttons by name, through the app (`UITestControls`).
+    private final class Buttons: @unchecked Sendable {
+        private struct Step: Encodable {
+            var number = 0
+            var press: String?
+        }
+
+        private struct Report: Decodable {
+            var done: Int
+            var found: Bool
+            var buttons: [String]
+        }
+
+        private let lock = NSLock()
+        private var step = Step()
+        private var report: Report?
+
+        func reset() { lock.withLock { (step, report) = (Step(), nil) } }
+        func shows(_ name: String) -> Bool { lock.withLock { report?.buttons.contains(name) ?? false } }
+        func press(_ name: String) { lock.withLock { step = Step(number: step.number + 1, press: name) } }
+        var isPressed: Bool { lock.withLock { report.map { $0.done == step.number && $0.found } ?? false } }
+
+        func answer(_ state: String) -> String {
+            lock.withLock {
+                report = try? JSONDecoder().decode(Report.self, from: Data(state.utf8))
+                return String(decoding: (try? JSONEncoder().encode(step)) ?? Data(), as: UTF8.self)
+            }
+        }
+    }
+
+    private let buttons = Buttons()
     private let places = Places()
     private static let agents = ["Layout Second Agent", "Layout Third Agent"]
 
@@ -67,6 +97,7 @@ final class VisionLayoutUITests: XCTestCase {
                 "/page": "<!doctype html><html><head><title>Opened Page</title>\(UITestChat.style)</head><body><h1>Opened page</h1></body></html>",
             ],
             routes: [
+                "/controls": { [buttons] in PageServer.Response(body: buttons.answer($0.query["state"] ?? "")) },
                 "/layout-report": { [report, reported] request in
                     report.set(request.query)
                     reported.fulfill()
@@ -91,7 +122,7 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_LAYOUT_PAGE"] = server.url("/page").absoluteString
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment["TUNER_UITEST_WINDOW_REPORT"] = server.url("/windows").absoluteString
-        app.launchEnvironment["TUNER_UITEST_TILE_ROW"] = "40.5"
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: Self.agents)
         // Not where earlier tests left these agents' windows: they open around the user.
         app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
@@ -100,7 +131,7 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
         immersive.tap()
 
-        // The script takes 44 seconds.
+        // The script takes 41 seconds.
         await fulfillment(of: [reported], timeout: 120)
         for drag in ["near", "far"] {
             func value(_ name: String) throws -> Double { try XCTUnwrap(report["\(drag).\(name)"], "\(drag) \(name)") }
@@ -115,7 +146,7 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertLessThan(left, 0.001, "V3: the neighbour did not spring back home, \(drag)")
         }
         // The turntable has been turned, raised and pushed out, and the windows are still a row.
-        try checkTiled("after the fists", inRow: 4)
+        try checkTileRow("after the fists", inRow: 4)
         XCTAssertEqual(app.state, .runningForeground)
     }
 
@@ -131,29 +162,27 @@ final class VisionLayoutUITests: XCTestCase {
     func testTileRowSpreadsTheWindowsAtEyeLevelAroundTheUser() throws {
         // Where the eye is in the simulator, to leave the windows around it.
         launchTileRow(chats: [Left(azimuth: 0, elevation: 0, distance: 1.5)], around: [0, 1.4, 0, 0])
-        XCTAssertTrue(waitFor(timeout: 40) { self.places.resting(isTiled: false) != nil }, "The windows never came to rest")
-        let eye = try XCTUnwrap(places.resting(isTiled: false)).eye
-        XCTAssertTrue(waitFor(timeout: 30) { self.places.resting(isTiled: true) != nil })
-        try checkTiled("one", inRow: 1)
+        try checkTileRow("one", inRow: 1)
+        let eye = try XCTUnwrap(places.resting).eye
 
         launchTileRow(chats: [
             Left(azimuth: -32, elevation: 8, distance: 1.3), Left(azimuth: -8, elevation: -7, distance: 2),
             Left(azimuth: 27, elevation: 3, distance: 1.6),
         ], around: eye)
-        try checkTiled("three scattered in front", inRow: 3)
+        try checkTileRow("three scattered in front", inRow: 3)
 
         launchTileRow(
             chats: [Left(azimuth: -25, elevation: 2, distance: 1.5, size: [480, 700]), Left(azimuth: 172, elevation: 0, distance: 1.7)],
             pages: [Left(azimuth: 8, elevation: -3, distance: 1.6, size: [1300, 800]), Left(azimuth: 50, elevation: 5, distance: 1.8, size: [900, 600])],
             around: eye
         )
-        try checkTiled("a mix of widths, one behind", inRow: 4)
+        try checkTileRow("a mix of widths, one behind", inRow: 4)
         // They are still there after quitting.
-        let tiled = try XCTUnwrap(places.resting(isTiled: true)).windows
+        let tiled = try XCTUnwrap(places.resting).windows
         app.terminate()
         launchTileRow(chats: nil, around: eye)
-        XCTAssertTrue(waitFor(timeout: 40) { self.places.resting(isTiled: false) != nil }, "Tuner did not go back into Immersive")
-        let reopened = try XCTUnwrap(places.resting(isTiled: false)).windows
+        XCTAssertTrue(waitFor(timeout: 40) { self.places.resting != nil }, "Tuner did not go back into Immersive")
+        let reopened = try XCTUnwrap(places.resting).windows
         XCTAssertEqual(reopened.count, 4)
         // A browser window has a new key each launch, so by place.
         for place in tiled.values {
@@ -163,33 +192,34 @@ final class VisionLayoutUITests: XCTestCase {
         launchTileRow(chats: (0..<11).map {
             Left(azimuth: Double($0 % 6) * 14 - 40, elevation: $0 < 6 ? 5 : -8, distance: 1.4 + Double($0 % 4) * 0.15)
         }, around: eye)
-        try checkTiled("too many for the semicircle", inRow: 11)
+        try checkTileRow("too many for the semicircle", inRow: 11)
 
         launchTileRow(chats: [
             Left(azimuth: -20, elevation: 0, distance: 1.6), Left(azimuth: 0, elevation: -4, distance: 1.5), Left(azimuth: 22, elevation: 3, distance: 1.6),
             Left(azimuth: -6, elevation: 26, distance: 1.8), Left(azimuth: 12, elevation: -28, distance: 1.8),
         ], around: eye)
-        try checkTiled("one high and one low", inRow: 3)
+        try checkTileRow("one high and one low", inRow: 3)
 
         launchTileRow(chats: (0..<20).map { Left(azimuth: Double($0) * 17 - 160, elevation: 0, distance: 1.5) }, around: eye)
-        try checkTiled("too many for the full circle", inRow: 20)
+        try checkTileRow("too many for the full circle", inRow: 20)
         XCTAssertEqual(app.state, .runningForeground)
     }
 
     /// Opens Immersive with windows left at these places around `eye` in an earlier visit, or, with
-    /// none, as it was when it quit. Tile Row is chosen six seconds later.
+    /// none, as it was when it quit.
     private func launchTileRow(chats: [Left]?, pages: [Left] = [], around eye: [Double]) {
         app?.terminate()
         places.reset()
+        buttons.reset()
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_WINDOW_REPORT"] = server.url("/windows").absoluteString
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         guard let chats else {
             app.launchArguments += UITestChat.seededDefaults(reopening: true)
             app.launch()
             return
         }
-        app.launchEnvironment["TUNER_UITEST_TILE_ROW"] = "6"
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         let addresses = pages.indices.map { server.url("/page").absoluteString + "?\($0)" }
         app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] = addresses.joined(separator: " ")
@@ -214,12 +244,20 @@ final class VisionLayoutUITests: XCTestCase {
         immersive.tap()
     }
 
-    /// Checks what Tile Row did: the windows within 20° of eye level, and no others, now stand at one
-    /// distance and height around the user, in the order they were in, with even gaps between their
-    /// edges, centered ahead, and behind only as far as they need.
-    private func checkTiled(_ name: String, inRow count: Int) throws {
-        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting(isTiled: true) != nil }, "\(name): the windows never came to rest")
-        let before = try XCTUnwrap(places.resting(isTiled: false), name), after = try XCTUnwrap(places.resting(isTiled: true), name)
+    /// Chooses Tile Row in the space's menu and checks what it did: the windows within 20° of eye
+    /// level, and no others, now stand at one distance and height around the user, in the order they
+    /// were in, with even gaps between their edges, centered ahead, and behind only as far as they need.
+    private func checkTileRow(_ name: String, inRow count: Int) throws {
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
+        let before = try XCTUnwrap(places.resting, name)
+        for button in ["Menu", "Tile Row"] {
+            XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "\(name): no \(button)")
+            buttons.press(button)
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "\(name): \(button) did nothing")
+        }
+        places.reset()
+        XCTAssertTrue(waitFor(timeout: 30) { self.places.resting != nil }, "\(name): the windows never came to rest again")
+        let after = try XCTUnwrap(places.resting, name)
         let eye = after.eye
         for (stage, place) in [("before", before), ("after", after)] {
             let data = try JSONSerialization.data(withJSONObject: ["name": name, "stage": stage, "eye": place.eye, "windows": place.windows, "drawn": place.drawn], options: .sortedKeys)

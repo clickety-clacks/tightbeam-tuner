@@ -5,26 +5,16 @@ import simd
 /// Tells a UI test what is open in the Immersive Space, which the simulator does not expose to UI
 /// tests. Launched with `TUNER_UITEST_WINDOW_REPORT` set to an address, the space requests that
 /// address once a second with every open window's center and size, by window key; where the windows
-/// are drawn; the eye and which way it faces (its azimuth); and whether Tile Row has been chosen.
-/// The test's taps do not reach the space either, so with `TUNER_UITEST_TILE_ROW` set, the space
-/// chooses Tile Row itself that many seconds after the windows are arranged.
+/// are drawn; and the eye and which way it faces (its azimuth).
 struct UITestWindowReport {
     static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_REPORT"].flatMap(URL.init(string:))
-    private static let tileRowTime = ProcessInfo.processInfo.environment["TUNER_UITEST_TILE_ROW"].flatMap(Float.init)
     private var untilNext: Float = 0
-    private var time: Float = 0
-    private var hasTiled = false
 
     @MainActor
     mutating func step(
         deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4, size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
-        time += deltaTime
-        if let tileRowTime = Self.tileRowTime, time >= tileRowTime, !hasTiled {
-            hasTiled = true
-            turntable.tileRow(headTransform: head)
-        }
         untilNext -= deltaTime
         guard untilNext <= 0 else { return }
         untilNext = 1
@@ -44,8 +34,7 @@ struct UITestWindowReport {
         let items = values.compactMapValues { try? JSONEncoder().encode($0) }.map {
             URLQueryItem(name: $0.key, value: String(decoding: $0.value, as: UTF8.self))
         }
-        let request = address.appending(queryItems: items + [URLQueryItem(name: "tiled", value: hasTiled ? "1" : "0")])
-        URLSession.shared.dataTask(with: request).resume()
+        URLSession.shared.dataTask(with: address.appending(queryItems: items)).resume()
     }
 }
 #endif
