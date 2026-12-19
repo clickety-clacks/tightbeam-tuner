@@ -233,6 +233,7 @@ private struct BrowserAddressField: View {
             if !addressFocused { address = url?.absoluteString ?? "" }
         }
         .onChange(of: addressFocused) { _, focused in
+            if focused { page.onInteraction?() }
             if !focused { address = page.url?.absoluteString ?? "" }
         }
     }
@@ -249,11 +250,15 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var isLoading = false
     /// How much of the page has loaded, from 0 to 1.
     private(set) var loadProgress = 0.0
+    /// How many times its usual size the page is shown.
+    private(set) var zoom = 1.0
     /// The icon of the site the page is on, once found.
     private(set) var siteIcon: UIImage?
     /// A window the page opened with script, such as a site's sign-in pop-up, shown over the page
     /// until it closes itself or is closed.
     private(set) var popup: BrowserPage?
+    /// Told when the person touches, scrolls or types in the page or its pop-up.
+    @ObservationIgnored var onInteraction: (() -> Void)?
     @ObservationIgnored private weak var opener: BrowserPage?
     @ObservationIgnored private let history: BrowserHistory?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -266,7 +271,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     convenience init(url: URL, history: BrowserHistory?) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        let interaction = InteractionHandler()
+        configuration.userContentController.add(interaction, contentWorld: .defaultClient, name: InteractionHandler.name)
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: InteractionHandler.script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient
+        ))
         self.init(configuration: configuration, url: url, history: history)
+        interaction.page = self
         BrowserCookies.afterRestore { [weak self] in
             self?.webView.load(URLRequest(url: url))
         }
@@ -321,6 +332,12 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         } else {
             webView.reload()
         }
+    }
+
+    /// Zooms the page, or the pop-up over it, by the same steps as chats.
+    func changeZoom(_ change: ChatPageZoomChange) {
+        let page = popup ?? self
+        if let zoom = change.zoom(from: page.zoom) { page.zoom = zoom }
     }
 
     /// Closes the pop-up shown over the page.
@@ -389,24 +406,45 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 }
 
+/// Hears from a page, as chats do, that the person is using it. A pop-up shares its opener's
+/// handler, since WebKit makes it with the same configuration.
+private final class InteractionHandler: NSObject, WKScriptMessageHandler {
+    static let name = "tunerInteraction"
+    /// Keys pressed with Command are for Tuner, not the page.
+    static let script = """
+        for (const type of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
+          document.addEventListener(type, (event) => {
+            if (event.isTrusted && !event.metaKey) window.webkit.messageHandlers.\(name).postMessage(null);
+          }, { capture: true, passive: true });
+        }
+        """
+    /// Weak, because the page's web view keeps this.
+    weak var page: BrowserPage?
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        page?.onInteraction?()
+    }
+}
+
 /// Shows the page's web view. The web view sits in a holder of its own, because the same page
 /// moves between the window and an Immersive Space panel: the view that showed it before may let
 /// go of its holder after the new one has taken the web view.
 private struct BrowserWebView: UIViewRepresentable {
     let page: BrowserPage
 
-    func makeUIView(context: Context) -> UIView {
-        let holder = UIView()
+    func makeUIView(context: Context) -> Holder {
+        let holder = Holder()
         show(page, in: holder, context: context)
         return holder
     }
 
     /// A different page given to the same view replaces the one it showed, so the view never
     /// shows a page other than the one its controls drive.
-    func updateUIView(_ holder: UIView, context: Context) {
+    func updateUIView(_ holder: Holder, context: Context) {
         if context.coordinator.page !== page {
             show(page, in: holder, context: context)
         }
+        holder.zoom = page.zoom
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -415,12 +453,30 @@ private struct BrowserWebView: UIViewRepresentable {
         weak var page: BrowserPage?
     }
 
-    private func show(_ page: BrowserPage, in holder: UIView, context: Context) {
+    /// Fills itself with the web view at its zoom, as Safari does: the page is laid out in a window
+    /// as much smaller as it is shown larger, so its lines wrap to fit. The web view's own
+    /// `pageZoom` does not do that on visionOS: a page made for phones runs off the right edge, and
+    /// any other is scaled back to the size it was.
+    final class Holder: UIView {
+        var zoom = 1.0 {
+            didSet { if zoom != oldValue { setNeedsLayout() } }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            for view in subviews {
+                view.transform = CGAffineTransform(scaleX: zoom, y: zoom)
+                view.bounds.size = CGSize(width: bounds.width / zoom, height: bounds.height / zoom)
+                view.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            }
+        }
+    }
+
+    private func show(_ page: BrowserPage, in holder: Holder, context: Context) {
         holder.subviews.forEach { $0.removeFromSuperview() }
         let webView = page.webView
         webView.removeFromSuperview()
-        webView.frame = holder.bounds
-        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        holder.zoom = page.zoom
         holder.addSubview(webView)
         context.coordinator.page = page
     }

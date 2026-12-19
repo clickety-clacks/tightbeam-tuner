@@ -1,0 +1,49 @@
+{
+  "version": "1.0",
+  "build": 116,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "arrow.up.and.down",
+      "title": "Windows rise and sink faster",
+      "detail": "With both fists closed, raising or lowering them moves everything a third farther than before. Turning and spreading are unchanged.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "plus.magnifyingglass",
+      "title": "Zoom a web page with the keyboard",
+      "detail": "When the selected window is a web page, Command-plus and Command-minus zoom that page alone, and Command-0 puts it back. When a chat is selected, the keys zoom all chats, as before.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "speaker.wave.1",
+      "title": "Quieter sounds",
+      "detail": "Every sound effect except the flame is about half as loud.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Raise and lower everything with two fists and judge the speed. Touch a web page, press Command-plus and Command-minus, then do the same with a chat. Listen to the gather, the release, the taps and the list sounds: are they quiet enough, and can you still hear the lists next to the flame?",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only movement, page zoom and sounds on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

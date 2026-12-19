@@ -213,6 +213,9 @@ final class VisionAppModel {
     func startIfNeeded() {
         guard !started else { return }
         started = true
+#if DEBUG
+        UITestZoomKeys.start(model: self)
+#endif
         whatsNew = ReleaseNotes.takeUnseen(firstInstall: !store.connection.isComplete)
         if store.connection.isComplete {
             Task { await store.refresh() }
@@ -386,6 +389,7 @@ final class VisionAppModel {
     func browserPage(for request: BrowserWindowRequest) -> BrowserPage {
         if let page = browserPages[request.id] { return page }
         let page = BrowserPage(url: restoredPageURLs.removeValue(forKey: request.id) ?? request.url, history: browserHistory)
+        page.onInteraction = { [weak self] in self?.recordWindowInteraction(for: request.windowKey) }
         browserPages[request.id] = page
         browserPagesMade += 1
         return page
@@ -431,7 +435,25 @@ final class VisionAppModel {
         repliedFeed.markOpened(agentID)
     }
 
-    private func noteChatUse(_ agentID: String) {
+    /// The web page the keyboard zooms: in the Immersive Space the window used last, when that is a
+    /// page, and outside it the page on the right. Nil when a chat is selected instead.
+    private var selectedPage: BrowserPage? {
+        isImmersiveActive
+            ? openWindowKeysByRecentUse.first.flatMap(browserPage(forWindowKey:))
+            : shownPage.map(browserPage(for:))
+    }
+
+    /// Zooms the selected web page alone, or else every chat.
+    func changeZoom(_ change: ChatPageZoomChange) {
+        if let page = selectedPage {
+            page.changeZoom(change)
+        } else {
+            ChatWebView.Coordinator.changePageZoom(change)
+        }
+    }
+
+    /// Makes a window, by its key, the one used last, which is the selected one in the Immersive Space.
+    func noteChatUse(_ agentID: String) {
         guard chatUseOrder.first != agentID else { return }
         chatUseOrder.removeAll { $0 == agentID }
         chatUseOrder.insert(agentID, at: 0)

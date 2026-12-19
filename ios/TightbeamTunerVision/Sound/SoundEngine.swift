@@ -25,9 +25,9 @@ final class SoundEngine {
         self.output = output
     }
 
-    /// Plays a new take of `sound` once from `entity`, as a point source that stays on the entity.
-    /// `gain` scales it, for a source that is one of several sounding together. The task gives
-    /// the playback once the take has been rendered and has started.
+    /// Plays a new take of `sound` once from `entity`, as a point source that stays on the entity,
+    /// at the sound's volume. `gain` scales it, for a source that is one of several sounding
+    /// together. The task gives the playback once the take has been rendered and has started.
     @discardableResult
     func play(_ sound: TunerSound, on entity: Entity, gain: Double = 1) -> Task<AudioPlaybackController?, Never> {
         if let output {
@@ -37,7 +37,7 @@ final class SoundEngine {
         let seed = seeds.next()
         return Task {
             let samples = await Task.detached(priority: .userInitiated) {
-                SoundSynth.render(sound.patch, seed: seed, gain: gain)
+                Self.samples(of: sound, seed: seed, gain: gain)
             }.value
             return start(samples, of: sound, on: entity)
         }
@@ -45,7 +45,12 @@ final class SoundEngine {
 
     /// A new take of `sound`, as the buffer a play of it would play.
     func take(of sound: TunerSound, gain: Double = 1) -> AVAudioPCMBuffer? {
-        Self.buffer(SoundSynth.render(sound.patch, seed: seeds.next(), gain: gain))
+        Self.buffer(Self.samples(of: sound, seed: seeds.next(), gain: gain))
+    }
+
+    /// One take of `sound` at its volume, scaled by `gain`.
+    nonisolated static func samples(of sound: TunerSound, seed: UInt64, gain: Double) -> [Float] {
+        SoundSynth.render(sound.patch, seed: seed, gain: gain * SoundVolume.gain(for: sound.defaultVolume))
     }
 
     /// Mono, as spatial audio plays a source from a point.
@@ -72,7 +77,8 @@ final class SoundEngine {
                 entity.components.set(SpatialAudioComponent())
             }
             let playback = entity.playAudio(resource)
-            Self.log.notice("\(sound.rawValue, privacy: .public) from \(entity.name, privacy: .public), playing: \(playback.isPlaying, privacy: .public)")
+            let peak = 20 * log10(Double(samples.reduce(0) { max($0, abs($1)) }))
+            Self.log.notice("\(sound.rawValue, privacy: .public) from \(entity.name, privacy: .public), peak \(peak, format: .fixed(precision: 1), privacy: .public) dBFS, playing: \(playback.isPlaying, privacy: .public)")
             return playback
         } catch {
             Self.log.error("\(sound.rawValue, privacy: .public) did not play: \(error.localizedDescription, privacy: .public)")
