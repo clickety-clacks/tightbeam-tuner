@@ -48,7 +48,7 @@ struct VisionMainWindow: View {
             .navigationTitle("Agents")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Settings", systemImage: "gearshape") { model.showingSettings = true }
+                    Button("Settings", systemImage: "gearshape") { model.openSettings() }
                 }
             }
         } detail: {
