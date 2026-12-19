@@ -553,6 +553,10 @@ struct ImmersiveWorkspaceView: View {
     /// Saves where the open windows are now, in the space's coordinates, with their sizes.
     private func saveChatLayout() {
         guard rig.hasArrangedWindows else { return }
+        #if DEBUG
+        // The tests that run next start with their windows where they expect them.
+        if UITestGatherDrag.isOn { return }
+        #endif
         for window in turntableController.windows {
             if BrowserWindowRequest.isWindowKey(window.agentID) {
                 // A browser window closed a moment ago has nothing to save under.

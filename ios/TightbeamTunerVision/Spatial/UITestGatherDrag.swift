@@ -65,6 +65,7 @@ final class UITestGatherDrag {
     }
 
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_GATHER_DRAG"]
+    static var isOn: Bool { address != nil }
     /// How fast the pinching hand moves, in meters a second.
     private static let handSpeed: Float = 0.4
 
