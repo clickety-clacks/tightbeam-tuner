@@ -296,7 +296,12 @@ struct ImmersiveWorkspaceView: View {
             consumePendingFocusIfNeeded()
         }
         .onChange(of: model.isSettingsFloating) { _, isOpen in
-            if isOpen { rig.keyboardBeforeSettings.remember() } else { rig.keyboardBeforeSettings.giveBack() }
+            if isOpen {
+                rig.keyboardBeforeSettings.remember()
+            } else if model.isImmersiveActive {
+                // Settings also closes as the visit ends, when every field here lets go for good.
+                rig.keyboardBeforeSettings.giveBack()
+            }
         }
         // A window catching fire whumps from where it is in the room.
         .onChange(of: model.openChatFlameStates) { old, new in
@@ -359,6 +364,9 @@ struct ImmersiveWorkspaceView: View {
                     },
                     onExitImmersive: onExitImmersive,
                     onOpenSettings: { [model] in model.openSettings() },
+                    onTileRow: { [turntableController, trackingCoordinator] in
+                        turntableController.tileRow(headTransform: trackingCoordinator.headTransform)
+                    },
                     onRotateTurntableStep: { rotateTurntable(by: $0) },
                     onItemMotion: { [weak spotlightPanel] motion in
                         guard let spotlightPanel else { return }
@@ -401,12 +409,8 @@ struct ImmersiveWorkspaceView: View {
             rig.uiTestArmList.step(deltaTime: deltaTime, tracking: trackingCoordinator, on: rig.gatherBadgeRoot)
             rig.uiTestGatherDrag.holdHands(tracking: trackingCoordinator)
             rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
-            rig.uiTestReport.step(deltaTime: deltaTime) {
-                Dictionary(uniqueKeysWithValues: turntableController.windows.map { window in
-                    let place = turntableController.worldPosition(for: window)
-                    let size = rig.chatPanelStates[window.agentID]?.size ?? .zero
-                    return (window.agentID, [Double(place.x), Double(place.y), Double(place.z), size.width, size.height])
-                })
+            rig.uiTestReport.step(deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform) {
+                rig.chatPanelStates[$0]?.size ?? .zero
             }
             rig.uiTestControls.step(deltaTime: deltaTime) {
                 let head = HeadSpace.leveled(trackingCoordinator.headTransform).inverse
@@ -674,7 +678,7 @@ struct ImmersiveWorkspaceView: View {
         #else
         let palm = fist?.hand.palmCenter
         #endif
-        // The flags and tabs as drawn, so the circle round the fist never crosses one.
+        // The flags and tabs as drawn, so the circle round the fist runs beneath them.
         let flags = rig.indicatorEntities.compactMapValues { indicator -> SIMD2<Float>? in
             let size = indicator.model.flagSize
             guard size.width > 0 else { return nil }

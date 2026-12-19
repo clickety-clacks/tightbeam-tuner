@@ -383,9 +383,9 @@ struct ImmersiveIndicatorModel: Sendable {
     var items: [String: PeripheralIndicatorAnimator.Item] { animator.items }
 
     /// `head` is the level head; `windows` are in world space. `flags` is half
-    /// the angular size of each flag as drawn, so the circle never crosses a gathered flag. `fist`
-    /// is where a fist gathering the indicators is, in world space, if any, and `panels` everything that
-    /// could cover the gathered indicators, where it is drawn.
+    /// the angular size of each flag as drawn, so the gathered flags have room side by side and the
+    /// circle runs beneath them, never in front. `fist` is where a fist gathering the indicators is, in
+    /// world space, if any, and `panels` everything that could cover them, where it is drawn.
     mutating func step(
         deltaTime: Float,
         head: simd_float4x4,

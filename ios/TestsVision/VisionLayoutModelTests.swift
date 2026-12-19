@@ -862,4 +862,94 @@ final class VisionLayoutModelTests: XCTestCase {
         settle(controller, seconds: 1, head: up)
         for window in controller.windows { XCTAssertTrue(simd_length(window.localPosition).isFinite) }
     }
+
+    // MARK: - Tile Row
+
+    /// Any windows anywhere, with the turntable turned, pushed out and raised and the user turned and
+    /// standing elsewhere: those at about eye level end up evenly round the user, in order, clear of
+    /// each other, and the others stay. Nothing passes through the user's head on the way.
+    func testTileRowSpreadsTheWindowsAtEyeLevelEvenlyAroundTheUser() throws {
+        var generator = Seeded(state: 7)
+        func random(_ range: ClosedRange<Float>) -> Float { Float.random(in: range, using: &generator) }
+        func degrees(_ radians: Float) -> Float { radians * 180 / .pi }
+        for count in [1, 2, 3, 6, 11, 18] {
+            let name = "\(count) windows"
+            let ids = (0..<count).map { "w\($0)" } + ["high", "low"]
+            let controller = workspace(ids, head: self.head())
+            let head = self.head(SIMD3(random(-1...1), random(1.1...1.7), random(-1...1)), yaw: random(-3...3))
+            controller.turntableYaw = random(-3...3)
+            controller.targetYaw = controller.turntableYaw
+            controller.turntableOrigin = SIMD3(random(-1...1), 0, random(-1...1))
+            let eye = self.eye(controller, head)
+            for id in ids {
+                let elevation: Float = switch id {
+                case "high": 25
+                case "low": -25
+                default: random(-19...19)
+                }
+                controller.setSize(CGSize(width: CGFloat(random(400...1400)), height: CGFloat(random(400...1000))), for: id)
+                controller.moveWindow(
+                    agentID: id,
+                    toLocalPosition: eye + HeadSpace.point(at: SIMD2(random(-3.1...3.1), elevation * .pi / 180), distance: random(1.2...3)),
+                    headTransform: head
+                )
+            }
+            settle(controller, seconds: 0.5, head: head)
+            let ahead = SpatialTurntableController.headForwardAzimuth(from: head) + controller.turntableYaw
+            /// How far round to the right of where the user faces a point is.
+            func aside(_ point: SIMD3<Float>) -> Float {
+                SpatialTurntableController.shortestAngleDelta(from: ahead, to: SpatialTurntableController.horizontalAzimuth(of: point - eye))
+            }
+            func row() -> [SpatialChatWindow] {
+                controller.windows.filter { $0.agentID.hasPrefix("w") }.sorted { aside($0.localPosition) < aside($1.localPosition) }
+            }
+            let order = row().map(\.agentID), others = [try home(controller, "high"), try home(controller, "low")]
+            let distances = row().map { simd_distance($0.localPosition, eye) }
+
+            controller.tileRow(headTransform: head)
+            var nearest = Float.infinity
+            for _ in 0..<(2 * 90) {
+                controller.step(deltaTime: 1.0 / 90, headTransform: head)
+                for id in order { nearest = min(nearest, simd_distance(try drawn(controller, id).localPosition, eye)) }
+            }
+            XCTAssertGreaterThan(nearest, 0.6 * distances.min()!, "\(name): one passed through the user")
+            XCTAssertTrue(controller.takeLayoutChange(), "\(name): not saved")
+            XCTAssertEqual([try home(controller, "high"), try home(controller, "low")].map(\.localPosition), others.map(\.localPosition), name)
+
+            let tiled = row()
+            XCTAssertEqual(tiled.map(\.agentID), order, name)
+            let distance = simd_distance(tiled[0].localPosition, eye)
+            var edges: [(left: Float, right: Float)] = []
+            for window in tiled {
+                let quad = SpatialTurntableController.quad(of: window), middle = aside(quad.center)
+                let corners = quad.corners.map { SpatialTurntableController.shortestAngleDelta(from: middle, to: aside($0)) }
+                edges.append((middle + corners.min()!, middle + corners.max()!))
+                XCTAssertEqual(simd_distance(window.localPosition, eye), distance, accuracy: 0.001, name)
+                XCTAssertEqual(window.localPosition.y, tiled[0].localPosition.y, accuracy: 0.001, name)
+                XCTAssertGreaterThan(simd_dot(quad.normal, simd_normalize(eye - quad.center)), 0.9999, "\(name): L5")
+            }
+            let ends = edges[0].left + 2 * .pi - edges[count - 1].right
+            let gaps = zip(edges, edges.dropFirst()).map { $1.left - $0.right }, gap = gaps.first ?? ends
+            for other in gaps { XCTAssertEqual(degrees(other), degrees(gap), accuracy: 0.05, name) }
+            XCTAssertEqual(edges[0].left, -edges[count - 1].right, accuracy: 0.001, "\(name): not centered ahead")
+            XCTAssertGreaterThan(gap, SpatialTurntableController.tileRowSmallestGap - 0.001, name)
+            let span = edges[count - 1].right - edges[0].left + (count == 1 ? 0 : gap)
+            if count > 1, span > .pi + 0.001 {
+                XCTAssertEqual(gap, SpatialTurntableController.tileRowSmallestGap, accuracy: 0.001, "\(name): behind with room in front")
+            }
+            XCTAssertLessThan(span, 2 * .pi + 0.001, name)
+            let middleDistance = (distances.sorted()[(count - 1) / 2] + distances.sorted()[count / 2]) / 2
+            if span < 2 * .pi - 0.01 {
+                XCTAssertEqual(distance, middleDistance, accuracy: 0.001, name)
+            } else {
+                XCTAssertGreaterThan(distance, middleDistance, name)
+            }
+
+            // Once more changes nothing.
+            controller.tileRow(headTransform: head)
+            for window in tiled {
+                XCTAssertLessThan(simd_distance(try home(controller, window.agentID).localPosition, window.localPosition), 0.001, name)
+            }
+        }
+    }
 }
