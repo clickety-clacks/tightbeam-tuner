@@ -1,45 +1,5 @@
 import SwiftUI
 
-/// An outline between an indicator's pointer flag (`progress` 0) and a window's rounded rectangle
-/// (`progress` 1). The flag's point shortens to nothing and its sharp corners round, while its
-/// rounded end opens out into the window's two corners on that side.
-struct IndicatorMorphShape: Shape {
-    var progress: CGFloat
-    var pointsLeft: Bool
-    /// The flag's point length at `progress` 0, in the shape's own points.
-    var pointLength: CGFloat
-    /// The window's corner radius at `progress` 1.
-    var cornerRadius: CGFloat
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        let p = min(max(progress, 0), 1)
-        let half = min(rect.height, rect.width) / 2
-        let roundRadius = min(half + (cornerRadius - half) * p, half)
-        let pointRadius = min(cornerRadius * p, half)
-        let point = min(pointLength * (1 - p), max(rect.width - roundRadius, 0))
-        // Drawn pointing left; mirrored for a flag pointing right.
-        let tip = CGPoint(x: rect.minX, y: rect.midY)
-        let pointTop = CGPoint(x: rect.minX + point, y: rect.minY)
-        let pointBottom = CGPoint(x: rect.minX + point, y: rect.maxY)
-        let roundTop = CGPoint(x: rect.maxX, y: rect.minY)
-        let roundBottom = CGPoint(x: rect.maxX, y: rect.maxY)
-        var path = Path()
-        path.move(to: tip)
-        path.addArc(tangent1End: pointTop, tangent2End: roundTop, radius: pointRadius)
-        path.addArc(tangent1End: roundTop, tangent2End: roundBottom, radius: roundRadius)
-        path.addArc(tangent1End: roundBottom, tangent2End: pointBottom, radius: roundRadius)
-        path.addArc(tangent1End: pointBottom, tangent2End: tip, radius: pointRadius)
-        path.closeSubpath()
-        guard !pointsLeft else { return path }
-        return path.applying(CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: rect.minX + rect.maxX, ty: 0))
-    }
-}
-
 /// What a window looks like while it comes out of its indicator, drawn at the window's own size
 /// (the window entity is scaled down to the flag's width at the start): the window's content
 /// inside the morphing outline, under the flag's dark fill, edge and name, which fade out as
@@ -104,13 +64,13 @@ struct IndicatorMorphFrame<Outline: Shape, Look: View, Content: View>: View {
     }
 }
 
-extension IndicatorMorphFrame where Outline == IndicatorMorphShape, Look == PointerFlagMorphLook {
+extension IndicatorMorphFrame where Outline == PointerFlagShape, Look == PointerFlagMorphLook {
     /// A chat window growing out of its pointer flag.
     init(
         progress: Float,
         flagSize: CGSize,
         windowSize: CGSize,
-        pointsLeft: Bool,
+        direction: SIMD2<Float>,
         name: String,
         accent: Color,
         cornerRadius: CGFloat,
@@ -123,12 +83,7 @@ extension IndicatorMorphFrame where Outline == IndicatorMorphShape, Look == Poin
             windowSize: windowSize,
             isMorphing: isMorphing,
             outline: { scale in
-                IndicatorMorphShape(
-                    progress: CGFloat(progress),
-                    pointsLeft: pointsLeft,
-                    pointLength: PeripheralIndicatorBubble.pointLength * scale,
-                    cornerRadius: cornerRadius
-                )
+                PointerFlagShape(direction: direction, progress: CGFloat(progress), scale: scale, cornerRadius: cornerRadius)
             },
             look: { shape, scale in
                 PointerFlagMorphLook(shape: shape, scale: scale, name: name, accent: accent)
@@ -140,7 +95,7 @@ extension IndicatorMorphFrame where Outline == IndicatorMorphShape, Look == Poin
 
 /// A pointer flag's fill, edge and name, drawn `scale` times its size.
 struct PointerFlagMorphLook: View {
-    let shape: IndicatorMorphShape
+    let shape: PointerFlagShape
     let scale: CGFloat
     let name: String
     let accent: Color
@@ -149,13 +104,10 @@ struct PointerFlagMorphLook: View {
         ZStack {
             shape.fill(Color.black.opacity(0.62))
             shape.stroke(accent.opacity(0.75), lineWidth: 1.25 * scale)
-            // Where the indicator's name sits on its flag: the point side leaves room for the
-            // point, the rounded side follows its curve.
             Text(name)
                 .font(.system(size: 17 * scale, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-                .offset(x: (shape.pointsLeft ? 1 : -1) * (PeripheralIndicatorBubble.pointLength + 4 - 14) / 2 * scale)
         }
     }
 }

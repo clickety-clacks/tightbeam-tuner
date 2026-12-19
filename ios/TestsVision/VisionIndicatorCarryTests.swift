@@ -154,7 +154,8 @@ final class VisionIndicatorCarryTests: XCTestCase {
     /// the window coming out of it on the spring as the hand pulls it toward the middle, and the
     /// window put down. Each frame is a view of the user's field of view, 1.2 m wide at 1.1 m.
     func testRenderCarryFrames() throws {
-        let flag = CGSize(width: 150, height: 38)
+        // With room all round for the point.
+        let flag = CGSize(width: 190, height: 82)
         let window = CGSize(width: 680, height: 760)
         let fieldWidth: CGFloat = 900
         let pointsPerFieldPoint = fieldWidth / 1.2 / CGFloat(IndicatorCarryMath.pointsPerMeter)
@@ -187,7 +188,7 @@ final class VisionIndicatorCarryTests: XCTestCase {
                     progress: progress,
                     flagSize: flag,
                     windowSize: window,
-                    pointsLeft: true,
+                    direction: simd_normalize(SIMD2(-1, 0.6)),
                     name: "Release deliverator",
                     accent: PeripheralIndicatorBubble.accentColor(for: .working),
                     cornerRadius: 28
