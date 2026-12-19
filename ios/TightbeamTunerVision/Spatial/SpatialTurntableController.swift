@@ -203,9 +203,11 @@ final class SpatialTurntableController {
     /// pull (natural logarithm of the scale of every window's distance from the head) and the lift
     /// (meters up).
     typealias Motion = SIMD3<Float>
-    /// How fast the turntable still turns, pushes and lifts after the fists let go, per second,
-    /// slowing to a stop like a flicked scroll view. Zero when not coasting.
+    /// How fast the turntable still turns and pushes after the fists let go, per second, slowing to a
+    /// stop like a flicked scroll view. Zero when not coasting. It never lifts: `paging` does.
     private(set) var coast: Motion = .zero
+    /// The rows on their way to rest with one at head height after the fists let go.
+    private(set) var paging: RowPaging?
     /// The turn's share of the coast, in radians per second about +Y.
     var coastAngularVelocity: Float { coast.x }
     /// How fast a coast slows, per second: iOS's normal scroll deceleration rate of 0.998 per
@@ -386,6 +388,7 @@ final class SpatialTurntableController {
         recenterOrigin(toHeadTransform: headTransform)
         // Nothing still moving from an earlier visit.
         coast = .zero
+        paging = nil
         buttonTurn = (0, 0)
         isAnimatingFocus = false
         windows = []
@@ -627,6 +630,17 @@ final class SpatialTurntableController {
         buttonTurn.remaining += deltaYaw
     }
 
+    /// Ends a two-fist move at once: the rows go straight to where they were going to rest, and the
+    /// windows are drawn springing there.
+    func finishPaging() {
+        guard let rise = paging?.finish() else { return }
+        paging = nil
+        for index in windows.indices where windows[index].activity == .resting {
+            windows[index].localPosition.y += rise
+            if windows[index].hasCustomPlacement { savedCustomPlacements[windows[index].agentID] = windows[index].localPosition }
+        }
+    }
+
     /// Stops a coast, and a turn from the rotate buttons, where they are.
     func stopTurning() {
         coast = .zero
@@ -664,6 +678,7 @@ final class SpatialTurntableController {
         isTurntableGrabbed = true
         isAnimatingFocus = false
         coast = .zero
+        paging = nil
         buttonTurn = (0, 0)
         targetYaw = turntableYaw
         grabSpring = TwoHandGrabSpring()
@@ -687,13 +702,16 @@ final class SpatialTurntableController {
         latestHeadTransform = headTransform
     }
 
-    /// Lets go of the turntable. It keeps turning, pushing and lifting at the speed its spring was
-    /// moving, coasting and slowing to a stop, so it carries on from where it was without a jump.
+    /// Lets go of the turntable. It keeps turning and pushing at the speed its spring was moving,
+    /// coasting and slowing to a stop, and the rows go on by at the speed they were until one rests at
+    /// head height, so it all carries on from where it was without a jump.
     func endTwoHandGrab() {
         guard isTurntableGrabbed else { return }
         isTurntableGrabbed = false
         grabStart = nil
-        coast = Self.stillMoving(grabSpring.velocity)
+        coast = Self.stillMoving(Motion(grabSpring.velocity.x, grabSpring.velocity.y, 0))
+        let eye = localEyePoint(from: latestHeadTransform)
+        paging = RowPaging(rows: rows(around: eye).map { $0.height - eye.y }, velocity: grabSpring.velocity.z)
     }
 
     /// `velocity` with each part that has come to rest at zero.
@@ -778,7 +796,7 @@ final class SpatialTurntableController {
 
     /// True while the fists, a coast, the rotate buttons or a swing to the front move the turntable.
     var isTurntableManipulated: Bool {
-        isTurntableGrabbed || coast != .zero || isAnimatingFocus || buttonTurn != (0, 0)
+        isTurntableGrabbed || coast != .zero || paging != nil || isAnimatingFocus || buttonTurn != (0, 0)
     }
 
     private func stepTurntable(deltaTime: Float) {
@@ -788,6 +806,9 @@ final class SpatialTurntableController {
         guard !isTurntableGrabbed else { return }
         if coast != .zero {
             stepCoast(deltaTime: deltaTime)
+        }
+        if paging != nil {
+            stepPaging(deltaTime: deltaTime)
         }
         if buttonTurn != (0, 0) {
             stepButtonTurn(deltaTime: deltaTime)
@@ -837,10 +858,18 @@ final class SpatialTurntableController {
         let motion = coast * ((1 - decay) / k)
         coast = Self.stillMoving(coast * decay)
         turn(by: motion.x, about: Self.floorPoint(below: latestHeadTransform))
-        guard motion.y != 0 || motion.z != 0 else { return }
+        guard motion.y != 0 else { return }
+        paging?.scale(by: exp(motion.y))
         let head = latestHeadTransform.columns.3
         let localHead = Self.localPoint(SIMD3(head.x, head.y, head.z), in: turntableWorldTransform)
-        moveContents { localHead + ($0.localPosition - localHead) * exp(motion.y) + SIMD3(0, motion.z, 0) }
+        moveContents { localHead + ($0.localPosition - localHead) * exp(motion.y) }
+    }
+
+    /// Moves the rows on by `deltaTime`, on their way to rest with one at head height.
+    private func stepPaging(deltaTime: Float) {
+        guard let rise = paging?.step(deltaTime: deltaTime) else { return }
+        moveContents { $0.localPosition + SIMD3(0, rise, 0) }
+        if paging?.isAtRest == true { paging = nil }
     }
 
     // MARK: - Spotlight HUD Head-Space Offset

@@ -715,7 +715,7 @@ final class VisionLayoutModelTests: XCTestCase {
                        SpatialTurntableController.headClearance, accuracy: 1e-3)
     }
 
-    func testRaisingTheFistsLiftsEverythingAndItCoastsOnRelease() throws {
+    func testRaisingTheFistsLiftsEverythingAndTheRowComesBackToHeadHeight() throws {
         let head = self.head()
         let controller = workspace(["a", "b", "c"], head: head)
         let before = try ["a", "b", "c"].map { try home(controller, $0).localPosition }
@@ -729,16 +729,51 @@ final class VisionLayoutModelTests: XCTestCase {
         for (id, start) in zip(["a", "b", "c"], before) {
             XCTAssertEqual(simd_distance(try home(controller, id).localPosition, start + SIMD3(0, 0.3, 0)), 0, accuracy: 1e-3)
         }
+        // Let go, the only row springs back.
         controller.endTwoHandGrab()
-
-        // Let go while lowering: it goes on down, then rests.
-        flick(controller, lift: -0.8, head: head)
-        let released = try home(controller, "a").localPosition.y
-        XCTAssertEqual(controller.coast.z, -0.8, accuracy: 0.05)
+        controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        XCTAssertEqual(try home(controller, "a").localPosition.y - before[0].y, 0.3, accuracy: 0.01, "no jump")
         settle(controller, head: head)
-        XCTAssertEqual(controller.coast, .zero)
-        XCTAssertEqual(try home(controller, "a").localPosition.y - released,
-                       -0.8 / SpatialTurntableController.coastDecelerationPerSecond, accuracy: 0.03)
+        for (id, start) in zip(["a", "b", "c"], before) {
+            XCTAssertEqual(simd_distance(try home(controller, id).localPosition, start), 0, accuracy: 1e-3)
+        }
+        XCTAssertFalse(controller.isTurntableManipulated)
+    }
+
+    /// Let go at a speed, the rows go by like the Price Is Right wheel: too slow to push one past, it
+    /// falls back; faster, one or several go by; and at the last one they bounce.
+    func testAFlickPushesAsManyRowsPastAsItsSpeedCarriesIt() throws {
+        for (speed, passed) in [(Float(0), 0), (0.6, 0), (1.3, 1), (1.9, 2), (6, 3), (-0.6, 0), (-3, 0)] {
+            let head = self.head(), ids = ["top", "topToo", "second", "third", "bottom"]
+            let heights: [Float] = [0.05, -0.05, -0.7, -1.4, -2.1]
+            let controller = workspace(ids, head: head), eye = self.eye(controller, head)
+            for (index, id) in ids.enumerated() {
+                let place = SpatialTurntableController.arcPosition(azimuth: Float(index), radius: 1.55, height: heights[index])
+                controller.moveWindow(agentID: id, toLocalPosition: eye + place, headTransform: head)
+            }
+            // Dropping windows moves nothing.
+            settle(controller, seconds: 1, head: head)
+            XCTAssertEqual(try home(controller, "top").localPosition.y, eye.y + 0.05, accuracy: 1e-5)
+
+            flick(controller, lift: speed, head: head)
+            var last = try home(controller, "top").localPosition.y, highest = last
+            let moved = last - eye.y - 0.05
+            for frame in 0..<(6 * 90) {
+                controller.step(deltaTime: 1.0 / 90, headTransform: head)
+                let now = try home(controller, "top").localPosition.y
+                if frame == 0 { XCTAssertEqual((now - last) * 90, speed, accuracy: 0.1 + 0.1 * abs(speed), "goes on as it was going") }
+                (last, highest) = (now, max(highest, now))
+            }
+            XCTAssertFalse(controller.isTurntableManipulated, "at rest")
+            print("\(speed) m/s after \(moved) m: \(last - eye.y - 0.05) m up, \(highest - eye.y - 0.05) at most")
+            if speed > 0, passed < 3 { XCTAssertGreaterThan(highest - last, 0.02, "\(speed): it did not go on and fall back") }
+            // The whole row is at head height, its windows as far apart as they were.
+            for (id, height) in zip(ids, heights) {
+                XCTAssertEqual(try home(controller, id).localPosition.y, eye.y + height + 0.7 * Float(passed), accuracy: 1e-3, "\(speed): \(id)")
+            }
+            let row = try XCTUnwrap(controller.currentRow(eye: eye))
+            XCTAssertEqual(row.height, eye.y, accuracy: 1e-3)
+        }
     }
 
     func testTheGestureLiftsAThirdFartherThanBothFistsRise() {

@@ -77,6 +77,91 @@ struct SpatialRow: Equatable, Sendable {
     }
 }
 
+/// The rows going by head height once two fists let go of them, like the Price Is Right wheel. Each
+/// row pulls itself to head height, so it takes speed to push one past: with enough, the rows go by
+/// one after another, slowing, and without it the row that was going falls back. The last row either
+/// way has none behind it to go on to, and bounces. It always ends with a row at head height.
+struct RowPaging: Equatable, Sendable {
+    /// How fast the rows slow as they go by, per second.
+    static let drag: Float = 1
+    /// How hard a row going by pulls itself to head height: the natural frequency of that spring, in
+    /// radians per second. With rows 0.7 m apart it takes 1 m/s to push one past, 1.7 for two and
+    /// 2.4 for three; the fists move three quarters as fast as the rows.
+    static let pull: Float = 2
+    /// The natural frequency, in radians per second, of the spring that brings the row it ends on to
+    /// head height once it can go no further.
+    static let settleStiffness: Float = 5
+
+    /// How far above the eyes each row is, in meters, lowest first.
+    private(set) var rows: [Float]
+    /// How fast they all rise, in meters per second.
+    private(set) var velocity: Float
+    /// The row that comes to head height, once there is no pushing past it.
+    private var ending: Int?
+
+    /// Nil without any rows. `rows` need not be near head height.
+    init?(rows: [Float], velocity: Float) {
+        guard !rows.isEmpty else { return nil }
+        self.rows = rows
+        self.velocity = velocity
+    }
+
+    /// The row at head height, or nearest to it.
+    private var current: Int { rows.indices.min { abs(rows[$0]) < abs(rows[$1]) }! }
+
+    /// The row that ends at head height if the rows cannot pass it as they go now.
+    private var stopping: Int? {
+        let current = current, above = rows[current]
+        // As the rows rise, the next one down comes to head height.
+        let next = velocity > 0 ? current - 1 : current + 1
+        guard velocity != 0, rows.indices.contains(next) else { return current }
+        // On its way away from head height, it goes as far as its speed takes it before it falls back.
+        guard above * velocity < 0 else { return nil }
+        // On its way there: with the speed it would arrive with, could it get halfway to the next?
+        let halfway = (rows[current] - rows[next]) / 2
+        return velocity * velocity + Self.pull * Self.pull * (above * above - halfway * halfway) > 0 ? nil : current
+    }
+
+    /// Pushes or pulls the rows `scale` times as far from the eyes.
+    mutating func scale(by scale: Float) { rows = rows.map { $0 * scale } }
+
+    /// Moves on by `deltaTime` and returns how far everything rose. At rest, and over, once `isAtRest`.
+    mutating func step(deltaTime: Float) -> Float {
+        let start = rows[0]
+        var remaining = deltaTime
+        while remaining > 0, !isAtRest {
+            let dt = min(remaining, 1.0 / 240)
+            remaining -= dt
+            if ending == nil { ending = stopping }
+            let row = ending ?? current
+            var above = rows[row]
+            if ending != nil {
+                LayoutSpring.step(&above, &velocity, toward: 0, omega: Self.settleStiffness, deltaTime: dt)
+                if abs(above) < 0.0005, abs(velocity) < 0.0005 { (above, velocity) = (0, 0) }
+            } else {
+                let direction = velocity
+                velocity -= (Self.pull * Self.pull * above + Self.drag * velocity) * dt
+                above += velocity * dt
+                // It has gone as far as it could, and falls back.
+                if velocity * direction <= 0 { ending = row }
+            }
+            let rise = above - rows[row]
+            for index in rows.indices where index != row { rows[index] += rise }
+            rows[row] = above
+        }
+        return rows[0] - start
+    }
+
+    var isAtRest: Bool { ending.map { rows[$0] == 0 && velocity == 0 } ?? false }
+
+    /// Goes straight to where it ends, and returns how far everything rose.
+    mutating func finish() -> Float {
+        var rise: Float = 0
+        while !isAtRest { rise += step(deltaTime: 0.1) }
+        return rise
+    }
+}
+
 extension SpatialTurntableController {
     /// Natural frequency of every window's spring, in radians per second: Scottland's ease of 0.18
     /// of the way per 60 Hz tick, as a rate.
@@ -531,6 +616,7 @@ extension SpatialTurntableController {
     /// saved, and the windows spring there.
     func tileRow(headTransform: simd_float4x4) {
         stopTurning()
+        finishPaging()
         // Around where the head will be on the turntable once any swing to the front has ended.
         let yaw = isAnimatingFocus ? targetYaw : turntableYaw
         let frame = Self.worldTransform(yaw: yaw, origin: isAnimatingFocus ? targetOrigin : turntableOrigin)
