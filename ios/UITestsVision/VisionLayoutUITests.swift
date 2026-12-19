@@ -190,7 +190,7 @@ final class VisionLayoutUITests: XCTestCase {
         }
 
         launchTileRow(chats: (0..<11).map {
-            Left(azimuth: Double($0 % 6) * 14 - 40, elevation: $0 < 6 ? 5 : -8, distance: 1.4 + Double($0 % 4) * 0.15)
+            Left(azimuth: Double($0 % 6) * 14 - ($0 < 6 ? 40 : 35), elevation: $0 < 6 ? 5 : -8, distance: 1.4 + Double($0 % 4) * 0.15)
         }, around: eye)
         try checkTileRow("too many for the semicircle", inRow: 11)
 
