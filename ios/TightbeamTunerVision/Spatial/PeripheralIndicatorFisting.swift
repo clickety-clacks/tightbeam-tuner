@@ -12,8 +12,9 @@ import simd
 ///   after the turntable lets go does not form a ring until it opens and closes again.
 /// - A hand that showed the arm list within `armListGrace` before closing does not form a ring
 ///   until it opens and closes again.
-/// - Dragging a window lets the ring go, except a window carried out of one of the ring's own
-///   indicators by a long pinch: the ring stays round the fist until the fist opens.
+/// - Dragging a window, or carrying one out of one of the ring's own indicators by a long pinch,
+///   keeps the ring, round the fist until the fist opens. Resizing a window lets it go, and no new
+///   ring forms while a window is being moved or resized.
 struct FistingGesture: Sendable {
     /// How long one fist must be held, with the other hand open, before the ring forms.
     static let holdDuration: TimeInterval = 0.25
@@ -44,13 +45,15 @@ struct FistingGesture: Sendable {
     }
 
     /// Evaluates one frame and returns the fist holding the ring, or nil when there is none.
+    /// `isDraggingWindow` is whether a hand has a window in any way, and `keepsRing` whether a ring
+    /// already formed stays while it does: when it is dragging or carrying the window.
     mutating func update(
         left: HandJointSample?,
         right: HandJointSample?,
         armListHand: HandSide?,
         isTurntableGrabbed: Bool,
         isDraggingWindow: Bool,
-        isCarryingFromIndicator: Bool = false,
+        keepsRing: Bool = false,
         timestamp: TimeInterval
     ) -> (side: HandSide, hand: HandJointSample)? {
         if let armListHand { armListLastShown[armListHand] = timestamp }
@@ -64,9 +67,9 @@ struct FistingGesture: Sendable {
         }
         wasClosed = Set(closed.keys)
 
-        // Two fists are the turntable's. A window carried out of the ring keeps the ring.
-        let carryKeepsRing = isCarryingFromIndicator && engagedHand != nil
-        if isTurntableGrabbed || closed.count == 2 || (isDraggingWindow && !carryKeepsRing) {
+        // Two fists are the turntable's. A window dragged or carried during a gather keeps the ring.
+        let ringStays = keepsRing && engagedHand != nil
+        if isTurntableGrabbed || closed.count == 2 || (isDraggingWindow && !ringStays) {
             engagedHand = nil
             candidate = nil
             ignoredUntilOpen.formUnion(closed.keys)

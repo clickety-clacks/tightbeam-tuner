@@ -1,0 +1,175 @@
+#if DEBUG
+import Foundation
+import RealityKit
+import simd
+
+/// Stands in for the hands in a UI test that drags windows during a gather, since the simulator
+/// tracks none and a UI test's own taps do not reach the Immersive Space, and tells the test where
+/// things are, since the space's panels are not exposed to it. With `TUNER_UITEST_GATHER_DRAG` set
+/// to an address, the app asks for it five times a second with a `Report` in the query's `state`,
+/// and the answer is the `Hands` to hold.
+///
+/// The fist goes through the same gesture as a tracked one. The pinch lands on the nearest thing in
+/// the scene that a line from the eye through its place on the window meets, as a look and pinch
+/// does, and drags it through the same code. Like a real one, it lasts only as long as what it
+/// landed on.
+@MainActor
+final class UITestGatherDrag {
+    struct Hands: Codable, Equatable {
+        struct Pinch: Codable, Equatable {
+            /// The window it aims at, and where on it from its center, in meters.
+            var window: String
+            var at: [Float]
+            /// How far the hand has gone since, in meters in the space.
+            var moved: [Float]
+        }
+
+        /// Whether the left hand is a closed fist.
+        var fist = false
+        /// The right hand's pinch, while it lasts.
+        var pinch: Pinch?
+    }
+
+    struct Report: Codable {
+        struct Window: Codable {
+            var key: String
+            /// Where its center is in the space, in meters.
+            var position: [Float]
+            var isDragged: Bool
+            var opacity: Float
+            /// Whether a pinch on its content lands on something in front of it.
+            var isCovered: Bool
+        }
+
+        struct Flag: Codable {
+            var name: String
+            var position: [Float]
+            /// How far from the eye its center is, and the nearest thing to pinch on the same line
+            /// besides the flags, in meters.
+            var distance: Float
+            var nextDistance: Float?
+        }
+
+        var eye: [Float]
+        var isGathering: Bool
+        var windows: [Window]
+        var flags: [Flag]
+        /// What the pinch landed on, while it lasts.
+        var pinched: String?
+    }
+
+    enum PinchEvent {
+        /// Where the pinch began and is now, in the space.
+        case moved(entity: Entity, agentID: String, start: SIMD3<Float>, current: SIMD3<Float>)
+        case ended
+    }
+
+    private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_GATHER_DRAG"]
+    static var isOn: Bool { address != nil }
+    /// How fast the pinching hand moves, in meters a second.
+    private static let handSpeed: Float = 0.4
+
+    private var hands = Hands()
+    private var untilReport: Float = 0
+    private var isPinching = false
+    private var landed: (entity: Entity, agentID: String, point: SIMD3<Float>)?
+    private var moved: SIMD3<Float> = .zero
+
+    /// The left fist, low and to the left in front of `head`, while the test holds it closed.
+    func fist(head: simd_float4x4) -> HandJointSample? {
+        guard hands.fist else { return nil }
+        func world(_ x: Float, _ y: Float, _ z: Float) -> SIMD3<Float> {
+            let point = head * SIMD4(x, y, z, 1)
+            return SIMD3(point.x, point.y, point.z)
+        }
+        let palm = world(-0.16, -0.2, -0.45), knuckle = world(-0.16, -0.2, -0.5)
+        return HandJointSample(
+            wrist: world(-0.16, -0.2, -0.4), palmCenter: palm,
+            indexKnuckle: knuckle, indexTip: palm, middleKnuckle: knuckle, middleTip: palm,
+            ringKnuckle: knuckle, ringTip: palm, littleKnuckle: knuckle, littleTip: palm
+        )
+    }
+
+    /// What the pinch does this frame.
+    func pinch(deltaTime: Float, head: simd_float4x4, windows: [String: Entity]) -> PinchEvent? {
+        guard let pinch = hands.pinch else {
+            isPinching = false
+            return end()
+        }
+        if !isPinching {
+            isPinching = true
+            moved = .zero
+            if let window = windows[pinch.window] {
+                let aim = window.convert(position: SIMD3(pinch.at[0], pinch.at[1], 0), to: nil)
+                if let hit = Self.targets(from: Self.eye(head), through: aim, in: window.scene).first,
+                   case .chatWindow(let agentID) = hit.entity.components[SpatialDragTargetComponent.self]?.role {
+                    landed = (hit.entity, agentID, hit.position)
+                }
+            }
+        }
+        guard let landed else { return nil }
+        guard landed.entity.isActive else { return end() }
+        let left = SIMD3(pinch.moved[0], pinch.moved[1], pinch.moved[2]) - moved
+        let step = Self.handSpeed * deltaTime
+        moved += simd_length(left) > step ? simd_normalize(left) * step : left
+        return .moved(entity: landed.entity, agentID: landed.agentID, start: landed.point, current: landed.point + moved)
+    }
+
+    private func end() -> PinchEvent? {
+        guard landed != nil else { return nil }
+        landed = nil
+        return .ended
+    }
+
+    func report(
+        deltaTime: Float, head: simd_float4x4, isGathering: Bool,
+        turntable: SpatialTurntableController, windows: [String: Entity], indicators: [String: Entity]
+    ) {
+        guard let address = Self.address else { return }
+        untilReport -= deltaTime
+        guard untilReport <= 0 else { return }
+        untilReport = 0.2
+        func array(_ point: SIMD3<Float>) -> [Float] { [point.x, point.y, point.z] }
+        let eye = Self.eye(head)
+        let report = Report(
+            eye: array(eye), isGathering: isGathering,
+            windows: turntable.windows.compactMap { window in
+                guard let entity = windows[window.agentID] else { return nil }
+                let position = entity.position(relativeTo: nil)
+                return Report.Window(
+                    key: window.agentID, position: array(position), isDragged: window.activity == .dragging,
+                    opacity: entity.components[OpacityComponent.self]?.opacity ?? 1,
+                    isCovered: !Self.targets(from: eye, through: position, in: entity.scene).isEmpty
+                )
+            },
+            flags: indicators.map { name, entity in
+                let position = entity.position(relativeTo: nil)
+                return Report.Flag(
+                    name: name, position: array(position), distance: simd_distance(eye, position),
+                    nextDistance: Self.targets(from: eye, through: position, in: entity.scene).first?.distance
+                )
+            },
+            pinched: landed?.entity.name
+        )
+        guard let state = try? JSONEncoder().encode(report), var components = URLComponents(string: address) else { return }
+        components.queryItems = [URLQueryItem(name: "state", value: String(decoding: state, as: UTF8.self))]
+        guard let url = components.url else { return }
+        Task {
+            guard let (answer, _) = try? await URLSession.shared.data(from: url),
+                  let hands = try? JSONDecoder().decode(Hands.self, from: answer) else { return }
+            self.hands = hands
+        }
+    }
+
+    private static func eye(_ head: simd_float4x4) -> SIMD3<Float> {
+        SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
+    }
+
+    /// What can be pinched along the line from `eye` through `point`, nearest first.
+    private static func targets(from eye: SIMD3<Float>, through point: SIMD3<Float>, in scene: RealityKit.Scene?) -> [CollisionCastHit] {
+        (scene?.raycast(from: eye, to: eye + simd_normalize(point - eye) * 5, query: .all) ?? [])
+            .filter { $0.entity.components.has(InputTargetComponent.self) }
+            .sorted { $0.distance < $1.distance }
+    }
+}
+#endif
