@@ -28,10 +28,10 @@ final class VisionSoundVolumeUITests: XCTestCase {
         var left: [String: String] = [:]
         for (index, title) in Self.sliders.enumerated() {
             let slider = try slider(title)
-            slider.adjust(toNormalizedSliderPosition: 0.9)
+            drag(slider, to: 0.9)
             let high = try XCTUnwrap(slider.value as? String)
             // Each is left somewhere different, low on its track.
-            slider.adjust(toNormalizedSliderPosition: 0.1 + 0.05 * CGFloat(index))
+            drag(slider, to: 0.1 + 0.05 * CGFloat(index))
             let low = try XCTUnwrap(slider.value as? String)
             XCTAssertGreaterThan(try percent(high), try percent(low) + 20, "\(title) did not move")
             left[title] = low
@@ -65,6 +65,14 @@ final class VisionSoundVolumeUITests: XCTestCase {
         }
         XCTAssertTrue(slider.exists, "No slider for \(title)")
         return slider
+    }
+
+    /// Drags the slider's knob, as a hand does. `adjust(toNormalizedSliderPosition:)` finds no track
+    /// to move along on visionOS.
+    private func drag(_ slider: XCUIElement, to position: CGFloat) {
+        slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
+            .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: position, dy: 0.5)))
     }
 
     private func percent(_ value: String) throws -> Double {
