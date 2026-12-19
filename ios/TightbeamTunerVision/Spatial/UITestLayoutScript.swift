@@ -6,7 +6,7 @@ import simd
 /// simulator tracks no hands and does not expose the space's panels to UI tests. Launched with
 /// `TUNER_UITEST_LAYOUT_PAGE` set to a page's address, the space opens that page in a window, turns
 /// the turntable with two fists, and drags the page over a neighbour, stops there, goes on past it
-/// and back. Then the fists raise and flick the turntable outward, and the page goes over a
+/// and back. Then the fists raise and lower the turntable and flick it outward, and the page goes over a
 /// neighbour again, far out. The fists go through the same gesture as tracked ones. At the end it
 /// tells the test what the neighbours did, by asking the page's server for `report` with the
 /// measurements in its query.
@@ -44,7 +44,7 @@ struct UITestLayoutScript {
         case ..<12.5: return .nothing
         case ..<21: return dragging(time - 12.5)
         case ..<23: return .letGo
-        case ..<26.5: return fists(turn: 0, lift: 0.2 * ramp(24, 25, time), spread: exp(1.2 * max(time - 26, 0)))
+        case ..<26.5: return fists(turn: 0, lift: 0.25 * ramp(23.5, 24.5, time) - 0.2 * ramp(24.7, 25.7, time), spread: exp(1.2 * max(time - 26, 0)))
         case ..<30: return .nothing
         case ..<38.5: return dragging(time - 30)
         case ..<40.5: return .letGo

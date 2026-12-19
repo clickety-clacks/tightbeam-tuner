@@ -555,11 +555,12 @@ struct ImmersiveWorkspaceView: View {
         SpatialTurntableController.orientation(of: window)
     }
 
-    /// Saves where the open windows are now, in the space's coordinates, with their sizes.
+    /// Saves the open windows' own places, in the space's coordinates, with their sizes: not where
+    /// one is drawn while it peeks, nor where a hand has one it is carrying out of its indicator.
     private func saveChatLayout() {
         guard rig.hasArrangedWindows else { return }
         rig.browserLayout = rig.browserLayout.filter { !BrowserWindowRequest.isWindowKey($0.key) }
-        for window in turntableController.windows {
+        for window in turntableController.windows.map(\.restingWindow) {
             if BrowserWindowRequest.isWindowKey(window.agentID) {
                 // A browser window closed a moment ago has nothing to save under.
                 guard let request = model.browserRequest(forWindowKey: window.agentID) else { continue }

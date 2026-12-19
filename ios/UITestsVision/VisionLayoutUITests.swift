@@ -3,7 +3,7 @@ import XCTest
 /// The Immersive Space's layout in the running app: a page's window opens in front, popping in as
 /// the window it covers moves aside; two fists turn the turntable; and the page is dragged over a
 /// neighbour, which peeks out beside it, rests while the page does, moves on as it does, and springs
-/// back when it leaves. The fists then raise and flick everything outward, and the page is dragged
+/// back when it leaves. The fists then raise and lower everything and flick it outward, and the page is dragged
 /// over a neighbour again, far out. The Immersive Space's panels are not exposed to UI tests, so the
 /// app plays the hands itself (`UITestLayoutScript`) and reports where it drew the neighbours. A UI
 /// test's screenshots are blank on visionOS: to see the layout move, record the simulator with
