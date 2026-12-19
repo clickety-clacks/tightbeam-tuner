@@ -41,7 +41,8 @@ private final class ImmersiveChatPanelState {
 
 /// Where each window was left in the Immersive Space, kept across visits and launches: its center
 /// in the space's own coordinates (the space starts where the user stands) and its size. Chat
-/// windows are kept by agent, browser windows by the address they were opened with.
+/// windows are kept by agent, browser windows by the address they were opened with, and while
+/// they are open also by their own key, so two with one address each keep their place.
 private enum ImmersiveChatLayoutStore {
     struct Placement {
         var position: SIMD3<Float>
@@ -103,6 +104,9 @@ private final class ImmersiveSceneRig {
     /// Windows drawn as coming out of their indicator at the last frame.
     var windowsWithCarryLook: Set<String> = []
     let spotlightContainer = Entity()
+    #if DEBUG
+    var uiTestReport = UITestWindowReport()
+    #endif
     /// Kept after a window closes, so a chat reopened in the same visit keeps its size.
     var chatPanelStates: [String: ImmersiveChatPanelState] = [:]
     var indicatorEntities: [String: IndicatorEntity] = [:]
@@ -279,6 +283,8 @@ struct ImmersiveWorkspaceView: View {
                 headTransform: trackingCoordinator.headTransform
             )
             syncChatPanelEntities()
+            // A window just opened keeps the place it was given.
+            saveChatLayout()
         }
         .onChange(of: model.pendingFocusAgentID) { _, _ in
             consumePendingFocusIfNeeded()
@@ -380,6 +386,17 @@ struct ImmersiveWorkspaceView: View {
     // MARK: - Frame Update Loop
 
     private func handleFrameUpdate(deltaTime: Float) {
+        #if DEBUG
+        if rig.hasArrangedWindows {
+            rig.uiTestReport.step(deltaTime: deltaTime) {
+                Dictionary(uniqueKeysWithValues: turntableController.windows.map { window in
+                    let place = turntableController.worldPosition(for: window)
+                    let size = rig.chatPanelStates[window.agentID]?.size ?? .zero
+                    return (window.agentID, [Double(place.x), Double(place.y), Double(place.z), size.width, size.height])
+                })
+            }
+        }
+        #endif
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand
         trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
 
@@ -518,6 +535,8 @@ struct ImmersiveWorkspaceView: View {
         model.pendingFocusAgentID = nil
         rig.hasArrangedWindows = true
         syncChatPanelEntities()
+        // Windows that had no saved place keep the one they were just given.
+        saveChatLayout()
     }
 
     private func applySceneTransforms() {
@@ -557,14 +576,17 @@ struct ImmersiveWorkspaceView: View {
         // The tests that run next start with their windows where they expect them.
         if UITestGatherDrag.isOn { return }
         #endif
+        rig.browserLayout = rig.browserLayout.filter { !BrowserWindowRequest.isWindowKey($0.key) }
         for window in turntableController.windows {
             if BrowserWindowRequest.isWindowKey(window.agentID) {
                 // A browser window closed a moment ago has nothing to save under.
                 guard let request = model.browserRequest(forWindowKey: window.agentID) else { continue }
-                rig.browserLayout[request.url.absoluteString] = ImmersiveChatLayoutStore.Placement(
+                let placement = ImmersiveChatLayoutStore.Placement(
                     position: turntableController.worldPosition(for: window),
                     size: rig.chatPanelStates[window.agentID]?.size ?? Self.browserWindowSize
                 )
+                rig.browserLayout[request.url.absoluteString] = placement
+                rig.browserLayout[request.windowKey] = placement
             } else {
                 rig.chatLayout[window.agentID] = ImmersiveChatLayoutStore.Placement(
                     position: turntableController.worldPosition(for: window),
@@ -1195,9 +1217,10 @@ struct ImmersiveWorkspaceView: View {
         layOutChatWindowControls(in: container, agentID: agentID, size: state.size)
     }
 
-    /// Where a browser window opened with the same address was left, unless another window with
-    /// that address is open already, in which case this one opens like a new window.
+    /// Where this browser window was left, or one opened with the same address, unless another
+    /// window with that address is open already, in which case this one opens like a new window.
     private func savedPlacement(of request: BrowserWindowRequest) -> ImmersiveChatLayoutStore.Placement? {
+        if let own = rig.browserLayout[request.windowKey] { return own }
         let key = request.url.absoluteString
         let twinIsOpen = model.openBrowsers.contains { other in
             other.id != request.id && other.url.absoluteString == key && rig.chatPanelEntities[other.windowKey] != nil
