@@ -1882,10 +1882,18 @@ final class VisionSpatialTests: XCTestCase {
         for side in [HandSide.left, .right] {
             let hand = makeHand(side, open: true, towardFace: true, x: side == .left ? -0.15 : 0.15)
             let panel = axes(PalmPanelDetector.panelTransform(beside: hand, side: side, headPosition: .zero))
-            // Toward the middle of the view: right of a left hand, left of a right hand.
-            let sideways = panel.center.x - hand.palmCenter.x
-            XCTAssertEqual(sideways, side == .left ? PalmPanelDetector.sideOffset : -PalmPanelDetector.sideOffset, accuracy: 1e-4)
-            XCTAssertEqual(panel.center.y, hand.palmCenter.y, accuracy: 1e-4)
+            // Toward the middle of the view, right of a left hand and left of a right hand, and up
+            // toward the fingertips.
+            let fromPalm = panel.center - hand.palmCenter
+            let toLittle = simd_normalize(hand.littleKnuckle - hand.indexKnuckle)
+            XCTAssertEqual(toLittle.x, side == .left ? 1 : -1, accuracy: 1e-4)
+            XCTAssertEqual(simd_dot(fromPalm, panel.up), PalmPanelDetector.fingerOffset + simd_dot(toLittle, panel.up) * PalmPanelDetector.sideOffset, accuracy: 1e-4)
+            XCTAssertEqual(simd_dot(fromPalm, panel.right), simd_dot(toLittle, panel.right) * PalmPanelDetector.sideOffset, accuracy: 1e-4)
+            XCTAssertEqual(simd_dot(fromPalm, panel.forward), 0, accuracy: 1e-4)
+            // Its rows fly out of the arm, not in from the far side.
+            let metersPerPoint = PalmPanelDetector.panelScale / ImmersiveSpotlightHUD.pointsPerMeter
+            let arm = Float(ImmersivePalmPanel.towardArm(from: side).width) * metersPerPoint
+            XCTAssertEqual(arm, -simd_dot(fromPalm, panel.right), accuracy: 0.005)
             // Fingers up and the palm toward the user: the list faces where the palm does, its top
             // along the fingers (this hand's lean a few degrees off vertical), its text running
             // left to right as the user sees it.

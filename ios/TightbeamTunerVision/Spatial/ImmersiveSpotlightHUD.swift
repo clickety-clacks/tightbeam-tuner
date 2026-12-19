@@ -33,7 +33,8 @@ struct ImmersiveSpotlightHUD: View {
     static let width: CGFloat = 440
     /// Room under the field for the grab handle, before the rotate buttons.
     static let handleGap: CGFloat = 40 * scale
-    static let rowHeight: CGFloat = 44 * scale
+    /// Tall enough to leave over half the height of a row's text clear between one row and the next.
+    static let rowHeight: CGFloat = 60 * scale
     static let rowLimit = 10
     /// Past pages fill what a typed address and the agents leave free of this many lines, where
     /// the agents count for `agentLinesBesidePages` at most. They take none of the agents' rows.

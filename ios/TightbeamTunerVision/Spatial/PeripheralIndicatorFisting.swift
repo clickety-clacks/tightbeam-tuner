@@ -27,6 +27,8 @@ struct FistingGesture: Sendable {
     /// The hand holding the ring, while it lasts.
     private(set) var engagedHand: HandSide?
     private var candidate: (side: HandSide, since: TimeInterval)?
+    /// Whether a fist is held that forms a ring once `holdDuration` has passed.
+    var isForming: Bool { candidate != nil }
     private var armListLastShown: [HandSide: TimeInterval] = [:]
     /// Closed hands that may not form a ring until they open.
     private var ignoredUntilOpen: Set<HandSide> = []
