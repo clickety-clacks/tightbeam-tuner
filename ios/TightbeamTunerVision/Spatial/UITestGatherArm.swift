@@ -49,6 +49,8 @@ struct UITestGatherArm {
         var held: Float
         /// Everything here is in meters in the room.
         var eye: [Float]
+        /// The left and the right one; `eye` is midway.
+        var eyes: [[Float]]
         var palm: [Float]
         var forearm: [Float]
         /// The arm as the app takes it to be: centers and radii of balls.
@@ -134,7 +136,7 @@ struct UITestGatherArm {
         let forearm = head * SIMD4(hand.forearmDirection, 0)
         let report = Report(
             pose: index, held: held,
-            eye: room(.zero, in: head), palm: room(hand.palmCenter, in: head), forearm: [forearm.x, forearm.y, forearm.z],
+            eye: room(.zero, in: head), eyes: PeripheralIndicatorRing.eyes.map { room($0, in: head) }, palm: room(hand.palmCenter, in: head), forearm: [forearm.x, forearm.y, forearm.z],
             arm: PeripheralIndicatorRing.armBalls(hand).map { room($0.center, in: head) + [$0.radius] },
             ring: ring.points(64).map { room($0, in: head) }, lineOpacity: lineOpacity,
             flags: flags.map { name, flag in

@@ -3,9 +3,9 @@ import simd
 
 /// Enters Immersive with many windows floating and holds one fist closed with the arm in several
 /// poses, which the app does when launched for this test since the simulator tracks no hands. The
-/// app draws the arm and reports what it has drawn in 3D, and the test looks at it from the eye:
-/// the ring lies flat on the arm, the arm covers nothing, and the indicators stand just above the
-/// ring's line, level and facing the eye, on their own sides and clear of each other. To see it,
+/// app draws the arm and reports what it has drawn in 3D, and the test looks at it from each eye:
+/// the ring lies flat on the arm and runs beneath every indicator, the arm covers nothing, and the
+/// indicators are level and face the eye, on their own sides and clear of each other. To see it,
 /// capture the simulator with `xcrun simctl io <device> screenshot` while this test runs; a UI
 /// test's own screenshots are blank on visionOS.
 @MainActor
@@ -43,19 +43,19 @@ final class VisionGatherArmUITests: XCTestCase {
         server?.stop()
     }
 
-    func testTheRingLiesOnTheArmWithTheIndicatorsStandingClearOfItsLine() throws {
+    func testTheRingLiesOnTheArmAndRunsBeneathTheIndicators() throws {
         try checkDrawn(Self.poses, agents: Self.agents)
     }
 
-    /// More windows out of view, so five or more indicators share a side.
-    func testManyIndicatorsOnASideStandCloseRoundTheFist() throws {
-        let most = try checkDrawn([Self.poses[1], Self.poses[0]], agents: (2...14).map { "Ring Agent \($0)" })
-        XCTAssertGreaterThanOrEqual(most, 5)
+    /// More windows out of view, so eight or more indicators share a side.
+    func testManyIndicatorsOnASideGoRoundTheRing() throws {
+        let most = try checkDrawn([Self.poses[1], Self.poses[0]], agents: (2...20).map { "Ring Agent \($0)" })
+        XCTAssertGreaterThanOrEqual(most, 8)
     }
 
-    /// Browser windows out of view too, so flags and tabs share each side.
-    func testFlagsAndBrowserTabsStandRoundTheFistTogether() throws {
-        try checkDrawn([Self.poses[0], Self.poses[4], Self.poses[5]], agents: Array(Self.agents.prefix(6)), pages: 4)
+    /// Browser windows out of view too, with enough chats for flags and tabs to share each side.
+    func testFlagsAndBrowserTabsGoRoundTheRingTogether() throws {
+        try checkDrawn([Self.poses[0], Self.poses[4], Self.poses[5]], agents: Self.agents, pages: 4)
     }
 
     /// Holds the arm in each of `poses` and checks what is drawn. With `pages`, that many browser
@@ -74,6 +74,8 @@ final class VisionGatherArmUITests: XCTestCase {
             }.joined(separator: " ")
         }
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: agents)
+        // No window places left by an earlier test, so the same ones are out of view every time.
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
@@ -116,11 +118,18 @@ final class VisionGatherArmUITests: XCTestCase {
             XCTAssertEqual(simd_distance(place, center), simd_distance(ring[0], center), accuracy: 0.0005, pose)
             XCTAssertEqual(simd_dot(place - center, normal), 0, accuracy: 0.0005, pose)
         }
-        XCTAssertEqual(simd_dot(normal, forearm), 0, accuracy: 0.02, "\(pose): the ring is not along the forearm")
         XCTAssertGreaterThan(simd_dot(simd_normalize(center - eye), simd_normalize(palm - eye)), 0.9999, pose)
+        // Flat on the arm, unless the eye would see it nearly edge-on: then it leans a little open.
+        let sight = simd_normalize(palm - eye), least = sin(18 * Float.pi / 180)
+        XCTAssertGreaterThan(abs(simd_dot(normal, sight)), least - 0.01, "\(pose): the ring is seen edge-on")
         if abs(forearm.y) < 0.9 {
             let across = simd_normalize(simd_cross(forearm, SIMD3(0, 1, 0)))
-            XCTAssertEqual(simd_dot(normal, across), 0, accuracy: 0.12, "\(pose): the ring leans across the arm")
+            if abs(simd_dot(simd_cross(across, forearm), sight)) > least {
+                XCTAssertEqual(simd_dot(normal, forearm), 0, accuracy: 0.02, "\(pose): the ring is not along the forearm")
+                XCTAssertEqual(simd_dot(normal, across), 0, accuracy: 0.12, "\(pose): the ring leans across the arm")
+            }
+        } else {
+            XCTAssertEqual(simd_dot(normal, forearm), 0, accuracy: 0.02, "\(pose): the ring is not along the forearm")
         }
 
         // What the eye sees: across and up from the way to the palm, level with the floor.
@@ -130,7 +139,8 @@ final class VisionGatherArmUITests: XCTestCase {
             let x = simd_dot(offset, right), z = simd_dot(offset, ahead)
             return SIMD2(atan2(x, z), atan2(offset.y, hypot(x, z)))
         }
-        func isCovered(_ place: SIMD3<Float>) -> Bool {
+        /// Whether the arm is between `eye` and `place`.
+        func isCovered(_ place: SIMD3<Float>, from eye: SIMD3<Float>) -> Bool {
             let far = simd_distance(place, eye), direction = (place - eye) / far
             return report.arm.contains { ball in
                 let toBall = point(ball) - eye, along = simd_dot(direction, toBall)
@@ -140,13 +150,19 @@ final class VisionGatherArmUITests: XCTestCase {
                 return entry > 0 && entry < far
             }
         }
-        XCTAssertFalse(ring.contains(where: isCovered), "\(pose): the arm covers the ring")
+        // The ring's line, with more points than were reported.
+        let line = ring.indices.flatMap { index in
+            (0..<8).map { ring[index] + (ring[(index + 1) % ring.count] - ring[index]) * Float($0) / 8 }
+        }
+        let eyes = zip(["left", "right"], report.eyes.map(point)).map { (name: $0, place: $1) }
+        XCTAssertEqual(simd_distance(eyes[0].place, eyes[1].place), 0.064, accuracy: 0.001, pose)
+        for eye in eyes {
+            XCTAssertFalse(line.contains { isCovered($0, from: eye.place) }, "\(pose): the arm covers the ring from the \(eye.name) eye")
+        }
 
-        let line = ring.map(seen)
         let flags = report.flags.filter { $0.opacity > 0.5 }
         XCTAssertGreaterThanOrEqual(flags.count, 4, pose)
         XCTAssertEqual(Set(flags.map(\.isRight)), [true, false], pose)
-        var boxes: [(name: String, low: SIMD2<Float>, high: SIMD2<Float>)] = []
         for flag in flags {
             let name = "\(pose): \(flag.name)"
             let corners = flag.corners.map(point)
@@ -154,55 +170,50 @@ final class VisionGatherArmUITests: XCTestCase {
             let right = simd_normalize(corners[1] - corners[0]), up = simd_normalize(corners[3] - corners[0])
             XCTAssertEqual(right.y, 0, accuracy: 0.01, "\(name) is not level")
             XCTAssertGreaterThan(simd_dot(simd_cross(right, up), simd_normalize(eye - middle)), 0.999, "\(name) does not face the eye")
-            XCTAssertFalse((corners + [middle]).contains(where: isCovered), "\(name) is covered by the arm")
+            let normal = simd_cross(right, up)
+            for eye in eyes {
+                XCTAssertFalse((corners + [middle]).contains { isCovered($0, from: eye.place) }, "\(name) is covered by the arm from the \(eye.name) eye")
+                // Where the eye sees each bit of the line on the flag, if it is nearer than the flag.
+                let crossed = line.contains { place in
+                    let reach = simd_dot(middle - eye.place, normal) / simd_dot(place - eye.place, normal)
+                    guard reach > 1 else { return false }
+                    let offset = eye.place + (place - eye.place) * reach - middle
+                    return abs(simd_dot(offset, right)) < simd_distance(corners[0], corners[1]) / 2
+                        && abs(simd_dot(offset, up)) < simd_distance(corners[0], corners[3]) / 2
+                }
+                XCTAssertFalse(crossed, "The line is in front of \(name) from the \(eye.name) eye")
+            }
 
             let outline = corners.map(seen)
             let low = outline.reduce(outline[0], simd_min), high = outline.reduce(outline[0], simd_max)
             XCTAssertEqual(flag.isRight, (low.x + high.x) / 2 > 0, "\(name) changed sides")
-            for (index, from) in line.enumerated() {
-                let to = line[(index + 1) % line.count]
-                for step in 0..<8 {
-                    let place = from + (to - from) * Float(step) / 8
-                    guard place.x > low.x, place.x < high.x else { continue }
-                    XCTAssertLessThan(place.y, low.y, "The line is not below \(name)")
+            // Its center is on the ring as seen, and no more than a little in front of it.
+            let toward = simd_normalize(middle - eye), center = seen(middle)
+            let nearest = line.min { simd_distance(seen($0), center) < simd_distance(seen($1), center) }!
+            XCTAssertLessThan(simd_distance(seen(nearest), center), 0.5 * .pi / 180, "\(name) is not on the ring")
+            XCTAssertLessThan(simd_dot(nearest - middle, toward), 0.05, "\(name) is far off the ring")
+        }
+        for eye in eyes {
+            for (index, one) in flags.enumerated() {
+                for other in flags[(index + 1)...] {
+                    XCTAssertTrue(
+                        isApart(one.corners.map { point($0) - eye.place }, other.corners.map { point($0) - eye.place }),
+                        "\(pose): \(one.name) overlaps \(other.name) from the \(eye.name) eye"
+                    )
                 }
             }
-            boxes.append((flag.name, low, high))
         }
-        for (index, one) in boxes.enumerated() {
-            for other in boxes[(index + 1)...] {
-                let apart = simd_max(one.low, other.low) - simd_min(one.high, other.high)
-                XCTAssertGreaterThan(max(apart.x, apart.y), 0, "\(pose): \(one.name) overlaps \(other.name)")
-            }
-        }
-        // Each is as close in as it fits, with room for its flame: the lowest on each side just
-        // above the line and each of the others just above the one below it, with its near end
-        // against the line, the fist's room or the middle.
-        let flame = 0.76 * Float.pi / 180, slack = 0.6 * Float.pi / 180
-        let fistRadius = atan(0.05 / simd_distance(palm, eye)) + .pi / 180, fistHeight = seen(palm).y
-        for isRight in [true, false] {
-            let sign: Float = isRight ? 1 : -1
-            let outline = line.map { SIMD2($0.x * sign, $0.y) }
-            let side = zip(flags, boxes).filter { $0.0.isRight == isRight }.map(\.1).sorted { $0.low.y < $1.low.y }
-            var below: Float?
-            for box in side {
-                let name = "\(pose): \(box.name)"
-                let near = min(box.low.x * sign, box.high.x * sign) - flame
-                let bottom = box.low.y - flame
-                if let below {
-                    XCTAssertEqual(bottom - flame, below, accuracy: slack, "\(name) does not stand on the one below it")
-                } else {
-                    let end = outline.max { $0.x < $1.x }!
-                    let top = outline.filter { $0.x > near - slack }.map(\.y).max() ?? end.y
-                    XCTAssertLessThan(bottom, top + slack, "\(name) is far above the line")
-                }
-                let beside = max(bottom - fistHeight, fistHeight - (box.high.y + flame), 0)
-                let reach = max(
-                    outline.filter { $0.y > bottom - slack }.map(\.x).max() ?? 0,
-                    max(fistRadius * fistRadius - beside * beside, 0).squareRoot(), 0
-                )
-                XCTAssertLessThan(near, reach + 2 * slack, "\(name) stands off to the side")
-                below = box.high.y
+    }
+
+    /// Whether two flat shapes, their corners in order, do not overlap as seen from the origin: a
+    /// plane through it along an edge of one has the other all on its far side.
+    private func isApart(_ one: [SIMD3<Float>], _ other: [SIMD3<Float>]) -> Bool {
+        [(one, other), (other, one)].contains { shape, rest in
+            let middle = shape.reduce(.zero, +)
+            return shape.indices.contains { index in
+                let side = simd_cross(shape[index], shape[(index + 1) % shape.count])
+                let outward = simd_dot(side, middle) > 0 ? -side : side
+                return rest.allSatisfy { simd_dot(outward, $0) > -1e-7 }
             }
         }
     }
@@ -225,6 +236,7 @@ private struct ArmReport: Decodable {
     let pose: Int
     let held: Float
     let eye: [Float]
+    let eyes: [[Float]]
     let palm: [Float]
     let forearm: [Float]
     let arm: [[Float]]

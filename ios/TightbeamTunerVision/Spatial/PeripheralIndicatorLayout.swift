@@ -277,6 +277,14 @@ struct PeripheralIndicatorAnimator: Sendable {
     /// How much of the way to its target an indicator moves in a frame.
     static func blend(deltaTime: Float) -> Float { 1 - exp(-responseRate * max(deltaTime, 0)) }
 
+    /// Brings each indicator to within `distances`, at once.
+    mutating func bringForward(to distances: [String: Float]) {
+        for (agentID, distance) in distances {
+            guard let item = items[agentID] else { continue }
+            items[agentID]?.distance = min(item.distance, distance)
+        }
+    }
+
     mutating func step(toward targets: [PeripheralIndicatorTarget], deltaTime: Float) {
         let blend = Self.blend(deltaTime: deltaTime)
         let byID = Dictionary(targets.map { ($0.agentID, $0) }, uniquingKeysWith: { first, _ in first })
