@@ -5,18 +5,25 @@ import UIKit
 @MainActor
 final class KeyboardHolder {
     private weak var field: UIView?
+    /// How long a closed window's views can take to go.
+    private static let longestClosing: Duration = .seconds(2)
 
     func remember() {
         field = Self.currentField
     }
 
-    /// Once the window that closed is gone. Nothing happens if another field has the keyboard by
-    /// then, or the one remembered has gone too.
+    /// Once the window that closed has gone, with any field in it that had the keyboard. Nothing
+    /// happens if a field in another window has it, or the one remembered has gone too.
     func giveBack() {
         let field = field
         self.field = nil
         Task { @MainActor in
-            guard let field, field.window != nil, Self.currentField?.window == nil else { return }
+            let end = ContinuousClock.now + Self.longestClosing
+            while Self.currentField?.window != nil {
+                guard ContinuousClock.now < end else { return }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let field, field.window != nil else { return }
             field.becomeFirstResponder()
         }
     }

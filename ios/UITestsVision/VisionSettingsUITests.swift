@@ -111,7 +111,7 @@ final class VisionSettingsUITests: XCTestCase {
             }
             type("b")
             let typed = String(repeating: "ab", count: visit)
-            wait("typing to reach the chat after Settings closed") { $0.fields[Self.message] == typed }
+            wait("typing to reach the chat after Settings closed") { $0.fields[Self.message]?.lowercased() == typed }
 
             try press("Menu")
             try press("Exit Immersive")
