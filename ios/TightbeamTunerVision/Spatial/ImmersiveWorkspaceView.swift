@@ -664,8 +664,18 @@ struct ImmersiveWorkspaceView: View {
         updateGatherBadges(palm: palm, deltaTime: deltaTime)
         updateGatherGrabSurfaces()
         #if DEBUG
+        switch rig.uiTestGatherDrag.pinch(deltaTime: deltaTime, head: head, windows: rig.chatPanelEntities) {
+        case .moved(let entity, let agentID, let start, let current):
+            dragChatWindow(
+                agentID: agentID, pinched: entity,
+                from: rig.turntableRoot.convert(position: start, from: nil), to: rig.turntableRoot.convert(position: current, from: nil)
+            )
+        case .ended: finishSpatialDrag()
+        case nil: break
+        }
         rig.uiTestGatherDrag.report(
-            deltaTime: deltaTime, turntable: turntableController, gather: rig.gatherLook, windows: rig.chatPanelEntities
+            deltaTime: deltaTime, head: head, isGathering: rig.gatherLook.isGathering, turntable: turntableController,
+            windows: rig.chatPanelEntities, indicators: rig.indicatorEntities.mapValues(\.entity)
         )
         reportGather(palm: palm, deltaTime: deltaTime)
         rig.uiTestClosedPages.update(model, drawnTabs: Set(drawnFlags.keys), deltaTime: deltaTime)
@@ -1363,7 +1373,11 @@ struct ImmersiveWorkspaceView: View {
 
                 switch target.role {
                 case .chatWindow(let agentID):
-                    handleChatWindowDrag(agentID: agentID, value: value)
+                    dragChatWindow(
+                        agentID: agentID, pinched: value.entity,
+                        from: value.convert(value.startLocation3D, from: .local, to: rig.turntableRoot),
+                        to: value.convert(value.location3D, from: .local, to: rig.turntableRoot)
+                    )
                 case .chatResize(let agentID, let corner):
                     handleChatResize(agentID: agentID, corner: corner, value: value)
                 case .spotlightHUD:
@@ -1386,12 +1400,11 @@ struct ImmersiveWorkspaceView: View {
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand
     }
 
-    private func handleChatWindowDrag(
-        agentID: String,
-        value: EntityTargetValue<DragGesture.Value>
+    /// Moves a window with the hand that pinched its bar or, during a gather, the surface in front
+    /// of it. The points are in the turntable's space.
+    private func dragChatWindow(
+        agentID: String, pinched entity: Entity, from firstPoint: SIMD3<Float>, to currentPoint: SIMD3<Float>
     ) {
-        let currentPoint = value.convert(value.location3D, from: .local, to: rig.turntableRoot)
-
         switch rig.activeDrag {
         case .chatWindow(let activeID, let startPos, let startGesturePoint) where activeID == agentID:
             // Still this drag's: nothing else moves the window while the hand has it.
@@ -1402,14 +1415,10 @@ struct ImmersiveWorkspaceView: View {
 
         default:
             guard let window = turntableController.window(for: agentID) else { return }
-            var startGesturePoint = value.convert(
-                value.startLocation3D,
-                from: .local,
-                to: rig.turntableRoot
-            )
-            if GatherGrabSurface.isSurface(value.entity) {
+            var startGesturePoint = firstPoint
+            if GatherGrabSurface.isSurface(entity) {
                 // Picked up where the hand has got to, so the window doesn't jump.
-                guard simd_distance(currentPoint, startGesturePoint) >= GatherGrabSurface.pickUpDistance else { return }
+                guard simd_distance(currentPoint, firstPoint) >= GatherGrabSurface.pickUpDistance else { return }
                 startGesturePoint = currentPoint
             }
             rig.activeDrag = .chatWindow(
