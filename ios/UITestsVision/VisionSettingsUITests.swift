@@ -9,62 +9,12 @@ import XCTest
 /// drops the Command key, so Command-comma is for the headset. To see the panels, record the
 /// simulator with `xcrun simctl io <device> recordVideo` while this test runs.
 @MainActor
-final class VisionSettingsUITests: XCTestCase {
+final class VisionSettingsUITests: ImmersiveControlsTestCase {
     private var server: PageServer!
-    private var app: XCUIApplication!
-    private let controls = Controls()
-
-    private final class Controls: @unchecked Sendable {
-        struct Step: Codable {
-            var number = 0
-            var press: String?
-            var type: String?
-        }
-
-        struct Report: Codable {
-            var done: Int
-            var found: Bool
-            var windowsOpen: [String: [Float]]
-            var buttons: [String]
-            var keyboard: String?
-            var fields: [String: String]
-        }
-
-        private let lock = NSLock()
-        private var step = Step()
-        private var latest: Report?
-
-        var report: Report? { lock.withLock { latest } }
-
-        func next(press: String? = nil, type: String? = nil) -> Int {
-            lock.withLock {
-                step = Step(number: step.number + 1, press: press, type: type)
-                return step.number
-            }
-        }
-
-        /// Forgets the last visit's report, and leaves the next visit nothing to do yet.
-        func startOver() {
-            lock.withLock {
-                step = Step(number: step.number + 1)
-                latest = nil
-            }
-        }
-
-        func answer(_ state: String) -> String {
-            lock.withLock {
-                latest = try? JSONDecoder().decode(Report.self, from: Data(state.utf8))
-                return String(decoding: (try? JSONEncoder().encode(step)) ?? Data(), as: UTF8.self)
-            }
-        }
-    }
 
     private static let settings = "settings"
     private static let message = "Message"
     private static let host = "SSH host"
-    private static let search = "Search agents or URL"
-    /// Typed in the search field, this leaves Immersive.
-    private static let leaving = "leave"
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -74,7 +24,6 @@ final class VisionSettingsUITests: XCTestCase {
         ])
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
-        app.launchEnvironment["TUNER_UITEST_IMMERSIVE_TYPING"] = Self.leaving
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchArguments += UITestChat.seededDefaults()
         app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
@@ -130,55 +79,12 @@ final class VisionSettingsUITests: XCTestCase {
             let typed = String(repeating: "ab", count: visit)
             wait("typing to reach the chat after Settings closed") { $0.fields[Self.message]?.lowercased() == typed }
 
-            if visit == 1 {
-                // Typing is how this visit ends: in the simulator, after one that ends with a
-                // button, with or without Settings opened in it, keys reach no field on the next.
-                try typeIn(Self.search, Self.leaving + "\n")
-                XCTAssertTrue(immersive.waitForExistence(timeout: 20), "Typing did not leave Immersive")
-                controls.startOver()
-                continue
-            }
             try press("Menu")
             wait("the menu") { $0.buttons.contains("Exit Immersive") }
             // Nothing is left in Immersive to say it was done; the window coming back does.
             _ = controls.next(press: "Exit Immersive")
             XCTAssertTrue(immersive.waitForExistence(timeout: 20), "Exit Immersive did not leave")
+            controls.startOver()
         }
-    }
-
-    private func type(_ text: String) {
-        for key in text { app.typeKey(XCUIKeyboardKey(rawValue: String(key)), modifierFlags: []) }
-    }
-
-    private func typeIn(_ field: String, _ text: String, ifFirst: Bool = false) throws {
-        // A window that has just opened may not have made its fields yet.
-        for _ in 0..<10 where controls.report?.keyboard != field {
-            let number = controls.next(type: field)
-            wait("step \(number)") { $0.done == number }
-            RunLoop.current.run(until: Date().addingTimeInterval(1))
-        }
-        wait("\(field) to have the keyboard") { $0.keyboard == field }
-        // The first key typed into an Immersive field after a launch can be lost, in any app.
-        if ifFirst { app.typeKey(.delete, modifierFlags: []) }
-        type(text)
-    }
-
-    private func press(_ label: String) throws {
-        wait("the button \(label)") { $0.buttons.contains(label) }
-        try perform(controls.next(press: label), "\(label) could not be pressed")
-    }
-
-    private func perform(_ number: Int, _ message: String) throws {
-        wait("step \(number)") { $0.done == number }
-        XCTAssertTrue(try XCTUnwrap(controls.report).found, message)
-    }
-
-    private func wait(_ what: String, timeout: TimeInterval = 20, until isMet: (Controls.Report) -> Bool) {
-        let end = Date().addingTimeInterval(timeout)
-        while Date() < end {
-            if let report = controls.report, isMet(report) { return }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
-        XCTFail("Waited for \(what): \(String(describing: controls.report))")
     }
 }

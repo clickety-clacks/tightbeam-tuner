@@ -6,6 +6,8 @@ struct TightbeamTunerVisionApp: App {
     @State private var immersionStyle: ImmersionStyle = .mixed
     @AppStorage("appearance") private var appearance = "system"
 
+    init() { KeyboardHolder.letGoInEndingScenes() }
+
     var body: some Scene {
         // Outside the Immersive Space, one standard window like the iPad app's.
         WindowGroup(id: VisionWindowID.main) {
@@ -72,11 +74,17 @@ private struct VisionMainSceneView: View {
     private func windowAppeared() {
         // First, so release notes to show are known.
         model.startIfNeeded()
+        // After the Digital Crown ends a visit, the system can open this window before the space's
+        // view is told that it has gone. This window is then the way back, with no second one.
+        if model.isWindowClosedForImmersive, !UIApplication.shared.isImmersiveSpaceOpen {
+            _ = model.takeWindowReturn(from: model.immersiveVisit)
+        }
         if model.windowAppeared() { enterImmersive(resuming: true) }
     }
 
     private func enterImmersive(resuming: Bool = false) {
         guard let visit = model.prepareToEnterImmersive(resuming: resuming) else { return }
+        KeyboardHolder.letGo()
         Task {
             var opened = false
             if case .opened = await openImmersiveSpace(id: VisionWindowID.immersive) { opened = true }
@@ -111,7 +119,13 @@ private struct ClosesDuringImmersive: ViewModifier {
     }
 
     private func closeIfVisiting() {
-        if model.isWindowClosedForImmersive { close() }
+        if model.isWindowClosedForImmersive, UIApplication.shared.isImmersiveSpaceOpen { close() }
+    }
+}
+
+private extension UIApplication {
+    var isImmersiveSpaceOpen: Bool {
+        connectedScenes.contains { $0.session.role == .immersiveSpaceApplication }
     }
 }
 
@@ -170,6 +184,8 @@ private struct VisionImmersiveSceneView: View {
     /// The system can also end the space without the Exit button.
     private func returnToWindow() {
         guard model.takeWindowReturn(from: visit) else { return }
+        // Before the window opens: after that is too late for the next visit's fields.
+        KeyboardHolder.letGo()
         openWindow(id: VisionWindowID.main)
     }
 }
