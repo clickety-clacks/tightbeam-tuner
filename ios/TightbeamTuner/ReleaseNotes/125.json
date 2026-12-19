@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 125,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "rectangle.split.3x1",
+      "title": "Tile Row puts windows side by side",
+      "detail": "Tile Row now puts the windows next to each other in front of you with a small gap, instead of spreading them round you. More windows carry on round both sides, and go behind you only when there is no other room.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "In Immersive, open three windows, face any way and choose Tile Row from the menu: they should be next to each other straight ahead. Try it with two and with more than five, and check that the resize corners between neighbours are easy to pinch.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only Tile Row on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
