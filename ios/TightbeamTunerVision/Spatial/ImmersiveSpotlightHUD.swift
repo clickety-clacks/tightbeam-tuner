@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
 /// the field outlined in white and a button beside it that leaves Immersive. While something is
-/// typed, up to five matching agents float above it in white text, the best match nearest the
-/// field, and past web pages matching it fill any rows left above them. Each match rises out of
+/// typed, up to ten matching agents float above it in white text, the best match nearest the
+/// field, and a few past web pages matching it above them. Each match rises out of
 /// the field to its row as it arrives and sinks back into the field as it goes. Recent agents are
 /// on the arm list instead (`ImmersivePalmPanel`).
 ///
@@ -18,6 +18,8 @@ struct ImmersiveSpotlightHUD: View {
     let onRotateTurntableStep: (Float) -> Void
     /// Called as each match starts to rise out of the field or sink back into it.
     var onItemMotion: (ListItemMotionPoints) -> Void = { _ in }
+    /// Called with how far the matches now reach above the field's center, in points: `0` with none.
+    var onListReach: (CGFloat) -> Void = { _ in }
 
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -32,7 +34,11 @@ struct ImmersiveSpotlightHUD: View {
     /// Room under the field for the grab handle, before the rotate buttons.
     static let handleGap: CGFloat = 40 * scale
     static let rowHeight: CGFloat = 44 * scale
-    static let rowLimit = 5
+    static let rowLimit = 10
+    /// Past pages fill what a typed address and the agents leave free of this many lines, where
+    /// the agents count for `agentLinesBesidePages` at most. They take none of the agents' rows.
+    static let pageLineLimit = 6
+    static let agentLinesBesidePages = 5
     /// Between the field and the nearest match above it.
     static let listGap: CGFloat = 8 * scale
     /// Inside the thin rounded border around the matches.
@@ -46,7 +52,8 @@ struct ImmersiveSpotlightHUD: View {
     static let nameSize: CGFloat = 16 * scale
     static let detailsSize: CGFloat = 12 * scale
     static let placeholder = "Search agents or URL"
-    /// The matches above the field: a typed web address's row and up to `rowLimit` agents.
+    /// The matches above the field: up to `rowLimit` agents and a typed web address's or a past
+    /// page's row.
     static let listHeight: CGFloat = listGap + listPadding * 2 + rowHeight * CGFloat(rowLimit + 1)
     static let size = CGSize(width: width, height: fieldHeight + listHeight * 2)
     /// How many view points make a meter in the space.
@@ -72,10 +79,9 @@ struct ImmersiveSpotlightHUD: View {
         return Array(model.searchAgents(matching: query).prefix(Self.rowLimit))
     }
 
-    /// Past pages whose title or address matches, other than a typed address, in the lines the
-    /// typed address and the agents leave free.
+    /// Past pages whose title or address matches, other than a typed address.
     private var pages: [BrowserHistory.Entry] {
-        let free = Self.rowLimit + 1 - rows.count - (queryURL == nil ? 0 : 1)
+        let free = Self.pageLineLimit - min(rows.count, Self.agentLinesBesidePages) - (queryURL == nil ? 0 : 1)
         guard free > 0 else { return [] }
         return Array(model.browserHistory.matching(trimmedQuery).filter { $0.url != queryURL }.prefix(free))
     }
@@ -103,6 +109,11 @@ struct ImmersiveSpotlightHUD: View {
     /// How far above the field's center the match `index` lines from the field rests, in points.
     static func matchRestHeight(index: Int) -> CGFloat {
         fieldHeight / 2 + listGap + listPadding + (CGFloat(index) + 0.5) * rowHeight
+    }
+
+    /// How far above the field's center a list of `lines` matches ends, border included, in points.
+    static func listReach(lines: Int) -> CGFloat {
+        lines == 0 ? 0 : matchRestHeight(index: lines - 1) + rowHeight / 2 + listPadding
     }
 
     var body: some View {
@@ -141,6 +152,7 @@ struct ImmersiveSpotlightHUD: View {
         }
         .onChange(of: matches.map(\.id)) { old, new in
             announceMotion(from: old, to: new)
+            onListReach(Self.listReach(lines: new.count))
         }
     }
 
@@ -158,7 +170,7 @@ struct ImmersiveSpotlightHUD: View {
             ImmersiveListBorder(cornerRadius: Self.listCornerRadius)
                 .opacity(matches.isEmpty ? 0 : 1)
                 .animation(
-                    ListItemMotion.animation.delay(matches.isEmpty ? ListItemMotion.delay(forItemAt: 1) : 0),
+                    ListItemMotion.animation.delay(matches.isEmpty ? ListItemMotion.stagger : 0),
                     value: matches.isEmpty
                 )
         }
@@ -194,8 +206,8 @@ struct ImmersiveSpotlightHUD: View {
     private static func flight(index: Int, count: Int) -> some Transition {
         let offset = CGSize(width: 0, height: matchRestHeight(index: index))
         return AsymmetricTransition(
-            insertion: ListItemFlyTransition(offset: offset, delay: ListItemMotion.delay(forItemAt: index)),
-            removal: ListItemFlyTransition(offset: offset, delay: ListItemMotion.delay(forItemAt: count - 1 - index))
+            insertion: ListItemFlyTransition(offset: offset, delay: ListItemMotion.delay(forItemAt: index, of: count)),
+            removal: ListItemFlyTransition(offset: offset, delay: ListItemMotion.delay(forItemAt: count - 1 - index, of: count))
         )
     }
 
@@ -203,14 +215,18 @@ struct ImmersiveSpotlightHUD: View {
     private func announceMotion(from old: [String], to new: [String]) {
         let inserted = new.enumerated().filter { !old.contains($0.element) }
         let removed = old.enumerated().filter { !new.contains($0.element) }
-        let motions = inserted.map { (index: $0.offset, appear: true, delay: ListItemMotion.delay(forItemAt: $0.offset)) }
-            + removed.map { (index: $0.offset, appear: false, delay: ListItemMotion.delay(forItemAt: old.count - 1 - $0.offset)) }
+        let motions = inserted.map {
+            (index: $0.offset, appear: true, delay: ListItemMotion.delay(forItemAt: $0.offset, of: new.count))
+        } + removed.map {
+            (index: $0.offset, appear: false, delay: ListItemMotion.delay(forItemAt: old.count - 1 - $0.offset, of: old.count))
+        }
         for motion in motions {
             let place = CGPoint(x: 0, y: Self.matchRestHeight(index: motion.index))
             let points = ListItemMotionPoints(
                 direction: motion.appear ? .appear : .disappear,
                 from: motion.appear ? .zero : place,
-                to: motion.appear ? place : .zero
+                to: motion.appear ? place : .zero,
+                gain: ListItemMotion.swooshGain(of: motion.appear ? inserted.count : removed.count)
             )
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(motion.delay))

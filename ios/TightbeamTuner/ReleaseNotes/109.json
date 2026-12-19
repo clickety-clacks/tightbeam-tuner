@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 109,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "magnifyingglass",
+      "title": "Ten agents when you search",
+      "detail": "Searching in Immersive now shows up to ten matching agents above the field instead of five, all in view without scrolling. If you keep the field high up, it comes down while the list shows and goes back when the list goes.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "In Immersive, search for something many agents match, with the field in its usual place and then dragged up high. The whole list should be in view, the field should stay still while you type more, and it should go back to your place when you clear it. With the list showing, pinch the lowered field's bar without moving, then drag it: only the drag should change its place.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only searching in Vision Pro's Immersive."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

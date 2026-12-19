@@ -11,8 +11,17 @@ struct Agent: Codable, Identifiable, Hashable, Sendable {
     let parent: String?
     let archetype: String?
     let harness: String?
+    let host: String?
     let model: String?
     let effort: String?
+    /// The provider account this agent is pinned to. Others run on whichever account is serving
+    /// their harness and host.
+    var pinnedAccountID: String?
+
+    private struct Account: Codable {
+        let id: String
+        let pinned: Bool?
+    }
 
     struct HarnessMaker: Hashable {
         let logo: String
@@ -54,8 +63,10 @@ struct Agent: Codable, Identifiable, Hashable, Sendable {
         case topologyParent
         case archetype
         case harness
+        case host
         case model
         case effort
+        case account
         case thinkingLevel
     }
 
@@ -68,9 +79,12 @@ struct Agent: Codable, Identifiable, Hashable, Sendable {
             ?? values.decodeIfPresent(String.self, forKey: .topologyParent)
         archetype = try values.decodeIfPresent(String.self, forKey: .archetype)
         harness = try? values.decodeIfPresent(String.self, forKey: .harness)
+        host = try? values.decodeIfPresent(String.self, forKey: .host)
         model = try? values.decodeIfPresent(String.self, forKey: .model)
         effort = (try? values.decodeIfPresent(String.self, forKey: .effort))
             ?? (try? values.decodeIfPresent(String.self, forKey: .thinkingLevel))
+        let account = try? values.decodeIfPresent(Account.self, forKey: .account)
+        pinnedAccountID = account?.pinned == true ? account?.id : nil
     }
 
     func encode(to encoder: Encoder) throws {
@@ -81,7 +95,9 @@ struct Agent: Codable, Identifiable, Hashable, Sendable {
         try values.encodeIfPresent(parent, forKey: .currentParent)
         try values.encodeIfPresent(archetype, forKey: .archetype)
         try values.encodeIfPresent(harness, forKey: .harness)
+        try values.encodeIfPresent(host, forKey: .host)
         try values.encodeIfPresent(model, forKey: .model)
         try values.encodeIfPresent(effort, forKey: .effort)
+        try values.encodeIfPresent(pinnedAccountID.map { Account(id: $0, pinned: true) }, forKey: .account)
     }
 }
