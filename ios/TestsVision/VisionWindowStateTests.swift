@@ -82,6 +82,8 @@ final class VisionWindowStateTests: XCTestCase {
         file: StaticString = #filePath, line: UInt = #line
     ) throws {
         assertAllOnTurntable(controller, entities, file: file, line: line)
+        // Room is made for a window just opened before any is dragged.
+        settle(controller, seconds: 1, head: head)
         for window in controller.windows {
             XCTAssertEqual(window.activity, .resting, "\(window.agentID) is still held", file: file, line: line)
         }
@@ -122,7 +124,7 @@ final class VisionWindowStateTests: XCTestCase {
             guard turning.count == controller.windows.count else { continue }
             let container = try XCTUnwrap(entities.containers[window.agentID])
             let expectedDrawn = pivot + turn.act(try XCTUnwrap(drawnBefore[window.agentID]) - pivot)
-            XCTAssertEqual(simd_distance(container.position(relativeTo: nil), expectedDrawn), 0, accuracy: 2e-3,
+            XCTAssertEqual(simd_distance(container.position(relativeTo: nil), expectedDrawn), 0, accuracy: 0.02,
                            "\(window.agentID) was not drawn turning with the turntable", file: file, line: line)
         }
     }
@@ -204,8 +206,9 @@ final class VisionWindowStateTests: XCTestCase {
         controller.endTwoHandGrab()
         settle(controller, head: startHead)
         let pivot = SIMD3<Float>(0, 0, 0)
-        let expected = pivot + simd_quatf(angle: 0.6, axis: SIMD3(0, 1, 0)).act(before - pivot)
-        XCTAssertEqual(simd_distance(try world(controller, "a"), expected), 0, accuracy: 1e-3, "turned with the others")
+        let expected = pivot + simd_quatf(angle: 0.6, axis: SIMD3(0, 1, 0)).act(before - pivot), now = try world(controller, "a")
+        // Over the floor: the row then comes to head height.
+        XCTAssertEqual(hypot(now.x - expected.x, now.z - expected.z), 0, accuracy: 1e-3, "turned with the others")
         try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
     }
 

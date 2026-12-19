@@ -173,8 +173,9 @@ final class VisionLayoutUITests: XCTestCase {
         let hands = try XCTUnwrap(report["lift.hands"]), windows = try XCTUnwrap(report["lift.windows"])
         print("The fists went \(hands) m up and the windows \(windows) m")
         XCTAssertEqual(windows, hands * 4 / 3, accuracy: 0.005, "T2: the windows do not go a third farther up than the fists")
-        // The turntable has been turned, raised and pushed out, and the windows are still a row.
-        try checkTileRow("after the fists", inRow: 4)
+        // The turntable has been turned, raised and pushed out to three times as far. The chats are
+        // still a row, at head height, and the page, once a little above them, is now well above.
+        try checkTileRow("after the fists", inRow: 3)
         XCTAssertEqual(app.state, .runningForeground)
     }
 
@@ -496,6 +497,8 @@ final class VisionLayoutUITests: XCTestCase {
     /// Makes the turntable move and returns every report from then until it is at rest, the last at rest.
     private func move(_ name: String, _ start: () -> Void) throws -> [Places.Place] {
         places.reset()
+        // To find the moment in a recording.
+        print("MOVE \(Date().timeIntervalSince1970) \(name)")
         start()
         XCTAssertTrue(waitFor(timeout: 10) { self.places.all.contains(where: \.isMoving) }, "\(name): nothing moved")
         XCTAssertTrue(waitFor(timeout: 30) { self.places.resting != nil }, "\(name): it never came to rest")

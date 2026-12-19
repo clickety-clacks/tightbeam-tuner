@@ -767,7 +767,11 @@ final class SpatialTurntableController {
         if let row = currentRow(eye: eye), Self.stillMoving(speed.x) != 0 {
             rowTurns.append(RowTurn(agentIDs: row.agentIDs, velocity: speed.x))
         }
-        paging = RowPaging(rows: rows(around: eye).map { $0.height - eye.y }, velocity: speed.z)
+        // The rows as they will be once the push has coasted out, so that it is one of those that ends
+        // at head height: pushed far enough out, a loose row parts into two.
+        let pushed = exp(pushCoast / Self.coastDecelerationPerSecond)
+        let ending = Self.rows(of: windows.filter { $0.activity == .resting }.map { Self.scaled($0, by: pushed, about: eye) }, around: eye)
+        paging = RowPaging(rows: ending.map { ($0.height - eye.y) / pushed }, velocity: speed.z)
     }
 
     /// `velocity`, or zero once it has come to rest.

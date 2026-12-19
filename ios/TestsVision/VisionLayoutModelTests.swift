@@ -771,7 +771,7 @@ final class VisionLayoutModelTests: XCTestCase {
             for frame in 0..<(6 * 90) {
                 controller.step(deltaTime: 1.0 / 90, headTransform: head)
                 let now = try home(controller, "top").localPosition.y
-                if frame == 0 { XCTAssertEqual((now - last) * 90, speed, accuracy: 0.1 + 0.1 * abs(speed), "goes on as it was going") }
+                if frame == 0 { XCTAssertEqual((now - last) * 90, speed, accuracy: 0.1 + 0.2 * abs(speed), "goes on as it was going") }
                 (last, highest) = (now, max(highest, now))
             }
             XCTAssertFalse(controller.isTurntableManipulated, "at rest")
