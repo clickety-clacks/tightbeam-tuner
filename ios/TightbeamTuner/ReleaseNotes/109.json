@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 109,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "chart.pie",
+      "title": "See how much plan usage is left",
+      "detail": "A small pie at the upper right of each chat shows how much plan usage is left on the account that chat runs on: green above half, amber down to a fifth, red below that. It shows in the window and in Immersive.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open a chat in the window and in Immersive and compare its pie with what your provider says is left. Chats on different accounts should show different pies. A web page has none, and neither does a chat whose account's login has expired or whose plan has lapsed.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it adds only the plan usage pie on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
