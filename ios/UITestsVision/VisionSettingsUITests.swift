@@ -81,7 +81,7 @@ final class VisionSettingsUITests: XCTestCase {
 
         // The same Settings outside.
         app.buttons["Settings"].tap()
-        XCTAssertTrue(app.staticTexts["Immersive follow"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Sound"].waitForExistence(timeout: 10))
         app.buttons["Cancel"].tap()
 
         for visit in 1...2 {
@@ -124,7 +124,6 @@ final class VisionSettingsUITests: XCTestCase {
     }
 
     private func typeIn(_ field: String, _ text: String, ifFirst: Bool = false) throws {
-        wait("the field \(field)") { $0.fields[field] != nil }
         try perform(controls.next(type: field), "\(field) did not take the keyboard")
         wait("\(field) to have the keyboard") { $0.keyboard == field }
         // The first key typed into an Immersive field after a launch can be lost, in any app.

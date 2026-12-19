@@ -71,9 +71,22 @@ final class UITestControls {
                 report.found = action != nil
             }
             if let name = step.type {
-                report.found = Self.views.first { Self.text(of: $0) != nil && Self.name(of: $0) == name }?.becomeFirstResponder() ?? false
+                report.found = await Self.field(name)?.becomeFirstResponder() ?? false
             }
             report.done = step.number
+        }
+    }
+
+    /// The text field `name`, scrolling the list in front down to it, since a list makes only the
+    /// rows near those in sight.
+    private static func field(_ name: String) async -> UIView? {
+        while true {
+            let views = views
+            if let field = views.first(where: { text(of: $0) != nil && self.name(of: $0) == name }) { return field }
+            guard let list = views.last(where: { $0 is UICollectionView }) as? UICollectionView,
+                  list.contentOffset.y + list.bounds.height < list.contentSize.height else { return nil }
+            list.contentOffset.y += list.bounds.height / 2
+            try? await Task.sleep(for: .seconds(0.2))
         }
     }
 
