@@ -158,7 +158,7 @@ final class VisionReopenUITests: XCTestCase {
         XCTAssertFalse(immersive.exists, "The window is open in Immersive")
     }
 
-    /// Settings opens in the window when there is no connection, and finishing it goes back
+    /// Settings opens in the window when the connection is incomplete, and finishing it goes back
     /// into Immersive.
     func testAnIncompleteConnectionIsFinishedBeforeGoingBackIntoImmersive() throws {
         launch(reopening: false, environment: ["TUNER_UITEST_FLOAT_ALL_CHATS": "1"])
@@ -168,14 +168,14 @@ final class VisionReopenUITests: XCTestCase {
         let before = try XCTUnwrap(restingReport)
         app.terminate()
 
-        launch(reopening: true, arguments: ["-connection.v1", ""])
+        // The same server, without the Tightbeam user.
+        let incomplete = UITestChat.seededDefaults(chatServer: server.url("").absoluteString, user: "", reopening: true)
+        launch(reopening: true, arguments: Array(incomplete.prefix(2)))
         let field = app.textFields["Chat server URL"]
         XCTAssertTrue(field.waitForExistence(timeout: 30), "Settings did not open")
         sleep(5)
         XCTAssertTrue(field.exists, "Settings closed by itself")
         XCTAssertTrue(requests.reports.isEmpty, "Immersive opened over Settings")
-        field.tap()
-        field.typeText(server.url("").absoluteString)
         app.buttons["Save and connect"].tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 30), "Settings did not close once connected")
         XCTAssertTrue(waitFor(timeout: 40) { self.restingReport != nil }, "Tuner did not go back into Immersive")

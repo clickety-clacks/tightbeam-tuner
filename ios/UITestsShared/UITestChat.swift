@@ -13,12 +13,12 @@ enum UITestChat {
     /// whatever an earlier test left open, unless `reopening` asks for what was open at the last quit.
     static func seededDefaults(
         chatServer: String = "https://chat.invalid", extraAgentNames: [String] = [],
-        agentDetails: [[String: String]] = [], reopening: Bool = false
+        agentDetails: [[String: String]] = [], user: String = "tester", reopening: Bool = false
     ) -> [String] {
         let connection: [String: Any] = [
             "chatServer": chatServer,
             "gateway": "http://127.0.0.1:9",
-            "tightbeamUser": "tester",
+            "tightbeamUser": user,
         ]
         let roster: [String: Any] = [
             "schemaVersion": 1,
