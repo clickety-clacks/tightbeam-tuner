@@ -7,10 +7,10 @@ import SwiftUI
 enum ListItemMotion {
     /// Damped like the follow springs (`SpringPoseFollower.dampingRatio`, 0.7), so items settle
     /// with the same slight overshoot as everything else that springs in the Immersive Space.
-    static let duration: TimeInterval = 0.38
+    static let duration: TimeInterval = 0.76
     static let animation = Animation.spring(duration: duration, bounce: 0.3)
     /// Between one item starting and the next, in a list of up to five.
-    static let stagger: TimeInterval = 0.035
+    static let stagger: TimeInterval = 0.07
 
     /// Between one item starting and the next in a list of `count`. A list longer than five starts
     /// its items closer together, so all of them are on their way in the time five take.

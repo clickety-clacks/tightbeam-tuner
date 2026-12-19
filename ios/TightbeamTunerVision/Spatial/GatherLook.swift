@@ -4,7 +4,8 @@ import simd
 
 /// How the scene looks while a fist gathers the indicators: everything else fades back to a
 /// quarter of its opacity and a thin white circle is drawn round the fist, flat on the arm under
-/// the indicators, easing in as the fist closes and back out when it opens.
+/// the indicators, easing in as the fist closes and back out when it opens. While the arm list is
+/// up, everything but the list fades back the same way, the indicators too, and there is no circle.
 struct GatherLook: Sendable {
     enum Change: Sendable {
         case began
@@ -13,34 +14,53 @@ struct GatherLook: Sendable {
 
     /// How long the fade takes each way, in seconds.
     static let fadeDuration: Float = 0.3
-    /// Opacity of everything but the gathered indicators during a gather.
+    /// Opacity of everything but the gathered indicators during a gather, and of everything but the
+    /// arm list while that is up.
     static let dimmedOpacity: Float = 0.25
+    /// How long after a fist opens its hand may take to show the arm list without the scene coming
+    /// back in between, in seconds.
+    static let handoverTime: Float = 0.3
 
     private(set) var isGathering = false
     /// `0` no gather to `1` gathered, linear in time.
-    private var progress: Float = 0
+    private var gathered: Float = 0
+    /// How far the scene has faded back, and the indicators with it, the same way.
+    private var sceneFade: Float = 0
+    private var indicatorFade: Float = 0
 
     mutating func reset() {
         isGathering = false
-        progress = 0
+        gathered = 0
+        sceneFade = 0
+        indicatorFade = 0
     }
 
-    /// Moves the fade one frame toward `gathering`. Returns the change when a gather begins or
-    /// ends this frame.
+    /// Moves the fades one frame toward `gathering` and `listShown`, the arm list being up. Between
+    /// the one and the other, while `changingOver`, the scene stays as faint as it is. Returns the
+    /// change when a gather begins or ends this frame.
     @discardableResult
-    mutating func step(gathering: Bool, deltaTime: Float) -> Change? {
-        let step = deltaTime / Self.fadeDuration
-        progress = gathering ? min(1, progress + step) : max(0, progress - step)
+    mutating func step(gathering: Bool, listShown: Bool = false, changingOver: Bool = false, deltaTime: Float) -> Change? {
+        func move(_ fade: inout Float, in fadesIn: Bool) {
+            let step = deltaTime / Self.fadeDuration
+            fade = fadesIn ? min(1, fade + step) : max(0, fade - step)
+        }
+        move(&gathered, in: gathering)
+        if gathering || listShown || !changingOver { move(&sceneFade, in: gathering || listShown) }
+        move(&indicatorFade, in: listShown && !gathering)
         guard gathering != isGathering else { return nil }
         isGathering = gathering
         return gathering ? .began : .ended
     }
 
     /// `0` to `1`, eased in and out.
-    var amount: Float { progress * progress * (3 - 2 * progress) }
+    var amount: Float { Self.eased(gathered) }
 
-    /// The opacity of everything other than the gathered indicators.
-    var sceneOpacity: Float { 1 - (1 - Self.dimmedOpacity) * amount }
+    /// The opacity of everything other than the indicators and the arm list.
+    var sceneOpacity: Float { 1 - (1 - Self.dimmedOpacity) * Self.eased(sceneFade) }
+    /// The opacity of the indicators.
+    var indicatorOpacity: Float { 1 - (1 - Self.dimmedOpacity) * Self.eased(indicatorFade) }
+
+    private static func eased(_ fade: Float) -> Float { fade * fade * (3 - 2 * fade) }
 }
 
 /// The thin white line of the ring round the fist (`GatherRing`).
