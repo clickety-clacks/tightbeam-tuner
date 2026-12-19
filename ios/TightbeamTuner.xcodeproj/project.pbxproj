@@ -865,8 +865,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				7A1BEF4D1E5F68AE1B9DC701 /* ImmersiveControlsTestCase.swift in Sources */,
 				F76AEABE81D5DDAE5DAC6776 /* ConnectingUITests.swift in Sources */,
+				7A1BEF4D1E5F68AE1B9DC701 /* ImmersiveControlsTestCase.swift in Sources */,
 				E5FB81CAD4830B53830AECCC /* ReleaseNotesUITests.swift in Sources */,
 				0DAFF8F576CA6B8CCF40338A /* UITestChat.swift in Sources */,
 				77721DD8AA41D9A7F45F687A /* VisionArmListUITests.swift in Sources */,
