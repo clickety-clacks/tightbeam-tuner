@@ -34,21 +34,9 @@ final class GatherBadgeClearanceTests: XCTestCase {
         [badge("a", azimuth: -0.62), badge("b", azimuth: 0, width: 420), badge("c", azimuth: 0.62, distance: 1.1)]
     }
 
-    /// A fist with its forearm pointing toward `forearm`.
-    private func hand(_ palm: SIMD3<Float>, forearm: SIMD3<Float>) -> HandJointSample {
-        let along = simd_normalize(forearm)
-        let knuckle = palm + along * 0.035, tip = palm + along * 0.01, wrist = palm - along * 0.05
-        return HandJointSample(
-            wrist: wrist, palmCenter: palm, indexKnuckle: knuckle, indexTip: tip, middleKnuckle: knuckle, middleTip: tip,
-            ringKnuckle: knuckle, ringTip: tip, littleKnuckle: knuckle, littleTip: tip, forearm: wrist - along * 0.12
-        )
-    }
-
-    /// The ring and flags drawn round `fist` as the app draws them, with the arm pointing ahead
-    /// and a little up, or toward `forearm`. The ring is then drawn `growth` times as large.
-    private func blockers(
-        fist: SIMD3<Float>, forearm: SIMD3<Float> = SIMD3(-0.15, 0.3, -0.2), growth: Float = 1
-    ) throws -> GatherBadgeClearance.Blockers {
+    /// The ring and flags drawn round `fist` as the app draws them. The ring is then drawn `growth` times
+    /// as large.
+    private func blockers(fist: SIMD3<Float>, growth: Float = 1) throws -> GatherBadgeClearance.Blockers {
         let windows = [("left", Float(-2.2)), ("right", 1.9), ("site", 2.8)].map { key, azimuth in
             let direction = SIMD3(sin(azimuth), 0, -cos(azimuth)) * 1.4
             let turn = simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0))
@@ -59,7 +47,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
         }
         let natural = PeripheralIndicatorLayout.layout(windows: windows, agentList: nil, headTransform: head)
         var ring = PeripheralIndicatorRing.arrange(
-            natural: natural, hand: hand(fist, forearm: forearm), up: SIMD3(0, 1, 0),
+            natural: natural, fist: fist, up: SIMD3(0, 1, 0),
             flags: flagSizes.mapValues { SIMD2(atan(Float($0.width) / 2720), atan(Float($0.height) / 2720)) }
         )
         XCTAssertEqual(ring.targets.count, 3)
@@ -98,18 +86,9 @@ final class GatherBadgeClearanceTests: XCTestCase {
     }
 
     func testBadgesAreClearWhereverTheFistIsAndOnlyThoseInTheWayMove() throws {
-        try checkBadges()
-    }
-
-    /// The ring lies on the arm, so it is seen tilted, edge-on or flat.
-    func testBadgesAreClearHoweverTheArmPoints() throws {
-        for forearm in [SIMD3<Float>(0, 0, -1), SIMD3(-1, 0, -0.3), SIMD3(-1, 1, -0.2), SIMD3(0, 1, 0)] { try checkBadges(forearm: forearm) }
-    }
-
-    private func checkBadges(forearm: SIMD3<Float> = SIMD3(-0.15, 0.3, -0.2)) throws {
         var moved = 0, crossed = 0
         for fist in fists {
-            let blockers = try blockers(fist: fist, forearm: forearm)
+            let blockers = try blockers(fist: fist)
             let offsets = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eyes)
             var drawn: [GatherBadgeClearance.Quad] = []
             for badge in badges {
@@ -138,7 +117,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(moved, 50, "The fists were in the way of the badges")
-        print("The line crosses \(crossed) of \(fists.count * badges.count) badges with the arm toward \(forearm)")
+        print("The line crosses \(crossed) of \(fists.count * badges.count) badges")
     }
 
     /// A move that puts the badge clear of everything with its center over its window, if trying
@@ -163,7 +142,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
         var clear = 0, inside = 0
         for growth in [Float(1.5), 2, 3] {
             for fist in fists {
-                let blockers = try blockers(fist: fist, forearm: SIMD3(0, 1, 0), growth: growth)
+                let blockers = try blockers(fist: fist, growth: growth)
                 let offsets = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eyes)
                 for badge in badges {
                     let offset = try XCTUnwrap(offsets[badge.key])
@@ -206,7 +185,11 @@ final class GatherBadgeClearanceTests: XCTestCase {
             let offsets = GatherBadgeClearance.offsets(for: pair, past: blockers, from: eyes)
             let drawn = try pair.map { $0.quad.moved(by: try XCTUnwrap(offsets[$0.key])) }
             XCTAssertLessThan(hidden(drawn[0], by: [drawn[1].corners]) + hidden(drawn[1], by: [drawn[0].corners]), 1e-5, "fist at \(x)")
-            for quad in drawn { XCTAssertLessThan(hidden(quad, by: blockers), 1e-5, "fist at \(x)") }
+            for quad in drawn { XCTAssertLessThan(hidden(quad, by: blockers.solid), 1e-5, "fist at \(x)") }
+            // The first is placed as if it were alone, the second clear of it.
+            for (index, quad) in drawn.enumerated() where hidden(quad, by: blockers.line) >= 1e-5 {
+                XCTAssertNil(clearPlace(for: pair[index], past: blockers, and: Array(drawn[..<index])), "The line crosses a badge for nothing, fist at \(x)")
+            }
         }
     }
 

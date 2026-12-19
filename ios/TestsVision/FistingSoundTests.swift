@@ -60,7 +60,7 @@ final class FistingSoundTests: XCTestCase {
                     left: otherHand, right: right, armListHand: nil, isTurntableGrabbed: false,
                     isDraggingWindow: false, timestamp: time
                 )
-                let shown = fist.map { PeripheralIndicatorRing.arrange(natural: natural, hand: $0.hand, up: SIMD3(0, 1, 0)).targets } ?? natural
+                let shown = fist.map { PeripheralIndicatorRing.arrange(natural: natural, fist: $0.hand.palmCenter, up: SIMD3(0, 1, 0)).targets } ?? natural
                 animator.step(toward: shown, deltaTime: Float(frame))
                 for (agentID, item) in animator.items {
                     entities[agentID]?.position = HeadSpace.point(at: item.drawnAngles, distance: item.distance)

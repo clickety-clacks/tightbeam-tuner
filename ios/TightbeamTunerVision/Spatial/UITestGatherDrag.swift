@@ -9,7 +9,7 @@ import simd
 /// to an address, the app asks for it five times a second with a `Report` in the query's `state`,
 /// and the answer is the `Hands` to hold.
 ///
-/// The fist goes through the same gesture as a tracked one. The pinch lands on the nearest thing in
+/// The hands go through the same gestures as tracked ones. The pinch lands on the nearest thing in
 /// the scene that a line from the eye through its place on the window meets, as a look and pinch
 /// does, and drags it through the same code. Like a real one, it lasts only as long as what it
 /// landed on.
@@ -24,9 +24,11 @@ final class UITestGatherDrag {
             var moved: [Float]
         }
 
-        /// Whether the left hand is a closed fist.
-        var fist = false
-        /// The right hand's pinch, while it lasts.
+        enum Hand: String, Codable { case none, open, fist }
+
+        var left = Hand.none
+        var right = Hand.none
+        /// A pinch, while it lasts, whatever the hands above do.
         var pinch: Pinch?
     }
 
@@ -52,6 +54,8 @@ final class UITestGatherDrag {
 
         var eye: [Float]
         var isGathering: Bool
+        /// What the app asks of the system.
+        var areHandsHidden: Bool
         var windows: [Window]
         var flags: [Flag]
         /// What the pinch landed on, while it lasts.
@@ -75,19 +79,23 @@ final class UITestGatherDrag {
     private var landed: (entity: Entity, agentID: String, point: SIMD3<Float>)?
     private var moved: SIMD3<Float> = .zero
 
-    /// The left fist, low and to the left in front of `head`, while the test holds it closed.
-    func fist(head: simd_float4x4) -> HandJointSample? {
-        guard hands.fist else { return nil }
-        func world(_ x: Float, _ y: Float, _ z: Float) -> SIMD3<Float> {
-            let point = head * SIMD4(x, y, z, 1)
-            return SIMD3(point.x, point.y, point.z)
+    /// Holds the hands as the test has them, low in front of the head, each to its own side.
+    func holdHands(tracking: SpatialTrackingCoordinator) {
+        guard Self.isOn else { return }
+        let head = HeadSpace.leveled(tracking.headTransform)
+        func sample(_ hand: Hands.Hand, _ side: Float) -> HandJointSample? {
+            func world(_ ahead: Float) -> SIMD3<Float> {
+                let point = head * SIMD4(0.16 * side, -0.2, -0.45 - ahead, 1)
+                return SIMD3(point.x, point.y, point.z)
+            }
+            let palm = world(0), knuckle = world(0.05), tip = hand == .fist ? palm : world(0.14)
+            return hand == .none ? nil : HandJointSample(
+                wrist: world(-0.05), palmCenter: palm,
+                indexKnuckle: knuckle, indexTip: tip, middleKnuckle: knuckle, middleTip: tip,
+                ringKnuckle: knuckle, ringTip: tip, littleKnuckle: knuckle, littleTip: tip
+            )
         }
-        let palm = world(-0.16, -0.2, -0.45), knuckle = world(-0.16, -0.2, -0.5)
-        return HandJointSample(
-            wrist: world(-0.16, -0.2, -0.4), palmCenter: palm,
-            indexKnuckle: knuckle, indexTip: palm, middleKnuckle: knuckle, middleTip: palm,
-            ringKnuckle: knuckle, ringTip: palm, littleKnuckle: knuckle, littleTip: palm
-        )
+        tracking.setUITestHands(left: sample(hands.left, -1), right: sample(hands.right, 1))
     }
 
     /// What the pinch does this frame.
@@ -122,7 +130,7 @@ final class UITestGatherDrag {
     }
 
     func report(
-        deltaTime: Float, head: simd_float4x4, isGathering: Bool,
+        deltaTime: Float, head: simd_float4x4, isGathering: Bool, areHandsHidden: Bool,
         turntable: SpatialTurntableController, windows: [String: Entity], indicators: [String: Entity]
     ) {
         guard let address = Self.address else { return }
@@ -132,7 +140,7 @@ final class UITestGatherDrag {
         func array(_ point: SIMD3<Float>) -> [Float] { [point.x, point.y, point.z] }
         let eye = Self.eye(head)
         let report = Report(
-            eye: array(eye), isGathering: isGathering,
+            eye: array(eye), isGathering: isGathering, areHandsHidden: areHandsHidden,
             windows: turntable.windows.compactMap { window in
                 guard let entity = windows[window.agentID] else { return nil }
                 let position = entity.position(relativeTo: nil)

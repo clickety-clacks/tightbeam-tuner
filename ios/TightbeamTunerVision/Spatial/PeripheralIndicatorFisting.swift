@@ -125,58 +125,9 @@ enum PeripheralIndicatorRing {
     /// Room left round a flag for its flame, lit or not.
     static let flameAngle = atan(Float(PeripheralIndicatorBubble.haloWidth) / ImmersiveSpotlightHUD.pointsPerMeter / PeripheralIndicatorLayout.distance)
 
-    /// Part of a hand or arm, as a ball.
-    struct ArmBall: Equatable, Sendable {
-        var center: SIMD3<Float>
-        var radius: Float
-    }
-
     /// Radius of the ball round the fist's palm center, which takes in the curled fingers and
     /// the thumb across them.
     static let fistBallRadius: Float = 0.06
-    /// Radius of a ball round each tracked knuckle, fingertip and the wrist.
-    static let jointBallRadius: Float = 0.03
-    /// The forearm, from the wrist to the elbow, as balls of this radius every `forearmStep`.
-    static let forearmLength: Float = 0.3
-    static let forearmRadius: Float = 0.05
-    static let forearmStep: Float = 0.02
-    /// How far in front of the arm the ring and indicators are drawn.
-    static let armClearance: Float = 0.01
-
-    /// The hand and forearm as balls, in the hand's own space. The forearm runs from the wrist
-    /// toward the tracked forearm point, or away from the knuckles when that is not tracked.
-    static func armBalls(_ hand: HandJointSample) -> [ArmBall] {
-        var balls = [ArmBall(center: hand.palmCenter, radius: fistBallRadius)]
-        for joint in [hand.wrist, hand.indexKnuckle, hand.indexTip, hand.middleKnuckle, hand.middleTip,
-                      hand.ringKnuckle, hand.ringTip, hand.littleKnuckle, hand.littleTip] {
-            balls.append(ArmBall(center: joint, radius: jointBallRadius))
-        }
-        let along = hand.forearm.map { $0 - hand.wrist } ?? (hand.wrist - hand.middleKnuckle)
-        guard simd_length(along) > 1e-4 else { return balls }
-        let direction = simd_normalize(along)
-        var reach: Float = 0
-        while reach <= forearmLength {
-            balls.append(ArmBall(center: hand.wrist + direction * reach, radius: forearmRadius))
-            reach += forearmStep
-        }
-        return balls
-    }
-
-    /// How far along `direction` (a unit vector from the head) the first ball in `arm` begins, if
-    /// the ray meets one.
-    static func nearestHit(along direction: SIMD3<Float>, arm: [ArmBall]) -> Float? {
-        var nearest: Float?
-        for ball in arm {
-            let along = simd_dot(direction, ball.center)
-            let off = simd_length_squared(ball.center) - along * along
-            let squaredRadius = ball.radius * ball.radius
-            guard off < squaredRadius else { continue }
-            let entry = along - (squaredRadius - off).squareRoot()
-            guard entry > 0 else { continue }
-            nearest = min(nearest ?? entry, entry)
-        }
-        return nearest
-    }
 
     /// Moves sorted `wanted` angles the least (in total squared distance) so neighbours are at
     /// least `spacing` apart and all stay within `range`.

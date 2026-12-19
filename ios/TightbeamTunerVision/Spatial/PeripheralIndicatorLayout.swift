@@ -316,11 +316,16 @@ struct PeripheralIndicatorAnimator: Sendable {
     var stiffness: Float = ImmersiveFollowSpring.indicators.defaultStiffness
     private static let hidden: Float = 0.01
 
-    /// Brings each indicator to within `distances`, at once.
-    mutating func bringForward(to distances: [String: Float]) {
-        for (agentID, distance) in distances {
-            guard let item = items[agentID] else { continue }
-            items[agentID]?.distance = min(item.distance, distance)
+    /// Whether any indicator is round a fist, or still on its way back from one.
+    var isAwayFromSides: Bool { items.values.contains { $0.sliding < 0.99 } }
+
+    /// Brings each indicator near enough, at once, for the line of `ring` to be beneath it and none of
+    /// `panels` to cover it.
+    mutating func raise(above ring: GatherRing, inFrontOf panels: [(quad: WindowQuad, distance: Float)], flags: [String: SIMD2<Float>]) {
+        for (agentID, item) in items {
+            let half = PeripheralIndicatorRing.room(for: agentID, flags: flags)
+            let above = ring.distance(above: HeadSpace.point(at: item.drawnAngles, distance: 1), half: half, atMost: item.distance)
+            items[agentID]?.distance = PeripheralIndicatorRing.distance(inFrontOf: panels, at: item.drawnAngles, half: half, atMost: above)
         }
     }
 
@@ -367,18 +372,20 @@ struct ImmersiveIndicatorModel: Sendable {
     private(set) var targets: [String: PeripheralIndicatorTarget] = [:]
     private(set) var animator = PeripheralIndicatorAnimator()
     private(set) var isGathering = false
-    /// The circle on top of the arm that runs beneath the gathered indicators, through the middle
-    /// of each, as drawn, in the space of the head they ride on. It springs with them, so they move
-    /// together. Kept after the fist opens, so it can fade out where it was.
+    /// From when they set off to a fist until they are back at the sides.
+    var areGathered: Bool { isGathering || animator.isAwayFromSides }
+    /// The circle round the fist that gathered indicators stand on, as drawn, in the space of the
+    /// head they ride on. It springs with them, so they move together. Kept after the fist opens,
+    /// so it can fade out where it was.
     private(set) var ring: GatherRing?
-    private var ringMotion = GatherRing.Motion()
+    private var ringVelocity: SIMD4<Float> = .zero
 
     var items: [String: PeripheralIndicatorAnimator.Item] { animator.items }
 
     /// `head` is the level head; `windows` are in world space. `flags` is half
     /// the angular size of each flag as drawn, so the gathered flags have room side by side and the
-    /// circle runs beneath them, never in front. `fist` is the hand, in world space, of a fist
-    /// gathering the indicators, if any.
+    /// circle runs beneath them, never in front. `fist` is where a fist gathering the indicators is, in
+    /// world space, if any, and `panels` everything that could cover them, where it is drawn.
     mutating func step(
         deltaTime: Float,
         head: simd_float4x4,
@@ -386,7 +393,8 @@ struct ImmersiveIndicatorModel: Sendable {
         windows: [PeripheralWindowInput],
         agentList: SpatialPanel?,
         flags: [String: SIMD2<Float>] = [:],
-        fist: HandJointSample?
+        fist: SIMD3<Float>?,
+        panels: [SpatialPanel] = []
     ) {
         follower.stiffness = stiffness
         animator.stiffness = stiffness
@@ -406,31 +414,27 @@ struct ImmersiveIndicatorModel: Sendable {
         var shown = natural
         let wasGathering = isGathering
         isGathering = fist != nil
-        let hand = fist?.mapped(inHead)
-        let eye = SIMD3(indicatorHead.columns.3.x, indicatorHead.columns.3.y, indicatorHead.columns.3.z)
-        let up = simd_normalize(inHead(eye + SIMD3(0, 1, 0)))
-        if let hand {
+        if let fist {
+            let eye = SIMD3(indicatorHead.columns.3.x, indicatorHead.columns.3.y, indicatorHead.columns.3.z)
             let gathered = PeripheralIndicatorRing.arrange(
                 natural: natural,
-                hand: hand,
-                up: up,
+                fist: inHead(fist),
+                up: simd_normalize(inHead(eye + SIMD3(0, 1, 0))),
                 flags: flags
             )
             shown = gathered.targets
             if wasGathering, ring != nil {
-                ring?.step(toward: gathered.ring, motion: &ringMotion, stiffness: stiffness, deltaTime: deltaTime)
+                ring?.step(toward: gathered.ring, velocity: &ringVelocity, stiffness: stiffness, deltaTime: deltaTime)
             } else {
                 ring = gathered.ring
-                ringMotion = GatherRing.Motion()
+                ringVelocity = .zero
             }
         }
         animator.step(toward: shown, isGathered: isGathering, deltaTime: deltaTime)
-        // They spring after the hand, so a quick one would pass in front of them.
-        if let hand, var drawn = ring {
-            animator.bringForward(to: PeripheralIndicatorRing.bringForward(
-                ring: &drawn, indicators: animator.items, hand: hand, up: up, flags: flags
-            ))
-            ring = drawn
+        // On their way to the ring or back, they may pass over its line.
+        if areGathered, let ring {
+            let panels = panels.map { (quad: WindowQuad($0, inHead: indicatorHead), distance: $0.nearestDistance(from: indicatorHead)) }
+            animator.raise(above: ring, inFrontOf: panels, flags: flags)
         }
     }
 
