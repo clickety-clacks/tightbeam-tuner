@@ -14,7 +14,8 @@ final class ArmListPresence {
 /// focuses its chat window. Replies are in the list of the window outside and the off-screen indicators.
 ///
 /// As the list shows, its rows fade in while flying out from the arm to their places, top row
-/// first; as it hides, they fly back into the arm, bottom row first.
+/// first; as it hides, they fly back into the arm, bottom row first. The border fades in while it
+/// shrinks around them, and out while it grows.
 struct ImmersivePalmPanel: View {
     let model: VisionAppModel
     let presence: ArmListPresence
@@ -23,17 +24,17 @@ struct ImmersivePalmPanel: View {
     var onItemMotion: (ListItemMotionPoints) -> Void = { _ in }
 
     nonisolated static let rowLimit = 10
-    /// About a fifth larger than the search field's matches, with rows, headers and width grown
-    /// to match so names have the same room.
-    nonisolated static let nameSize: CGFloat = 19
-    nonisolated static let detailsSize: CGFloat = 14
-    nonisolated static let headerSize: CGFloat = 13
-    nonisolated static let rowHeight: CGFloat = 48
-    nonisolated static let headerHeight: CGFloat = 28
+    /// Twice as large as the search field's matches.
+    nonisolated static let nameSize: CGFloat = 24
+    nonisolated static let detailsSize: CGFloat = 17
+    nonisolated static let headerSize: CGFloat = 16
+    /// Tall enough to leave nearly half the height of a row's text clear between one row and the next.
+    nonisolated static let rowHeight: CGFloat = 72
+    nonisolated static let headerHeight: CGFloat = 34
     /// Inside the thin rounded border around the list.
     nonisolated static let listPadding: CGFloat = 6
     nonisolated static let size = CGSize(
-        width: 360,
+        width: 450,
         height: headerHeight + rowHeight * CGFloat(rowLimit) + listPadding * 2
     )
 
@@ -44,6 +45,11 @@ struct ImmersivePalmPanel: View {
     /// The list with clear room on both sides out to the arm. A view in the space is cut off at its
     /// edges, so without it rows would appear at the list's edge instead of coming from the arm.
     static let flightWidth = size.width + armDistance * 2
+    /// The border starts this much larger than the list and shrinks to close around it, and grows
+    /// back to it as it goes.
+    nonisolated static let borderStartScale: CGFloat = 1.3
+    /// Room above and below the list for its border at its largest, for the same reason.
+    static let borderRoom = size.height * borderStartScale
     /// Between one row starting and the next: a full list's, however many rows there are.
     static let rowStagger = ListItemMotion.stagger(of: rowLimit)
     /// Long enough for every row to fly back into the arm before the list hides.
@@ -53,11 +59,14 @@ struct ImmersivePalmPanel: View {
         Array(model.store.recentAgents.prefix(Self.rowLimit))
     }
 
-    /// The list is on the little-finger side of the hand: left of a left hand, right of a right
-    /// hand, as the user sees it. Rows come from, and go back to, the arm on the other side.
-    private var towardArm: CGSize {
-        CGSize(width: presence.side == .left ? Self.armDistance : -Self.armDistance, height: 0)
+    /// The list is on the little-finger side of the hand: right of a left hand, left of a right
+    /// hand, as the user sees a palm turned to them. Rows come from, and go back to, the arm on the
+    /// other side.
+    static func towardArm(from side: HandSide) -> CGSize {
+        CGSize(width: side == .left ? -armDistance : armDistance, height: 0)
     }
+
+    private var towardArm: CGSize { Self.towardArm(from: presence.side) }
 
     /// Top row first on the way out; bottom row first on the way back.
     private func delay(forRowAt index: Int, of count: Int) -> TimeInterval {
@@ -79,12 +88,11 @@ struct ImmersivePalmPanel: View {
         .padding(Self.listPadding)
         .background {
             ImmersiveListBorder(cornerRadius: 16)
+                .scaleEffect(presence.shown ? 1 : Self.borderStartScale)
                 .opacity(presence.shown ? 1 : 0)
-                .animation(
-                    ListItemMotion.animation.delay(presence.shown ? 0 : Self.rowStagger * TimeInterval(max(recents.count - 1, 0))),
-                    value: presence.shown
-                )
+                .animation(ListItemMotion.animation, value: presence.shown)
         }
+        .animation(ListItemMotion.animation, value: recents.map(\.id))
         .frame(width: Self.size.width, height: Self.size.height)
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.55), radius: 2)

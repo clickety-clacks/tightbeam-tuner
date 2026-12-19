@@ -1,0 +1,126 @@
+import XCTest
+
+/// Enters Immersive with twelve chats floating and raises a hand, palm to the face, which the app
+/// does when launched for this test since the simulator tracks no hands. The app reports how faint
+/// it has drawn everything: while the arm list is up the rest of the space is as faint as a fist
+/// makes it and nothing else happens, the list itself stays opaque, and going straight from the list
+/// to a fist or back never brings the rest back in between. To see the list, its border and the
+/// fade, record the simulator with `xcrun simctl io <device> recordVideo` while this test runs; a UI
+/// test's own screenshots are blank on visionOS.
+@MainActor
+final class VisionArmListUITests: XCTestCase {
+    private var server: PageServer!
+    private var app: XCUIApplication!
+    private let reports = Reports()
+
+    private static let agents = [
+        "Release deliverator", "Executive", "Indicator worker", "Browser windows", "Titles and search", "Sound designer",
+        "Turntable physics", "Flame halo", "Docs and README", "Independent reviewer", "Keyboard shortcuts",
+    ]
+
+    override func setUp() async throws {
+        continueAfterFailure = true
+        let reports = reports
+        server = try await PageServer.start(pages: ["/chat": UITestChat.page], routes: [
+            "/list": { request in
+                reports.add(request.query["state"] ?? "")
+                return PageServer.Response(body: "")
+            },
+        ])
+    }
+
+    override func tearDown() async throws {
+        app?.terminate()
+        server?.stop()
+    }
+
+    func testEverythingElseIsFaintWhileTheListIsUp() throws {
+        app = XCUIApplication()
+        app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchEnvironment["TUNER_UITEST_ARM_LIST"] = server.url("/list").absoluteString
+        app.launchArguments += UITestChat.seededDefaults(
+            extraAgentNames: Self.agents,
+            agentDetails: (0...Self.agents.count).map { _ in ["harness": "claude", "model": "opus", "effort": "high"] }
+        )
+        let recents = (2...12).map { "<string>s_uitest\($0)</string>" }.joined()
+        app.launchArguments += [
+            "-recentAgents.v1", "<?xml version=\"1.0\"?><plist version=\"1.0\"><array>\(recents)</array></plist>",
+            "-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}",
+        ]
+        app.launch()
+        let immersive = app.buttons["Immersive"]
+        XCTAssertTrue(immersive.waitForExistence(timeout: 20))
+        immersive.tap()
+        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
+
+        let end = Date().addingTimeInterval(90)
+        while !reports.all.contains(where: { $0.step == "after" && $0.held > 3 }), Date() < end {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        /// What was drawn in `step` once everything had come to rest.
+        func settled(_ step: String) -> [ArmListReport] {
+            let seen = reports.all.filter { $0.step == step && $0.held > 2 }
+            XCTAssertFalse(seen.isEmpty, "No reports: \(step)")
+            return seen
+        }
+
+        for step in ["before", "lowered", "dismissed halfway in", "after"] {
+            for report in settled(step) {
+                XCTAssertFalse(report.isListShown, step)
+                XCTAssertEqual(report.windows, [1, 1], step)
+                XCTAssertEqual(report.searchField, 1, step)
+                XCTAssertGreaterThan(report.indicators, 0.99, step)
+            }
+        }
+        for step in ["raised", "raised again", "raised halfway out", "straight to the list"] {
+            for report in settled(step) {
+                XCTAssertTrue(report.isListShown, step)
+                for opacity in report.windows + [report.searchField, report.indicators] {
+                    XCTAssertEqual(opacity, 0.25, accuracy: 0.001, step)
+                }
+                XCTAssertFalse(report.isGathering, step)
+                XCTAssertFalse(report.isRingDrawn, step)
+                XCTAssertEqual(report.badges, 0, step)
+            }
+        }
+        for report in settled("straight to a fist") {
+            XCTAssertTrue(report.isGathering)
+            XCTAssertTrue(report.isRingDrawn)
+            XCTAssertGreaterThan(report.badges, 0)
+            XCTAssertEqual(report.indicators, 1, accuracy: 0.01)
+        }
+        for report in reports.all where ["straight to a fist", "opening", "straight to the list"].contains(report.step) {
+            XCTAssertEqual(report.windows[1], 0.25, accuracy: 0.001, "\(report.step), after \(report.held) s")
+            XCTAssertEqual(report.searchField, 0.25, accuracy: 0.001, "\(report.step), after \(report.held) s")
+        }
+        XCTAssertEqual(Set(reports.all.map(\.list)), [1], "The list itself stays opaque")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+}
+
+/// What the app says it has drawn; see `UITestArmList.Report`.
+private struct ArmListReport: Decodable {
+    var step: String
+    var held: Float
+    var windows: [Float]
+    var searchField: Float
+    var indicators: Float
+    var list: Float
+    var isListShown: Bool
+    var isGathering: Bool
+    var isRingDrawn: Bool
+    var badges: Int
+}
+
+private final class Reports: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reports: [ArmListReport] = []
+
+    var all: [ArmListReport] { lock.withLock { reports } }
+
+    func add(_ state: String) {
+        guard let report = try? JSONDecoder().decode(ArmListReport.self, from: Data(state.utf8)) else { return }
+        lock.withLock { reports.append(report) }
+    }
+}
