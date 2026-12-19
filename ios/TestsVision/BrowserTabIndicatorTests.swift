@@ -127,40 +127,57 @@ final class BrowserTabIndicatorTests: XCTestCase {
     /// The tab closes into exactly the window's outline, so a window carried out of it ends whole.
     func testTabOutlineStaysInsideItsBoundsAndEndsAsTheWindow() {
         let bounds = CGRect(x: 0, y: 0, width: 1040, height: 780)
-        for step in 0...20 {
-            let shape = BrowserTabShape(progress: CGFloat(step) / 20, scale: 5, cornerRadius: 28)
-            let drawn = shape.path(in: bounds).boundingRect
-            XCTAssertTrue(bounds.insetBy(dx: -0.01, dy: -0.01).contains(drawn), "step \(step): \(drawn)")
-            XCTAssertEqual(drawn.width, bounds.width, accuracy: 0.01, "step \(step)")
-            XCTAssertEqual(drawn.height, bounds.height, accuracy: 0.01, "step \(step)")
+        for angle in stride(from: Float(0), to: 2 * .pi, by: .pi / 12) {
+            for step in 0...20 {
+                let shape = BrowserTabShape(
+                    direction: SIMD2(cos(angle), sin(angle)), progress: CGFloat(step) / 20, scale: 5, cornerRadius: 28
+                )
+                let drawn = shape.path(in: bounds).boundingRect, body = bounds.insetBy(dx: shape.pointLength, dy: shape.pointLength)
+                XCTAssertTrue(bounds.insetBy(dx: -0.5, dy: -0.5).contains(drawn), "\(angle), step \(step): \(drawn)")
+                XCTAssertTrue(drawn.insetBy(dx: -0.01, dy: -0.01).contains(body), "\(angle), step \(step): \(drawn)")
+            }
         }
-        let end = BrowserTabShape(progress: 1, scale: 5, cornerRadius: 28).path(in: bounds)
+        let end = BrowserTabShape(direction: SIMD2(1, 0), progress: 1, scale: 5, cornerRadius: 28).path(in: bounds)
         let window = Path(roundedRect: bounds, cornerRadius: 28)
         for corner in [CGPoint(x: 4, y: 4), CGPoint(x: 1036, y: 776), CGPoint(x: 12, y: 768), CGPoint(x: 1028, y: 12)] {
             XCTAssertEqual(end.contains(corner), window.contains(corner), "\(corner)")
         }
     }
 
-    /// The tab with an icon, with a letter and while loading, and a window growing out of it. The
-    /// picture is attached to the test result.
+    /// The tab with an icon and while loading, pointing all round, beside chat windows' flags doing the
+    /// same, and a window growing out of a tab. The picture is attached to the test result.
     func testRenderTheTabAndAWindowGrowingOutOfIt() async throws {
         let withIcon = BrowserPage(url: server.url("/icons"), history: nil)
         try await waitFor("the icon") { withIcon.siteIcon != nil && !withIcon.isLoading }
         let loading = BrowserPage(url: server.url("/slow"), history: nil)
         try await waitFor("part of the page") { loading.isLoading && loading.title == "Slow" }
         let window = CGSize(width: 520, height: 390)
-        let tab = CGSize(width: 160, height: 40)
+        let tab = CGSize(width: 204, height: 84)
         let sheet = VStack(spacing: 24) {
-            HStack(spacing: 24) {
-                ForEach(Array([withIcon, loading].enumerated()), id: \.offset) { _, page in
-                    BrowserTabIndicator(page: page, indicator: PeripheralIndicatorModel(side: .left), onTap: {}, onPinch: { _ in })
+            ForEach([Float(0), 15, 45], id: \.self) { offset in
+                HStack(spacing: 24) {
+                    ForEach(0..<6, id: \.self) { step in
+                        let angle = (offset + Float(step) * 60) * .pi / 180, direction = SIMD2(cos(angle), sin(angle))
+                        BrowserTabIndicator(
+                            page: step == 2 ? loading : withIcon, indicator: PeripheralIndicatorModel(side: .left, direction: direction),
+                            onTap: {}, onPinch: { _ in }
+                        )
+                        Text("Release agent")
+                            .font(.system(size: 17, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+                            .padding(.vertical, 9).padding(.horizontal, 14).padding(IndicatorPoint.length)
+                            .background {
+                                PointerFlagShape(direction: direction).fill(Color.black.opacity(0.62))
+                                PointerFlagShape(direction: direction).stroke(.white, lineWidth: 1.25)
+                            }
+                            .flameHaloPointerFlag(state: step.isMultiple(of: 2) ? .working : .answered, direction: direction)
+                    }
                 }
             }
             HStack(spacing: 24) {
                 ForEach([Float(0), 0.25, 0.5, 0.75, 1], id: \.self) { progress in
                     IndicatorMorphFrame(
                         progress: progress, flagSize: tab, windowSize: window, isMorphing: progress < 1,
-                        outline: { BrowserTabShape(progress: CGFloat(progress), scale: $0, cornerRadius: 28) },
+                        outline: { BrowserTabShape(direction: SIMD2(0, 1), progress: CGFloat(progress), scale: $0, cornerRadius: 28) },
                         look: { shape, scale in
                             BrowserTabBackground(page: withIcon, shape: shape)
                             BrowserTabLabel(page: withIcon, scale: scale)

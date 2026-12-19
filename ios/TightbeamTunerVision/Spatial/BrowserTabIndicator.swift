@@ -12,9 +12,11 @@ enum BrowserTabLook {
     static let progressHeight: CGFloat = 2.5
 }
 
-/// A browser tab: rounded at the top, its sides flaring out into its bottom edge. As `progress`
-/// goes to 1 the feet draw in and round under until it is a window's rounded rectangle.
-struct BrowserTabShape: Shape {
+/// A browser tab: rounded at the top, its sides flaring out into its bottom edge, with a point toward
+/// the window at any angle. As `progress` goes to 1 the point draws in, and the feet draw in and round
+/// under, until it is a window's rounded rectangle.
+struct BrowserTabShape: PointedOutline {
+    var direction: SIMD2<Float>
     var progress: CGFloat = 0
     /// The shape's points for each of the tab's own.
     var scale: CGFloat = 1
@@ -26,7 +28,9 @@ struct BrowserTabShape: Shape {
         set { progress = newValue }
     }
 
-    func path(in rect: CGRect) -> Path {
+    func path(in bounds: CGRect) -> Path {
+        let rect = bounds.insetBy(dx: pointLength, dy: pointLength)
+        guard rect.width > 0, rect.height > 0 else { return Path() }
         let p = min(max(progress, 0), 1)
         let half = min(rect.width, rect.height) / 2
         func between(_ tab: CGFloat, _ window: CGFloat) -> CGFloat { tab * scale * (1 - p) + window * p }
@@ -53,7 +57,9 @@ struct BrowserTabShape: Shape {
             path.addArc(tangent1End: CGPoint(x: right, y: rect.maxY), tangent2End: CGPoint(x: right + foot, y: rect.maxY), radius: -foot)
         }
         path.closeSubpath()
-        return path
+        return pointed(path, filling: rect, like: RoundedBox(
+            half: SIMD2(Float(right - left), Float(rect.height)) / 2, radius: Float(top)
+        ))
     }
 }
 
@@ -77,6 +83,7 @@ struct BrowserTabBackground: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .animation(.smooth, value: page.loadProgress)
             }
+            .padding(shape.pointLength)
             .clipShape(shape)
             .opacity(page.isLoading ? 1 : 0)
             .animation(.smooth, value: page.isLoading)
@@ -113,17 +120,18 @@ struct BrowserTabIndicator: View {
     let onPinch: (IndicatorPinchEvent) -> Void
 
     var body: some View {
-        let shape = BrowserTabShape()
+        let shape = BrowserTabShape(direction: indicator.direction)
         BrowserTabLabel(page: page)
             .padding(.vertical, 9)
             .padding(.horizontal, 12 + BrowserTabLook.flare)
+            .padding(IndicatorPoint.length)
             .background { BrowserTabBackground(page: page, shape: shape) }
             .indicatorPinch(on: shape, indicator: indicator, onPinch: onPinch)
             // Room for the outline's outer half, which the view would otherwise cut off.
             .padding(BrowserTabLook.edgeWidth)
             .indicatorAccessibility(
                 name: page.siteName,
-                side: indicator.side,
+                direction: indicator.direction,
                 hint: "Rotates workspace to center this browser window",
                 onTap: onTap
             )

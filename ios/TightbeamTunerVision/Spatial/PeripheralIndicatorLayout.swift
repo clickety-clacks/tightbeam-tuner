@@ -148,6 +148,7 @@ enum HeadSpace {
 /// Where one indicator belongs this frame.
 struct PeripheralIndicatorTarget: Equatable, Sendable {
     let agentID: String
+    /// The side its window is on, which is the side of a fist it gathers on.
     let side: PeripheralEdgeSide
     /// Head-space azimuth and elevation of the indicator's center.
     let angles: SIMD2<Float>
@@ -156,12 +157,73 @@ struct PeripheralIndicatorTarget: Equatable, Sendable {
     /// How far from the head, in meters. Nearer than usual in a fisting ring, where the indicator
     /// is scaled to keep its apparent size.
     var distance: Float = PeripheralIndicatorLayout.distance
+    /// The way to turn to its window, in head space (see `PeripheralIndicatorLayout.heading`).
+    var heading = SIMD3<Float>(0, 0, -1)
+    /// Its turn to be placed: how far along the edge its window's direction is from the middle of a side,
+    /// or of the top or bottom, as of when that last changed clearly.
+    var turn: Float = 0
 }
 
-/// Places an indicator at the left or right side of the field of view for each open window
-/// outside it. Indicators stack up and down their side clear of each other and of the agent list.
-/// They draw over windows behind them and move aside only for a window in front of them,
-/// nearer the user than they are.
+/// The line just inside the edge of the view that indicators stand on, all the way round it: a
+/// rectangle with rounded corners, in azimuth and elevation. A place on it is how far round it is,
+/// counterclockwise from the middle of the right side, in radians of view.
+struct PeripheralEdgeLine: Sendable {
+    static let shared = PeripheralEdgeLine()
+
+    private let box = RoundedBox(
+        half: SIMD2(PeripheralIndicatorLayout.edgeAzimuth, PeripheralIndicatorLayout.stackReach),
+        radius: PeripheralIndicatorLayout.cornerRadius
+    )
+    private var corner: SIMD2<Float> { box.half - box.radius }
+    /// From the middle of a side to the middle of the top or bottom.
+    private var quarter: Float { corner.y + box.radius * .pi / 2 + corner.x }
+    var length: Float { 4 * quarter }
+
+    /// Where the line is met going from the middle of the view in `direction` (of length 1).
+    func place(toward direction: SIMD2<Float>) -> Float {
+        let point = simd_abs(direction) * box.exit(from: .zero, toward: direction)
+        let along: Float
+        if point.y <= corner.y {
+            along = point.y
+        } else if point.x <= corner.x {
+            along = quarter - point.x
+        } else {
+            along = corner.y + box.radius * atan2(point.y - corner.y, point.x - corner.x)
+        }
+        switch (direction.x >= 0, direction.y >= 0) {
+        case (true, true): return along
+        case (false, true): return 2 * quarter - along
+        case (false, false): return 2 * quarter + along
+        case (true, false): return length - along
+        }
+    }
+
+    func angles(at place: Float) -> SIMD2<Float> {
+        let round = place - length * (place / length).rounded(.down)
+        let index = min(Int(round / quarter), 3), past = round - Float(index) * quarter
+        let along = index.isMultiple(of: 2) ? past : quarter - past
+        let point: SIMD2<Float>
+        if along <= corner.y {
+            point = SIMD2(box.half.x, along)
+        } else if along >= quarter - corner.x {
+            point = SIMD2(quarter - along, box.half.y)
+        } else {
+            let turn = (along - corner.y) / box.radius
+            point = corner + box.radius * SIMD2(cos(turn), sin(turn))
+        }
+        return point * SIMD2(index == 1 || index == 2 ? -1 : 1, index < 2 ? 1 : -1)
+    }
+
+    /// The shorter way round from `start` to `end`, positive counterclockwise.
+    func way(from start: Float, to end: Float) -> Float {
+        remainder(end - start, length)
+    }
+}
+
+/// Places an indicator just inside the edge of view for each open window outside it, in the
+/// direction of the window: up, down, to the sides or between. Indicators stand clear of each other
+/// and of the agent bar, moving along the edge. They draw over windows behind them and move aside
+/// only for a window in front of them, nearer the user than they are.
 enum PeripheralIndicatorLayout {
     /// Half of the headset's field of view.
     static let viewHalfAngles = SIMD2<Float>(45, 30) * (.pi / 180)
@@ -170,31 +232,47 @@ enum PeripheralIndicatorLayout {
     /// Where indicator centers sit left and right: well inside the edge of the view, toward its
     /// center, so they are seen without looking into the periphery.
     static let edgeAzimuth: Float = 30 * .pi / 180
-    /// How far up or down its side an indicator goes toward a window above or below the view.
-    static let sideReach: Float = 15 * .pi / 180
-    /// How far up or down its side an indicator may be stacked to stay clear of the others.
+    /// Where indicator centers sit at the top and bottom, as far inside the edge of the view.
     static let stackReach: Float = 25 * .pi / 180
+    /// How round the corners are of the line they stand on.
+    static let cornerRadius: Float = 8 * .pi / 180
     /// Half the angular size of an indicator with a long name, including its flame.
     static let indicatorHalfAngles = SIMD2<Float>(6, 2) * (.pi / 180)
-    /// How far past straight behind a window must swing before its indicator changes sides.
+    /// How far past straight behind, or straight ahead above or below the view, a window must swing
+    /// before its indicator changes sides.
     static let sideSwitchMargin: Float = 8 * .pi / 180
+    /// How far along the edge a window's direction must move to change when its indicator is placed, so
+    /// two side by side do not swap places with every small movement of the head.
+    static let turnMargin: Float = 2 * .pi / 180
 
+    /// `isGathered` is whether they are round a fist, where they come in front of every window. None moves
+    /// aside for one then, so the ring, which has them in the order of these places, keeps that order as
+    /// a window is dragged by.
     static func layout(
         windows: [PeripheralWindowInput],
         agentList: SpatialPanel?,
         headTransform: simd_float4x4,
-        previous: [String: PeripheralIndicatorTarget] = [:]
+        previous: [String: PeripheralIndicatorTarget] = [:],
+        isGathered: Bool = false
     ) -> [PeripheralIndicatorTarget] {
         // Windows behind the indicators are drawn over; only what is in front hides them, worked
         // out in true 3D from the eye: each panel's shadow on the indicator (see `WindowOcclusion`).
         // A panel no nearer than the indicators anywhere can hide none of them.
-        let panels = windows.map(\.panel)
+        let panels = (isGathered ? [] : windows).map(\.panel)
             .filter { $0.nearestDistance(from: headTransform) < distance }
             .map { WindowQuad($0, inHead: headTransform) }
         // The agent list is kept clear of whichever is in front.
         let list = agentList.map { WindowQuad($0, inHead: headTransform) }
+        let edge = PeripheralEdgeLine.shared
 
-        var wanted: [(agentID: String, side: PeripheralEdgeSide, along: Float, opacity: Float)] = []
+        struct Wish {
+            let agentID: String, side: PeripheralEdgeSide, heading: SIMD3<Float>, opacity: Float
+            /// Where on the edge it would like to be, and where it is.
+            let place: Float, current: Float?
+            /// Indicators are placed in this order (see `PeripheralIndicatorTarget.turn`).
+            let turn: Float
+        }
+        var wishes: [Wish] = []
         for window in windows {
             let local = headTransform.inverse * SIMD4(window.panel.center, 1)
             let center = SIMD3(local.x, local.y, local.z)
@@ -207,27 +285,37 @@ enum PeripheralIndicatorLayout {
             let opacity = smoothstep(max(outside.x, outside.y))
             guard opacity > 0 else { continue }
 
-            let side = side(azimuth: angles.x, previous: previous[window.agentID]?.side)
-            let along = min(max(angles.y, -sideReach), sideReach)
-            wanted.append((window.agentID, side, along, opacity))
+            let last = previous[window.agentID]
+            let side = side(azimuth: angles.x, previous: last?.side)
+            let heading = heading(to: center, side: side)
+            let place = edge.place(toward: simd_normalize(SIMD2(heading.x, heading.y)))
+            let current = last.map { edge.place(toward: simd_normalize($0.angles)) }
+            // The middle ones first, so the others part to both sides of them.
+            let ahead = abs(remainder(place, edge.length / 4))
+            let turn = last.flatMap { abs($0.turn - ahead) < turnMargin ? $0.turn : nil } ?? ahead
+            wishes.append(Wish(
+                agentID: window.agentID, side: side, heading: heading, opacity: opacity, place: place, current: current, turn: turn
+            ))
         }
-        wanted.sort { ($0.along, $0.agentID) < ($1.along, $1.agentID) }
+        wishes.sort { ($0.turn, $0.agentID) < ($1.turn, $1.agentID) }
 
         var indicators: [AngularRect] = []
-        return wanted.map { item in
-            let angles = freePosition(
-                side: item.side,
-                along: item.along,
-                previous: previous[item.agentID].flatMap { $0.side == item.side ? $0.angles : nil },
-                panels: panels,
-                agentList: list,
-                indicators: indicators
-            )
+        return wishes.map { wish in
+            let angles = freePosition(at: wish.place, current: wish.current, panels: panels, agentList: list, indicators: indicators)
             indicators.append(AngularRect(center: angles, halfSize: indicatorHalfAngles))
             return PeripheralIndicatorTarget(
-                agentID: item.agentID, side: item.side, angles: angles, opacity: item.opacity
+                agentID: wish.agentID, side: wish.side, angles: angles, opacity: wish.opacity, heading: wish.heading, turn: wish.turn
             )
         }
+    }
+
+    /// The way to turn to a window centered on `center`, of length 1. One ahead is simply where it is.
+    /// One behind is reached by turning round to its `side`, so it counts as straight out to that side,
+    /// as high or low as it really is: an indicator's point then goes sideways, tilted up or down by the
+    /// window's height, and holds still while the window goes by behind.
+    static func heading(to center: SIMD3<Float>, side: PeripheralEdgeSide) -> SIMD3<Float> {
+        guard center.z > 0 else { return simd_normalize(center) }
+        return simd_normalize(SIMD3(hypot(center.x, center.z) * (side == .right ? 1 : -1), center.y, 0))
     }
 
     /// An indicator's panel, facing the head (the origin of head space).
@@ -247,31 +335,29 @@ enum PeripheralIndicatorLayout {
     }
 
     private static func side(azimuth: Float, previous: PeripheralEdgeSide?) -> PeripheralEdgeSide {
-        // Straight behind, left and right are equally near: keep the side until clearly past it.
-        if let previous, abs(azimuth) > .pi - sideSwitchMargin {
+        // Straight behind, left and right are equally near, and straight ahead neither is: keep the side
+        // until clearly past it.
+        if let previous, abs(azimuth) > .pi - sideSwitchMargin || abs(azimuth) < sideSwitchMargin {
             return previous
         }
         return azimuth >= 0 ? .right : .left
     }
 
-    /// The free spot up or down its side nearest to where the indicator would like to be. When a
-    /// window in front covers the whole side, indicators still stack clear of each other.
+    /// The free spot along the edge nearest to where the indicator would like to be. With no free spot
+    /// anywhere, indicators still stay clear of each other.
     private static func freePosition(
-        side: PeripheralEdgeSide,
-        along wanted: Float,
-        previous: SIMD2<Float>?,
+        at wanted: Float,
+        current: Float?,
         panels: [WindowQuad],
         agentList: WindowQuad?,
         indicators: [AngularRect]
     ) -> SIMD2<Float> {
+        let edge = PeripheralEdgeLine.shared
         let step: Float = 0.5 * .pi / 180
-        let count = Int((2 * stackReach / step).rounded())
-        let azimuth = side == .left ? -edgeAzimuth : edgeAzimuth
-
-        var best = SIMD2(azimuth, wanted)
+        var best = edge.angles(at: wanted)
         var bestCost = Float.infinity
-        for candidate in [wanted] + (0...count).map({ -stackReach + Float($0) * step }) {
-            let position = SIMD2(azimuth, candidate)
+        func consider(_ place: Float) {
+            let position = edge.angles(at: place)
             let rect = AngularRect(center: position, halfSize: indicatorHalfAngles)
             let indicator = quad(at: position, distance: distance)
             var overlap = panels.reduce(Float(0)) { $0 + WindowOcclusion.hiddenArea(of: indicator, by: $1, from: .zero) }
@@ -283,39 +369,64 @@ enum PeripheralIndicatorLayout {
             // Overlap outweighs any distance, and overlapping another indicator outweighs any
             // other overlap. A slight pull toward the current spot stops an indicator from
             // hopping between two equally good gaps.
-            var cost = crowding * 1_000_000 + overlap * 10_000 + abs(candidate - wanted)
-            if let previous { cost += simd_distance(position, previous) * 0.25 }
+            var cost = crowding * 1_000_000 + overlap * 10_000 + abs(edge.way(from: wanted, to: place))
+            if let current { cost += abs(edge.way(from: current, to: place)) * 0.25 }
             if cost < bestCost {
                 bestCost = cost
                 best = position
             }
+        }
+        consider(wanted)
+        // Outward both ways, until whatever is farther costs more than the best so far.
+        let nearest = (wanted / step).rounded()
+        for count in 0...Int(edge.length / 2 / step) where (Float(count) - 0.5) * step < bestCost {
+            consider((nearest + Float(count)) * step)
+            consider((nearest - Float(count)) * step)
         }
         return best
     }
 }
 
 /// Moves and fades indicators toward their layout targets, each on its own damped spring
-/// (`LayoutSpring`).
+/// (`LayoutSpring`). One whose place jumps far along the edge, as when its window passes straight
+/// behind or the agent bar is in between, fades out where it was and in where it belongs.
 struct PeripheralIndicatorAnimator: Sendable {
     struct Item: Equatable, Sendable {
         var side: PeripheralEdgeSide
         var angles: SIMD2<Float>
         var opacity: Float
         var distance: Float = PeripheralIndicatorLayout.distance
-        /// `1` at the side of the view to `0` gathered round a fist.
+        /// The way its point goes: toward the way to turn to its window, in head space.
+        var heading = SIMD3<Float>(0, 0, -1)
+        /// Where its spring is taking it.
+        var goal: SIMD2<Float>
+        /// Whether that is round a fist.
+        var isGathered = false
+        /// `1` at the edge of the view to `0` gathered round a fist.
         var sliding: Float = 1
         /// How fast angles, opacity and distance are changing.
         var velocity: SIMD4<Float> = .zero
+        var headingVelocity: SIMD3<Float> = .zero
         var slidingVelocity: Float = 0
 
-        /// The drawn position: a fading indicator slides out past the edge of the view, or, gathered
+        /// The drawn position: a fading indicator slides out toward the edge of the view, or, gathered
         /// round a fist, stays on the ring.
         var drawnAngles: SIMD2<Float> {
-            let slide = sliding * (1 - opacity) * 6 * .pi / 180
-            return switch side {
-            case .left: angles - SIMD2(slide, 0)
-            case .right: angles + SIMD2(slide, 0)
-            }
+            let slide = sliding * (1 - opacity) * 6 * .pi / 180, out = simd_length(angles)
+            return out > 1e-4 ? angles * (1 + slide / out) : angles
+        }
+
+        init(_ target: PeripheralIndicatorTarget, isGathered: Bool) {
+            (side, angles, opacity, distance) = (target.side, target.angles, 0, target.distance)
+            (heading, goal, self.isGathered) = (target.heading, target.angles, isGathered)
+            sliding = isGathered ? 0 : 1
+        }
+
+        /// Whether it goes to `target` in sight: to and from a fist, along the ring on its own side of
+        /// it, and not far along the edge.
+        fileprivate func follows(_ target: PeripheralIndicatorTarget, isGathered: Bool) -> Bool {
+            if isGathered { return target.side == side }
+            return self.isGathered || simd_distance(target.angles, goal) < PeripheralIndicatorAnimator.farthestSlide
         }
     }
 
@@ -323,6 +434,8 @@ struct PeripheralIndicatorAnimator: Sendable {
     /// The springs' natural frequency, in radians per second: Settings "Off-screen window indicators".
     var stiffness: Float = ImmersiveFollowSpring.indicators.defaultStiffness
     private static let hidden: Float = 0.01
+    /// A place at the edge this far from the last, in radians, is reached by fading, not sliding.
+    static let farthestSlide: Float = 15 * .pi / 180
 
     /// Whether any indicator is round a fist, or still on its way back from one.
     var isAwayFromSides: Bool { items.values.contains { $0.sliding < 0.99 } }
@@ -346,20 +459,22 @@ struct PeripheralIndicatorAnimator: Sendable {
         let byID = Dictionary(targets.map { ($0.agentID, $0) }, uniquingKeysWith: { first, _ in first })
 
         for target in targets where items[target.agentID] == nil {
-            items[target.agentID] = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance, sliding: sliding)
+            items[target.agentID] = Item(target, isGathered: isGathered)
         }
         for (agentID, current) in items {
             var item = current
-            let onItsSide = byID[agentID].flatMap { $0.side == item.side ? $0 : nil }
-            // Back in view, closed, or moving to another edge: leave this edge first, until a
+            let followed = byID[agentID].flatMap { item.follows($0, isGathered: isGathered) ? $0 : nil }
+            // Back in view, closed, or moving to another place: leave this one first, until a
             // frame has been drawn without it.
-            if onItsSide == nil, current.opacity < Self.hidden {
-                items[agentID] = byID[agentID].map {
-                    Item(side: $0.side, angles: $0.angles, opacity: 0, distance: $0.distance, sliding: sliding)
-                }
+            if followed == nil, current.opacity < Self.hidden {
+                items[agentID] = byID[agentID].map { Item($0, isGathered: isGathered) }
                 continue
             }
-            let goal = onItsSide.map { SIMD4($0.angles.x, $0.angles.y, $0.opacity, $0.distance) }
+            if let followed {
+                (item.side, item.goal, item.isGathered) = (followed.side, followed.angles, isGathered)
+                LayoutSpring.step(&item.heading, &item.headingVelocity, toward: followed.heading, omega: stiffness, deltaTime: deltaTime)
+            }
+            let goal = followed.map { SIMD4($0.angles.x, $0.angles.y, $0.opacity, $0.distance) }
                 ?? SIMD4(item.angles.x, item.angles.y, 0, item.distance)
             var state = SIMD4(item.angles.x, item.angles.y, item.opacity, item.distance)
             LayoutSpring.step(&state, &item.velocity, toward: goal, omega: stiffness, deltaTime: deltaTime)
@@ -373,17 +488,17 @@ struct PeripheralIndicatorAnimator: Sendable {
 }
 
 /// Every off-screen window indicator, worked out each frame from the drawn windows: where it
-/// belongs at the side of the view (`PeripheralIndicatorLayout`), gathered into a ring around a
+/// belongs at the edge of the view (`PeripheralIndicatorLayout`), gathered into a ring around a
 /// fist during a gather (`PeripheralIndicatorRing`), and drawn on its spring, in the space of the
 /// head it follows on its own spring.
 struct ImmersiveIndicatorModel: Sendable {
     /// The head the indicators ride on, following the user's head on a spring.
     private(set) var follower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.indicators.defaultStiffness)
-    /// Last frame's places along the sides, so an indicator keeps its side and its gap.
+    /// Last frame's places along the edge, so an indicator keeps its side and its gap.
     private(set) var targets: [String: PeripheralIndicatorTarget] = [:]
     private(set) var animator = PeripheralIndicatorAnimator()
     private(set) var isGathering = false
-    /// From when they set off to a fist until they are back at the sides.
+    /// From when they set off to a fist until they are back at the edge of view.
     var areGathered: Bool { isGathering || animator.isAwayFromSides }
     /// The circle round the fist that gathered indicators stand on, as drawn, in the space of the
     /// head they ride on. It springs with them, so they move together. Kept after the fist opens,
@@ -414,7 +529,8 @@ struct ImmersiveIndicatorModel: Sendable {
             windows: windows,
             agentList: agentList,
             headTransform: indicatorHead,
-            previous: targets
+            previous: targets,
+            isGathered: fist != nil
         )
         targets = Dictionary(uniqueKeysWithValues: natural.map { ($0.agentID, $0) })
         let fromWorld = indicatorHead.inverse
@@ -458,6 +574,16 @@ struct ImmersiveIndicatorModel: Sendable {
         let world = head * SIMD4(inHead, 1)
         return (SIMD3(world.x, world.y, world.z),
                 simd_quatf(head) * HeadSpace.levelOrientationFacingHead(from: inHead, in: head))
+    }
+
+    /// The way an indicator's point goes on the indicator as it faces the user, +X right and +Y up: to
+    /// where its window really is from where it stands itself, at the edge of view or round a fist.
+    func pointDirection(of agentID: String) -> SIMD2<Float>? {
+        guard let item = items[agentID], let head = follower.transform else { return nil }
+        let place = HeadSpace.point(at: item.angles, distance: 1)
+        let seen = HeadSpace.levelOrientationFacingHead(from: place, in: head).inverse.act(item.heading)
+        let direction = SIMD2(seen.x, seen.y)
+        return simd_length(direction) > 1e-4 ? simd_normalize(direction) : nil
     }
 
     mutating func reset() {

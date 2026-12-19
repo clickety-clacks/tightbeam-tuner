@@ -116,7 +116,8 @@ extension PeripheralIndicatorRing {
             let direction = directions[item.agentID] ?? simd_normalize(fist)
             return PeripheralIndicatorTarget(
                 agentID: item.agentID, side: item.side, angles: HeadSpace.angles(of: direction), opacity: item.opacity,
-                distance: ring.distance(above: direction, half: rooms[item.agentID] ?? .zero, atMost: distance / cos(radius))
+                distance: ring.distance(above: direction, half: rooms[item.agentID] ?? .zero, atMost: distance / cos(radius)),
+                heading: item.heading
             )
         }
         return (targets, ring)
