@@ -119,9 +119,9 @@ final class VisionAppModel {
     /// Each open web page, kept here so the page, its history and anything typed in it carry over
     /// when it moves between the window outside and the Immersive Space.
     @ObservationIgnored private var browserPages: [UUID: BrowserPage] = [:]
-    /// Where the pages open at the last quit were, until each is shown again.
-    @ObservationIgnored private var restoredPageURLs: [UUID: URL] = [:]
-    /// Counts the pages made, so the saved environment follows the address of each new one.
+    /// The pages open at the last quit as they were then, until each is shown again.
+    @ObservationIgnored private var restoredPages: [UUID: SavedEnvironment.Page] = [:]
+    /// Counts the pages made, so the saved environment follows the address and zoom of each new one.
     private var browserPagesMade = 0
     @ObservationIgnored private var savedEnvironment: SavedEnvironment?
     /// Tuner quit in the Immersive Space and has not gone back into it yet, or is on its way in.
@@ -168,7 +168,7 @@ final class VisionAppModel {
         shownPage = saved.shownPage?.request
         store.selectedID = saved.selectedAgentID
         for page in saved.pages + [saved.shownPage].compactMap({ $0 }) {
-            restoredPageURLs[page.request.id] = page.url
+            restoredPages[page.request.id] = page
         }
         resumesImmersive = saved.isImmersive
         wasInImmersive = saved.isImmersive
@@ -186,10 +186,10 @@ final class VisionAppModel {
     private func saveEnvironment() {
         _ = browserPagesMade
         func saved(_ request: BrowserWindowRequest) -> SavedEnvironment.Page {
-            SavedEnvironment.Page(
-                request: request,
-                url: browserPages[request.id]?.url ?? restoredPageURLs[request.id] ?? request.url
-            )
+            guard let page = browserPages[request.id] else {
+                return restoredPages[request.id] ?? SavedEnvironment.Page(request: request, url: request.url)
+            }
+            return SavedEnvironment.Page(request: request, url: page.url ?? request.url, zoom: page.zoom)
         }
         let environment = SavedEnvironment(
             chats: openChatIDs,
@@ -394,8 +394,17 @@ final class VisionAppModel {
         store.selectedID = nil
     }
 
-    /// The chat chosen in the list replaces a page on the right.
-    func showSelectedChat() {
+    /// Every choice of a chat outside the Immersive Space: from the list, from Replies or with Return.
+    /// The chat replaces a page on the right, and its replies are read, also when it was chosen already.
+    func chooseChat(_ id: String?) {
+        store.selectedID = id
+        guard let id, let agent = store.agents.first(where: { $0.id == id }) else { return }
+        showSelectedChat()
+        store.select(agent)
+        repliedFeed.markOpened(id)
+    }
+
+    private func showSelectedChat() {
         releaseShownPage(unless: nil)
         shownPage = nil
     }
@@ -411,7 +420,8 @@ final class VisionAppModel {
     /// The page shown in `request`'s window, made the first time it is asked for.
     func browserPage(for request: BrowserWindowRequest) -> BrowserPage {
         if let page = browserPages[request.id] { return page }
-        let page = BrowserPage(url: restoredPageURLs.removeValue(forKey: request.id) ?? request.url, history: browserHistory)
+        let restored = restoredPages.removeValue(forKey: request.id)
+        let page = BrowserPage(url: restored?.url ?? request.url, zoom: restored?.zoom ?? 1, history: browserHistory)
         page.onInteraction = { [weak self] in self?.recordWindowInteraction(for: request.windowKey) }
         browserPages[request.id] = page
         browserPagesMade += 1
