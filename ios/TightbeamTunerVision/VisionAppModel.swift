@@ -452,7 +452,8 @@ final class VisionAppModel {
         }
     }
 
-    private func noteChatUse(_ agentID: String) {
+    /// Makes a window, by its key, the one used last, which is the selected one in the Immersive Space.
+    func noteChatUse(_ agentID: String) {
         guard chatUseOrder.first != agentID else { return }
         chatUseOrder.removeAll { $0 == agentID }
         chatUseOrder.insert(agentID, at: 0)

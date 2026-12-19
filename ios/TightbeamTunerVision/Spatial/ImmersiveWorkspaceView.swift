@@ -919,13 +919,10 @@ struct ImmersiveWorkspaceView: View {
         let indicator = IndicatorEntity(entity: Entity(), model: PeripheralIndicatorModel(side: side))
         indicator.entity.name = "indicator-\(agentID)"
         // Not the entity itself: its view holds this, and would keep both, and a tab's web page, for good.
-        let onTap = { [weak entity = indicator.entity] in
-            if let entity { SoundEngine.shared.play(.indicatorBonk, on: entity) }
-            turntableController.focusWindow(
-                agentID: agentID,
-                headTransform: trackingCoordinator.headTransform
-            )
-        }
+        let onTap = { bringForward(agentID) }
+#if DEBUG
+        UITestZoomKeys.indicatorTaps[agentID] = onTap
+#endif
         let onPinch = { (event: IndicatorPinchEvent) in
             handleIndicatorPinch(agentID: agentID, event: event)
         }
@@ -943,6 +940,14 @@ struct ImmersiveWorkspaceView: View {
         rig.indicatorHead.addChild(indicator.entity)
         rig.indicatorEntities[agentID] = indicator
         return indicator
+    }
+
+    /// A tap on an indicator swings its window in front and selects it. Its reply stays unread until
+    /// the window itself is used.
+    private func bringForward(_ agentID: String) {
+        if let indicator = rig.indicatorEntities[agentID] { SoundEngine.shared.play(.indicatorBonk, on: indicator.entity) }
+        turntableController.focusWindow(agentID: agentID, headTransform: trackingCoordinator.headTransform)
+        model.noteChatUse(agentID)
     }
 
     // MARK: - Carrying a Window Out of Its Indicator
@@ -971,8 +976,7 @@ struct ImmersiveWorkspaceView: View {
             rig.pinchHolds[agentID] = nil
             switch outcome {
             case .tap:
-                if let indicator = rig.indicatorEntities[agentID] { SoundEngine.shared.play(.indicatorBonk, on: indicator.entity) }
-                turntableController.focusWindow(agentID: agentID, headTransform: trackingCoordinator.headTransform)
+                bringForward(agentID)
             case .place:
                 if turntableController.carriedWindow?.agentID != agentID { beginCarry(agentID: agentID) }
                 turntableController.releaseCarry(agentID: agentID, hand: pinchPoint(agentID: agentID, location: location))

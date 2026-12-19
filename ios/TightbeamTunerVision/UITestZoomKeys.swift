@@ -9,8 +9,12 @@ import WebKit
 /// - `in`, `out`, `actual`: what the keys do.
 /// - `use <window>`: what a tap on that window does. A window is an agent ID, or `page` and the
 ///   number of a floating page in the order they opened.
+/// - `tap <window>`: taps that window's off-screen indicator.
 /// - `focus <window>`: gives that page's first field the keyboard, as a tap in the field does.
 enum UITestZoomKeys {
+    /// What a tap on each indicator drawn so far does, by its window's key.
+    @MainActor static var indicatorTaps: [String: () -> Void] = [:]
+
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_ZOOM_KEYS"].flatMap(URL.init(string:))
 
     @MainActor
@@ -34,6 +38,7 @@ enum UITestZoomKeys {
         case "out": model.changeZoom(.zoomOut)
         case "actual": model.changeZoom(.actualSize)
         case "use": model.recordWindowInteraction(for: windowKey(words[1], in: model))
+        case "tap": indicatorTaps[windowKey(words[1], in: model)]?()
         case "focus":
             guard let page = model.browserPage(forWindowKey: windowKey(words[1], in: model)) else { return }
             page.webView.becomeFirstResponder()

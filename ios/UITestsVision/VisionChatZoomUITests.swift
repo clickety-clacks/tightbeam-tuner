@@ -90,8 +90,8 @@ final class VisionChatZoomUITests: XCTestCase {
     }
 
     /// In the Immersive Space with two chats and two web pages: the keys zoom the page used last and
-    /// nothing else, or both chats and no page once a chat was used last. A page whose own field is
-    /// being typed in is the selected one.
+    /// nothing else, or both chats and no page once a chat was used last. A window brought forward by
+    /// its off-screen indicator counts as used, and so does a page whose own field is typed in.
     func testTheKeysZoomOnlyTheSelectedPageInImmersive() throws {
         let first = "first", second = "second", chats = ["s_uitest", "s_uitest2"]
         launchForKeys(environment: [
@@ -105,9 +105,9 @@ final class VisionChatZoomUITests: XCTestCase {
         sleep(3)
         let start = pages.allWidths
 
-        try press(["use page0", "in", "in", "in", "in"], zooms: [first: 1.2], from: start)
+        try press(["tap page0", "in", "in", "in", "in"], zooms: [first: 1.2], from: start)
         try press(["use page1", "out", "out"], zooms: [first: 1.2, second: 0.9], from: start)
-        try press(["use " + chats[0], "in", "in"], zooms: [first: 1.2, second: 0.9, chats[0]: 1.1, chats[1]: 1.1], from: start)
+        try press(["tap " + chats[0], "in", "in"], zooms: [first: 1.2, second: 0.9, chats[0]: 1.1, chats[1]: 1.1], from: start)
 
         // The first page's field takes the keyboard and a real key is typed in it.
         pages.send("focus page0")
