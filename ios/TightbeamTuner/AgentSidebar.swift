@@ -325,7 +325,8 @@ struct AgentSidebar: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding()
                     }
-                    .navigationTitle("Could not load agents")
+                    // An older Chat server's list loads, without all that Tuner shows.
+                    .navigationTitle(store.isRosterStale || store.agents.isEmpty ? "Could not load agents" : "Chat needs updating")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
