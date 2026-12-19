@@ -4,10 +4,7 @@ import SwiftUI
 /// The sound volumes in Settings: a master over every sound, then each sound on its own slider.
 /// Moving a slider plays its sound at the volume being set, and the master plays the flame.
 struct SoundVolumeSection: View {
-    /// Settings' own window in the Immersive Space, where the sounds played here come from.
-    @Environment(\.soundPreviewSource) private var window
-    /// Where they come from outside it: this section, in the window.
-    @State private var here = Entity()
+    @Environment(\.soundPreviewSource) private var source
     @State private var preview = SoundPreview()
 
     var body: some View {
@@ -23,13 +20,7 @@ struct SoundVolumeSection: View {
                 ) { play(sound) }
             }
         } header: {
-            Text("Sound").background {
-                if window == nil {
-                    RealityView { $0.add(here) }
-                        .frame(width: 1, height: 1)
-                        .allowsHitTesting(false)
-                }
-            }
+            Text("Sound")
         } footer: {
             Text("How loud each sound in Immersive is. Moving a slider plays its sound. Master turns all of them down together.")
         }
@@ -37,14 +28,39 @@ struct SoundVolumeSection: View {
 
     private func play(_ sound: TunerSound) {
         SoundEngine.shared.volumesChanged()
-        preview.play(sound, from: window ?? here)
+        guard let source else { return }
+        preview.play(sound, from: source)
     }
 }
 
 extension EnvironmentValues {
     /// The entity the sounds played while setting a volume come from. The Immersive Space sets
-    /// it to Settings' window there; outside it there is none.
+    /// it to Settings' window there; outside it Settings makes its own (`playsSoundPreviews`).
     @Entry var soundPreviewSource: Entity? = nil
+}
+
+extension View {
+    /// Has the sounds played while setting a volume come from behind this view, unless something
+    /// around it says where they come from. For what stays put: a list drops what it scrolls away,
+    /// and the sounds with it.
+    func playsSoundPreviews() -> some View { modifier(SoundPreviewPlace()) }
+}
+
+private struct SoundPreviewPlace: ViewModifier {
+    @Environment(\.soundPreviewSource) private var around
+    @State private var here = Entity()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.soundPreviewSource, around ?? here)
+            .background {
+                if around == nil {
+                    RealityView { $0.add(here) }
+                        .frame(width: 1, height: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
 }
 
 extension TunerSound {
