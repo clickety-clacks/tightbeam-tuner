@@ -106,6 +106,7 @@ private final class ImmersiveSceneRig {
     #if DEBUG
     var uiTestScript = UITestLayoutScript()
     var uiTestReport = UITestWindowReport()
+    var uiTestArmList = UITestArmList()
     #endif
     /// Kept after a window closes, so a chat reopened in the same visit keeps its size.
     var chatPanelStates: [String: ImmersiveChatPanelState] = [:]
@@ -381,6 +382,7 @@ struct ImmersiveWorkspaceView: View {
     private func handleFrameUpdate(deltaTime: Float) {
         #if DEBUG
         if rig.hasArrangedWindows {
+            rig.uiTestArmList.step(deltaTime: deltaTime, tracking: trackingCoordinator, on: rig.gatherBadgeRoot)
             rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
             rig.uiTestReport.step(deltaTime: deltaTime) {
                 Dictionary(uniqueKeysWithValues: turntableController.windows.map { window in
@@ -714,6 +716,11 @@ struct ImmersiveWorkspaceView: View {
             windows: rig.chatPanelEntities, indicators: rig.indicatorEntities.mapValues(\.entity)
         )
         reportGather(palm: palm, deltaTime: deltaTime)
+        rig.uiTestArmList.report(
+            deltaTime: deltaTime, windows: Array(rig.chatPanelEntities.values), searchField: rig.hudHead,
+            indicators: rig.indicatorEntities.values.map(\.entity), list: rig.palmPanel, isListShown: rig.armList.shown,
+            isGathering: rig.gatherLook.isGathering, isRingDrawn: rig.gatherRing.entity.isEnabled, badges: rig.gatherBadges.count
+        )
         rig.uiTestClosedPages.update(model, drawnTabs: Set(drawnFlags.keys), deltaTime: deltaTime)
         rig.uiTestGatherArm.report(
             deltaTime: deltaTime, head: head, ring: rig.gatherRing.middles(), lineOpacity: rig.gatherRing.lineOpacity,

@@ -51,6 +51,7 @@
 		51277218E27BD50E4950E3BD /* UITestLayoutScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02B7E66CF13922257F5245F9 /* UITestLayoutScript.swift */; };
 		5327426751369E71B176E846 /* UITestClosedPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02F6B42C94E7D767690FEE94 /* UITestClosedPages.swift */; };
 		53670126D52A2032D16366F4 /* ChatHostBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53D3923635A58ACEFD594A57 /* ChatHostBridge.swift */; };
+		54F4E0B08588BBCD73758430 /* UITestArmList.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6C29772DEE792DAF88AC7ED /* UITestArmList.swift */; };
 		56208609BC0647C3C75D9EF0 /* NIOSSH in Frameworks */ = {isa = PBXBuildFile; productRef = BB2CC15BCFB4DD1441F8DBBD /* NIOSSH */; };
 		59420B91E91D379FC8136C91 /* DM-Sans-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1002610F5FD92DFCCE889EBE /* DM-Sans-OFL.txt */; };
 		59EF41C2EDF3152552B7BE48 /* NativeChatComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A6346F05A278BDFB5CD929E /* NativeChatComposer.swift */; };
@@ -67,6 +68,7 @@
 		72B0F1D5D89462F52E1ACD03 /* ImmersiveSpotlightHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47ECE0E38055BCFCF3C028F7 /* ImmersiveSpotlightHUD.swift */; };
 		771C224B0330A54524C30F6B /* VisionGatherDragUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 909EB351688A3D3786B9D8B5 /* VisionGatherDragUITests.swift */; };
 		773B38DFFC81D0C9DF4FA891 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B27FF03A215A345C45C5928 /* ContentView.swift */; };
+		77721DD8AA41D9A7F45F687A /* VisionArmListUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DE5F2805846EBE18A596060 /* VisionArmListUITests.swift */; };
 		77991A3B2FC18A81E035D3ED /* BrowserCookies.swift in Sources */ = {isa = PBXBuildFile; fileRef = E464F7A93A5101230FDCFB34 /* BrowserCookies.swift */; };
 		7AF9C5AB698B7836BEF0E5F3 /* FlameHaloShader.metal in Sources */ = {isa = PBXBuildFile; fileRef = 22A0ADB3032180E589E4B8B3 /* FlameHaloShader.metal */; };
 		7B3479179B242422574C365B /* SSHRoster.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42FEFA0A365C135F071282FE /* SSHRoster.swift */; };
@@ -248,6 +250,7 @@
 		909EB351688A3D3786B9D8B5 /* VisionGatherDragUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionGatherDragUITests.swift; sourceTree = "<group>"; };
 		93FDE53194BB90F25848994C /* GatherRing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GatherRing.swift; sourceTree = "<group>"; };
 		9CA914FD34C80383EEABBCBC /* TightbeamTunerVisionUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TightbeamTunerVisionUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		9DE5F2805846EBE18A596060 /* VisionArmListUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionArmListUITests.swift; sourceTree = "<group>"; };
 		A225220938F4C42B1C698958 /* ListItemSwooshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListItemSwooshTests.swift; sourceTree = "<group>"; };
 		A25E8652060F43158F6050F6 /* ReleaseNotesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseNotesTests.swift; sourceTree = "<group>"; };
 		A5C6FA1553574B90FADAFF01 /* BrowserAddress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserAddress.swift; sourceTree = "<group>"; };
@@ -266,6 +269,7 @@
 		D0290CD0850842496E03BFF8 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		D03D0E09B76E27FDCF1396B1 /* ChatWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatWebView.swift; sourceTree = "<group>"; };
 		D13BA8AED524AB9A4353323F /* TightbeamTunerVisionApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TightbeamTunerVisionApp.swift; sourceTree = "<group>"; };
+		D6C29772DEE792DAF88AC7ED /* UITestArmList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestArmList.swift; sourceTree = "<group>"; };
 		DAE16A40C7D3EC982D1A9830 /* PeripheralIndicatorFisting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeripheralIndicatorFisting.swift; sourceTree = "<group>"; };
 		DD60D061FF58B3083DD35A10 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DD986F5673EA15819728FAF8 /* IndicatorPinch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndicatorPinch.swift; sourceTree = "<group>"; };
@@ -370,6 +374,7 @@
 				EA1021F18124CDF64FC213D0 /* SpringPoseFollower.swift */,
 				4D88A2E36210B50BDF242028 /* TurntableWindowEntities.swift */,
 				757EA37424EB39858CDF2560 /* TwoHandFistTracker.swift */,
+				D6C29772DEE792DAF88AC7ED /* UITestArmList.swift */,
 				02F6B42C94E7D767690FEE94 /* UITestClosedPages.swift */,
 				68B66231F192B95B5312387B /* UITestGather.swift */,
 				8EC43C4DA02F78D1A16CC77C /* UITestGatherArm.swift */,
@@ -384,6 +389,7 @@
 		35CE3F79EDF994ACA8086EBE /* UITestsVision */ = {
 			isa = PBXGroup;
 			children = (
+				9DE5F2805846EBE18A596060 /* VisionArmListUITests.swift */,
 				BF3B598E456515B755E6998C /* VisionBrowserAndPasteUITests.swift */,
 				FE2DA9450C7F857FB71203C3 /* VisionBrowserHistoryUITests.swift */,
 				3C0F58121FC5978A71B40737 /* VisionBrowserIndicatorUITests.swift */,
@@ -810,6 +816,7 @@
 				9708C7A3E6BA57E0ACF82CAE /* TunerSounds.swift in Sources */,
 				BDEAD2F79386D0AE69E592B4 /* TurntableWindowEntities.swift in Sources */,
 				43D38907D152C1F58A8E141A /* TwoHandFistTracker.swift in Sources */,
+				54F4E0B08588BBCD73758430 /* UITestArmList.swift in Sources */,
 				5327426751369E71B176E846 /* UITestClosedPages.swift in Sources */,
 				881D8AD609DD5BE19AA88A1C /* UITestGather.swift in Sources */,
 				8ADE13A469ACF815F0C88A7F /* UITestGatherArm.swift in Sources */,
@@ -850,6 +857,7 @@
 			files = (
 				E5FB81CAD4830B53830AECCC /* ReleaseNotesUITests.swift in Sources */,
 				0DAFF8F576CA6B8CCF40338A /* UITestChat.swift in Sources */,
+				77721DD8AA41D9A7F45F687A /* VisionArmListUITests.swift in Sources */,
 				0B98BE9ED89F6E82FE43F48E /* VisionBrowserAndPasteUITests.swift in Sources */,
 				075A4AEA69043B90D219C024 /* VisionBrowserHistoryUITests.swift in Sources */,
 				FBA23F576FA40461C3023B9F /* VisionBrowserIndicatorUITests.swift in Sources */,
