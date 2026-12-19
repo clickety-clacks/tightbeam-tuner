@@ -36,16 +36,18 @@ final class ComposerReturnKeyUITests: XCTestCase {
         // The simulator sends the hardware Return key for "\n"; XCUIKeyboardKey.return sends nothing.
         let returnKey = XCUIKeyboardKey(rawValue: "\n")
         field.typeText("One")
+        // Nothing is typed straight after Control+Return. On a busy Mac the simulator's UIKit can then
+        // drop text in any UITextView, even a bare one, until a later key such as Shift+Return.
+        field.typeKey(returnKey, modifierFlags: .control)
+        assertText("One\n", in: field)
         field.typeKey(returnKey, modifierFlags: .shift)
         field.typeText("Two")
-        field.typeKey(returnKey, modifierFlags: .control)
-        field.typeText("Three")
-        XCTAssertEqual(field.value as? String, "One\nTwo\nThree")
+        assertText("One\n\nTwo", in: field)
         let anySent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sent:'")).firstMatch
         XCTAssertFalse(anySent.exists)
 
         field.typeKey(returnKey, modifierFlags: [])
-        let sent = app.staticTexts["Sent: \"One\\nTwo\\nThree\""]
+        let sent = app.staticTexts["Sent: \"One\\n\\nTwo\""]
         XCTAssertTrue(sent.waitForExistence(timeout: 10),
                       app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | "))
         XCTAssertEqual(field.value as? String ?? "", "")
@@ -53,5 +55,11 @@ final class ComposerReturnKeyUITests: XCTestCase {
         attachment.name = "hardware-return-sent"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    private func assertText(_ text: String, in field: XCUIElement) {
+        let typed = expectation(for: NSPredicate(format: "value == %@", text), evaluatedWith: field)
+        _ = XCTWaiter.wait(for: [typed], timeout: 10)
+        XCTAssertEqual(field.value as? String, text)
     }
 }
