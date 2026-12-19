@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		022087F0EEB37C6DA97086CD /* UITestZoomKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF15699E0ADAFF483D86DB44 /* UITestZoomKeys.swift */; };
 		02294EA472A35D75FC93ED98 /* ChatServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A575FDECBC423C93E7F9772 /* ChatServer.swift */; };
 		07133F5D5956D66BEB07AD7F /* ReleaseNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3D4BC72B500DAFB236E42C /* ReleaseNotes.swift */; };
 		075A4AEA69043B90D219C024 /* VisionBrowserHistoryUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE2DA9450C7F857FB71203C3 /* VisionBrowserHistoryUITests.swift */; };
@@ -275,6 +276,7 @@
 		C1B495BA929081B6BDA56674 /* ConnectionSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionSettingsSection.swift; sourceTree = "<group>"; };
 		C2F8807910EDA35EC53BF259 /* ReleaseNotes */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ReleaseNotes; path = TightbeamTuner/ReleaseNotes; sourceTree = SOURCE_ROOT; };
 		CC9CFE0F84962B04E6A9B33D /* TightbeamTunerTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TightbeamTunerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		CF15699E0ADAFF483D86DB44 /* UITestZoomKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestZoomKeys.swift; sourceTree = "<group>"; };
 		CF272EEC7224051CBCA1AEA6 /* VisionAgentChatContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionAgentChatContentView.swift; sourceTree = "<group>"; };
 		D0290CD0850842496E03BFF8 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		D03D0E09B76E27FDCF1396B1 /* ChatWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatWebView.swift; sourceTree = "<group>"; };
@@ -309,6 +311,7 @@
 				55DA3747E663D89B850B7943 /* PlanUsage.swift */,
 				55C6F918DAB11551C1F75F9E /* SavedEnvironment.swift */,
 				D13BA8AED524AB9A4353323F /* TightbeamTunerVisionApp.swift */,
+				CF15699E0ADAFF483D86DB44 /* UITestZoomKeys.swift */,
 				CF272EEC7224051CBCA1AEA6 /* VisionAgentChatContentView.swift */,
 				AAA96F72B3242334613C1C46 /* VisionAppModel.swift */,
 				F82AB5842A639A36EDC3DB81 /* VisionImmersiveFollowSettings.swift */,
@@ -670,7 +673,6 @@
 				};
 			};
 			buildConfigurationList = 126666976D90F45A0BB03B6D /* Build configuration list for PBXProject "TightbeamTuner" */;
-			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -680,6 +682,7 @@
 			mainGroup = 737BAF914332216E9A8A6866;
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
+			productRefGroup = B5C103E43EBFC8DAED02EEA0 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
@@ -810,6 +813,7 @@
 				1BE40B662A3EA7BE626AC94C /* UITestGatherDrag.swift in Sources */,
 				51277218E27BD50E4950E3BD /* UITestLayoutScript.swift in Sources */,
 				E4BEBE83908F0618BF963D34 /* UITestWindowReport.swift in Sources */,
+				022087F0EEB37C6DA97086CD /* UITestZoomKeys.swift in Sources */,
 				668D199101ED7482CB7468AD /* VisionAgentChatContentView.swift in Sources */,
 				142DABF003AB6D0150046527 /* VisionAppModel.swift in Sources */,
 				0C964E7EAEB0DA2066C1BD6F /* VisionImmersiveFollowSettings.swift in Sources */,

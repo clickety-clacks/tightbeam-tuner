@@ -73,6 +73,9 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertLessThan(homeMoved, 0.001, "V3: the neighbour's own place changed, \(drag)")
             XCTAssertLessThan(left, 0.001, "V3: the neighbour did not spring back home, \(drag)")
         }
+        let hands = try XCTUnwrap(report["lift.hands"]), windows = try XCTUnwrap(report["lift.windows"])
+        print("The fists went \(hands) m up and the windows \(windows) m")
+        XCTAssertEqual(windows, hands * 4 / 3, accuracy: 0.005, "T2: the windows do not go a third farther up than the fists")
         XCTAssertEqual(app.state, .runningForeground)
     }
 }

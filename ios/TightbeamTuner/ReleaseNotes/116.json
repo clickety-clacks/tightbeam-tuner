@@ -4,29 +4,46 @@
   "date": "December 19, 2026",
   "items": [
     {
-      "symbol": "network",
-      "title": "No more SSH",
-      "detail": "Tuner now gets everything from your Chat server. A new device asks only for the Chat server's address; there is no SSH login, host key or device key to set up."
+      "symbol": "arrow.up.and.down",
+      "title": "Windows rise and sink faster",
+      "detail": "With both fists closed, raising or lowering them moves everything a third farther than before. Turning and spreading are unchanged.",
+      "platforms": [
+        "vision"
+      ]
     },
     {
-      "symbol": "checkmark.circle",
-      "title": "Already connected? Nothing to do",
-      "detail": "Your connection, agent list, Recent, Replies and unsent messages stay as they were. Your Chat server needs to be up to date; if it isn't, a warning with the agent list says so."
+      "symbol": "plus.magnifyingglass",
+      "title": "Zoom a web page with the keyboard",
+      "detail": "When the selected window is a web page, Command-plus and Command-minus zoom that page alone, and Command-0 puts it back. When a chat is selected, the keys zoom all chats, as before.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "speaker.wave.1",
+      "title": "Quieter sounds",
+      "detail": "Every sound effect except the flame is about half as loud.",
+      "platforms": [
+        "vision"
+      ]
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "After updating, your agents, Recent and Replies should be there as before, and chats should open without asking for anything. On a new device, enter only the Chat server's address in Settings and choose Save and connect."
+      "detail": "Raise and lower everything with two fists and judge the speed. Touch a web page, press Command-plus and Command-minus, then do the same with a chat. Listen to the gather, the release, the taps and the list sounds: are they quiet enough, and can you still hear the lists next to the flame?",
+      "platforms": [
+        "vision"
+      ]
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam 0.1.18 and the Chat release that adds each agent's host and plan usage, newer than Chat v0.1.158. With Chat v0.1.158 the agent list, chats and Replies still work, plan usage does not show, and Tuner says that Chat needs updating."
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only movement, page zoom and sounds on Vision Pro."
     },
     {
       "symbol": "exclamationmark.triangle",
       "title": "Breaking changes",
-      "detail": "Tuner needs a newer Chat server than before, and no longer reads the agent list over SSH."
+      "detail": "None."
     }
   ]
 }
