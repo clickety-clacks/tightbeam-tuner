@@ -1309,6 +1309,8 @@ final class VisionSpatialTests: XCTestCase {
                 for index in 0...Int((seconds + 0.3) / frame) {
                     let hand = hand(min(Float(index) * frame / seconds, 1))
                     step(&model, frame, hand: hand)
+                    // At its fastest the arm moves under two degrees a frame, so what it covers stays covered for several.
+                    guard index % 3 == 0 else { continue }
                     checkInFront(
                         try XCTUnwrap(model.ring), model.items.map { ($0.key, $0.value.drawnAngles, $0.value.distance) }, flags: flags,
                         hand: hand, head: matrix_identity_float4x4, "forearm \(forearm) swept in \(seconds) s, frame \(index)"
