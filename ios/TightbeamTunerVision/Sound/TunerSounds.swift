@@ -39,7 +39,7 @@ enum TunerSound: String, CaseIterable, Sendable {
     /// Every other sound plays half as loud as its patch is written.
     static let effectVolume: Double = 0.5
 
-    /// How loud the sound plays until it is set otherwise, as a `SoundVolume`.
+    /// How loud the sound plays until it is set otherwise in Settings, as a `SoundVolume`.
     var defaultVolume: Double {
         switch self {
         case .flameWhump: Self.flameVolume
