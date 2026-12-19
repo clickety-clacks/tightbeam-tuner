@@ -52,6 +52,8 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_LAYOUT_PAGE"] = server.url("/page").absoluteString
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: Self.agents)
+        // Not where earlier tests left these agents' windows: they open around the user.
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
