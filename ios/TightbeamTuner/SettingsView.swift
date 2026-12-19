@@ -70,6 +70,9 @@ struct SettingsView: View {
             }
         }
         .onDisappear { connecting?.cancel() }
+#if os(visionOS)
+        .playsSoundPreviews()
+#endif
     }
 
     private var connectionSettings: some View {

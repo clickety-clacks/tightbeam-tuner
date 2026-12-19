@@ -9,6 +9,7 @@ struct VisionAgentChatContentView: View {
     @State private var bridge: ChatHostBridge?
     @State private var bridgeURL: URL?
     @State private var composerHeight: CGFloat = 0
+    @Environment(\.panelWebPages) private var panelWebPages
 
     init(
         model: VisionAppModel,
@@ -65,6 +66,9 @@ struct VisionAgentChatContentView: View {
                     // their own there, the right side of the window outside.
                     onOpenLink: { model.openBrowser($0) }
                 )
+                .onChange(of: ObjectIdentifier(activeBridge), initial: true) {
+                    panelWebPages?.add { [weak activeBridge] in activeBridge?.webView?.removeFromSuperview() }
+                }
                 // As on iOS, the page runs under the composer and insets its own content.
                 .ignoresSafeArea(.container, edges: .bottom)
                 .safeAreaInset(edge: .bottom, spacing: 0) {

@@ -1172,8 +1172,10 @@ struct ImmersiveWorkspaceView: View {
             dismiss: { [state] in state.popover = nil }
         )
 
+        let webPages = PanelWebPages()
         let panelAttachment = Entity()
         panelAttachment.name = "chat-attachment-\(agentID)"
+        panelAttachment.components.set(PanelWebPagesComponent(pages: webPages))
         panelAttachment.components.set(
             ViewAttachmentComponent(
                 rootView: ImmersiveChatPanelAttachment(
@@ -1184,6 +1186,7 @@ struct ImmersiveWorkspaceView: View {
                     haloWidth: Self.chatHaloWidth,
                     cornerRadius: Self.chatCornerRadius
                 )
+                .environment(\.panelWebPages, webPages)
             )
         )
         container.addChild(panelAttachment)
@@ -1291,8 +1294,10 @@ struct ImmersiveWorkspaceView: View {
         let key = request.windowKey
         let page = model.browserPage(for: request)
 
+        let webPages = PanelWebPages()
         let panelAttachment = Entity()
         panelAttachment.name = "chat-attachment-\(key)"
+        panelAttachment.components.set(PanelWebPagesComponent(pages: webPages))
         panelAttachment.components.set(
             ViewAttachmentComponent(
                 rootView: ImmersiveBrowserPanelAttachment(
@@ -1302,6 +1307,7 @@ struct ImmersiveWorkspaceView: View {
                     state: state,
                     cornerRadius: Self.chatCornerRadius
                 )
+                .environment(\.panelWebPages, webPages)
             )
         )
         container.addChild(panelAttachment)
