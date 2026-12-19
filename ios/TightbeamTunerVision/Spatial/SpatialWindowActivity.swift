@@ -29,7 +29,7 @@ import simd
 enum SpatialWindowActivity: Equatable, Sendable {
     /// On the turntable, moved only by the turntable's own motions.
     case resting
-    /// Following the hand by its window bar.
+    /// Following the hand by its window bar, or during a gather from anywhere on it.
     case dragging
     /// Its size following the hand by a bottom corner; it stays where it is.
     case resizing
@@ -40,6 +40,10 @@ enum SpatialWindowActivity: Equatable, Sendable {
         if case .carried(let carry) = self { return carry }
         return nil
     }
+
+    /// Going where a pinch takes it, by its bar or out of its indicator. During a gather it stays
+    /// fully visible, with no name badge.
+    var isMovedByPinch: Bool { self == .dragging || carry != nil }
 
     /// Moved by the user's hand: the two-fist turntable waits until it is let go.
     var isHeldByHand: Bool {
