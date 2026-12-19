@@ -52,7 +52,8 @@ struct SettingsView: View {
                         connecting = Task {
                             do {
                                 try await store.connect(to: draft)
-                                showing = false
+                                // Already closed, and perhaps opened again since.
+                                if !Task.isCancelled { showing = false }
                             } catch {
                                 if error as? ChatServerError == .incomplete { asksForAll = true }
                                 connectionError = error.localizedDescription
