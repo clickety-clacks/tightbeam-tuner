@@ -162,7 +162,7 @@ final class VisionLayoutUITests: XCTestCase {
         var size: [Double] = [680, 760]
     }
 
-    func testTileRowSpreadsTheWindowsAtEyeLevelAroundTheUser() throws {
+    func testTileRowPutsTheWindowsAtEyeLevelNextToEachOtherInFront() throws {
         // Where the eye is in the simulator, to leave the windows around it.
         launchTileRow(chats: [Left(azimuth: 0, elevation: 0, distance: 1.5)], around: [0, 1.4, 0, 0])
         try checkTileRow("one", inRow: 1)
@@ -192,6 +192,10 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertTrue(reopened.values.contains { zip($0, place).allSatisfy { abs($0 - $1) < 0.01 } }, "L6: none came back at \(place): \(reopened)")
         }
 
+        // Seven go round the sides.
+        launchTileRow(chats: (0..<7).map { Left(azimuth: Double($0) * 40 - 130, elevation: Double($0 % 3) * 6 - 6, distance: 1.5) }, around: eye)
+        try checkTileRow("seven", inRow: 7)
+
         // Six a little above eye level and five below, crowded together in front.
         let crowd = (0..<11).map { index -> Left in
             let isAbove = index < 6
@@ -199,7 +203,7 @@ final class VisionLayoutUITests: XCTestCase {
             return Left(azimuth: azimuth - (isAbove ? 40.0 : 35.0), elevation: isAbove ? 5 : -8, distance: 1.4 + distance)
         }
         launchTileRow(chats: crowd, around: eye)
-        try checkTileRow("too many for the semicircle", inRow: 11)
+        try checkTileRow("too many for the front and the sides", inRow: 11)
 
         launchTileRow(chats: [
             Left(azimuth: -20, elevation: 0, distance: 1.6), Left(azimuth: 0, elevation: -4, distance: 1.5), Left(azimuth: 22, elevation: 3, distance: 1.6),
@@ -252,8 +256,8 @@ final class VisionLayoutUITests: XCTestCase {
     }
 
     /// Chooses Tile Row in the space's menu and checks what it did: the windows within 20° of eye
-    /// level, and no others, now stand at one distance and height around the user, in the order they
-    /// were in, with even gaps between their edges, centered ahead, and behind only as far as they need.
+    /// level, and no others, now stand next to each other at one distance and height, in the order they
+    /// were in, centered ahead, and behind only as far as they need.
     private func checkTileRow(_ name: String, inRow count: Int) throws {
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
         let before = try XCTUnwrap(places.resting, name)
@@ -302,12 +306,8 @@ final class VisionLayoutUITests: XCTestCase {
         let gaps = zip(edges, edges.dropFirst()).map { ($1.left - $0.right) * degrees }
         let reach = (edges[last].right - edges[0].left) * degrees
         print("Tile Row, \(name): \(count) windows \(distance(after.windows[tiled[0]]!)) m away, gaps \(gaps), \(reach) degrees from end to end")
-        guard let gap = gaps.first else { return }
-        for other in gaps { XCTAssertEqual(other, gap, accuracy: 0.1, "\(name): uneven") }
-        XCTAssertGreaterThan(gap, 2.4, "\(name): too close")
-        // Half a gap at each end makes it a semicircle, unless it needs more.
-        if gap > 2.6 { XCTAssertEqual(reach + gap, 180, accuracy: 0.2, name) }
-        XCTAssertLessThan(reach + gap, 360.2, name)
+        for gap in gaps { XCTAssertEqual(gap, 2.5, accuracy: 0.1, "\(name): not next to each other") }
+        XCTAssertLessThan(reach + 2.5, 360.2, name)
     }
 
     private func waitFor(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
