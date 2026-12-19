@@ -44,42 +44,61 @@ struct GatherLook: Sendable {
 }
 
 /// The thin white line of the ring round the fist (`GatherRing`).
+///
+/// It is drawn as many short pieces, end to end. RealityKit draws see-through things the furthest
+/// first, going by the middle of each, so a ring in one piece would be drawn over the indicators on
+/// its far side, though they are in front of the line there.
 @MainActor
 final class GatherRingEntity {
     /// Width of the line at the fist, as an angle seen from the head.
     nonisolated static let strokeAngle: Float = 0.2 * .pi / 180
     /// Opacity of the line once gathered.
     nonisolated static let opacity: Float = 0.25
+    nonisolated static let pieceCount = 120
 
-    let entity = ModelEntity()
+    /// A circle of radius one facing +Z.
+    let entity = Entity()
+    private let pieces: [ModelEntity]
+    /// Opacity of the line as drawn.
+    private(set) var lineOpacity: Float = 0
     private var meshThickness: Float?
 
     init() {
-        entity.name = "gather-ring"
-        entity.isEnabled = false
         var material = UnlitMaterial(color: .white)
         material.blending = .transparent(opacity: .init(scale: 1))
-        entity.model = ModelComponent(mesh: .generateSphere(radius: 0.001), materials: [material])
+        pieces = (0..<Self.pieceCount).map { index in
+            let piece = ModelEntity(mesh: .generateSphere(radius: 0.001), materials: [material])
+            piece.orientation = simd_quatf(angle: 2 * .pi * Float(index) / Float(Self.pieceCount), axis: SIMD3(0, 0, 1))
+            piece.position = piece.orientation.act(SIMD3(cos(.pi / Float(Self.pieceCount)), 0, 0))
+            return piece
+        }
+        entity.name = "gather-ring"
+        entity.isEnabled = false
+        pieces.forEach(entity.addChild)
     }
 
     /// Draws `ring`, `amount` of the way faded in.
     func update(_ ring: GatherRing, amount: Float) {
         guard amount > 0 else {
             entity.isEnabled = false
+            lineOpacity = 0
             return
         }
         // Built for a ring of radius one.
         let thickness = simd_length(ring.center) * Self.strokeAngle / ring.radius
         if meshThickness.map({ abs($0 - thickness) > 0.02 * thickness }) ?? true,
-           let mesh = Self.circleMesh(thickness: thickness) {
-            entity.model?.mesh = mesh
+           let mesh = Self.pieceMesh(thickness: thickness) {
+            pieces.forEach { $0.model?.mesh = mesh }
             meshThickness = thickness
         }
         entity.position = ring.center
         // Either side of the plane will do, and turning to the nearer one is never a half turn.
         entity.orientation = simd_quatf(from: SIMD3(0, 0, 1), to: ring.normal.z < 0 ? -ring.normal : ring.normal)
         entity.scale = SIMD3(repeating: ring.radius)
-        entity.components.set(OpacityComponent(opacity: amount * Self.opacity))
+        if lineOpacity != amount * Self.opacity {
+            lineOpacity = amount * Self.opacity
+            pieces.forEach { $0.components.set(OpacityComponent(opacity: lineOpacity)) }
+        }
         entity.isEnabled = true
     }
 
@@ -97,23 +116,30 @@ final class GatherRingEntity {
         )
     }
 
-    /// A circle of radius one facing +Z, round in section so it is as wide seen from any side.
-    static func circleMesh(thickness: Float) -> MeshResource? {
-        let segments = 160, sides = 8
+    /// The middle of each piece as drawn, round the ring, in `space` or the world.
+    func middles(in space: Entity? = nil) -> [SIMD3<Float>] {
+        pieces.map { $0.position(relativeTo: space) }
+    }
+
+    /// One piece of a circle of radius one, about its own middle, running along Y with the outside
+    /// of the circle at +X. Round in section, so it is as wide seen from any side.
+    static func pieceMesh(thickness: Float) -> MeshResource? {
+        let half = Float.pi / Float(pieceCount), sides = 8
         var positions: [SIMD3<Float>] = []
         var normals: [SIMD3<Float>] = []
         var indices: [UInt32] = []
-        for step in 0..<segments {
-            let angle = 2 * Float.pi * Float(step) / Float(segments)
-            let outward = SIMD3(cos(angle), sin(angle), 0)
+        for end in [-half, half] {
+            let outward = SIMD3(cos(end), sin(end), 0)
             for side in 0..<sides {
                 let turn = 2 * Float.pi * Float(side) / Float(sides)
                 let normal = outward * cos(turn) + SIMD3(0, 0, sin(turn))
-                positions.append(outward + normal * thickness / 2)
+                positions.append(outward + normal * thickness / 2 - SIMD3(cos(half), 0, 0))
                 normals.append(normal)
-                let next = ((step + 1) % segments) * sides, here = step * sides, beside = (side + 1) % sides
-                indices += [here + side, next + side, next + beside, here + side, next + beside, here + beside].map(UInt32.init)
             }
+        }
+        for side in 0..<sides {
+            let beside = (side + 1) % sides
+            indices += [side, sides + side, sides + beside, side, sides + beside, beside].map(UInt32.init)
         }
         var descriptor = MeshDescriptor(name: "gather-ring")
         descriptor.positions = MeshBuffers.Positions(positions)

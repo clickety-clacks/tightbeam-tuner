@@ -1083,7 +1083,7 @@ final class VisionSpatialTests: XCTestCase {
         _ ring: GatherRing, _ places: [(name: String, angles: SIMD2<Float>, distance: Float)], flags: [String: SIMD2<Float>],
         hand: HandJointSample, head: simd_float4x4, _ message: String, file: StaticString = #filePath, line: UInt = #line
     ) {
-        let circle = ring.points(720)
+        let circle = ring.points(720), halfPiece = circle.count / GatherRingEntity.pieceCount / 2
         let panels = places.map { place -> (name: String, center: SIMD3<Float>, right: SIMD3<Float>, up: SIMD3<Float>) in
             let center = HeadSpace.point(at: place.angles, distance: place.distance), half = flags[place.name]!
             let facing = HeadSpace.levelOrientationFacingHead(from: center, in: head)
@@ -1102,15 +1102,22 @@ final class VisionSpatialTests: XCTestCase {
                 let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map { (x: Float, y: Float) in panel.center + panel.right * x + panel.up * y }
                 XCTAssertFalse((corners + [panel.center]).contains(where: isCovered), "\(name) is covered by the arm", file: file, line: line)
                 let normal = simd_normalize(simd_cross(panel.right, panel.up))
-                let crossed = circle.contains { point in
-                    // Where the eye sees this bit of the line on the panel, if it is nearer than the panel.
+                var isUnder = false, isDrawnUnder = false
+                for (index, point) in circle.enumerated() {
+                    // Where the eye sees this bit of the line on the panel, if it does.
                     let reach = simd_dot(panel.center - eye, normal) / simd_dot(point - eye, normal)
-                    guard reach > 1 else { return false }
                     let place = eye + (point - eye) * reach - panel.center
-                    return abs(simd_dot(place, panel.right)) < simd_length_squared(panel.right)
-                        && abs(simd_dot(place, panel.up)) < simd_length_squared(panel.up)
+                    guard reach > 0, abs(simd_dot(place, panel.right)) < simd_length_squared(panel.right),
+                          abs(simd_dot(place, panel.up)) < simd_length_squared(panel.up) else { continue }
+                    isUnder = isUnder || reach > 1
+                    // See-through things are drawn the furthest first, going by the middle of each.
+                    // This bit may be anywhere along the piece it is drawn in.
+                    isDrawnUnder = isDrawnUnder || (-halfPiece...halfPiece).contains {
+                        simd_length(circle[(index + $0 + circle.count) % circle.count]) < simd_length(panel.center)
+                    }
                 }
-                XCTAssertFalse(crossed, "\(name) is under the line", file: file, line: line)
+                XCTAssertFalse(isUnder, "\(name) is under the line", file: file, line: line)
+                XCTAssertFalse(isDrawnUnder, "\(name) is drawn under the line", file: file, line: line)
                 outlines.append((panel.name, corners.map { $0 - eye }))
             }
             for (index, one) in outlines.enumerated() {
