@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 126,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "location.north.line",
+      "title": "Indicators point right at their windows",
+      "detail": "In Immersive, the indicator of a window you can't see now sits at the edge of your view in that window's direction and points straight at it: up, down or at any angle, not only left or right. For a window behind you it points the shorter way to turn.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "In Immersive, put windows high, low and to the sides, then look around: each indicator should point at its window. Check that those at the top and bottom are comfortable to see, how they move as you turn your head past a window behind you, and that tapping them and gathering them round a fist still work.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only the off-screen indicators on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
