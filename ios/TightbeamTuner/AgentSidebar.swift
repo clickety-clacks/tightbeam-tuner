@@ -16,6 +16,14 @@ struct SidebarAddress {
     let open: (URL) -> Void
 }
 
+/// A web page open in the Vision Pro window, as a row in its list.
+struct SidebarOpenPage: Identifiable {
+    let id: String
+    let title: String
+    let url: URL
+    let icon: UIImage?
+}
+
 private struct AgentNode: Identifiable {
     let agent: Agent
     let children: [AgentNode]
@@ -158,7 +166,10 @@ struct AgentSidebar: View {
     let isRegularWidthIPad: Bool
     /// Vision Pro only: the web pages offered as the filter field is typed in.
     let address: SidebarAddress?
-    /// Vision Pro only: takes the chosen agent in place of the store.
+    /// Vision Pro only: the web pages open in the window, and what closes one, by its ID.
+    let openPages: [SidebarOpenPage]
+    let closePage: (String) -> Void
+    /// Vision Pro only: takes the chosen agent or open page in place of the store.
     let selection: Binding<String?>?
     @State private var collapsed: Set<String> = []
     @State private var showingRosterError = false
@@ -167,11 +178,13 @@ struct AgentSidebar: View {
     @AppStorage("maxRecents") private var maxRecents = 10
     @AppStorage("repliedSectionExpanded") private var repliedSectionExpanded = true
     @AppStorage("recentSectionExpanded") private var recentSectionExpanded = true
+    @AppStorage("pagesSectionExpanded") private var pagesSectionExpanded = true
     @AppStorage("agentsSectionExpanded") private var agentsSectionExpanded = true
 
     init(store: TunerStore, repliedFeed: RepliedFeed, openRepliedAgent: @escaping (String) -> Void,
          query: Binding<String>, selectedArchetypes: Binding<Set<String>>, isRegularWidthIPad: Bool,
-         address: SidebarAddress? = nil, selection: Binding<String?>? = nil) {
+         address: SidebarAddress? = nil, openPages: [SidebarOpenPage] = [],
+         closePage: @escaping (String) -> Void = { _ in }, selection: Binding<String?>? = nil) {
         self.store = store
         self.repliedFeed = repliedFeed
         self.openRepliedAgent = openRepliedAgent
@@ -179,6 +192,8 @@ struct AgentSidebar: View {
         _selectedArchetypes = selectedArchetypes
         self.isRegularWidthIPad = isRegularWidthIPad
         self.address = address
+        self.openPages = openPages
+        self.closePage = closePage
         self.selection = selection
     }
 
@@ -311,6 +326,40 @@ struct AgentSidebar: View {
                     AgentSectionHeader(title: "Recent", count: counts.recent)
                 }
             }
+#if os(visionOS)
+            if !openPages.isEmpty {
+                let matchingPages = openPages.filter { page in
+                    words.allSatisfy { "\(page.title) \(page.url.absoluteString)".localizedCaseInsensitiveContains($0) }
+                }
+                Section(isExpanded: $pagesSectionExpanded) {
+                    ForEach(matchingPages) { page in
+                        NavigationLink(value: page.id) {
+                            Label {
+                                Text(page.title)
+                                    .foregroundStyle(Color.nordicText)
+                                    .lineLimit(1)
+                            } icon: {
+                                BrowserSiteIcon(icon: page.icon, siteName: BrowserSite.name(of: page.url) ?? page.title, size: 24)
+                            }
+                        }
+                        .accessibilityIdentifier("OpenPage")
+                        .listRowBackground(selection?.wrappedValue == page.id
+                            ? Color.nordicSelection : Color.nordicSurface)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                closePage(page.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                            }
+                            .accessibilityLabel("Close Page")
+                            .tint(Color.nordicDanger)
+                        }
+                    }
+                } header: {
+                    AgentSectionHeader(title: "Web Pages", count: matchingPages.count)
+                }
+            }
+#endif
             Section(isExpanded: $agentsSectionExpanded) {
                 ForEach(visibleRoots) { node in
                     AgentBranch(node: node, filtering: !words.isEmpty || !selectedArchetypes.isEmpty,
