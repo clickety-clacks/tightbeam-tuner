@@ -660,7 +660,7 @@ struct ImmersiveWorkspaceView: View {
         #else
         let gatheringHand = fist?.hand
         #endif
-        // The flags and tabs as drawn, so the circle round the fist never crosses one.
+        // The flags and tabs as drawn, so the circle round the fist runs beneath them.
         let flags = rig.indicatorEntities.compactMapValues { indicator -> SIMD2<Float>? in
             let size = indicator.model.flagSize
             guard size.width > 0 else { return nil }

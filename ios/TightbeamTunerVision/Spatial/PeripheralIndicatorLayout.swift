@@ -367,17 +367,18 @@ struct ImmersiveIndicatorModel: Sendable {
     private(set) var targets: [String: PeripheralIndicatorTarget] = [:]
     private(set) var animator = PeripheralIndicatorAnimator()
     private(set) var isGathering = false
-    /// The circle round the fist that gathered indicators stand on, as drawn, in the space of the
-    /// head they ride on. It springs with them, so they move together. Kept after the fist opens,
-    /// so it can fade out where it was.
+    /// The circle on top of the arm that runs beneath the gathered indicators, through the middle
+    /// of each, as drawn, in the space of the head they ride on. It springs with them, so they move
+    /// together. Kept after the fist opens, so it can fade out where it was.
     private(set) var ring: GatherRing?
     private var ringMotion = GatherRing.Motion()
 
     var items: [String: PeripheralIndicatorAnimator.Item] { animator.items }
 
     /// `head` is the level head; `windows` are in world space. `flags` is half
-    /// the angular size of each flag as drawn, so the circle never crosses a gathered flag. `fist`
-    /// is the hand, in world space, of a fist gathering the indicators, if any.
+    /// the angular size of each flag as drawn, so the gathered flags have room side by side and the
+    /// circle runs beneath them, never in front. `fist` is the hand, in world space, of a fist
+    /// gathering the indicators, if any.
     mutating func step(
         deltaTime: Float,
         head: simd_float4x4,
