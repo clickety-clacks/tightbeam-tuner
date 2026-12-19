@@ -64,6 +64,9 @@ struct SettingsView: View {
                 publicKey = (try? SSHKeyStore.publicKeyLine()) ?? ""
             }
         }
+#if os(visionOS)
+        .playsSoundPreviews()
+#endif
     }
 
     private var connectionSettings: some View {

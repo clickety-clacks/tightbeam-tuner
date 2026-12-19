@@ -28,9 +28,17 @@
       ]
     },
     {
+      "symbol": "globe",
+      "title": "Closing a page while it loads",
+      "detail": "Closing a web page or a chat in Immersive while it was still loading could stop the app. It no longer does.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Open Settings with Command-comma and from the menu. Move each sound's slider and listen; set the ones you want louder or quieter. Close Settings in Immersive and go on typing in the chat. Quit and open Tuner again: are the volumes as you left them?",
+      "detail": "Open Settings with Command-comma and from the menu. Move each sound's slider and listen; set the ones you want louder or quieter. Close Settings in Immersive and go on typing in the chat. Quit and open Tuner again: are the volumes as you left them? Open a web page in Immersive and close it while it is still loading.",
       "platforms": [
         "vision"
       ]
@@ -38,7 +46,7 @@
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Settings, a menu and sound volumes on Vision Pro."
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Settings, a menu, sound volumes and how windows close on Vision Pro."
     },
     {
       "symbol": "exclamationmark.triangle",

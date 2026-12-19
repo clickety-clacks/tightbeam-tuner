@@ -119,7 +119,7 @@ final class SoundEngine {
             }
             let playback = entity.playAudio(resource)
             let peak = 20 * log10(Double(samples.reduce(0) { max($0, abs($1)) }))
-            Self.log.notice("\(sound.rawValue, privacy: .public) from \(entity.name, privacy: .public), peak \(peak, format: .fixed(precision: 1), privacy: .public) dBFS, playing: \(playback.isPlaying, privacy: .public)")
+            Self.log.notice("\(sound.rawValue, privacy: .public) from \(entity.name, privacy: .public), peak \(peak, format: .fixed(precision: 1), privacy: .public) dBFS, in a scene: \(entity.scene != nil, privacy: .public)")
             return playback
         } catch {
             Self.log.error("\(sound.rawValue, privacy: .public) did not play: \(error.localizedDescription, privacy: .public)")
