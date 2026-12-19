@@ -115,12 +115,14 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
     /// A closed page goes away though its tab has been shown, whether the tab had faded, as its
     /// window was brought in front, or was still showing. The app closes both pages itself, once
     /// it has drawn both tabs, since the space's panels are not exposed to UI tests, and reports how
-    /// many web views are left.
+    /// many web views are left. A closed page also comes off its panel before the panel goes, since
+    /// one that is still loading would otherwise stop the app as it zooms to fit.
     func testClosedPagesGoAwayAfterTheirTabsHaveShown() throws {
         try openImmersive(closingPages: true)
         XCTAssertTrue(waitFor(timeout: 60) { closedPages.report != nil }, "The tabs did not show, or the pages were not closed")
         XCTAssertEqual(closedPages.report?["closed"], "2")
         XCTAssertEqual(closedPages.report?["left"], "0", "Closed pages are still there")
+        XCTAssertEqual(closedPages.report?["adrift"], "0", "Pages stayed on panels that had left the space")
     }
 
     private func openImmersive(holding poses: [(String, String)] = [], browserInFront: Bool = false, closingPages: Bool = false) throws {
