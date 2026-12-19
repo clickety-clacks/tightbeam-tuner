@@ -102,3 +102,24 @@ class ImmersiveControlsTestCase: XCTestCase {
         XCTFail("Waited for \(what): \(String(describing: controls.report))")
     }
 }
+
+extension XCUIElement {
+    /// Taps this field until it has the keyboard and returns the point that worked. A window placed
+    /// beside the agent list is turned toward the viewer, and the simulator's synthesized taps
+    /// land up to a few lines above the element's reported frame there.
+    @MainActor @discardableResult
+    func focus() -> XCUICoordinate {
+        XCTAssertTrue(waitForExistence(timeout: 10))
+        for dy in [0.5, 2.0, 1.5, 2.5, 1.0, 3.0, 3.5, 0.0, -0.5] {
+            let point = coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: dy))
+            point.tap()
+            let end = Date().addingTimeInterval(2)
+            while Date() < end {
+                if value(forKey: "hasKeyboardFocus") as? Bool == true { return point }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            }
+        }
+        XCTFail("Could not give \(self) the keyboard")
+        return coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    }
+}

@@ -130,7 +130,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
     func testCopyFromConversationAndPasteIntoMessageFieldWhileTyping() throws {
         let field = try openChat()
         // The message field has the keyboard, as it does after sending.
-        focus(field)
+        field.focus()
         field.typeText("Quote")
         XCTAssertEqual(field.value as? String, "Quote")
 
@@ -156,7 +156,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
     /// Control+Return are tested on iPhone (ComposerReturnKeyUITests), with the same message field.
     func testHardwareReturnSends() throws {
         let field = try openChat()
-        focus(field)
+        field.focus()
         field.typeText("One")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sent:'")).firstMatch.exists)
         // The simulator sends the hardware Return key for "\n"; XCUIKeyboardKey.return sends nothing.
@@ -206,7 +206,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
 
     private func paste(into element: XCUIElement) {
         XCTAssertTrue(element.waitForExistence(timeout: 10))
-        focus(element).press(forDuration: 1.5)
+        element.focus().press(forDuration: 1.5)
         let paste = app.menuItems["Paste"]
         if !paste.waitForExistence(timeout: 5) {
             attachScreenshot("no-paste-menu")
@@ -214,25 +214,6 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             return
         }
         paste.tap()
-    }
-
-    /// Taps `field` until it has the keyboard and returns the point that worked. A window placed
-    /// beside the agent list is turned toward the viewer, and the simulator's synthesized taps
-    /// land up to a few lines above the element's reported frame there.
-    @discardableResult
-    private func focus(_ field: XCUIElement) -> XCUICoordinate {
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
-        for dy in [0.5, 2.0, 1.5, 2.5, 1.0, 3.0, 3.5, 0.0, -0.5] {
-            let point = field.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: dy))
-            point.tap()
-            if waitFor(timeout: 2, { hasFocus(field) }) { return point }
-        }
-        XCTFail("Could not give \(field) the keyboard")
-        return center(field)
-    }
-
-    private func hasFocus(_ element: XCUIElement) -> Bool {
-        (element.value(forKey: "hasKeyboardFocus") as? Bool) == true
     }
 
     /// Web content reports itself not hittable on visionOS, so it is tapped by position.
@@ -243,15 +224,6 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
     private func clear(_ field: XCUIElement) {
         let value = field.value as? String ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
-    }
-
-    private func waitFor(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
-        let end = Date().addingTimeInterval(timeout)
-        while Date() < end {
-            if condition() { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        }
-        return condition()
     }
 
     private func attachScreenshot(_ name: String) {

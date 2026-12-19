@@ -152,11 +152,11 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
         }
         func held() -> String { field == Self.page ? webPage.text : element.value as? String ?? "" }
         let before = held()
+        switch field {
+        case Self.search: element.tap()
         // XCTest cannot tell that a page's field can be tapped.
-        if field == Self.page {
-            element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        } else {
-            element.tap()
+        case Self.page: element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        default: element.focus()
         }
         typeFirst("o", "\(name): \(field) outside") { held() != before }
     }
@@ -185,7 +185,8 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
         case .typing:
             try typeIn(Self.search, "")
             for _ in text(in: Self.search) { app.typeKey(.delete, modifierFlags: []) }
-            type(Self.word + "\n")
+            typeFirst(String(Self.word.prefix(1)), "Leaving by typing") { !text(in: Self.search).isEmpty }
+            type(Self.word.dropFirst() + "\n")
         case .crown:
             XCUIDevice.shared.press(.home)
             XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "The Digital Crown did not leave")
