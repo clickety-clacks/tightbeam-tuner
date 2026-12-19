@@ -169,7 +169,7 @@ struct TurntableGestureUpdate: Equatable, Sendable {
     let rotation: Float
     /// The distance between the fists now, divided by the distance at the grab.
     let separationScale: Float
-    /// How far up the point between the fists has moved since the grab, in meters.
+    /// How far up the turntable goes for the fists' own rise since the grab, in meters.
     let lift: Float
     /// On the frame the grab lets go: how fast the fists were turning just before, in radians per
     /// second about +Y. Zero otherwise.
@@ -189,7 +189,7 @@ struct TurntableGestureUpdate: Equatable, Sendable {
 /// Two closed fists grip handles on opposite sides of a small turntable whose spindle is the
 /// point between them. Turning the pair about that point turns the world turntable by the same
 /// angle; moving them apart or together scales how far the windows are from the user; raising or
-/// lowering both moves the windows up or down with them.
+/// lowering both moves the windows up or down with them, by `liftPerHandMeter` as much.
 /// Pure and deterministic: engages only when both hands are closed fists and no single window is
 /// being dragged, and lets go when either hand opens or tracking drops.
 struct TwoHandTurntableGesture: Sendable {
@@ -198,6 +198,8 @@ struct TwoHandTurntableGesture: Sendable {
     /// Below this horizontal distance between the fists (one almost above the other) the line
     /// between them has no usable direction, so the turn holds until they spread again.
     static let minimumHorizontalSeparation: Float = 0.05
+    /// How far the turntable goes up or down for each meter both fists do.
+    static let liftPerHandMeter: Float = 4.0 / 3
     /// How far back the turning speed at release is measured, as a scroll view measures a flick.
     static let velocityWindow: TimeInterval = 0.1
 
@@ -274,7 +276,8 @@ struct TwoHandTurntableGesture: Sendable {
         }
 
         let scale = separationAtGrab > 0 ? separation / separationAtGrab : 1
-        return TurntableGestureUpdate(isEngaged: true, rotation: rotation, separationScale: scale, lift: height - heightAtGrab)
+        let lift = (height - heightAtGrab) * Self.liftPerHandMeter
+        return TurntableGestureUpdate(isEngaged: true, rotation: rotation, separationScale: scale, lift: lift)
     }
 
     /// Direction of the line from the left fist to the right one, as an angle about +Y; `nil`

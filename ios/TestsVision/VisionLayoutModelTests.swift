@@ -741,7 +741,7 @@ final class VisionLayoutModelTests: XCTestCase {
                        -0.8 / SpatialTurntableController.coastDecelerationPerSecond, accuracy: 0.03)
     }
 
-    func testTheGestureReportsHowFarBothFistsRose() {
+    func testTheGestureLiftsAThirdFartherThanBothFistsRise() {
         func fist(_ at: SIMD3<Float>) -> HandJointSample {
             let knuckle = at + SIMD3(0, 0, -0.05)
             return HandJointSample(
@@ -754,7 +754,7 @@ final class VisionLayoutModelTests: XCTestCase {
         _ = gesture.update(TwoHandInput(leftHand: fist(SIMD3(-0.2, 1, -0.4)), rightHand: fist(SIMD3(0.2, 1, -0.4))))
         let both = gesture.update(TwoHandInput(leftHand: fist(SIMD3(-0.2, 1.1, -0.4)), rightHand: fist(SIMD3(0.2, 1.1, -0.4))))
         XCTAssertTrue(both.isEngaged)
-        XCTAssertEqual(both.lift, 0.1, accuracy: 1e-5)
+        XCTAssertEqual(both.lift, 0.1 * 4 / 3, accuracy: 1e-5)
         XCTAssertEqual(both.rotation, 0, accuracy: 1e-5)
         XCTAssertEqual(both.separationScale, 1, accuracy: 1e-5)
     }
