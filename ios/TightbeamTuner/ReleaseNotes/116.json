@@ -11,7 +11,7 @@
     {
       "symbol": "checkmark.circle",
       "title": "Already connected? Nothing to do",
-      "detail": "Your connection, agent list, Recent, Replies and unsent messages stay as they were. Your Chat server needs to be up to date; if it isn't, the warning beside Agents says so."
+      "detail": "Your connection, agent list, Recent, Replies and unsent messages stay as they were. Your Chat server needs to be up to date; if it isn't, a warning with the agent list says so."
     },
     {
       "symbol": "checklist",
