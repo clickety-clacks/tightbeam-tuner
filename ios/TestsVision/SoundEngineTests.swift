@@ -273,8 +273,9 @@ final class SoundEngineTests: XCTestCase {
         }
     }
 
-    /// Each play synthesizes its own mono buffer: two plays of one sound are two takes.
-    func testEachPlaySynthesizesItsOwnMonoBuffer() throws {
+    /// Each play synthesizes its own mono buffer: two plays of one sound are two takes. The flame
+    /// plays as its patch is written and every other sound half as loud, ten decibels down.
+    func testEachPlaySynthesizesItsOwnMonoBufferAtTheSoundsVolume() throws {
         let engine = SoundEngine()
         for sound in TunerSound.allCases {
             let first = try XCTUnwrap(engine.take(of: sound))
@@ -285,10 +286,15 @@ final class SoundEngineTests: XCTestCase {
             let patch = sound.patch
             let seconds = Double(first.frameLength) / first.format.sampleRate
             XCTAssertEqual(seconds, patch.duration, accuracy: patch.duration * patch.variation.time + 0.001)
+            XCTAssertEqual(sound.defaultVolume, sound == .flameWhump ? 1 : 0.5, "\(sound)")
+            for played in [first, second] {
+                let level = 20 * log10(SoundMeasure.peak(try samples(played)) / patch.peak)
+                XCTAssertEqual(level, sound == .flameWhump ? 0 : -10, accuracy: patch.variation.level + 0.01, "\(sound)")
+            }
         }
         // A source that is one of several is quieter by its gain.
         let quiet = try samples(try XCTUnwrap(engine.take(of: .gather, gain: 0.5)))
-        XCTAssertLessThan(SoundMeasure.peak(quiet), 0.23 * 0.5)
+        XCTAssertLessThan(SoundMeasure.peak(quiet), 0.23 * 0.5 * SoundVolume.gain(for: TunerSound.effectVolume))
     }
 
     /// A play is a spatial point source on its entity: a take just synthesized, heard from where
