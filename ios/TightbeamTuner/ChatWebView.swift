@@ -65,6 +65,17 @@ enum ChatRecoveryPolicy {
 /// A keyboard page zoom command, as in Safari's View menu.
 enum ChatPageZoomChange {
     case zoomIn, zoomOut, actualSize
+
+    /// The zoom after this change at `current`, or nil at the last step.
+    @MainActor func zoom(from current: Double) -> Double? {
+        let steps = ChatWebView.Coordinator.pageZoomSteps
+        let next: Double? = switch self {
+        case .zoomIn: steps.first { $0 > current + 0.001 }
+        case .zoomOut: steps.last { $0 < current - 0.001 }
+        case .actualSize: 1
+        }
+        return next == current ? nil : next
+    }
 }
 
 /// Hosts Chat in a web view. The page reads its safe area as `env(safe-area-inset-*)`.
@@ -309,13 +320,7 @@ struct ChatWebView: UIViewControllerRepresentable {
 
         /// Zooms every open chat page and keeps the new size.
         static func changePageZoom(_ change: ChatPageZoomChange) {
-            let current = savedPageZoom
-            let next: Double? = switch change {
-            case .zoomIn: pageZoomSteps.first { $0 > current + 0.001 }
-            case .zoomOut: pageZoomSteps.last { $0 < current - 0.001 }
-            case .actualSize: 1
-            }
-            guard let next, next != current else { return }
+            guard let next = change.zoom(from: savedPageZoom) else { return }
             UserDefaults.standard.set(next, forKey: pageZoomKey)
             NotificationCenter.default.post(name: pageZoomDidChange, object: nil)
         }

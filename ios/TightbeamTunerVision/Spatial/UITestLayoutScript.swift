@@ -26,6 +26,11 @@ struct UITestLayoutScript {
         case fists(left: SIMD3<Float>, right: SIMD3<Float>)
     }
 
+    /// How far the fists raise the turntable, in meters, and when they start up and have held
+    /// still at the top for long enough that the turntable's spring is at rest there.
+    private static let highLift: Float = 0.25
+    private static let liftTimes = (start: Float(23.5), top: Float(25.1))
+
     static func act(at time: Float) -> Act {
         func ramp(_ from: Float, _ to: Float, _ time: Float) -> Float { PeripheralIndicatorLayout.smoothstep((time - from) / (to - from)) }
         func fists(turn: Float, lift: Float, spread: Float) -> Act {
@@ -44,10 +49,10 @@ struct UITestLayoutScript {
         case ..<12.5: return .nothing
         case ..<21: return dragging(time - 12.5)
         case ..<23: return .letGo
-        case ..<26.5: return fists(turn: 0, lift: 0.25 * ramp(23.5, 24.5, time) - 0.2 * ramp(24.7, 25.7, time), spread: exp(1.2 * max(time - 26, 0)))
-        case ..<30: return .nothing
-        case ..<38.5: return dragging(time - 30)
-        case ..<40.5: return .letGo
+        case ..<27: return fists(turn: 0, lift: highLift * ramp(23.5, 24.5, time) - 0.2 * ramp(25.2, 26.2, time), spread: exp(1.2 * max(time - 26.5, 0)))
+        case ..<30.5: return .nothing
+        case ..<39: return dragging(time - 30.5)
+        case ..<41: return .letGo
         default: return .report
         }
     }
@@ -84,6 +89,9 @@ struct UITestLayoutScript {
     private var pass: Pass?
     private var passes: [Pass] = []
     private var hasReported = false
+    /// The opened window's height before the fists raise it, and how far up it went with them.
+    private var heightBeforeLift: Float?
+    private var rise: Float?
 
     @MainActor
     private func quad(_ id: String, in turntable: SpatialTurntableController) -> WindowQuad? {
@@ -128,6 +136,8 @@ struct UITestLayoutScript {
                 "homeMoved": pass.homeMoved, "leftFromHome": pass.leftFromHome,
             ].map { URLQueryItem(name: "\(name).\($0.key)", value: "\($0.value)") }
         }
+        address?.queryItems?.append(URLQueryItem(name: "lift.hands", value: "\(Self.highLift)"))
+        address?.queryItems?.append(URLQueryItem(name: "lift.windows", value: "\(rise ?? 0)"))
         if let url = address?.url { URLSession.shared.dataTask(with: url).resume() }
     }
 
@@ -177,6 +187,9 @@ struct UITestLayoutScript {
                 return SIMD3(placed.x, placed.y, placed.z)
             }
             tracking.setUITestHands(left: Self.fist(at: world(left)), right: Self.fist(at: world(right)))
+            guard let opened, let height = turntable.window(for: opened)?.localPosition.y else { return }
+            if time > 23, time < Self.liftTimes.start { heightBeforeLift = height }
+            if time >= Self.liftTimes.top, rise == nil, let heightBeforeLift { rise = height - heightBeforeLift }
         }
     }
 }
