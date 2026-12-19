@@ -63,12 +63,14 @@ extension TunerSound {
 
 private struct VolumeSlider: View {
     let title: String
+    let key: String
     let range: ClosedRange<Double>
     let moved: () -> Void
     @AppStorage private var volume: Double
 
     init(title: String, key: String, volume: Double, range: ClosedRange<Double>, moved: @escaping () -> Void) {
         self.title = title
+        self.key = key
         self.range = range
         self.moved = moved
         _volume = AppStorage(wrappedValue: volume, key)
@@ -84,7 +86,9 @@ private struct VolumeSlider: View {
             } maximumValueLabel: {
                 Image(systemName: "speaker.wave.3.fill").font(.caption)
             }
+            .accessibilityLabel(Text(title))
             .accessibilityValue(Text(String(format: "%.0f%%", volume * 100)))
+            .accessibilityIdentifier(key)
         }
         .onChange(of: volume) { moved() }
     }
