@@ -8,6 +8,8 @@ struct SavedEnvironment: Codable, Equatable {
         var request: BrowserWindowRequest
         /// The address it is on now.
         var url: URL
+        /// How many times its usual size it is shown. Builds before 123 did not save it.
+        var zoom: Double?
     }
 
     /// The chats floating in the Immersive Space, by agent ID.

@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 123,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "plus.magnifyingglass",
+      "title": "Web pages keep their zoom",
+      "detail": "A web page now comes back at the zoom you left it at after Tuner quits, in Immersive and in the window. Each browser window keeps its own; a newly opened page starts at normal size. Chats already kept their size.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Zoom a web page with Command and + or -, or zoom two pages differently in Immersive, then quit Tuner and open it again: each should come back as it was. Please also resize a chat's text with a pinch, quit and reopen, and say if it is not the size you left.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only how a web page's zoom is kept on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

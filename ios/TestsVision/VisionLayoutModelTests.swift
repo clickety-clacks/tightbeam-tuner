@@ -1011,12 +1011,11 @@ final class VisionLayoutModelTests: XCTestCase {
     // MARK: - Tile Row
 
     /// Any windows anywhere, with the turntable turned, pushed out and raised and the user turned and
-    /// standing elsewhere: those of the row at eye level end up evenly round the user, in order, clear of
-    /// each other, and the others stay. Nothing passes through the user's head on the way.
-    func testTileRowSpreadsTheWindowsAtEyeLevelEvenlyAroundTheUser() throws {
+    /// standing elsewhere: those of the row at eye level end up next to each other in front of the
+    /// user, in order, and the others stay. Nothing passes through the user's head on the way.
+    func testTileRowPutsTheWindowsAtEyeLevelNextToEachOtherInFront() throws {
         var generator = Seeded(state: 7)
         func random(_ range: ClosedRange<Float>) -> Float { Float.random(in: range, using: &generator) }
-        func degrees(_ radians: Float) -> Float { radians * 180 / .pi }
         for count in [1, 2, 3, 6, 11, 18] {
             let name = "\(count) windows"
             let ids = (0..<count).map { "w\($0)" } + ["high", "low"]
@@ -1073,15 +1072,11 @@ final class VisionLayoutModelTests: XCTestCase {
                 XCTAssertEqual(window.localPosition.y, height, accuracy: 0.001, name)
                 XCTAssertGreaterThan(simd_dot(quad.normal, simd_normalize(eye - quad.center)), 0.9999, "\(name): L5")
             }
-            let ends = edges[0].left + 2 * .pi - edges[count - 1].right
-            let gaps = zip(edges, edges.dropFirst()).map { $1.left - $0.right }, gap = gaps.first ?? ends
-            for other in gaps { XCTAssertEqual(degrees(other), degrees(gap), accuracy: 0.05, name) }
-            XCTAssertEqual(edges[0].left, -edges[count - 1].right, accuracy: 0.001, "\(name): not centered ahead")
-            XCTAssertGreaterThan(gap, SpatialTurntableController.tileRowSmallestGap - 0.001, name)
-            let span = edges[count - 1].right - edges[0].left + (count == 1 ? 0 : gap)
-            if count > 1, span > .pi + 0.001 {
-                XCTAssertEqual(gap, SpatialTurntableController.tileRowSmallestGap, accuracy: 0.001, "\(name): behind with room in front")
+            for (window, next) in zip(edges, edges.dropFirst()) {
+                XCTAssertEqual(next.left - window.right, SpatialTurntableController.tileRowGap, accuracy: 0.001, name)
             }
+            XCTAssertEqual(edges[0].left, -edges[count - 1].right, accuracy: 0.001, "\(name): not centered ahead")
+            let span = edges[count - 1].right - edges[0].left + SpatialTurntableController.tileRowGap
             XCTAssertLessThan(span, 2 * .pi + 0.001, name)
             let middleDistance = (distances.sorted()[(count - 1) / 2] + distances.sorted()[count / 2]) / 2
             if span < 2 * .pi - 0.01 {

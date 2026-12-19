@@ -601,16 +601,15 @@ extension SpatialTurntableController {
 
     // MARK: - Tile Row
 
-    /// The least room between neighbors in the row, seen from the eye, so the resize corners of both
-    /// fit between them. A row whose windows would be nearer than this in a semicircle goes on behind.
-    nonisolated static let tileRowSmallestGap: Float = 2.5 * .pi / 180
+    /// The room between neighbors in the row, seen from the eye: the resize corners of both fit between
+    /// them.
+    nonisolated static let tileRowGap: Float = 2.5 * .pi / 180
 
-    /// Spreads the windows of the current row evenly in a semicircle around the user, centered on
-    /// where they face, keeping them in order from left to right; one behind goes to the end of the
-    /// row it is nearer. Each window has the same share of room to either side, so one alone is
-    /// straight ahead and two are as far to the left as to the right. The row goes on behind, as far
-    /// on either side, only as far as it needs to, and if even the full circle has no room it moves
-    /// out just until it has. The row stays at its height, at head height or not, and its windows
+    /// Puts the windows of the current row next to each other in front of the user, centered on where
+    /// they face, keeping them in order from left to right; one behind goes to the end of the row it
+    /// is nearer. One alone is straight ahead and two are side by side about the middle. More windows
+    /// carry on as far round either side, and behind when those are full; if even the full circle has
+    /// no room the row moves out just until it has. The row stays at its height, at head height or not, and its windows
     /// share that and the middle one of their distances. These are real moves: homes change and are
     /// saved, and the windows spring there.
     func tileRow(headTransform: simd_float4x4) {
@@ -637,7 +636,7 @@ extension SpatialTurntableController {
             }
         }
         func needed(at distance: Float) -> Float {
-            reaches(at: distance).reduce(0) { $0 + 2 * $1 + Self.tileRowSmallestGap }
+            reaches(at: distance).reduce(0) { $0 + 2 * $1 + Self.tileRowGap }
         }
         if needed(at: distance) > 2 * .pi {
             var near = distance, far = max(2 * distance, Self.defaultArcRadius)
@@ -649,12 +648,10 @@ extension SpatialTurntableController {
             distance = far
         }
 
-        let reaches = reaches(at: distance), span = max(needed(at: distance), .pi)
-        let gap = (span - 2 * reaches.reduce(0, +)) / Float(row.count)
-        var edge = ahead - span / 2 + gap / 2
-        for (item, reach) in zip(row, reaches) {
+        var edge = ahead - (needed(at: distance) - Self.tileRowGap) / 2
+        for (item, reach) in zip(row, reaches(at: distance)) {
             let position = SIMD3(eye.x, 0, eye.z) + Self.arcPosition(azimuth: edge + reach, radius: distance, height: current.height)
-            edge += 2 * reach + gap
+            edge += 2 * reach + Self.tileRowGap
             windows[item.index].localPosition = position
             Self.aim(&windows[item.index], at: eye)
             windows[item.index].hasCustomPlacement = true

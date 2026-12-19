@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 122,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "bubble.left.and.text.bubble.right",
+      "title": "Choosing a chat closes the page",
+      "detail": "Outside Immersive, choosing a chat now closes the web page on the right itself. Once in a while the page could stay up with the chat chosen.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Outside Immersive, open a web page, then choose a chat from the list, with Return in the search field and from Replies. The chat should take the page's place each time. If a page ever stays up, please say what you did just before.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only how choosing a chat closes a web page on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
