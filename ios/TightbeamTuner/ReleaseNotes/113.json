@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 113,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "hand.draw",
+      "title": "Drag a window from anywhere while you hold a fist",
+      "detail": "While one fist is closed and your windows are see-through, pinch any window with your other hand and drag it. You no longer have to aim for the bar underneath. The window turns solid while you drag it. With no fist closed, a pinch on a window works as before.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Hold one fist closed. With your other hand, look at the middle of a web page with links, then pinch and drag: the window should move and no link should open. Open your fist and pinch a link: it should open. Try the same drag on a chat, and pinch an indicator that is in front of a window: the indicator should respond, not the window.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only how windows are dragged during a one-fist gather in Vision Pro's Immersive."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
