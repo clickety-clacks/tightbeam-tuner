@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 114,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "circle.dashed",
+      "title": "The ring runs through the indicators",
+      "detail": "While you hold a fist closed, the ring is larger and passes through every indicator, beneath its name, and the indicators always face you. When you would see the ring almost edge-on, it leans open a little so the names stay readable. Name badges move more smoothly, too.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "With several chats and web pages out of view, close one fist and turn your arm: level, raised, across your body and upright. Every indicator should sit on the ring, with the line beneath its name and never over it. Try it with the fist far to one side, and move your arm quickly. Look for indicators that jump, and say if the ring feels too big.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only the one-fist gather in Vision Pro's Immersive."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
