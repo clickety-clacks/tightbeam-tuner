@@ -30,6 +30,17 @@ final class UITestGatherDrag {
         var right = Hand.none
         /// A pinch, while it lasts, whatever the hands above do.
         var pinch: Pinch?
+        /// A pinch on an indicator, until it has ended.
+        var carry: Carry?
+    }
+
+    struct Carry: Codable, Equatable {
+        enum Phase: String, Codable { case held, opened, cancelled }
+
+        var indicator: String
+        /// How far the hand has gone from the indicator's center, in meters in the space.
+        var moved: [Float]
+        var phase: Phase
     }
 
     struct Report: Codable {
@@ -38,6 +49,9 @@ final class UITestGatherDrag {
             /// Where its center is in the space, in meters.
             var position: [Float]
             var isDragged: Bool
+            var isCarried: Bool
+            /// The nearest its center has been to the eye in any frame since the last report, in meters.
+            var nearest: Float
             var opacity: Float
             /// Whether a pinch on its content lands on something in front of it.
             var isCovered: Bool
@@ -78,6 +92,9 @@ final class UITestGatherDrag {
     private var isPinching = false
     private var landed: (entity: Entity, agentID: String, point: SIMD3<Float>)?
     private var moved: SIMD3<Float> = .zero
+    /// Where the pinch on an indicator began, while it lasts.
+    private var carryStart: SIMD3<Float>?
+    private var nearest: [String: Float] = [:]
 
     /// Holds the hands as the test has them, low in front of the head, each to its own side.
     func holdHands(tracking: SpatialTrackingCoordinator) {
@@ -123,6 +140,25 @@ final class UITestGatherDrag {
         return .moved(entity: landed.entity, agentID: landed.agentID, start: landed.point, current: landed.point + moved)
     }
 
+    /// What the pinch on an indicator does this frame, as its own gesture tells it: where the hand is
+    /// on the indicator, wherever that is now.
+    func indicatorPinch(on indicators: [String: (entity: Entity, model: PeripheralIndicatorModel)]) -> (agentID: String, event: IndicatorPinchEvent)? {
+        guard let carry = hands.carry, let indicator = indicators[carry.indicator] else {
+            carryStart = nil
+            return nil
+        }
+        guard let start = carryStart ?? (carry.phase == .held ? indicator.entity.position(relativeTo: nil) : nil) else { return nil }
+        carryStart = carry.phase == .held ? start : nil
+        let hand = indicator.entity.convert(position: start + SIMD3(carry.moved[0], carry.moved[1], carry.moved[2]), from: nil)
+        let location = SIMD3(hand.x, -hand.y, hand.z) * IndicatorCarryMath.pointsPerMeter, size = indicator.model.flagSize
+        let event: IndicatorPinchEvent = switch carry.phase {
+        case .held: .changed(location: location, flagSize: size)
+        case .opened: .ended(location: location, flagSize: size)
+        case .cancelled: .cancelled
+        }
+        return (carry.indicator, event)
+    }
+
     private func end() -> PinchEvent? {
         guard landed != nil else { return nil }
         landed = nil
@@ -134,6 +170,9 @@ final class UITestGatherDrag {
         turntable: SpatialTurntableController, windows: [String: Entity], indicators: [String: Entity]
     ) {
         guard let address = Self.address else { return }
+        for (key, entity) in windows {
+            nearest[key] = min(nearest[key] ?? .infinity, simd_distance(Self.eye(head), entity.position(relativeTo: nil)))
+        }
         untilReport -= deltaTime
         guard untilReport <= 0 else { return }
         untilReport = 0.2
@@ -146,6 +185,7 @@ final class UITestGatherDrag {
                 let position = entity.position(relativeTo: nil)
                 return Report.Window(
                     key: window.agentID, position: array(position), isDragged: window.activity == .dragging,
+                    isCarried: window.activity.carry != nil, nearest: nearest[window.agentID] ?? .infinity,
                     opacity: entity.components[OpacityComponent.self]?.opacity ?? 1,
                     isCovered: !Self.targets(from: eye, through: position, in: entity.scene).isEmpty
                 )
@@ -159,6 +199,7 @@ final class UITestGatherDrag {
             },
             pinched: landed?.entity.name
         )
+        nearest = [:]
         guard let state = try? JSONEncoder().encode(report), var components = URLComponents(string: address) else { return }
         components.queryItems = [URLQueryItem(name: "state", value: String(decoding: state, as: UTF8.self))]
         guard let url = components.url else { return }

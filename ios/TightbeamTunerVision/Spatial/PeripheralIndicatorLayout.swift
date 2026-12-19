@@ -38,6 +38,14 @@ extension WindowQuad {
     }
 }
 
+/// Something that could cover a gathered indicator, where it is drawn and as large.
+struct CoveringPanel: Equatable, Sendable {
+    var panel: SpatialPanel
+    /// The indicator whose window this is, while it is carried out of it or goes back in. The window
+    /// starts from where the indicator is, so it leaves that one there.
+    var carriedFrom: String?
+}
+
 /// One open window, chat or browser, by its key, as the indicator layout needs to see it.
 struct PeripheralWindowInput: Equatable, Sendable {
     let agentID: String
@@ -321,11 +329,14 @@ struct PeripheralIndicatorAnimator: Sendable {
 
     /// Brings each indicator near enough, at once, for the line of `ring` to be beneath it and none of
     /// `panels` to cover it.
-    mutating func raise(above ring: GatherRing, inFrontOf panels: [(quad: WindowQuad, distance: Float)], flags: [String: SIMD2<Float>]) {
+    mutating func raise(
+        above ring: GatherRing, inFrontOf panels: [(quad: WindowQuad, distance: Float, carriedFrom: String?)], flags: [String: SIMD2<Float>]
+    ) {
         for (agentID, item) in items {
             let half = PeripheralIndicatorRing.room(for: agentID, flags: flags)
             let above = ring.distance(above: HeadSpace.point(at: item.drawnAngles, distance: 1), half: half, atMost: item.distance)
-            items[agentID]?.distance = PeripheralIndicatorRing.distance(inFrontOf: panels, at: item.drawnAngles, half: half, atMost: above)
+            let covering = panels.filter { $0.carriedFrom != agentID }.map { (quad: $0.quad, distance: $0.distance) }
+            items[agentID]?.distance = PeripheralIndicatorRing.distance(inFrontOf: covering, at: item.drawnAngles, half: half, atMost: above)
         }
     }
 
@@ -394,7 +405,7 @@ struct ImmersiveIndicatorModel: Sendable {
         agentList: SpatialPanel?,
         flags: [String: SIMD2<Float>] = [:],
         fist: SIMD3<Float>?,
-        panels: [SpatialPanel] = []
+        panels: [CoveringPanel] = []
     ) {
         follower.stiffness = stiffness
         animator.stiffness = stiffness
@@ -433,7 +444,9 @@ struct ImmersiveIndicatorModel: Sendable {
         animator.step(toward: shown, isGathered: isGathering, deltaTime: deltaTime)
         // On their way to the ring or back, they may pass over its line.
         if areGathered, let ring {
-            let panels = panels.map { (quad: WindowQuad($0, inHead: indicatorHead), distance: $0.nearestDistance(from: indicatorHead)) }
+            let panels = panels.map {
+                (quad: WindowQuad($0.panel, inHead: indicatorHead), distance: $0.panel.nearestDistance(from: indicatorHead), carriedFrom: $0.carriedFrom)
+            }
             animator.raise(above: ring, inFrontOf: panels, flags: flags)
         }
     }

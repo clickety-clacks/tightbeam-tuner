@@ -639,7 +639,7 @@ struct ImmersiveWorkspaceView: View {
         )
         var windows: [PeripheralWindowInput] = []
         // What could cover a gathered indicator, where it is drawn.
-        var drawn = [agentList]
+        var drawn = [CoveringPanel(panel: agentList)]
         for current in turntableController.windows {
             // A window being carried out of its indicator keeps its indicator where it was until it
             // is placed, so a cancelled carry can shrink straight back into it. Every other window
@@ -648,20 +648,24 @@ struct ImmersiveWorkspaceView: View {
             let isBrowser = BrowserWindowRequest.isWindowKey(window.agentID)
             let size = rig.chatPanelStates[window.agentID]?.size ?? (isBrowser ? Self.browserWindowSize : Self.chatWindowSize)
             let extents = Self.chatPanelExtents(for: size)
-            func panel(_ window: SpatialChatWindow) -> SpatialPanel {
+            func panel(at position: SIMD3<Float>, _ rotation: simd_quatf, upper: SIMD2<Float>, scale: Float = 1) -> SpatialPanel {
                 SpatialPanel(
-                    transform: turntableController.turntableWorldTransform * Transform(
-                        rotation: chatWindowOrientation(window),
-                        translation: window.localPosition
-                    ).matrix,
-                    lower: extents.lower,
-                    upper: extents.upper
+                    transform: turntableController.turntableWorldTransform * Transform(rotation: rotation, translation: position).matrix,
+                    lower: extents.lower * scale,
+                    upper: upper * scale
                 )
             }
-            windows.append(PeripheralWindowInput(agentID: window.agentID, panel: panel(window)))
-            var covering = panel(turntableController.drawnWindow(current))
-            covering.upper.y = Float(size.height) / 2 / Self.pointsPerMeter + ChatWindowControlLayout.titleTop
-            drawn.append(covering)
+            windows.append(PeripheralWindowInput(
+                agentID: window.agentID, panel: panel(at: window.localPosition, chatWindowOrientation(window), upper: extents.upper)
+            ))
+            let titleTop = Float(size.height) / 2 / Self.pointsPerMeter + ChatWindowControlLayout.titleTop
+            drawn.append(CoveringPanel(
+                panel: panel(
+                    at: turntableController.drawnWindow(current).localPosition, turntableController.drawnOrientation(current),
+                    upper: SIMD2(extents.upper.x, titleTop), scale: turntableController.drawnScale(current.agentID)
+                ),
+                carriedFrom: current.activity.carry == nil ? nil : current.agentID
+            ))
         }
         // Fisting: one fist pulls the indicators into a ring around it until it opens.
         let fist = rig.fisting.update(
@@ -748,6 +752,9 @@ struct ImmersiveWorkspaceView: View {
             )
         case .ended: finishSpatialDrag()
         case nil: break
+        }
+        if let pinch = rig.uiTestGatherDrag.indicatorPinch(on: rig.indicatorEntities.mapValues { ($0.entity, $0.model) }) {
+            handleIndicatorPinch(agentID: pinch.agentID, event: pinch.event)
         }
         rig.uiTestGatherDrag.report(
             deltaTime: deltaTime, head: head, isGathering: rig.gatherLook.isGathering, areHandsHidden: hidesHands, turntable: turntableController,

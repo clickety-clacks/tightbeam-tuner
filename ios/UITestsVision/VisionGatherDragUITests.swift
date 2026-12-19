@@ -121,6 +121,41 @@ final class VisionGatherDragUITests: XCTestCase {
         return flag.name
     }
 
+    /// A long pinch on a gathered indicator brings its window out where the indicator is. With the hand
+    /// still, the window grows there, and shrinks back there if the pinch is cancelled, and never comes
+    /// at the user's face.
+    func testAWindowCarriedOutOfTheRingStaysWhereTheHandIs() throws {
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchArguments += UITestChat.seededDefaults(extraAgentNames: (2...7).map { "Drag Agent \($0)" })
+        app.launch()
+        enterImmersive()
+        hands.set { $0.left = .fist }
+        wait("the gather", for: 10) { $0.isGathering && $0.flags.count >= 2 }
+        // The ring needs a moment to come to rest.
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        let flag = try XCTUnwrap(hands.report?.flags.max { $0.position[1] < $1.position[1] })
+        for end in [Hands.Held.Carry.Phase.cancelled, .opened] {
+            hands.clearReports()
+            hands.set { $0.carry = .init(indicator: flag.name, moved: [0, 0, 0], phase: .held) }
+            wait("the window to be picked up", for: 5) { $0.window(flag.name)?.isCarried == true }
+            // For it to grow to its full size.
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            let growing = hands.reports.compactMap { $0.window(flag.name) }.filter(\.isCarried)
+            hands.clearReports()
+            hands.set { $0.carry?.phase = end }
+            wait("the window to be \(end)", for: 5) { $0.window(flag.name)?.isCarried == false }
+            let ending = hands.reports.compactMap { $0.window(flag.name) }
+            hands.set { $0.carry = nil }
+            for (name, seen) in [("picked up", growing), ("\(end)", ending)] {
+                let nearest = try XCTUnwrap(seen.map(\.nearest).min())
+                print("The indicator is \(flag.distance) m away; its window, \(name), came as near as \(nearest) m")
+                XCTAssertGreaterThan(nearest, flag.distance - 0.01, "The window came at the user as it was \(name)")
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            XCTAssertEqual(hands.report?.isGathering, true, "Carrying the window ended the gather")
+        }
+    }
+
     /// The app asks for the hands to be hidden from the start of a fist until the indicators are
     /// back at the sides, whichever way the gather ends.
     func testHandsAreHiddenFromTheFistUntilTheIndicatorsAreBack() throws {
@@ -280,6 +315,8 @@ private struct DragReport: Decodable {
         var key: String
         var position: [Float]
         var isDragged: Bool
+        var isCarried: Bool
+        var nearest: Float
         var opacity: Float
         var isCovered: Bool
     }
@@ -318,9 +355,18 @@ private final class Hands: @unchecked Sendable {
 
         enum Hand: String, Encodable { case none, open, fist }
 
+        struct Carry: Encodable {
+            enum Phase: String, Encodable { case held, opened, cancelled }
+
+            var indicator: String
+            var moved: [Float]
+            var phase: Phase
+        }
+
         var left = Hand.none
         var right = Hand.none
         var pinch: Pinch?
+        var carry: Carry?
     }
 
     private let lock = NSLock()
