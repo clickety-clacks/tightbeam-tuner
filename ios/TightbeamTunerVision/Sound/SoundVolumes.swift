@@ -2,7 +2,6 @@ import Foundation
 
 /// The volumes set in Settings, kept across launches: one for each sound, and a master over all
 /// of them. A sound that has not been set plays at its default.
-@MainActor
 struct SoundVolumes {
     static let masterKey = "soundVolume.master"
 
