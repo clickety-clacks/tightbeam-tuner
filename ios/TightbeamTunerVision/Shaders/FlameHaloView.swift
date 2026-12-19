@@ -1,10 +1,11 @@
 import SwiftUI
+import simd
 
 /// Visual style mode passed to the Metal flame halo shaders.
 private enum FlameHaloShape: Sendable {
     case roundedRect(cornerRadius: CGFloat)
-    /// An off-screen indicator's flag: rounded at one end, pointed at the other.
-    case pointerFlag(pointsLeft: Bool, pointLength: CGFloat)
+    /// An off-screen indicator's flag, with its point going in `direction`, +X right and +Y up.
+    case pointerFlag(direction: SIMD2<Float>)
 
     /// Chat windows catch fire when their flame turns on; indicator flags fade in.
     var catchesFire: Bool {
@@ -162,7 +163,7 @@ private struct FlameHaloBackdrop: View {
     private func makeShader(size: CGSize, time: Float, intensity: Float, mode: Float, ignition: Float) -> Shader {
         switch shape {
         case .roundedRect(let cornerRadius):
-            ShaderLibrary.flameHaloRect(
+            return ShaderLibrary.flameHaloRect(
                 .float2(Float(size.width), Float(size.height)),
                 .float(Float(cornerRadius)),
                 .float(Float(haloWidth)),
@@ -171,11 +172,16 @@ private struct FlameHaloBackdrop: View {
                 .float(mode),
                 .float(ignition)
             )
-        case .pointerFlag(let pointsLeft, let pointLength):
-            ShaderLibrary.flameHaloPointerFlag(
+        case .pointerFlag(let direction):
+            let room = Float(haloWidth + IndicatorPoint.length)
+            let half = simd_max(SIMD2(Float(size.width), Float(size.height)) / 2 - room, SIMD2(repeating: 2))
+            let point = IndicatorPoint(toward: direction, body: RoundedBox(half: half, radius: min(half.x, half.y)))
+            return ShaderLibrary.flameHaloPointerFlag(
                 .float2(Float(size.width), Float(size.height)),
-                .float(pointsLeft ? -1 : 1),
-                .float(Float(pointLength)),
+                .float2(half.x, half.y),
+                .float2(point.root.x, point.root.y),
+                .float(point.radius),
+                .float2(point.tip.x, point.tip.y),
                 .float(Float(haloWidth)),
                 .float(time),
                 .float(intensity),
@@ -226,8 +232,7 @@ struct FlameHaloFrameView<Content: View>: View {
 /// Surrounds an off-screen indicator's pointer flag with the active Metal flame halo.
 struct FlameHaloPointerFlagModifier: ViewModifier {
     let state: ChatFlameState
-    let pointsLeft: Bool
-    let pointLength: CGFloat
+    let direction: SIMD2<Float>
     let haloWidth: CGFloat
 
     func body(content: Content) -> some View {
@@ -236,7 +241,7 @@ struct FlameHaloPointerFlagModifier: ViewModifier {
             .background {
                 FlameHaloBackdrop(
                     state: state,
-                    shape: .pointerFlag(pointsLeft: pointsLeft, pointLength: pointLength),
+                    shape: .pointerFlag(direction: direction),
                     haloWidth: haloWidth
                 )
             }
@@ -244,15 +249,13 @@ struct FlameHaloPointerFlagModifier: ViewModifier {
 }
 
 extension View {
-    /// Surrounds a pointer-flag indicator with the active Metal flame halo, following its outline.
+    /// Surrounds a pointer-flag indicator with the active Metal flame halo, following its outline. The
+    /// view has `IndicatorPoint.length` of room round the flag's body.
     func flameHaloPointerFlag(
         state: ChatFlameState,
-        pointsLeft: Bool,
-        pointLength: CGFloat,
+        direction: SIMD2<Float>,
         haloWidth: CGFloat = 18
     ) -> some View {
-        modifier(FlameHaloPointerFlagModifier(
-            state: state, pointsLeft: pointsLeft, pointLength: pointLength, haloWidth: haloWidth
-        ))
+        modifier(FlameHaloPointerFlagModifier(state: state, direction: direction, haloWidth: haloWidth))
     }
 }

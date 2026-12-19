@@ -377,6 +377,15 @@ extension GatherBadgeClearance.Quad {
             size: CGSize(width: size.width * CGFloat(scale), height: size.height * CGFloat(scale))
         )
     }
+
+    /// The part of an entity's view in `rect`, in points from its center with +Y down.
+    @MainActor
+    init(_ entity: Entity, rect: CGRect) {
+        self.init(entity, size: rect.size)
+        center = entity.convert(
+            position: SIMD3(Float(rect.midX), -Float(rect.midY), 0) / GatherBadgeClearance.pointsPerMeter, to: nil
+        )
+    }
 }
 
 /// Each badge's move out of the way of the gather ring, as drawn. While where it goes moves
