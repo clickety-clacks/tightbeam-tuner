@@ -40,6 +40,9 @@ final class ComposerReturnKeyUITests: XCTestCase {
         field.typeText("Two")
         field.typeKey(returnKey, modifierFlags: .control)
         field.typeText("Three")
+        // The last word can reach the field a moment after the typing is reported done.
+        let typed = expectation(for: NSPredicate(format: "value == %@", "One\nTwo\nThree"), evaluatedWith: field)
+        _ = XCTWaiter.wait(for: [typed], timeout: 10)
         XCTAssertEqual(field.value as? String, "One\nTwo\nThree")
         let anySent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sent:'")).firstMatch
         XCTAssertFalse(anySent.exists)
