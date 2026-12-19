@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 112,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "arrow.uturn.backward.circle",
+      "title": "Tuner reopens as you left it",
+      "detail": "If you quit in Immersive, Tuner goes back into Immersive by itself, with every chat and web page at its place and size. If you quit outside, the window shows the same chat or page. The main window always comes back, even if you closed it. This update opens in the window, because nothing was saved before it.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Go into Immersive with a few chats and web pages placed around you, force quit Tuner and open it again. Everything should be where it was. Try it again from outside Immersive, and after closing the main window. Pages load again, so a page's back history and anything half typed in it are not kept.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only how Tuner reopens on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

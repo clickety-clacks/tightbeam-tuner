@@ -167,14 +167,14 @@ final class VisionReopenUITests: XCTestCase {
         let before = try XCTUnwrap(restingReport)
         app.terminate()
 
-        launch(reopening: true, arguments: ["-connection.v1", try connectionWithoutUser()])
-        let field = app.textFields["Tightbeam user"]
+        launch(reopening: true, arguments: ["-connection.v1", try connectionWithoutHost()])
+        let field = app.textFields["SSH host"]
         XCTAssertTrue(field.waitForExistence(timeout: 30), "Settings did not open")
         sleep(5)
         XCTAssertTrue(field.exists, "Settings closed by itself")
         XCTAssertTrue(requests.reports.isEmpty, "Immersive opened over Settings")
         field.tap()
-        field.typeText("tester")
+        field.typeText("127.0.0.1")
         app.buttons["Save and connect"].tap()
         // Nothing answers at the test's address. With the connection complete, Settings can be closed.
         let cancel = app.buttons["Cancel"]
@@ -184,14 +184,14 @@ final class VisionReopenUITests: XCTestCase {
         XCTAssertEqual(restingReport.map { Set($0.keys) }, Set(before.keys))
     }
 
-    /// The seeded connection with its Tightbeam user left out, as a launch argument.
-    private func connectionWithoutUser() throws -> String {
+    /// The seeded connection with its SSH host left out, as a launch argument.
+    private func connectionWithoutHost() throws -> String {
         let arguments = UITestChat.seededDefaults()
         let seeded = arguments[try XCTUnwrap(arguments.firstIndex(of: "-connection.v1")) + 1]
         let digits = Array(seeded.filter(\.isHexDigit))
         let data = Data(stride(from: 0, to: digits.count, by: 2).compactMap { UInt8(String(digits[$0...$0 + 1]), radix: 16) })
         var connection = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        connection["tightbeamUser"] = ""
+        connection["sshHost"] = ""
         return "<" + (try JSONSerialization.data(withJSONObject: connection)).map { String(format: "%02x", $0) }.joined() + ">"
     }
 
