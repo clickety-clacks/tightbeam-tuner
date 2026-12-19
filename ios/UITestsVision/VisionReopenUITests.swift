@@ -241,7 +241,6 @@ final class VisionReopenUITests: XCTestCase {
         openAddress(server.url("/two").absoluteString)
         XCTAssertTrue(pageText("Second page words").waitForExistence(timeout: 20))
         XCTAssertTrue(waitFor(timeout: 10) { self.pageRows == ["Page One", "Page Two"] }, "Rows: \(pageRows)")
-        attachScreenshot("list-page-chosen")
 
         // Between the pages and a chat, with nothing loading again.
         pageRow("Page One").tap()
@@ -252,7 +251,6 @@ final class VisionReopenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Reload Chat"].waitForExistence(timeout: 20), "The chat did not take the page's place")
         XCTAssertFalse(pageText("First page words").exists)
         XCTAssertEqual(pageRows, ["Page One", "Page Two"])
-        attachScreenshot("list-chat-chosen")
         pageRow("Page Two").tap()
         XCTAssertTrue(pageText("Second page words").waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Reload Chat"].exists)
@@ -269,7 +267,6 @@ final class VisionReopenUITests: XCTestCase {
         pageRow("Page One").swipeLeft()
         let close = app.buttons["Close Page"]
         XCTAssertTrue(close.waitForExistence(timeout: 5))
-        attachScreenshot("list-row-swiped")
         close.tap()
         XCTAssertTrue(waitFor(timeout: 10) { self.pageRows == ["Page Two"] }, "Rows: \(pageRows)")
         XCTAssertTrue(app.buttons["Reload Chat"].exists, "Closing a page out of sight changed the right side")
@@ -280,7 +277,6 @@ final class VisionReopenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Reload Chat"].waitForExistence(timeout: 30), "The chat did not come back")
         XCTAssertEqual(pageRows, ["Page Two"])
         XCTAssertEqual(requests.count("/two"), 0, "A page loaded before it was shown")
-        attachScreenshot("list-reopened")
         pageRow("Page Two").tap()
         XCTAssertTrue(pageText("Second page words").waitForExistence(timeout: 20))
         app.buttons["Close Page"].tap()
@@ -294,13 +290,6 @@ final class VisionReopenUITests: XCTestCase {
     private var pageRowQuery: XCUIElementQuery { app.buttons.matching(identifier: "OpenPage") }
     private var pageRows: [String] { pageRowQuery.allElementsBoundByIndex.map(\.label) }
     private func pageRow(_ title: String) -> XCUIElement { pageRowQuery.matching(NSPredicate(format: "label == %@", title)).firstMatch }
-
-    private func attachScreenshot(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
 
     /// The last report, once three in a row agree.
     private var restingReport: [String: [Double]]? {
