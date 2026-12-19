@@ -169,7 +169,7 @@ final class VisionLayoutUITests: XCTestCase {
         let eye = try XCTUnwrap(places.resting).eye
 
         launchTileRow(chats: [
-            Left(azimuth: -32, elevation: 8, distance: 1.3), Left(azimuth: -8, elevation: -7, distance: 2),
+            Left(azimuth: -32, elevation: 6, distance: 1.3), Left(azimuth: -8, elevation: -5, distance: 2),
             Left(azimuth: 27, elevation: 3, distance: 1.6),
         ], around: eye)
         try checkTileRow("three scattered in front", inRow: 3)
@@ -196,7 +196,7 @@ final class VisionLayoutUITests: XCTestCase {
         let crowd = (0..<11).map { index -> Left in
             let isAbove = index < 6
             let azimuth = Double(index % 6) * 14, distance = Double(index % 4) * 0.15
-            return Left(azimuth: azimuth - (isAbove ? 40.0 : 35.0), elevation: isAbove ? 5 : -8, distance: 1.4 + distance)
+            return Left(azimuth: azimuth - (isAbove ? 40.0 : 35.0), elevation: isAbove ? 5 : -6, distance: 1.4 + distance)
         }
         launchTileRow(chats: crowd, around: eye)
         try checkTileRow("too many for the semicircle", inRow: 11)
@@ -251,8 +251,8 @@ final class VisionLayoutUITests: XCTestCase {
         immersive.tap()
     }
 
-    /// Chooses Tile Row in the space's menu and checks what it did: the windows within 20° of eye
-    /// level, and no others, now stand at one distance and height around the user, in the order they
+    /// Chooses Tile Row in the space's menu and checks what it did: the windows of the row at
+    /// head height, and no others, now stand at one distance and height around the user, in the order they
     /// were in, with even gaps between their edges, centered ahead, and behind only as far as they need.
     private func checkTileRow(_ name: String, inRow count: Int) throws {
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
@@ -278,7 +278,7 @@ final class VisionLayoutUITests: XCTestCase {
             keys.sorted { aside(places[$0]!) < aside(places[$1]!) }
         }
 
-        let row = Set(before.windows.filter { abs(elevation($0.value)) <= 20 * .pi / 180 }.keys)
+        let row = Set(before.windows.filter { abs(offset($0.value).y) < 0.3 }.keys)
         XCTAssertEqual(row.count, count, name)
         for (key, place) in before.windows where !row.contains(key) {
             XCTAssertEqual(after.windows[key], place, "\(name): \(key), well above or below, moved")

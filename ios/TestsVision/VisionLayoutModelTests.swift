@@ -863,10 +863,46 @@ final class VisionLayoutModelTests: XCTestCase {
         for window in controller.windows { XCTAssertTrue(simd_length(window.localPosition).isFinite) }
     }
 
+    // MARK: - Rows
+
+    /// The names of the windows of each row, lowest first, of windows of these heights (points) with
+    /// their middles this far above the eye, `distance` away all round the user.
+    private func rows(_ windows: [(id: String, up: Float, height: CGFloat)], distance: Float = 1.55) -> [String] {
+        let eye = SIMD3<Float>(0.3, 1.4, -0.2)
+        let placed = windows.enumerated().map { index, window in
+            SpatialChatWindow(
+                agentID: window.id,
+                localPosition: eye + SpatialTurntableController.arcPosition(azimuth: Float(index) * 2, radius: distance, height: window.up),
+                localYaw: 0, size: CGSize(width: 680, height: window.height)
+            )
+        }
+        return SpatialTurntableController.rows(of: placed, around: eye).map { $0.agentIDs.sorted().joined() }
+    }
+
+    func testRowsAreTheWindowsAtAboutTheSameHeight() {
+        XCTAssertEqual(rows([]), [])
+        XCTAssertEqual(rows([("a", 0.9, 760)]), ["a"])
+        let two: [(String, Float, CGFloat)] = [("a", 0, 760), ("x", 0.7, 760), ("b", 0.15, 760), ("y", 0.6, 760), ("c", -0.1, 780)]
+        XCTAssertEqual(rows(two), ["abc", "xy"])
+        // Pushed out and pulled in, the same rows.
+        for scale: Float in [0.5, 1.4] {
+            XCTAssertEqual(rows(two.map { ($0.0, $0.1 * scale, $0.2) }, distance: 1.55 * scale), ["abc", "xy"], "\(scale)")
+        }
+        // Stacked edge to edge far away.
+        XCTAssertEqual(rows([("a", 0, 760), ("b", 0.6, 760), ("c", 1.2, 760)], distance: 6), ["a", "b", "c"])
+        // A flight of stairs is several rows.
+        XCTAssertEqual(rows((0..<9).map { (String($0), Float($0) * 0.15, 760) }), ["012", "345", "678"])
+        // A tall window beside two rows is in the one it overlaps most, and one beside neither is alone.
+        let tall: [(String, Float, CGFloat)] = [("a", 0, 760), ("b", 0.05, 760), ("x", 0.95, 760), ("y", 1, 760)]
+        XCTAssertEqual(rows(tall + [("t", 0.45, 1500)]), ["abt", "xy"])
+        XCTAssertEqual(rows(tall + [("t", 0.55, 1500)]), ["ab", "txy"])
+        XCTAssertEqual(rows(tall + [("t", 2.4, 1500)]), ["ab", "xy", "t"])
+    }
+
     // MARK: - Tile Row
 
     /// Any windows anywhere, with the turntable turned, pushed out and raised and the user turned and
-    /// standing elsewhere: those at about eye level end up evenly round the user, in order, clear of
+    /// standing elsewhere: those of the row at eye level end up evenly round the user, in order, clear of
     /// each other, and the others stay. Nothing passes through the user's head on the way.
     func testTileRowSpreadsTheWindowsAtEyeLevelEvenlyAroundTheUser() throws {
         var generator = Seeded(state: 7)
@@ -882,15 +918,15 @@ final class VisionLayoutModelTests: XCTestCase {
             controller.turntableOrigin = SIMD3(random(-1...1), 0, random(-1...1))
             let eye = self.eye(controller, head)
             for id in ids {
-                let elevation: Float = switch id {
-                case "high": 25
-                case "low": -25
-                default: random(-19...19)
+                let rise: Float = switch id {
+                case "high": 0.6
+                case "low": -0.6
+                default: random(-0.12...0.12)
                 }
                 controller.setSize(CGSize(width: CGFloat(random(400...1400)), height: CGFloat(random(400...1000))), for: id)
                 controller.moveWindow(
                     agentID: id,
-                    toLocalPosition: eye + HeadSpace.point(at: SIMD2(random(-3.1...3.1), elevation * .pi / 180), distance: random(1.2...3)),
+                    toLocalPosition: eye + SpatialTurntableController.arcPosition(azimuth: random(-3.1...3.1), radius: random(1.2...3), height: rise),
                     headTransform: head
                 )
             }
@@ -900,11 +936,13 @@ final class VisionLayoutModelTests: XCTestCase {
             func aside(_ point: SIMD3<Float>) -> Float {
                 SpatialTurntableController.shortestAngleDelta(from: ahead, to: SpatialTurntableController.horizontalAzimuth(of: point - eye))
             }
+            func away(_ window: SpatialChatWindow) -> Float { hypot(window.localPosition.x - eye.x, window.localPosition.z - eye.z) }
             func row() -> [SpatialChatWindow] {
                 controller.windows.filter { $0.agentID.hasPrefix("w") }.sorted { aside($0.localPosition) < aside($1.localPosition) }
             }
             let order = row().map(\.agentID), others = [try home(controller, "high"), try home(controller, "low")]
-            let distances = row().map { simd_distance($0.localPosition, eye) }
+            let distances = row().map { away($0) }
+            let height = row().reduce(0) { $0 + $1.localPosition.y } / Float(count)
 
             controller.tileRow(headTransform: head)
             var nearest = Float.infinity
@@ -918,14 +956,14 @@ final class VisionLayoutModelTests: XCTestCase {
 
             let tiled = row()
             XCTAssertEqual(tiled.map(\.agentID), order, name)
-            let distance = simd_distance(tiled[0].localPosition, eye)
+            let distance = away(tiled[0])
             var edges: [(left: Float, right: Float)] = []
             for window in tiled {
                 let quad = SpatialTurntableController.quad(of: window), middle = aside(quad.center)
                 let corners = quad.corners.map { SpatialTurntableController.shortestAngleDelta(from: middle, to: aside($0)) }
                 edges.append((middle + corners.min()!, middle + corners.max()!))
-                XCTAssertEqual(simd_distance(window.localPosition, eye), distance, accuracy: 0.001, name)
-                XCTAssertEqual(window.localPosition.y, tiled[0].localPosition.y, accuracy: 0.001, name)
+                XCTAssertEqual(away(window), distance, accuracy: 0.001, name)
+                XCTAssertEqual(window.localPosition.y, height, accuracy: 0.001, name)
                 XCTAssertGreaterThan(simd_dot(quad.normal, simd_normalize(eye - quad.center)), 0.9999, "\(name): L5")
             }
             let ends = edges[0].left + 2 * .pi - edges[count - 1].right
