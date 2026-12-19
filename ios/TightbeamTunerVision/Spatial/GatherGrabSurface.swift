@@ -54,7 +54,8 @@ final class GatherGrabSurface {
             ]))
             coveredWindow = (size, title)
         }
-        if let shownBadge, let bounds = shownBadge.components[ViewAttachmentComponent.self]?.bounds {
+        // A badge has no size until it has been drawn.
+        if let shownBadge, let bounds = shownBadge.components[ViewAttachmentComponent.self]?.bounds, !bounds.isEmpty {
             if coveredBadge != bounds {
                 badge.components.set(CollisionComponent(shapes: [
                     Self.box(SIMD2(bounds.min.x, bounds.min.y), SIMD2(bounds.max.x, bounds.max.y), front: Self.front)
