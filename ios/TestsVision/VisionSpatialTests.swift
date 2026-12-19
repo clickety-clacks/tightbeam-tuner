@@ -1055,9 +1055,9 @@ final class VisionSpatialTests: XCTestCase {
 
     // MARK: - Fisting
 
-    private func naturalTarget(_ id: String, _ side: PeripheralEdgeSide, elevation degrees: Float) -> PeripheralIndicatorTarget {
+    private func naturalTarget(_ id: String, _ side: PeripheralEdgeSide, elevation degrees: Float, opacity: Float = 1) -> PeripheralIndicatorTarget {
         let x = PeripheralIndicatorLayout.edgeAzimuth * (side == .left ? -1 : 1)
-        return PeripheralIndicatorTarget(agentID: id, side: side, angles: SIMD2(x, degrees * .pi / 180), opacity: 1)
+        return PeripheralIndicatorTarget(agentID: id, side: side, angles: SIMD2(x, degrees * .pi / 180), opacity: opacity)
     }
 
     /// A closed fist with its palm's center at `palm` and its forearm pointing along `forearm`.
@@ -1076,10 +1076,77 @@ final class VisionSpatialTests: XCTestCase {
         )
     }
 
-    /// Looks from the eye, in 3D, at a ring laid out for a hand given level with the floor, with the
-    /// head tilted by `pitch`: the ring lies along the forearm with the arm covering none of it, and
-    /// each indicator is on its own side, in its usual order, above the line, clear of the others
-    /// and of the arm.
+    /// Looks from the left and the right eye, in 3D, at a ring and indicators as they are drawn: the
+    /// line and the arm are in front of no indicator, the arm covers none of the line and no
+    /// indicator covers another.
+    private func checkInFront(
+        _ ring: GatherRing, _ places: [(name: String, angles: SIMD2<Float>, distance: Float)], flags: [String: SIMD2<Float>],
+        hand: HandJointSample, head: simd_float4x4, _ message: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let circle = ring.points(720), halfPiece = circle.count / GatherRingEntity.pieceCount / 2
+        let panels = places.map { place -> (name: String, center: SIMD3<Float>, right: SIMD3<Float>, up: SIMD3<Float>) in
+            let center = HeadSpace.point(at: place.angles, distance: place.distance), half = flags[place.name]!
+            let facing = HeadSpace.levelOrientationFacingHead(from: center, in: head)
+            return (place.name, center, facing.act(SIMD3(tan(half.x) * place.distance, 0, 0)), facing.act(SIMD3(0, tan(half.y) * place.distance, 0)))
+        }
+        for (side, eye) in zip(["left", "right"], [SIMD3<Float>(-0.032, 0, 0), SIMD3(0.032, 0, 0)]) {
+            let arm = PeripheralIndicatorRing.armBalls(hand).map { PeripheralIndicatorRing.ArmBall(center: $0.center - eye, radius: $0.radius) }
+            func isCovered(_ point: SIMD3<Float>) -> Bool {
+                let seen = point - eye
+                return (PeripheralIndicatorRing.nearestHit(along: simd_normalize(seen), arm: arm) ?? .infinity) < simd_length(seen)
+            }
+            XCTAssertFalse(circle.contains(where: isCovered), "\(message): the arm covers the line from the \(side) eye", file: file, line: line)
+            var outlines: [(name: String, corners: [SIMD3<Float>])] = []
+            for panel in panels {
+                let name = "\(message): \(panel.name) from the \(side) eye"
+                let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map { (x: Float, y: Float) in panel.center + panel.right * x + panel.up * y }
+                XCTAssertFalse((corners + [panel.center]).contains(where: isCovered), "\(name) is covered by the arm", file: file, line: line)
+                let normal = simd_normalize(simd_cross(panel.right, panel.up))
+                var isUnder = false, isDrawnUnder = false
+                for (index, point) in circle.enumerated() {
+                    // Where the eye sees this bit of the line on the panel, if it does.
+                    let reach = simd_dot(panel.center - eye, normal) / simd_dot(point - eye, normal)
+                    let place = eye + (point - eye) * reach - panel.center
+                    guard reach > 0, abs(simd_dot(place, panel.right)) < simd_length_squared(panel.right),
+                          abs(simd_dot(place, panel.up)) < simd_length_squared(panel.up) else { continue }
+                    isUnder = isUnder || reach > 1
+                    // See-through things are drawn the furthest first, going by the middle of each.
+                    // This bit may be anywhere along the piece it is drawn in.
+                    isDrawnUnder = isDrawnUnder || (-halfPiece...halfPiece).contains {
+                        simd_length(circle[(index + $0 + circle.count) % circle.count]) < simd_length(panel.center)
+                    }
+                }
+                XCTAssertFalse(isUnder, "\(name) is under the line", file: file, line: line)
+                XCTAssertFalse(isDrawnUnder, "\(name) is drawn under the line", file: file, line: line)
+                outlines.append((panel.name, corners.map { $0 - eye }))
+            }
+            for (index, one) in outlines.enumerated() {
+                for other in outlines[(index + 1)...] {
+                    XCTAssertTrue(
+                        isApart(one.corners, other.corners), "\(message): \(one.name) overlaps \(other.name) from the \(side) eye",
+                        file: file, line: line
+                    )
+                }
+            }
+        }
+    }
+
+    /// Whether two flat shapes, their corners in order, do not overlap as seen from the origin: a
+    /// plane through it along an edge of one has the other all on its far side.
+    private func isApart(_ one: [SIMD3<Float>], _ other: [SIMD3<Float>]) -> Bool {
+        [(one, other), (other, one)].contains { shape, rest in
+            let middle = shape.reduce(.zero, +)
+            return shape.indices.contains { index in
+                let side = simd_cross(shape[index], shape[(index + 1) % shape.count])
+                let outward = simd_dot(side, middle) > 0 ? -side : side
+                return rest.allSatisfy { simd_dot(outward, $0) > -1e-7 }
+            }
+        }
+    }
+
+    /// Looks, in 3D, at a ring laid out for a hand given level with the floor, with the head tilted
+    /// by `pitch`: the ring lies along the forearm, or leans just enough to stay a little open, and
+    /// each indicator is on it, on its own side and in its usual order, with nothing in front of it.
     private func checkRing(
         natural: [PeripheralIndicatorTarget], flags: [String: SIMD2<Float>], hand: HandJointSample, pitch: Float = 0,
         _ message: String, file: StaticString = #filePath, line: UInt = #line
@@ -1093,16 +1160,23 @@ final class VisionSpatialTests: XCTestCase {
         let up = turned(SIMD3(0, 1, 0), head.inverse)
         let (targets, ring) = PeripheralIndicatorRing.arrange(natural: natural, hand: inHead, up: up, flags: flags)
         XCTAssertEqual(targets.map(\.agentID), natural.map(\.agentID), message, file: file, line: line)
-        XCTAssertEqual(simd_dot(ring.normal, inHead.forearmDirection), 0, accuracy: 1e-3, message, file: file, line: line)
-
-        let arm = PeripheralIndicatorRing.armBalls(inHead)
-        func isCovered(_ point: SIMD3<Float>) -> Bool {
-            (PeripheralIndicatorRing.nearestHit(along: simd_normalize(point), arm: arm) ?? .infinity) < simd_length(point)
+        let sight = simd_normalize(inHead.palmCenter), least = sin(18 * Float.pi / 180)
+        let flat = GatherRing.normal(forearm: inHead.forearmDirection, fist: inHead.palmCenter, up: up)
+        XCTAssertEqual(simd_dot(flat, inHead.forearmDirection), 0, accuracy: 1e-3, message, file: file, line: line)
+        if abs(simd_dot(flat, sight)) > least {
+            XCTAssertGreaterThan(simd_dot(ring.normal, flat), 0.9999, message, file: file, line: line)
+        } else {
+            XCTAssertEqual(abs(simd_dot(ring.normal, sight)), least, accuracy: 1e-3, message, file: file, line: line)
         }
+
         // No nearer than a hand's breadth, whatever is in the way.
-        let isClear = simd_length(ring.center) > 0.1001
-        let circle = ring.points(180)
-        if isClear { XCTAssertFalse(circle.contains(where: isCovered), "\(message): the arm covers the ring", file: file, line: line) }
+        if simd_length(ring.center) > 0.1001 {
+            checkInFront(
+                ring, targets.map { ($0.agentID, $0.angles, $0.distance) }, flags: flags, hand: inHead, head: head, message,
+                file: file, line: line
+            )
+        }
+        let circle = ring.points(720)
         let toFist = HeadSpace.angles(of: hand.palmCenter)
         func seen(_ point: SIMD3<Float>) -> SIMD2<Float> { HeadSpace.angles(of: turned(point, head)) - toFist }
         let seenLine = circle.map(seen)
@@ -1116,31 +1190,22 @@ final class VisionSpatialTests: XCTestCase {
             let corners = [SIMD2<Float>(-1, -1), SIMD2(1, -1), SIMD2(1, 1), SIMD2(-1, 1), .zero].map {
                 place + facing.act(SIMD3($0.x * tan(half.x), $0.y * tan(half.y), 0) * target.distance)
             }
-            if isClear { XCTAssertFalse(corners.contains(where: isCovered), "\(name) is covered by the arm", file: file, line: line) }
             let outline = corners.map(seen)
             let low = outline.reduce(outline[0], simd_min), high = outline.reduce(outline[0], simd_max)
             XCTAssertEqual(target.side == .right, low.x + high.x > 0, "\(name) changed sides", file: file, line: line)
-            let under = seenLine.filter { $0.x > low.x && $0.x < high.x }.map(\.y).max() ?? -.infinity
-            XCTAssertLessThan(under, low.y, "\(name) is not above the line", file: file, line: line)
+            let center = seen(place)
+            let off = seenLine.map { simd_distance($0, center) }.min() ?? .infinity
+            XCTAssertLessThan(off, 0.5 * .pi / 180, "\(name) is not on the ring", file: file, line: line)
             boxes[target.agentID] = (low, high)
         }
-        for (index, one) in targets.enumerated() {
-            for other in targets[(index + 1)...] {
-                let a = boxes[one.agentID]!, b = boxes[other.agentID]!
-                let apart = simd_max(a.low, b.low) - simd_min(a.high, b.high)
-                XCTAssertGreaterThan(max(apart.x, apart.y), 0, "\(message): \(one.agentID) overlaps \(other.agentID)", file: file, line: line)
-            }
-        }
-        let usualFist = HeadSpace.angles(of: inHead.palmCenter)
         for side in [PeripheralEdgeSide.left, .right] {
             let order = natural.filter { $0.side == side }.sorted { $0.angles.y < $1.angles.y }
-            guard order.allSatisfy({ abs($0.angles.x - usualFist.x) > PeripheralIndicatorRing.minimumSideward }) else { continue }
             let lows = order.map { boxes[$0.agentID]!.low.y }
             XCTAssertEqual(lows, lows.sorted(), "\(message): \(side) order", file: file, line: line)
         }
     }
 
-    func testFistingRingLiesOnTheArmUnderTheIndicatorsHoweverTheArmPoints() {
+    func testFistingRingLiesOnTheArmAndRunsBeneathTheIndicatorsHoweverTheArmPoints() {
         let degree = Float.pi / 180
         func usual(_ left: Int, _ right: Int) -> ([PeripheralIndicatorTarget], [String: SIMD2<Float>]) {
             let items = (0..<left).map { naturalTarget("l\($0)", .left, elevation: Float($0) * 6 - 12) }
@@ -1190,14 +1255,92 @@ final class VisionSpatialTests: XCTestCase {
         let twisted = hand.mapped { hand.palmCenter + twist.act($0 - hand.palmCenter) }
         XCTAssertGreaterThan(abs(simd_dot(ring(hand).normal, ring(twisted).normal)), 0.9999)
 
-        // Level and away, up to upright, and down across the body: no jump, in half degree steps.
-        var last: SIMD3<Float>?
+        // Level and away, up to upright, and down across the body: no jump, in half degree steps,
+        // of the ring or of any of a great many indicators.
+        let many = (0..<8).flatMap { [naturalTarget("l\($0)", .left, elevation: Float($0) * 5 - 18), naturalTarget("r\($0)", .right, elevation: Float($0) * 5 - 18)] }
+        var last: (ring: SIMD3<Float>, indicators: [SIMD3<Float>])?
         for step in 0...360 {
             let angle = Float(step) * 0.5 * .pi / 180
             let forearm = step <= 180 ? SIMD3(0, sin(angle), -cos(angle)) : SIMD3(cos(angle), sin(angle), 0)
-            let normal = ring(fist(at: palm, forearm: forearm)).normal
-            if let last { XCTAssertGreaterThan(abs(simd_dot(last, normal)), cos(3 * Float.pi / 180), "\(step)") }
-            last = normal
+            let hand = fist(at: palm, forearm: forearm), normal = ring(hand).normal
+            let indicators = PeripheralIndicatorRing.arrange(natural: many, hand: hand, up: SIMD3(0, 1, 0)).targets
+                .map { HeadSpace.point(at: $0.angles, distance: 1) }
+            if let last {
+                XCTAssertGreaterThan(abs(simd_dot(last.ring, normal)), cos(3 * Float.pi / 180), "\(step)")
+                for (before, now) in zip(last.indicators, indicators) {
+                    XCTAssertLessThan(simd_distance(before, now), 1.5 * .pi / 180, "\(step)")
+                }
+            }
+            last = (normal, indicators)
+        }
+    }
+
+    /// Everything drawn eases after the hand. Swept across the view faster than that, the arm still
+    /// covers none of it and the line still passes beneath every indicator, faded ones too.
+    func testFastSweepsOfTheArmNeverPassInFrontOfTheRingOrIndicators() {
+        // One on each side is faded, its window partly in view.
+        let natural = [
+            naturalTarget("l0", .left, elevation: -5), naturalTarget("l1", .left, elevation: 0, opacity: 0.3),
+            naturalTarget("l2", .left, elevation: 5),
+            naturalTarget("r0", .right, elevation: -8), naturalTarget("r1", .right, elevation: -3, opacity: 0.6),
+            naturalTarget("r2", .right, elevation: 2), naturalTarget("r3", .right, elevation: 7),
+        ]
+        let flags = Dictionary(uniqueKeysWithValues: natural.enumerated().map { ($1.agentID, SIMD2(2.7 + Float($0 % 3), 0.9) * .pi / 180) })
+        let up = SIMD3<Float>(0, 1, 0), frame: Float = 1 / 90
+        for forearm in [SIMD3<Float>(0, 0, -1), SIMD3(0, 1, -1), SIMD3(-1, 0, -0.3), SIMD3(-0.05, 0.17, 0.38), SIMD3(-1, 1, -0.2), SIMD3(0, 1, 0)] {
+            for seconds in [0.35, 0.7, 1.5] as [Float] {
+                var animator = PeripheralIndicatorAnimator()
+                var drawn: GatherRing?
+                for step in 0...Int((seconds + 0.3) / frame) {
+                    let across = (min(Float(step) * frame / seconds, 1) * 50 - 25) * .pi / 180
+                    let hand = fist(at: HeadSpace.point(at: SIMD2(across, -0.35), distance: 0.45), forearm: forearm)
+                    let (targets, ring) = PeripheralIndicatorRing.arrange(natural: natural, hand: hand, up: up, flags: flags)
+                    // Gathered for a while before it sets off.
+                    for _ in 0..<(step == 0 ? 180 : 1) { animator.step(toward: targets, isGathered: true, deltaTime: frame) }
+                    var moved = drawn ?? ring
+                    if drawn != nil { moved.step(toward: ring, deltaTime: frame) }
+                    animator.bringForward(to: PeripheralIndicatorRing.bringForward(
+                        ring: &moved, indicators: animator.items, hand: hand, up: up, flags: flags
+                    ))
+                    drawn = moved
+                    checkInFront(
+                        moved, animator.items.map { ($0.key, $0.value.drawnAngles, $0.value.distance) }, flags: flags,
+                        hand: hand, head: matrix_identity_float4x4, "forearm \(forearm) swept in \(seconds) s, frame \(step)"
+                    )
+                }
+            }
+        }
+    }
+
+    /// One whose window is partly in view is faded. At the side of the view it slides out by how
+    /// much; gathered, it stays on the ring, and it eases between the two.
+    func testAFadedIndicatorStaysOnTheRing() throws {
+        let natural = [naturalTarget("l", .left, elevation: 0, opacity: 0.3), naturalTarget("r", .right, elevation: 0, opacity: 0.5)]
+        let hand = fist(at: SIMD3(0.05, -0.15, -0.42), forearm: SIMD3(0, 1, -1)), frame: Float = 1 / 90
+        let (gathered, ring) = PeripheralIndicatorRing.arrange(natural: natural, hand: hand, up: SIMD3(0, 1, 0))
+        let line = ring.points(720).map { simd_normalize($0) }
+        var animator = PeripheralIndicatorAnimator()
+        for _ in 0..<180 { animator.step(toward: natural, deltaTime: frame) }
+        let outside = animator.items.mapValues(\.drawnAngles)
+        for item in natural { XCTAssertGreaterThan(abs(outside[item.agentID]!.x), abs(item.angles.x) + 2 * .pi / 180) }
+
+        for (targets, isGathered) in [(gathered, true), (natural, false)] {
+            for step in 0..<180 {
+                let before = animator.items
+                animator.step(toward: targets, isGathered: isGathered, deltaTime: frame)
+                for (name, item) in animator.items {
+                    XCTAssertLessThan(simd_distance(item.drawnAngles, before[name]!.drawnAngles), 4 * .pi / 180, "\(name) jumped at \(step)")
+                }
+            }
+            for (name, item) in animator.items {
+                if isGathered {
+                    let seen = HeadSpace.point(at: item.drawnAngles, distance: 1)
+                    let off = try XCTUnwrap(line.map { simd_distance($0, seen) }.min())
+                    XCTAssertLessThan(off, 0.5 * .pi / 180, "\(name) is not on the ring")
+                } else {
+                    XCTAssertLessThan(simd_distance(item.drawnAngles, outside[name]!), 0.01 * .pi / 180, name)
+                }
+            }
         }
     }
 

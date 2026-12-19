@@ -670,13 +670,20 @@ struct ImmersiveWorkspaceView: View {
         let up = simd_normalize(inHead(SIMD3(head.columns.3.x, head.columns.3.y + 1, head.columns.3.z)))
         let ring = handInHead.map { PeripheralIndicatorRing.arrange(natural: targets, hand: $0, up: up, flags: flags) }
         let shown = ring?.targets ?? targets
-        rig.indicatorAnimator.step(toward: shown, deltaTime: deltaTime)
+        rig.indicatorAnimator.step(toward: shown, isGathered: ring != nil, deltaTime: deltaTime)
         if let target = ring?.ring {
             if rig.gatherLook.isGathering {
                 rig.gatherRingPlacement?.step(toward: target, deltaTime: deltaTime)
             } else {
                 rig.gatherRingPlacement = target
             }
+        }
+        // They ease after the hand, so a quick one would pass in front of them.
+        if let handInHead, var drawn = rig.gatherRingPlacement {
+            rig.indicatorAnimator.bringForward(to: PeripheralIndicatorRing.bringForward(
+                ring: &drawn, indicators: rig.indicatorAnimator.items, hand: handInHead, up: up, flags: flags
+            ))
+            rig.gatherRingPlacement = drawn
         }
         // A gather begins when the ring forms and ends when the fist lets it go.
         rig.gatherLook.step(gathering: ring != nil, deltaTime: deltaTime)
@@ -733,8 +740,7 @@ struct ImmersiveWorkspaceView: View {
         reportGather(palm: palm, deltaTime: deltaTime)
         rig.uiTestClosedPages.update(model, drawnTabs: Set(drawnFlags.keys), deltaTime: deltaTime)
         rig.uiTestGatherArm.report(
-            deltaTime: deltaTime, head: head, ring: rig.gatherRingPlacement,
-            lineOpacity: rig.gatherRing.entity.components[OpacityComponent.self]?.opacity ?? 0,
+            deltaTime: deltaTime, head: head, ring: rig.gatherRing.middles(), lineOpacity: rig.gatherRing.lineOpacity,
             flags: rig.indicatorEntities.mapValues { ($0.entity, $0.model) }
         )
         #endif

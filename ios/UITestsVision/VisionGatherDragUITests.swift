@@ -30,6 +30,8 @@ final class VisionGatherDragUITests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_GATHER_DRAG"] = server.url("/hands").absoluteString
+        // Not where earlier tests left these agents' windows: they open around the user.
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
     }
 
     override func tearDown() async throws {

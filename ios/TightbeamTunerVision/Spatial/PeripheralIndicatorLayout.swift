@@ -259,10 +259,13 @@ struct PeripheralIndicatorAnimator: Sendable {
         var angles: SIMD2<Float>
         var opacity: Float
         var distance: Float = PeripheralIndicatorLayout.distance
+        /// `1` at the side of the view to `0` gathered round a fist.
+        var sliding: Float = 1
 
-        /// The drawn position: a fading indicator slides out past the edge of the view.
+        /// The drawn position: a fading indicator slides out past the edge of the view, or, gathered
+        /// round a fist, stays on the ring.
         var drawnAngles: SIMD2<Float> {
-            let slide = (1 - opacity) * 6 * .pi / 180
+            let slide = sliding * (1 - opacity) * 6 * .pi / 180
             return switch side {
             case .left: angles - SIMD2(slide, 0)
             case .right: angles + SIMD2(slide, 0)
@@ -277,15 +280,26 @@ struct PeripheralIndicatorAnimator: Sendable {
     /// How much of the way to its target an indicator moves in a frame.
     static func blend(deltaTime: Float) -> Float { 1 - exp(-responseRate * max(deltaTime, 0)) }
 
-    mutating func step(toward targets: [PeripheralIndicatorTarget], deltaTime: Float) {
+    /// Brings each indicator to within `distances`, at once.
+    mutating func bringForward(to distances: [String: Float]) {
+        for (agentID, distance) in distances {
+            guard let item = items[agentID] else { continue }
+            items[agentID]?.distance = min(item.distance, distance)
+        }
+    }
+
+    /// `isGathered` is whether `targets` are round a fist.
+    mutating func step(toward targets: [PeripheralIndicatorTarget], isGathered: Bool = false, deltaTime: Float) {
+        let sliding: Float = isGathered ? 0 : 1
         let blend = Self.blend(deltaTime: deltaTime)
         let byID = Dictionary(targets.map { ($0.agentID, $0) }, uniquingKeysWith: { first, _ in first })
 
         for target in targets where items[target.agentID] == nil {
-            items[target.agentID] = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance)
+            items[target.agentID] = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance, sliding: sliding)
         }
         for (agentID, current) in items {
             var item = current
+            item.sliding += (sliding - item.sliding) * blend
             if let target = byID[agentID], target.side == item.side {
                 item.angles += (target.angles - item.angles) * blend
                 item.opacity += (target.opacity - item.opacity) * blend
@@ -295,7 +309,7 @@ struct PeripheralIndicatorAnimator: Sendable {
                 item.opacity -= item.opacity * blend
                 if item.opacity < Self.hidden {
                     if let target = byID[agentID] {
-                        item = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance)
+                        item = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance, sliding: sliding)
                     } else {
                         items[agentID] = nil
                         continue

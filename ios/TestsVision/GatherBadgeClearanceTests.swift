@@ -107,7 +107,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
     }
 
     private func checkBadges(forearm: SIMD3<Float> = SIMD3(-0.15, 0.3, -0.2)) throws {
-        var moved = 0
+        var moved = 0, crossed = 0
         for fist in fists {
             let blockers = try blockers(fist: fist, forearm: forearm)
             let offsets = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eyes)
@@ -115,7 +115,15 @@ final class GatherBadgeClearanceTests: XCTestCase {
             for badge in badges {
                 let offset = try XCTUnwrap(offsets[badge.key])
                 let quad = badge.quad.moved(by: offset)
-                XCTAssertLessThan(hidden(quad, by: blockers), 1e-5, "\(badge.key) with the fist at \(fist)")
+                XCTAssertLessThan(hidden(quad, by: blockers.solid), 1e-5, "\(badge.key) with the fist at \(fist)")
+                if hidden(quad, by: blockers.line) >= 1e-5 {
+                    crossed += 1
+                    // Badges that stay where they are, and those placed before this one.
+                    let others = badges.filter { $0.key != badge.key && (offsets[$0.key] == .zero || $0.key < badge.key) }
+                        .map { $0.quad.moved(by: offsets[$0.key] ?? .zero) }
+                    let free = clearPlace(for: badge, past: blockers, and: others)
+                    XCTAssertNil(free, "The line crosses \(badge.key) with the fist at \(fist), though its window has a clear place")
+                }
                 if hidden(badge.quad, by: blockers) == 0 {
                     XCTAssertEqual(offset, .zero, "\(badge.key) was not in the way with the fist at \(fist)")
                 }
@@ -130,6 +138,23 @@ final class GatherBadgeClearanceTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(moved, 50, "The fists were in the way of the badges")
+        print("The line crosses \(crossed) of \(fists.count * badges.count) badges with the arm toward \(forearm)")
+    }
+
+    /// A move that puts the badge clear of everything with its center over its window, if trying
+    /// places all over the window finds one.
+    private func clearPlace(
+        for badge: GatherBadgeClearance.Badge, past blockers: GatherBadgeClearance.Blockers, and others: [GatherBadgeClearance.Quad]
+    ) -> SIMD2<Float>? {
+        let window = GatherBadgeClearance.seen(badge.window.corners, against: badge.quad, from: eye, inFrontOnly: false)
+        for x in stride(from: -badge.window.halfWidth, through: badge.window.halfWidth, by: 0.02) {
+            for y in stride(from: -badge.window.halfHeight, through: badge.window.halfHeight, by: 0.02) {
+                let place = SIMD2(x, y), quad = badge.quad.moved(by: place)
+                if Self.distance(from: place, to: window) == 0, hidden(quad, by: blockers) == 0,
+                   hidden(quad, by: others.map(\.corners)) == 0 { return place }
+            }
+        }
+        return nil
     }
 
     /// The space inside a large ring is free. The line crosses a badge only when it must, and the
@@ -191,6 +216,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
         var offsets = GatherBadgeOffsets()
         var last: [String: SIMD2<Float>] = [:]
         var covered: [String: Int] = [:], longest = 0
+        var steps: [String: [SIMD2<Float>]] = [:]
         for frame in 0..<720 {
             let x = -0.3 + 0.6 * min(Float(frame) / 540, 1)
             let blockers = try blockers(fist: SIMD3(x, -0.1, -0.42))
@@ -200,6 +226,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
             for badge in badges {
                 let offset = try XCTUnwrap(offsets[badge.key])
                 if let before = last[badge.key] { XCTAssertLessThan(simd_distance(before, offset), 0.03, "\(badge.key), frame \(frame)") }
+                if let before = last[badge.key] { steps[badge.key, default: []].append(offset - before) }
                 last[badge.key] = offset
                 // A twentieth of it, for either eye.
                 let isCovered = hidden(badge.quad.moved(by: offset), by: blockers) > 0.05 * 4 * badge.quad.halfWidth * badge.quad.halfHeight
@@ -208,6 +235,13 @@ final class GatherBadgeClearanceTests: XCTestCase {
             }
         }
         XCTAssertLessThan(longest, 40, "A badge was covered for \(longest) frames on end")
+        // No hop: a step unlike both the one before and the one after.
+        for (key, steps) in steps {
+            for index in steps.indices.dropFirst().dropLast() {
+                let hop = min(simd_distance(steps[index], steps[index - 1]), simd_distance(steps[index], steps[index + 1]))
+                XCTAssertLessThan(hop, 0.006, "\(key) hopped in frame \(index + 1)")
+            }
+        }
         // At rest, each is clear.
         let blockers = try blockers(fist: SIMD3(0.3, -0.1, -0.42))
         for badge in badges {
