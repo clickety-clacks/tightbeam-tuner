@@ -5,6 +5,7 @@ import SwiftUI
 struct GatherBadgeView: View {
     let model: VisionAppModel
     let windowKey: String
+    let onSize: (CGSize) -> Void
 
     var body: some View {
         Text(model.windowName(forKey: windowKey))
@@ -15,5 +16,6 @@ struct GatherBadgeView: View {
             .padding(.horizontal, 44)
             .padding(.vertical, 24)
             .background(RoundedRectangle(cornerRadius: 32, style: .continuous).fill(Color(white: 0.12)))
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { onSize($0) }
     }
 }

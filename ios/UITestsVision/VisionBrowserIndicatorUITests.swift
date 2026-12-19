@@ -1,17 +1,18 @@
 import XCTest
 
 /// Enters Immersive with two browser windows and four chats floating, first with no fist and then
-/// holding one in front of the head with a third page in front, which the app does when launched
-/// for this test since the simulator tracks no hands. It checks that an open page's site icon is
-/// fetched and that the window outside gives way: the Immersive Space's panels are not exposed to
-/// UI tests, and a UI test's screenshots are blank on visionOS. To see the browser windows' tabs
-/// beside the chats' flags, at rest and round the fist, and a browser window's name badge, capture
-/// the simulator with `xcrun simctl io <device> screenshot` while this test runs.
+/// holding one low in front of the head with the arm pointing several ways and then off to the
+/// left, which the app does when launched for this test since the simulator tracks no hands. The space's panels are not exposed to UI
+/// tests, so during the gather the app measures what it has drawn and reports it: every name badge
+/// must be clear of the ring, its flags, the fist, the windows and the other badges, and one nothing is in
+/// front of must be where it belongs. To see it, with the browser windows' tabs beside the chats' flags, capture
+/// the simulator with `xcrun simctl io <device> screenshot` while this test runs; a UI test's
+/// own screenshots are blank on visionOS.
 @MainActor
 final class VisionBrowserIndicatorUITests: XCTestCase {
     private var server: PageServer!
     private var app: XCUIApplication!
-    private let requests = IconRequests()
+    private let requests = Requests()
     private let closedPages = ClosedPages()
 
     private static let agents = ["Tabs Second Agent", "Tabs Third Agent", "Tabs Fourth Agent"]
@@ -39,7 +40,11 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
                 <body><h1>Still loading</h1><img src="/never.png"></body></html>
                 """,
         ], routes: [
-            "/icon.png": { _ in requests.add(); return PageServer.Response(png: icon) },
+            "/icon.png": { _ in requests.addIcon(); return PageServer.Response(png: icon) },
+            "/gather": { request in
+                requests.addReport(request.query["state"] ?? "")
+                return PageServer.Response(body: "")
+            },
             "/closed": { request in
                 closedPages.report = request.query
                 return PageServer.Response(body: "")
@@ -53,33 +58,88 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
         server?.stop()
     }
 
-    func testBrowserWindowsBesideChatsInImmersiveAtRest() throws { try openImmersive(gathering: false) }
+    func testBrowserWindowsBesideChatsInImmersiveAtRest() throws {
+        try openImmersive()
+        // Time for the windows to be arranged, for captures.
+        sleep(12)
+        XCTAssertEqual(app.state, .runningForeground)
+    }
 
-    func testBrowserWindowsBesideChatsInImmersiveRoundAFist() throws { try openImmersive(gathering: true) }
+    func testBadgesStayClearOfTheRingWithAChatInFront() throws {
+        try openImmersive(holding: Self.poses)
+        try checkBadges(front: "Tabs Fourth Agent")
+    }
+
+    func testBadgesStayClearOfTheRingWithABrowserWindowInFront() throws {
+        try openImmersive(holding: Self.poses, browserInFront: true)
+        try checkBadges(front: "127.0.0.1")
+    }
+
+    /// The palm's place from the eye in meters and the way the forearm points: low in front of the
+    /// middle window, then in front of the one on the left.
+    private static let poses = [
+        ("ahead", "0.06,-0.12,-0.42,0,0,-1"),
+        ("across the body", "0.06,-0.12,-0.42,-1,0,-0.3"),
+        ("across the body and up", "0.06,-0.12,-0.42,-1,1,-0.2"),
+        ("upright", "0.06,-0.12,-0.42,0,1,0"),
+        ("upright on the left", "-0.24,-0.1,-0.42,0,1,0"),
+    ]
+
+    private func checkBadges(front: String) throws {
+        // Each pose is held for 10 seconds; by 6 everything is at rest.
+        for (pose, (name, _)) in Self.poses.enumerated() {
+            XCTAssertTrue(
+                waitFor(timeout: 60) { requests.reports.filter { $0.pose == pose && $0.held > 6 }.count >= 3 },
+                "No reports with the arm \(name): \(String(describing: requests.reports.last))"
+            )
+            for report in requests.reports where report.pose == pose && report.held > 6 {
+                XCTAssertEqual(report.badges.count, 3, "\(name): \(report)")
+                XCTAssertGreaterThanOrEqual(report.flags, 3, "\(name): \(report)")
+                for badge in report.badges { XCTAssertLessThan(badge.covered + badge.crossed, 0.0001, "\(name): \(badge) in \(report)") }
+                for badge in report.badges where badge.wouldBe == 0 {
+                    XCTAssertLessThan(badge.moved, 0.005, "\(name): \(badge) moved with nothing in its way in \(report)")
+                }
+                let moved = report.badges.filter { $0.moved > 0.005 }.map(\.name)
+                if pose < Self.poses.count - 1 {
+                    XCTAssertTrue(moved.contains(front), "\(name): the badge of the window behind the fist moves: \(report)")
+                } else {
+                    XCTAssertFalse(moved.isEmpty, "\(name): the badge on the left moves: \(report)")
+                    XCTAssertFalse(moved.contains(front), "\(name): nothing is in front of it now: \(report)")
+                }
+            }
+        }
+        XCTAssertEqual(app.state, .runningForeground)
+    }
 
     /// A closed page goes away though its tab has been shown, whether the tab had faded, as its
-    /// window was brought in front, or was still showing. The app closes both pages itself, since
-    /// the space's panels are not exposed to UI tests, and reports how many web views are left.
+    /// window was brought in front, or was still showing. The app closes both pages itself, once
+    /// it has drawn both tabs, since the space's panels are not exposed to UI tests, and reports how
+    /// many web views are left.
     func testClosedPagesGoAwayAfterTheirTabsHaveShown() throws {
-        try openImmersive(gathering: false, closingPages: true)
-        XCTAssertTrue(waitFor(timeout: 40) { closedPages.report != nil }, "The pages were not closed")
+        try openImmersive(closingPages: true)
+        XCTAssertTrue(waitFor(timeout: 60) { closedPages.report != nil }, "The tabs did not show, or the pages were not closed")
         XCTAssertEqual(closedPages.report?["closed"], "2")
         XCTAssertEqual(closedPages.report?["left"], "0", "Closed pages are still there")
     }
 
-    private func openImmersive(gathering: Bool, closingPages: Bool = false) throws {
+    private func openImmersive(holding poses: [(String, String)] = [], browserInFront: Bool = false, closingPages: Bool = false) throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
-        if gathering { app.launchEnvironment["TUNER_UITEST_FORCE_GATHER"] = "1" }
+        if !poses.isEmpty {
+            app.launchEnvironment["TUNER_UITEST_GATHER_ARM"] = poses.map(\.1).joined(separator: " ")
+            app.launchEnvironment["TUNER_UITEST_GATHER_REPORT"] = server.url("/gather").absoluteString
+        }
         if closingPages { app.launchEnvironment["TUNER_UITEST_CLOSE_PAGES"] = server.url("/closed").absoluteString }
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] =
             "http://localhost:\(server.port)/loading \(server.url("/site").absoluteString)"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: Self.agents)
+        // No window places left by an earlier test, so the same ones are in front every time.
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
-        if gathering {
+        if browserInFront {
             // The page shown in the window goes in front: its badge shows the site's name.
             let search = app.searchFields["Search agents or URL"]
             XCTAssertTrue(search.waitForExistence(timeout: 20))
@@ -89,10 +149,7 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
         }
         immersive.tap()
         XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
-        XCTAssertTrue(waitFor { requests.count > 0 }, "The site's icon was not fetched")
-        // Time for the windows to be arranged and the gather to ease in, for captures.
-        sleep(10)
-        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertTrue(waitFor { requests.icons > 0 }, "The site's icon was not fetched")
     }
 
     private func waitFor(timeout: TimeInterval = 15, _ condition: () -> Bool) -> Bool {
@@ -105,12 +162,37 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
     }
 }
 
-/// Requests for the site's icon. The server's routes run on its own queue.
-private final class IconRequests: @unchecked Sendable {
+/// What the app told the test during a gather.
+private struct GatherReport: Decodable {
+    struct Badge: Decodable {
+        let name: String
+        let covered: Float
+        let crossed: Float
+        let wouldBe: Float
+        let moved: Float
+    }
+
+    let pose: Int
+    let held: Float
+    let flags: Int
+    let badges: [Badge]
+}
+
+/// What the test's server was asked for. Its routes run on its own queue.
+private final class Requests: @unchecked Sendable {
     private let lock = NSLock()
-    private var requests = 0
-    var count: Int { lock.withLock { requests } }
-    func add() { lock.withLock { requests += 1 } }
+    private var iconRequests = 0
+    private var gatherReports: [GatherReport] = []
+
+    var icons: Int { lock.withLock { iconRequests } }
+    var reports: [GatherReport] { lock.withLock { gatherReports } }
+
+    func addIcon() { lock.withLock { iconRequests += 1 } }
+
+    func addReport(_ state: String) {
+        guard let report = try? JSONDecoder().decode(GatherReport.self, from: Data(state.utf8)) else { return }
+        lock.withLock { gatherReports.append(report) }
+    }
 }
 
 /// What the app said after closing its pages.

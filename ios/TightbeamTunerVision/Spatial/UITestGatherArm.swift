@@ -63,7 +63,9 @@ struct UITestGatherArm {
     private var hand: HandJointSample?
     private var drawnArm: Entity?
 
-    private var index: Int { min(Int(time / Self.holdTime), Self.poses.count - 1) }
+    /// Which of the poses this is, and for how long it has been held, in seconds.
+    var index: Int { min(Int(time / Self.holdTime), Self.poses.count - 1) }
+    var held: Float { time - Float(index) * Self.holdTime }
 
     /// The hand in `head`'s space this frame, drawn on `parent`, which is there too.
     mutating func hand(deltaTime: Float, head: simd_float4x4, on parent: Entity) -> HandJointSample? {
@@ -131,7 +133,7 @@ struct UITestGatherArm {
         }
         let forearm = head * SIMD4(hand.forearmDirection, 0)
         let report = Report(
-            pose: index, held: time - Float(index) * Self.holdTime,
+            pose: index, held: held,
             eye: room(.zero, in: head), palm: room(hand.palmCenter, in: head), forearm: [forearm.x, forearm.y, forearm.z],
             arm: PeripheralIndicatorRing.armBalls(hand).map { room($0.center, in: head) + [$0.radius] },
             ring: ring.points(64).map { room($0, in: head) }, lineOpacity: lineOpacity,

@@ -522,9 +522,6 @@ final class VisionAppModel {
         if ProcessInfo.processInfo.environment["TUNER_UITEST_FLOAT_ALL_CHATS"] != nil {
             for agent in store.agents { openAgent(id: agent.id) }
         }
-        if let address = ProcessInfo.processInfo.environment["TUNER_UITEST_CLOSE_PAGES"], let url = URL(string: address) {
-            Task { await uiTestClosePages(reportingTo: url) }
-        }
 #endif
         if let page = shownPage {
             addImmersiveBrowser(page)
@@ -533,24 +530,6 @@ final class VisionAppModel {
         }
         return immersiveVisit
     }
-
-#if DEBUG
-    /// Closes the floating pages once their tabs show, the first one after it has been brought in
-    /// front and its tab has faded, and asks for `address` with how many web views are still there
-    /// in the query's `left`.
-    private func uiTestClosePages(reportingTo address: URL) async {
-        struct Kept { weak var webView: AnyObject? }
-        try? await Task.sleep(for: .seconds(8))
-        let kept = openBrowsers.map { Kept(webView: browserPages[$0.id]?.webView) }
-        pendingFocusAgentID = openBrowsers.first?.windowKey
-        try? await Task.sleep(for: .seconds(4))
-        for request in openBrowsers { closeBrowser(request.windowKey) }
-        func left() -> Int { kept.count { $0.webView != nil } }
-        for _ in 0..<50 where left() > 0 { try? await Task.sleep(for: .milliseconds(200)) }
-        let query = [URLQueryItem(name: "closed", value: "\(kept.count)"), URLQueryItem(name: "left", value: "\(left())")]
-        _ = try? await URLSession.shared.data(from: address.appending(queryItems: query))
-    }
-#endif
 
     /// The system answered for `visit`. True when the Immersive Space is open, and the window
     /// outside closes while it is. The window stays when the space did not open, or when the visit
