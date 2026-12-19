@@ -106,6 +106,7 @@ private final class ImmersiveSceneRig {
     #if DEBUG
     var uiTestScript = UITestLayoutScript()
     var uiTestReport = UITestWindowReport()
+    var uiTestArmList = UITestArmList()
     let uiTestControls = UITestControls()
     #endif
     /// Kept after a window closes, so a chat reopened in the same visit keeps its size.
@@ -113,6 +114,8 @@ private final class ImmersiveSceneRig {
     let keyboardBeforeSettings = KeyboardHolder()
     var indicatorEntities: [String: IndicatorEntity] = [:]
     var fisting = FistingGesture()
+    /// The hand whose fist held the ring last, and when.
+    var lastFist: (side: HandSide, time: TimeInterval)?
     /// The wind the indicators make as the ring forms and lets go.
     var fistingSound = FistingSound()
     /// The rest of the scene fading back, and the white circle round the fist, while it gathers.
@@ -169,6 +172,7 @@ private final class ImmersiveSceneRig {
         chatPanelStates = [:]
         indicatorEntities = [:]
         fisting.reset()
+        lastFist = nil
         fistingSound.reset()
         gatherLook.reset()
         gatherBadges = [:]
@@ -329,7 +333,7 @@ struct ImmersiveWorkspaceView: View {
                         ListItemMotionSound.itemMotionStarted(motion.event(list: .armRecents, entity: palmList))
                     }
                 )
-                .frame(width: ImmersivePalmPanel.flightWidth)
+                .frame(width: ImmersivePalmPanel.flightWidth, height: ImmersivePalmPanel.borderRoom)
             )
         )
         rig.palmPanel.addChild(palmList)
@@ -389,6 +393,7 @@ struct ImmersiveWorkspaceView: View {
     private func handleFrameUpdate(deltaTime: Float) {
         #if DEBUG
         if rig.hasArrangedWindows {
+            rig.uiTestArmList.step(deltaTime: deltaTime, tracking: trackingCoordinator, on: rig.gatherBadgeRoot)
             rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
             rig.uiTestReport.step(deltaTime: deltaTime) {
                 Dictionary(uniqueKeysWithValues: turntableController.windows.map { window in
@@ -489,7 +494,6 @@ struct ImmersiveWorkspaceView: View {
     private func updatePalmPanel(deltaTime: Float) {
         let head = trackingCoordinator.headTransform
         let headPosition = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
-        let wasShown = rig.palmDetector.shownHand
         guard trackingCoordinator.hasHeadPose,
               let shown = rig.palmDetector.update(
                 left: trackingCoordinator.latestLeftHand,
@@ -509,8 +513,9 @@ struct ImmersiveWorkspaceView: View {
             return
         }
         let target = PalmPanelDetector.panelTransform(beside: shown.hand, side: shown.side, headPosition: headPosition)
-        if wasShown != shown.side || !rig.palmPanel.isEnabled {
-            // A list that just appeared, or moved to the other hand, starts beside it.
+        if rig.armList.side != shown.side || !rig.palmPanel.isEnabled {
+            // A list that just appeared, or moved to the other hand, starts beside it. One raised
+            // again while its rows still fly back comes along from where it is.
             rig.palmFollower.snap(to: target)
         }
         rig.palmFollower.stiffness = ImmersiveFollowSpring.palmPanel.stiffness()
@@ -681,7 +686,12 @@ struct ImmersiveWorkspaceView: View {
         let head = indicators.follower.transform ?? leveledHead
         rig.indicatorHead.transform = Transform(matrix: head)
         // A gather begins when the ring forms and ends when the fist lets it go.
-        rig.gatherLook.step(gathering: indicators.isGathering, deltaTime: deltaTime)
+        let now = CACurrentMediaTime()
+        if let fist { rig.lastFist = (fist.side, now) }
+        rig.gatherLook.step(
+            gathering: indicators.isGathering, listShown: rig.armList.shown,
+            changingOver: rig.fisting.isForming || isOpeningToArmList(left: leftHand, at: now), deltaTime: deltaTime
+        )
         rig.draggedWindowFades.step(
             shown: Set(turntableController.windows.filter { $0.activity == .dragging }.map(\.agentID)), deltaTime: deltaTime
         )
@@ -709,7 +719,7 @@ struct ImmersiveWorkspaceView: View {
             indicator.entity.scale = SIMD3(repeating: item.distance / PeripheralIndicatorLayout.distance)
             indicator.entity.orientation = HeadSpace.levelOrientationFacingHead(from: position, in: head)
             let hidden = rig.indicatorOpacityOverride[agentID] ?? 1
-            indicator.entity.components.set(OpacityComponent(opacity: item.opacity * hidden))
+            indicator.entity.components.set(OpacityComponent(opacity: item.opacity * hidden * rig.gatherLook.indicatorOpacity))
         }
         // Once the ring and the indicators are in their places for this frame.
         let palm = gatheringHand?.palmCenter
@@ -730,6 +740,11 @@ struct ImmersiveWorkspaceView: View {
             windows: rig.chatPanelEntities, indicators: rig.indicatorEntities.mapValues(\.entity)
         )
         reportGather(palm: palm, deltaTime: deltaTime)
+        rig.uiTestArmList.report(
+            deltaTime: deltaTime, windows: Array(rig.chatPanelEntities.values), searchField: rig.hudHead,
+            indicators: rig.indicatorEntities.values.map(\.entity), list: rig.palmPanel, isListShown: rig.armList.shown,
+            isGathering: rig.gatherLook.isGathering, isRingDrawn: rig.gatherRing.entity.isEnabled, badges: rig.gatherBadges.count
+        )
         rig.uiTestClosedPages.update(model, drawnTabs: Set(drawnFlags.keys), deltaTime: deltaTime)
         rig.uiTestGatherArm.report(
             deltaTime: deltaTime, head: head, ring: rig.gatherRing.middles(), lineOpacity: rig.gatherRing.lineOpacity,
@@ -746,6 +761,16 @@ struct ImmersiveWorkspaceView: View {
         )
     }
 
+    /// Whether the fist that held the ring opened a moment ago with its palm turned to the user, and
+    /// so may be about to show the arm list.
+    private func isOpeningToArmList(left: HandJointSample?, at time: TimeInterval) -> Bool {
+        guard let fist = rig.lastFist, time - fist.time <= TimeInterval(GatherLook.handoverTime),
+              let hand = fist.side == .left ? left : trackingCoordinator.latestRightHand else { return false }
+        let head = trackingCoordinator.headTransform.columns.3
+        let angle = PalmPanelDetector.facingAngle(of: hand, side: fist.side, headPosition: SIMD3(head.x, head.y, head.z))
+        return angle.map { $0 < .pi / 2 } ?? false
+    }
+
     private func dim(_ entity: Entity, to opacity: Float) {
         if opacity < 1 {
             entity.components.set(OpacityComponent(opacity: opacity))
@@ -755,7 +780,8 @@ struct ImmersiveWorkspaceView: View {
     }
 
     /// Every window's opacity: how far its pop-in has faded it in, dimmed with the scene during a
-    /// gather, except for a window being carried out of the ring or dragged.
+    /// gather or while the arm list is up, except for a window being carried out of its indicator
+    /// or dragged.
     private func applyWindowOpacity() {
         for (key, entity) in rig.chatPanelEntities {
             let scene = turntableController.carriedWindow?.agentID == key
@@ -765,14 +791,14 @@ struct ImmersiveWorkspaceView: View {
     }
 
     /// While a fist gathers the indicators, everything else fades to a quarter: the chat and
-    /// browser windows with their titles, bars and flames, the search field and the arm list. A
-    /// window being carried out of the ring stays as it is, and one being dragged comes back from
-    /// the fade while it is. The circle under the indicators is drawn round the fist.
+    /// browser windows with their titles, bars and flames, and the search field. A window being
+    /// carried out of the ring stays as it is, and one being dragged comes back from the fade while
+    /// it is. The circle under the indicators is drawn round the fist. All of it fades the same way,
+    /// with no circle, while the arm list is up; the list itself never does.
     private func applyGatherLook() {
         let opacity = rig.gatherLook.sceneOpacity
         applyWindowOpacity()
         dim(rig.hudHead, to: opacity)
-        dim(rig.palmPanel, to: opacity)
         if let ring = turntableController.indicators.ring {
             rig.gatherRing.update(ring, amount: rig.gatherLook.amount)
         }

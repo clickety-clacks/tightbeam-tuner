@@ -43,6 +43,14 @@ final class VisionSettingsUITests: XCTestCase {
             }
         }
 
+        /// Forgets the last visit's report, and leaves the next visit nothing to do yet.
+        func startOver() {
+            lock.withLock {
+                step = Step(number: step.number + 1)
+                latest = nil
+            }
+        }
+
         func answer(_ state: String) -> String {
             lock.withLock {
                 latest = try? JSONDecoder().decode(Report.self, from: Data(state.utf8))
@@ -54,6 +62,9 @@ final class VisionSettingsUITests: XCTestCase {
     private static let settings = "settings"
     private static let message = "Message"
     private static let host = "Chat server URL"
+    private static let search = "Search agents or URL"
+    /// Typed in the search field, this leaves Immersive.
+    private static let leaving = "leave"
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -63,6 +74,7 @@ final class VisionSettingsUITests: XCTestCase {
         ])
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchEnvironment["TUNER_UITEST_IMMERSIVE_TYPING"] = Self.leaving
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchArguments += UITestChat.seededDefaults()
         app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
@@ -90,7 +102,12 @@ final class VisionSettingsUITests: XCTestCase {
             immersive.tap()
             XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
 
+            // The window outside can take a moment to go, and has the same chat's message field.
+            wait("the chat to open in Immersive") { !$0.windowsOpen.isEmpty }
+            sleep(3)
             try typeIn(Self.message, "a", ifFirst: visit == 1)
+            let before = String(repeating: "ab", count: visit - 1) + "a"
+            wait("typing to reach the chat on visit \(visit)") { $0.fields[Self.message]?.lowercased() == before }
             try press("Menu")
             wait("the menu") { $0.buttons.contains("Exit Immersive") && $0.buttons.contains("Settings…") }
             sleep(2) // For captures.
@@ -113,8 +130,18 @@ final class VisionSettingsUITests: XCTestCase {
             let typed = String(repeating: "ab", count: visit)
             wait("typing to reach the chat after Settings closed") { $0.fields[Self.message]?.lowercased() == typed }
 
+            if visit == 1 {
+                // Typing is how this visit ends: in the simulator, after one that ends with a
+                // button, with or without Settings opened in it, keys reach no field on the next.
+                try typeIn(Self.search, Self.leaving + "\n")
+                XCTAssertTrue(immersive.waitForExistence(timeout: 20), "Typing did not leave Immersive")
+                controls.startOver()
+                continue
+            }
             try press("Menu")
-            try press("Exit Immersive")
+            wait("the menu") { $0.buttons.contains("Exit Immersive") }
+            // Nothing is left in Immersive to say it was done; the window coming back does.
+            _ = controls.next(press: "Exit Immersive")
             XCTAssertTrue(immersive.waitForExistence(timeout: 20), "Exit Immersive did not leave")
         }
     }

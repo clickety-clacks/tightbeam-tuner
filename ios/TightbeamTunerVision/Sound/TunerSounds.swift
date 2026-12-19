@@ -170,27 +170,27 @@ enum TunerSound: String, CaseIterable, Sendable {
             )
 
         case .listIn:
-            // A short swish of air that rises as the item flies to its place, with three grains
-            // riding up it. Far quieter than the rest: a list's items fly one after another, so
-            // several swooshes sound at once.
+            // A swish of air that rises as the item flies to its place, loudest as it gets there,
+            // with three grains riding up it. Far quieter than the rest: a list's items fly one
+            // after another, so several swooshes sound at once.
             return SoundPatch(
                 name: rawValue,
-                duration: 0.34,
+                duration: 0.58,
                 peak: 0.064,
                 contour: nil,
                 fade: 0.1,
                 layers: [
-                    Self.grain("grain0", step: 3, level: 0.6, at: 0.06, decay: 0.018),
-                    Self.grain("grain1", step: 4, level: 0.8, at: 0.10, decay: 0.018),
-                    Self.grain("grain2", step: 5, level: 1.0, at: 0.14, decay: 0.018),
+                    Self.grain("grain0", step: 3, level: 0.6, at: 0.12, decay: 0.018),
+                    Self.grain("grain1", step: 4, level: 0.8, at: 0.20, decay: 0.018),
+                    Self.grain("grain2", step: 5, level: 1.0, at: 0.28, decay: 0.018),
                     SoundLayer(
                         name: "swish",
                         source: .noise(
                             filter: .bandPass(resonance: 1.2, steep: true),
-                            frequency: .rising(from: 450, to: 800, over: 0.2)
+                            frequency: .rising(from: 450, to: 800, over: 0.4)
                         ),
                         level: 0.9,
-                        envelope: SoundEnvelope(attack: 0.17, swell: 1.5, decay: 0.06)
+                        envelope: SoundEnvelope(attack: 0.34, swell: 1.5, decay: 0.08)
                     ),
                 ],
                 variation: Self.grainVariation
@@ -200,22 +200,22 @@ enum TunerSound: String, CaseIterable, Sendable {
             // The same swish falling as the item flies back, the grains riding down it.
             return SoundPatch(
                 name: rawValue,
-                duration: 0.34,
+                duration: 0.56,
                 peak: 0.059,
                 contour: nil,
                 fade: 0.1,
                 layers: [
-                    Self.grain("grain0", step: 5, level: 0.7, at: 0.05, decay: 0.018),
-                    Self.grain("grain1", step: 4, level: 0.8, at: 0.09, decay: 0.018),
-                    Self.grain("grain2", step: 3, level: 0.5, at: 0.14, decay: 0.018),
+                    Self.grain("grain0", step: 5, level: 0.7, at: 0.10, decay: 0.018),
+                    Self.grain("grain1", step: 4, level: 0.8, at: 0.18, decay: 0.018),
+                    Self.grain("grain2", step: 3, level: 0.5, at: 0.28, decay: 0.018),
                     SoundLayer(
                         name: "swish",
                         source: .noise(
                             filter: .bandPass(resonance: 1.2, steep: true),
-                            frequency: .settling(from: 800, to: 420, over: 0.1)
+                            frequency: .settling(from: 800, to: 420, over: 0.2)
                         ),
                         level: 0.9,
-                        envelope: SoundEnvelope(attack: 0.12, swell: 1.3, decay: 0.09)
+                        envelope: SoundEnvelope(attack: 0.24, swell: 1.3, decay: 0.14)
                     ),
                 ],
                 variation: Self.grainVariation

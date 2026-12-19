@@ -24,6 +24,9 @@ struct PalmPanelDetector: Sendable {
     /// half a hand's width, half the list's width and a small gap.
     static let sideOffset: Float = 0.05
         + Float(ImmersivePalmPanel.size.width / 2) / ImmersiveSpotlightHUD.pointsPerMeter * panelScale + 0.02
+    /// Distance from the palm's center to the list's center, along the hand toward the fingertips.
+    /// A full list then ends about level with the wrist, and starts above the fingertips.
+    static let fingerOffset: Float = 0.06
 
     private(set) var shownHand: HandSide?
 
@@ -97,7 +100,8 @@ struct PalmPanelDetector: Sendable {
     /// - its face (+Z) points where the palm faces, so it faces the user whenever the palm does;
     /// - its up (+Y) runs from the wrist toward the middle knuckle, so tilting the hand sideways
     ///   rolls the text with it;
-    /// - its center sits beside the palm's center on the little-finger side, in the palm's plane.
+    /// - its center sits beside the palm on the little-finger side, up toward the fingertips, in
+    ///   the palm's plane.
     /// The list only shows while the palm faces the user (`facingAngle`, `stayFacingAngle`), so its
     /// text always faces them. Without a palm direction (a degenerate sample) it stands upright and
     /// faces the head.
@@ -115,7 +119,7 @@ struct PalmPanelDetector: Sendable {
             SIMD4(right, 0),
             SIMD4(up, 0),
             SIMD4(forward, 0),
-            SIMD4(hand.palmCenter + toLittle * sideOffset, 1)
+            SIMD4(hand.palmCenter + toLittle * sideOffset + up * fingerOffset, 1)
         )
     }
 
