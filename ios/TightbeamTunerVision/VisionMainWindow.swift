@@ -6,6 +6,8 @@ import SwiftUI
 struct VisionMainWindow: View {
     @Bindable var model: VisionAppModel
     let onEnterImmersive: () -> Void
+    /// Settings or What's New, which can open over the window at launch, has been closed.
+    let onSheetClosed: () -> Void
 
     @State private var sidebarQuery = ""
     @State private var selectedArchetypes: Set<String> = []
@@ -53,22 +55,23 @@ struct VisionMainWindow: View {
             detail
         }
         .font(TunerTypography.body)
-        .sheet(isPresented: $model.showingSettings) {
+        .sheet(isPresented: $model.showingSettings, onDismiss: onSheetClosed) {
             SettingsView(store: model.store, showing: $model.showingSettings)
                 .interactiveDismissDisabled(!model.store.connection.isComplete)
         }
-        .sheet(isPresented: Binding(get: { !model.whatsNew.isEmpty }, set: { if !$0 { model.whatsNew = [] } })) {
+        .sheet(isPresented: Binding(get: { !model.whatsNew.isEmpty }, set: { if !$0 { model.whatsNew = [] } }), onDismiss: onSheetClosed) {
             WhatsNewView(notes: model.whatsNew)
         }
         .task { model.startIfNeeded() }
-        .onChange(of: model.store.connection) { _, _ in model.syncFeed() }
+        .onChange(of: model.store.connection) { old, new in model.connectionChanged(from: old, to: new) }
         .onChange(of: model.store.selectedID) { _, value in
-            guard let value, let agent = model.store.agents.first(where: { $0.id == value }) else { return }
+            // Opening an agent in the Immersive Space chooses it too, which is not for this window.
+            guard !model.isWindowClosedForImmersive, let value, let agent = model.store.agents.first(where: { $0.id == value }) else { return }
             model.showSelectedChat()
             model.store.select(agent)
             model.repliedFeed.markOpened(value)
         }
-        .onChange(of: shownChatSessionKey, initial: true) { _, key in
+        .onChange(of: model.shownChatID(windowInFront: scenePhase == .active), initial: true) { _, key in
             model.repliedFeed.updateShownSessionKey(key)
         }
         .onChange(of: scenePhase) { oldPhase, newPhase in
@@ -108,14 +111,6 @@ struct VisionMainWindow: View {
                 .foregroundStyle(Color.nordicSecondaryText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    /// The chat on the right while the window is in front, as on iPad: its replies are read as they
-    /// arrive instead of being listed in Replies.
-    private var shownChatSessionKey: String? {
-        guard scenePhase == .active, model.shownPage == nil, let agent = model.store.selectedAgent,
-              model.chatURL(for: agent.id) != nil else { return nil }
-        return agent.id
     }
 
     /// Choosing an agent whose chat is already chosen, from Replies or with Return, still shows it

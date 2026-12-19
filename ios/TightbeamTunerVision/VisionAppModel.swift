@@ -100,7 +100,7 @@ final class VisionAppModel {
     @ObservationIgnored private let planUsageInterval: Duration
     @ObservationIgnored private var activeFeedConnection: Connection?
     /// The window outside closed for a visit to the Immersive Space and has not come back yet.
-    @ObservationIgnored private(set) var isWindowClosedForImmersive = false
+    private(set) var isWindowClosedForImmersive = false
     /// Counts visits to the Immersive Space. The system can tell a visit's view that it
     /// disappeared only after the next visit has begun, and what one visit has left to do must not
     /// touch the next: a window opened then takes the keyboard from the Immersive Space.
@@ -113,6 +113,16 @@ final class VisionAppModel {
     /// Each open web page, kept here so the page, its history and anything typed in it carry over
     /// when it moves between the window outside and the Immersive Space.
     @ObservationIgnored private var browserPages: [UUID: BrowserPage] = [:]
+    /// Where the pages open at the last quit were, until each is shown again.
+    @ObservationIgnored private var restoredPageURLs: [UUID: URL] = [:]
+    /// Counts the pages made, so the saved environment follows the address of each new one.
+    private var browserPagesMade = 0
+    @ObservationIgnored private var savedEnvironment: SavedEnvironment?
+    /// Tuner quit in the Immersive Space and has not gone back into it yet, or is on its way in.
+    private var resumesImmersive = false
+    /// Saved as being in the Immersive Space. It stays true after the space ends until the window
+    /// outside is back, because quitting Tuner in the space ends the space first.
+    private var wasInImmersive = false
 
     init(
         store: TunerStore = TunerStore(),
@@ -132,9 +142,72 @@ final class VisionAppModel {
         self.photoDrafts = photoDrafts
         self.textDrafts = defaults.data(forKey: Self.draftsKey)
             .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        restoreEnvironment()
         // Chats floating in the Immersive Space stay listed in Replies, so their indicators stay
         // available. Only the window outside marks a chat as shown.
         repliedFeed.updateShownSessionKey(nil)
+        keepEnvironmentSaved()
+    }
+
+    // MARK: - The environment across launches
+
+    /// Opens what was open when Tuner quit. Nothing loads until it is shown.
+    private func restoreEnvironment() {
+        guard let saved = SavedEnvironment.load(from: defaults) else { return }
+        savedEnvironment = saved
+        openChatIDs = saved.chats
+        knownAgentNames = saved.chatNames
+        openBrowsers = saved.pages.map(\.request)
+        chatUseOrder = saved.useOrder
+        shownPage = saved.shownPage?.request
+        store.selectedID = saved.selectedAgentID
+        for page in saved.pages + [saved.shownPage].compactMap({ $0 }) {
+            restoredPageURLs[page.request.id] = page.url
+        }
+        resumesImmersive = saved.isImmersive
+        wasInImmersive = saved.isImmersive
+    }
+
+    /// Saves what is open now, and again after each change to it.
+    private func keepEnvironmentSaved() {
+        withObservationTracking {
+            saveEnvironment()
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.keepEnvironmentSaved() }
+        }
+    }
+
+    private func saveEnvironment() {
+        _ = browserPagesMade
+        func saved(_ request: BrowserWindowRequest) -> SavedEnvironment.Page {
+            SavedEnvironment.Page(
+                request: request,
+                url: browserPages[request.id]?.url ?? restoredPageURLs[request.id] ?? request.url
+            )
+        }
+        let environment = SavedEnvironment(
+            chats: openChatIDs,
+            chatNames: Dictionary(uniqueKeysWithValues: Set(openChatIDs).map { ($0, displayName(for: $0)) }),
+            pages: openBrowsers.map(saved),
+            useOrder: openWindowKeysByRecentUse,
+            shownPage: shownPage.map(saved),
+            // During a visit, what the window had before it: opening an agent there chooses it too.
+            selectedAgentID: isWindowClosedForImmersive ? selectedIDBeforeImmersive : store.selectedID,
+            isImmersive: wasInImmersive
+        )
+        guard environment != savedEnvironment else { return }
+        savedEnvironment = environment
+        environment.save(to: defaults)
+    }
+
+    /// The window outside is in front. True after a launch that follows quitting in the Immersive
+    /// Space, to go back into it. Going in closes the window, so release notes shown in it after an
+    /// update are read first, and Settings is finished first when the connection is incomplete.
+    func windowAppeared() -> Bool {
+        if resumesImmersive { return !isOpeningImmersive && whatsNew.isEmpty && !showingSettings }
+        // With no visit open or opening, this is where Tuner is now.
+        if immersiveVisit == endedImmersiveVisit { wasInImmersive = false }
+        return false
     }
 
     func startIfNeeded() {
@@ -147,6 +220,15 @@ final class VisionAppModel {
         } else {
             showingSettings = true
         }
+    }
+
+    /// The server was changed in Settings. Chats floating in the Immersive Space belong to the old
+    /// one and cannot open on the new one, so they close. Web pages stay.
+    func connectionChanged(from old: Connection, to new: Connection) {
+        if old.gateway != new.gateway {
+            for id in openChatIDs { closeChatWindow(for: id) }
+        }
+        syncFeed()
     }
 
     func syncFeed() {
@@ -303,8 +385,9 @@ final class VisionAppModel {
     /// The page shown in `request`'s window, made the first time it is asked for.
     func browserPage(for request: BrowserWindowRequest) -> BrowserPage {
         if let page = browserPages[request.id] { return page }
-        let page = BrowserPage(url: request.url, history: browserHistory)
+        let page = BrowserPage(url: restoredPageURLs.removeValue(forKey: request.id) ?? request.url, history: browserHistory)
         browserPages[request.id] = page
+        browserPagesMade += 1
         return page
     }
 
@@ -349,8 +432,10 @@ final class VisionAppModel {
     }
 
     private func noteChatUse(_ agentID: String) {
+        guard chatUseOrder.first != agentID else { return }
         chatUseOrder.removeAll { $0 == agentID }
         chatUseOrder.insert(agentID, at: 0)
+        saveEnvironment()
     }
 
     func agent(for id: String) -> Agent? {
@@ -367,6 +452,15 @@ final class VisionAppModel {
             return current.name
         }
         return knownAgentNames[agentID] ?? agentID
+    }
+
+    /// The chat on the right while the window is in front, as on iPad: its replies are read as they
+    /// arrive instead of being listed in Replies. None while the window is closed for Immersive, even
+    /// if the system takes a moment to close it, or is only passing on the way back in after a launch.
+    func shownChatID(windowInFront: Bool) -> String? {
+        guard windowInFront, !isWindowClosedForImmersive, !resumesImmersive, shownPage == nil,
+              let agent = store.selectedAgent, chatURL(for: agent.id) != nil else { return nil }
+        return agent.id
     }
 
     func chatURL(for agentID: String) -> URL? {
@@ -410,13 +504,15 @@ final class VisionAppModel {
     }
 
     /// The chat or page on the right joins the windows floating in the Immersive Space, in front.
-    /// Windows left open there on earlier visits are still there. Gives the new visit's number, or
+    /// Windows left open there on earlier visits are still there. Going back in after a launch
+    /// opens only the windows that were there when Tuner quit. Gives the new visit's number, or
     /// nil while a visit is already opening or open, as after a second tap on the button.
-    func prepareToEnterImmersive() -> Int? {
+    func prepareToEnterImmersive(resuming: Bool = false) -> Int? {
         guard !isOpeningImmersive, !isImmersiveActive else { return nil }
         isOpeningImmersive = true
         immersiveVisit += 1
         selectedIDBeforeImmersive = store.selectedID
+        guard !resuming else { return immersiveVisit }
 #if DEBUG
         // UI tests of the layout need several chats floating, which take several visits to collect.
         // The pages at the addresses in `TUNER_UITEST_FLOAT_PAGES` go behind them.
@@ -439,14 +535,19 @@ final class VisionAppModel {
     /// outside closes while it is. The window stays when the space did not open, or when the visit
     /// has ended already, as when the Digital Crown is pressed while the space is coming up.
     func didEnterImmersive(visit: Int, opened: Bool) -> Bool {
+        // An answer about an earlier visit says nothing about this one.
+        guard visit == immersiveVisit else { return false }
         isOpeningImmersive = false
+        resumesImmersive = false
         guard opened, endedImmersiveVisit != visit else {
             endedImmersiveVisit = visit
             isImmersiveActive = false
+            wasInImmersive = false
             return false
         }
         isImmersiveActive = true
         isWindowClosedForImmersive = true
+        wasInImmersive = true
         // No chat is shown outside now, so replies to the one that was are listed again.
         repliedFeed.updateShownSessionKey(nil)
         return true
@@ -459,6 +560,8 @@ final class VisionAppModel {
     func takeWindowReturn(from visit: Int) -> Bool {
         guard visit == immersiveVisit, endedImmersiveVisit != visit else { return false }
         endedImmersiveVisit = visit
+        isOpeningImmersive = false
+        resumesImmersive = false
         isImmersiveActive = false
         guard isWindowClosedForImmersive else { return false }
         isWindowClosedForImmersive = false
