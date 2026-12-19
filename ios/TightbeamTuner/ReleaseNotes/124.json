@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 124,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "list.bullet.rectangle",
+      "title": "Web pages in the list",
+      "detail": "Outside Immersive, open web pages have their own section in the list, with each page's icon and title. Choose one to bring it back as you left it. Choosing a chat no longer closes the page. A page stays open, also after Tuner quits, until you close it: swipe its row, or use the new close button above the page.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Outside Immersive, open two web pages, switch between them and a chat, and check that each page is as you left it. Close one from its row and one with its close button. Then quit Tuner and open it again: the pages still open should be in the list. Choosing a chat, also from Replies, should always show the chat.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only how web pages are kept and listed on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
