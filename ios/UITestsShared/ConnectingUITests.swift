@@ -86,9 +86,11 @@ final class ConnectingUITests: XCTestCase {
     }
 
     private func keepPicture(_ name: String) {
+#if !os(visionOS) // Its simulator takes no pictures from a test.
         let picture = XCTAttachment(screenshot: app.screenshot())
         picture.name = name
         picture.lifetime = .keepAlways
         add(picture)
+#endif
     }
 }
