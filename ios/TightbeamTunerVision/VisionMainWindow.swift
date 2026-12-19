@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Tuner outside the Immersive Space: one window like the iPad app, with the agent list on the left
 /// and the chosen chat on the right. A web address typed in the list's field opens its page on the
-/// right instead. The Immersive button takes what is on the right into the Immersive Space.
+/// right instead, and the open pages have a section of their own in the list. The Immersive button takes what is on the right into the Immersive Space.
 struct VisionMainWindow: View {
     @Bindable var model: VisionAppModel
     let onEnterImmersive: () -> Void
@@ -24,7 +24,12 @@ struct VisionMainWindow: View {
                 selectedArchetypes: $selectedArchetypes,
                 isRegularWidthIPad: false,
                 address: SidebarAddress(url: BrowserAddress.url(from:), pages: pastPages, open: openAddress),
-                selection: Binding(get: { model.store.selectedID }, set: { model.chooseChat($0) })
+                openPages: model.listedPages.map {
+                    SidebarOpenPage(id: $0.request.windowKey, title: $0.title ?? BrowserSite.name(of: $0.url) ?? $0.url.absoluteString,
+                                    url: $0.url, icon: $0.icon.flatMap(UIImage.init(data:)))
+                },
+                closePage: model.closeWindowPage,
+                selection: Binding(get: { model.shownPage?.windowKey ?? model.store.selectedID }, set: choose)
             )
             .onSubmit(of: .search) {
                 if let url = BrowserAddress.url(from: sidebarQuery) {
@@ -80,7 +85,7 @@ struct VisionMainWindow: View {
     @ViewBuilder
     private var detail: some View {
         if let request = model.shownPage {
-            BrowserWindowView(page: model.browserPage(for: request))
+            BrowserWindowView(page: model.browserPage(for: request)) { model.closeWindowPage(request.windowKey) }
                 .id(request.id)
         } else if let agent = model.store.selectedAgent, model.chatURL(for: agent.id) != nil {
             NavigationStack {
@@ -104,6 +109,15 @@ struct VisionMainWindow: View {
             ContentUnavailableView("Choose an agent", systemImage: "bubble.left.and.bubble.right")
                 .foregroundStyle(Color.nordicSecondaryText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// A row chosen in the list: an agent's chat or an open page.
+    private func choose(_ id: String?) {
+        if let page = model.windowPages.first(where: { $0.windowKey == id }) {
+            model.showPage(page)
+        } else {
+            model.chooseChat(id)
         }
     }
 

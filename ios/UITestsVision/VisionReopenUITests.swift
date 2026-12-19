@@ -35,6 +35,10 @@ final class VisionReopenUITests: XCTestCase {
                 return PageServer.Response(body: html)
             }
         }
+        let icon = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).pngData { context in
+            UIColor.systemOrange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
         let pages: [String: PageServer.Route] = [
             "/chat": page("/chat", UITestChat.page),
             // Goes on to another page by itself, as if a link had been followed.
@@ -45,6 +49,9 @@ final class VisionReopenUITests: XCTestCase {
             "/followed": page("/followed", """
                 <!doctype html><html><head><title>Followed</title>\(UITestChat.style)</head><body><p>Followed page</p></body></html>
                 """),
+            "/one": page("/one", Self.iconPage("Page One", text: "First page words")),
+            "/two": page("/two", Self.iconPage("Page Two", text: "Second page words")),
+            "/icon.png": { _ in PageServer.Response(png: icon) },
             "/windows": { request in
                 if let report = try? JSONDecoder().decode([String: [Double]].self, from: Data((request.query["windows"] ?? "").utf8)) {
                     requests.addReport(report)
@@ -58,6 +65,13 @@ final class VisionReopenUITests: XCTestCase {
     override func tearDown() async throws {
         app?.terminate()
         server?.stop()
+    }
+
+    private static func iconPage(_ title: String, text: String) -> String {
+        """
+        <!doctype html><html><head><title>\(title)</title>\(UITestChat.style)<link rel="icon" sizes="64x64" href="/icon.png"></head>
+        <body><p>\(text)</p></body></html>
+        """
     }
 
     private func launch(reopening: Bool, environment: [String: String] = [:], arguments: [String] = []) {
@@ -213,6 +227,79 @@ final class VisionReopenUITests: XCTestCase {
         launch(reopening: true)
         XCTAssertTrue(immersive.waitForExistence(timeout: 30), "The closed window did not come back")
         XCTAssertTrue(app.staticTexts["Followed page"].waitForExistence(timeout: 20), "The page did not come back")
+    }
+
+    /// Every page opened in the window has a row in the list and stays open, as it was, until it is
+    /// closed there or with its own button: also while a chat or another page is on the right, after
+    /// a visit to the Immersive Space, where it does not float by itself, and after Tuner quits.
+    func testOpenPagesStayInTheListUntilClosed() throws {
+        launch(reopening: false)
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30))
+        XCTAssertFalse(app.staticTexts["Web Pages"].exists, "A section without pages")
+        openAddress(server.url("/one").absoluteString)
+        XCTAssertTrue(pageText("First page words").waitForExistence(timeout: 20))
+        openAddress(server.url("/two").absoluteString)
+        XCTAssertTrue(pageText("Second page words").waitForExistence(timeout: 20))
+        XCTAssertTrue(waitFor(timeout: 10) { self.pageRows == ["Page One", "Page Two"] }, "Rows: \(pageRows)")
+        attachScreenshot("list-page-chosen")
+
+        // Between the pages and a chat, with nothing loading again.
+        pageRow("Page One").tap()
+        XCTAssertTrue(pageText("First page words").waitForExistence(timeout: 10))
+        XCTAssertFalse(pageText("Second page words").exists)
+        let chat = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", Self.agents[0])).firstMatch
+        chat.tap()
+        XCTAssertTrue(app.buttons["Reload Chat"].waitForExistence(timeout: 20), "The chat did not take the page's place")
+        XCTAssertFalse(pageText("First page words").exists)
+        XCTAssertEqual(pageRows, ["Page One", "Page Two"])
+        attachScreenshot("list-chat-chosen")
+        pageRow("Page Two").tap()
+        XCTAssertTrue(pageText("Second page words").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Reload Chat"].exists)
+        chat.tap()
+        XCTAssertTrue(app.buttons["Reload Chat"].waitForExistence(timeout: 20))
+        XCTAssertEqual([requests.count("/one"), requests.count("/two")], [1, 1], "A page loaded again")
+
+        enterImmersive()
+        XCTAssertTrue(waitFor(timeout: 60) { self.restingReport != nil }, "Immersive did not open")
+        XCTAssertEqual(restingReport.map { Array($0.keys) }, ["s_uitest2"])
+        leaveImmersive()
+        XCTAssertTrue(waitFor(timeout: 10) { self.pageRows == ["Page One", "Page Two"] }, "Rows: \(pageRows)")
+
+        pageRow("Page One").swipeLeft()
+        let close = app.buttons["Close Page"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        attachScreenshot("list-row-swiped")
+        close.tap()
+        XCTAssertTrue(waitFor(timeout: 10) { self.pageRows == ["Page Two"] }, "Rows: \(pageRows)")
+        XCTAssertTrue(app.buttons["Reload Chat"].exists, "Closing a page out of sight changed the right side")
+        sleep(1)
+        app.terminate()
+
+        launch(reopening: true)
+        XCTAssertTrue(app.buttons["Reload Chat"].waitForExistence(timeout: 30), "The chat did not come back")
+        XCTAssertEqual(pageRows, ["Page Two"])
+        XCTAssertEqual(requests.count("/two"), 0, "A page loaded before it was shown")
+        attachScreenshot("list-reopened")
+        pageRow("Page Two").tap()
+        XCTAssertTrue(pageText("Second page words").waitForExistence(timeout: 20))
+        app.buttons["Close Page"].tap()
+        XCTAssertTrue(app.staticTexts["Choose an agent"].waitForExistence(timeout: 10))
+        XCTAssertEqual(pageRows, [])
+        XCTAssertFalse(app.staticTexts["Web Pages"].exists, "A section without pages")
+    }
+
+    private func pageText(_ text: String) -> XCUIElement { app.webViews.staticTexts[text] }
+
+    private var pageRowQuery: XCUIElementQuery { app.buttons.matching(identifier: "OpenPage") }
+    private var pageRows: [String] { pageRowQuery.allElementsBoundByIndex.map(\.label) }
+    private func pageRow(_ title: String) -> XCUIElement { pageRowQuery.matching(NSPredicate(format: "label == %@", title)).firstMatch }
+
+    private func attachScreenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     /// The last report, once three in a row agree.
