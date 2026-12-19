@@ -72,11 +72,9 @@
 		77991A3B2FC18A81E035D3ED /* BrowserCookies.swift in Sources */ = {isa = PBXBuildFile; fileRef = E464F7A93A5101230FDCFB34 /* BrowserCookies.swift */; };
 		7AF9C5AB698B7836BEF0E5F3 /* FlameHaloShader.metal in Sources */ = {isa = PBXBuildFile; fileRef = 22A0ADB3032180E589E4B8B3 /* FlameHaloShader.metal */; };
 		7B1728743FDAF874DC740D9C /* VisionSettingsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BAD3CC688228DF2B4CD0A1F /* VisionSettingsUITests.swift */; };
-		7B3479179B242422574C365B /* SSHRoster.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42FEFA0A365C135F071282FE /* SSHRoster.swift */; };
 		7B63637C41B084A286D2B9FF /* ImmersiveWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18B5E41F047CE9E6C322D958 /* ImmersiveWorkspaceView.swift */; };
 		7D6C1D46AE6A39791597EEA1 /* BrowserTabIndicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F98A1271D84CE4CAC5DB8FC0 /* BrowserTabIndicator.swift */; };
 		7FB5AAFE3AF6850EA1B7E99C /* ReleaseNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3D4BC72B500DAFB236E42C /* ReleaseNotes.swift */; };
-		807B940D0AC55DEFBD9C324C /* SSHRoster.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42FEFA0A365C135F071282FE /* SSHRoster.swift */; };
 		809A381B2BAFE2C839F450E9 /* AgentSectionCountsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07D97C9F33E7C21E3409EB8D /* AgentSectionCountsTests.swift */; };
 		84176E1B580D46608F991376 /* VisionChatLinksUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0125F4494665E26DEECA2E2 /* VisionChatLinksUITests.swift */; };
 		85913A994642317893F41A96 /* AgentSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1889714920FB481A232F0CB /* AgentSidebar.swift */; };
@@ -212,7 +210,6 @@
 		3D5C1914D356597CCEA5988A /* BrowserTabIndicatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserTabIndicatorTests.swift; sourceTree = "<group>"; };
 		426F20B171FEBC20EB6C51F6 /* VisionCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionCoreTests.swift; sourceTree = "<group>"; };
 		429425443AC06600FC9D69E8 /* FlameWhoosh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlameWhoosh.swift; sourceTree = "<group>"; };
-		42FEFA0A365C135F071282FE /* SSHRoster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHRoster.swift; sourceTree = "<group>"; };
 		43CC7B3106FAD04288027279 /* TightbeamTuner.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TightbeamTuner.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		47ECE0E38055BCFCF3C028F7 /* ImmersiveSpotlightHUD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveSpotlightHUD.swift; sourceTree = "<group>"; };
 		495BF1C85F73310F9A72DD80 /* WindowOcclusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowOcclusion.swift; sourceTree = "<group>"; };
@@ -506,7 +503,6 @@
 				FF3D4BC72B500DAFB236E42C /* ReleaseNotes.swift */,
 				FF57441B6732A2AF8915BA63 /* Replied.swift */,
 				D0290CD0850842496E03BFF8 /* SettingsView.swift */,
-				42FEFA0A365C135F071282FE /* SSHRoster.swift */,
 				053DD6AA4E4E5A915C9F2B1E /* TightbeamTunerApp.swift */,
 				F8F84B7AEE0239A639E50419 /* Fonts */,
 			);
@@ -793,7 +789,6 @@
 				2C7776E62AAD7BD59429848F /* PlanUsage.swift in Sources */,
 				07133F5D5956D66BEB07AD7F /* ReleaseNotes.swift in Sources */,
 				2C6636203A5F5248CA669D62 /* Replied.swift in Sources */,
-				7B3479179B242422574C365B /* SSHRoster.swift in Sources */,
 				317A183EF70431A262C32132 /* SavedEnvironment.swift in Sources */,
 				4386413AFABEE4B28BB261C3 /* SettingsView.swift in Sources */,
 				616B2FDEEA216C9286A0AD57 /* SoundEngine.swift in Sources */,
@@ -839,7 +834,6 @@
 				22BCB372A9DD74F2104C5A92 /* NordicStyle.swift in Sources */,
 				7FB5AAFE3AF6850EA1B7E99C /* ReleaseNotes.swift in Sources */,
 				BFD33986031B52EFA16F83F3 /* Replied.swift in Sources */,
-				807B940D0AC55DEFBD9C324C /* SSHRoster.swift in Sources */,
 				A4745A950BF1C2A4B63FE8A6 /* SettingsView.swift in Sources */,
 				A52840FEC650D22316CD83B1 /* TightbeamTunerApp.swift in Sources */,
 			);
