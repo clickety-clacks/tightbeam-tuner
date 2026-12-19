@@ -9,11 +9,25 @@ enum ListItemMotion {
     /// with the same slight overshoot as everything else that springs in the Immersive Space.
     static let duration: TimeInterval = 0.38
     static let animation = Animation.spring(duration: duration, bounce: 0.3)
-    /// Between one item starting and the next.
+    /// Between one item starting and the next, in a list of up to five.
     static let stagger: TimeInterval = 0.035
 
-    static func delay(forItemAt index: Int) -> TimeInterval {
-        stagger * TimeInterval(index)
+    /// Between one item starting and the next in a list of `count`. A list longer than five starts
+    /// its items closer together, so all of them are on their way in the time five take.
+    static func stagger(of count: Int) -> TimeInterval {
+        count > 5 ? stagger * 4 / TimeInterval(count - 1) : stagger
+    }
+
+    /// How long item `index` of a list of `count` waits before it starts.
+    static func delay(forItemAt index: Int, of count: Int) -> TimeInterval {
+        stagger(of: count) * TimeInterval(index)
+    }
+
+    /// How loud each of `count` items' swooshes is. Separate takes of noise add in power, so past
+    /// five items each is quieter by the square root of their number: together they stay as loud
+    /// as five at full level.
+    static func swooshGain(of count: Int) -> Double {
+        count > 5 ? (5 / Double(count)).squareRoot() : 1
     }
 }
 
