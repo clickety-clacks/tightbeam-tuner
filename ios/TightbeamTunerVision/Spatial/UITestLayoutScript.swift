@@ -10,6 +10,9 @@ import simd
 /// neighbour again, far out. The fists go through the same gesture as tracked ones. At the end it
 /// tells the test what the neighbours did, by asking the page's server for `report` with the
 /// measurements in its query.
+///
+/// Without a page, the fists make whatever moves the test asks for one at a time (`Move`, through
+/// `UITestControls`).
 struct UITestLayoutScript {
     static let page = ProcessInfo.processInfo.environment["TUNER_UITEST_LAYOUT_PAGE"].flatMap(URL.init(string:))
     static let report = "/layout-report"
@@ -25,6 +28,34 @@ struct UITestLayoutScript {
         case report
         case fists(left: SIMD3<Float>, right: SIMD3<Float>)
     }
+
+    /// One two-fist grab: the fists close, move at a steady pace, hold still and open.
+    struct Move: Codable, Equatable {
+        /// How far both fists rise, in meters.
+        var lift: Float = 0
+        /// How far they turn about the point between them, in radians, counterclockwise from above.
+        var turn: Float = 0
+        /// How many times as far apart they end.
+        var spread: Float = 1
+        /// How long they move, and how long they then hold still before they open, in seconds.
+        var seconds: Float
+        var hold: Float = 0
+        /// How long they are closed before they move, so that the grab is under way.
+        static let before: Float = 0.2
+
+        /// The fists' places from the head after `time`, or nil once they have opened.
+        func fists(at time: Float) -> (left: SIMD3<Float>, right: SIMD3<Float>)? {
+            guard time < Self.before + seconds + hold else { return nil }
+            let share = min(max((time - Self.before) / seconds, 0), 1)
+            let line = SIMD3(cos(turn * share), 0, -sin(turn * share)) * 0.2 * pow(spread, share)
+            let middle = SIMD3<Float>(0, -0.3 + lift * share, -0.4)
+            return (middle - line, middle + line)
+        }
+    }
+
+    /// The move the test asked for, until it begins.
+    @MainActor static var asked: Move?
+    private var move: (Move, time: Float)?
 
     /// How far the fists raise the turntable, in meters, and when they start up and have held
     /// still at the top for long enough that the turntable's spring is at rest there.
@@ -144,7 +175,7 @@ struct UITestLayoutScript {
     /// Advances the script a frame, before the frame's tracking is read.
     @MainActor
     mutating func step(deltaTime: Float, model: VisionAppModel, turntable: SpatialTurntableController, tracking: SpatialTrackingCoordinator) {
-        guard let page = Self.page else { return }
+        guard let page = Self.page else { return stepMove(deltaTime: deltaTime, tracking: tracking) }
         time += deltaTime
         let head = tracking.headTransform
         let act = Self.act(at: time)
@@ -182,14 +213,34 @@ struct UITestLayoutScript {
             if !hasReported { sendReport(to: page) }
             hasReported = true
         case .fists(let left, let right):
-            func world(_ point: SIMD3<Float>) -> SIMD3<Float> {
-                let placed = HeadSpace.leveled(head) * SIMD4(point, 1)
-                return SIMD3(placed.x, placed.y, placed.z)
-            }
-            tracking.setUITestHands(left: Self.fist(at: world(left)), right: Self.fist(at: world(right)))
+            Self.close(left, right, tracking: tracking)
             guard let opened, let height = turntable.window(for: opened)?.localPosition.y else { return }
             if time > 23, time < Self.liftTimes.start { heightBeforeLift = height }
             if time >= Self.liftTimes.top, rise == nil, let heightBeforeLift { rise = height - heightBeforeLift }
+        }
+    }
+
+    /// Holds both fists closed at these places from the head.
+    @MainActor
+    private static func close(_ left: SIMD3<Float>, _ right: SIMD3<Float>, tracking: SpatialTrackingCoordinator) {
+        let head = HeadSpace.leveled(tracking.headTransform)
+        func world(_ point: SIMD3<Float>) -> SIMD3<Float> {
+            let placed = head * SIMD4(point, 1)
+            return SIMD3(placed.x, placed.y, placed.z)
+        }
+        tracking.setUITestHands(left: fist(at: world(left)), right: fist(at: world(right)))
+    }
+
+    @MainActor
+    private mutating func stepMove(deltaTime: Float, tracking: SpatialTrackingCoordinator) {
+        if let asked = Self.asked { (move, Self.asked) = ((asked, 0), nil) }
+        guard let (move, time) = move else { return }
+        if let fists = move.fists(at: time) {
+            Self.close(fists.left, fists.right, tracking: tracking)
+            self.move = (move, time + deltaTime)
+        } else {
+            tracking.setUITestHands(left: nil, right: nil)
+            self.move = nil
         }
     }
 }

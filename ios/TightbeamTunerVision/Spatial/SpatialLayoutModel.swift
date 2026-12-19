@@ -64,6 +64,104 @@ struct DrawnWindow: Equatable, Sendable {
     var isPoseAtRest: Bool { velocity == .zero && angularVelocity == .zero }
 }
 
+/// Windows at about the same height, all the way round the user.
+struct SpatialRow: Equatable, Sendable {
+    let agentIDs: Set<String>
+    /// The average height of its windows' middles: the height that comes to head height, so that the
+    /// windows keep their small differences.
+    let height: Float
+
+    init(_ windows: [SpatialChatWindow]) {
+        agentIDs = Set(windows.map(\.agentID))
+        height = windows.reduce(0) { $0 + $1.localPosition.y } / Float(windows.count)
+    }
+}
+
+/// The rows going by head height once two fists let go of them, like the Price Is Right wheel. Each
+/// row pulls itself to head height, so it takes speed to push one past: with enough, the rows go by
+/// one after another, slowing, and without it the row that was going falls back. The last row either
+/// way has none behind it to go on to, and bounces. It always ends with a row at head height.
+struct RowPaging: Equatable, Sendable {
+    /// How fast the rows slow as they go by, per second.
+    static let drag: Float = 5.0 / 3
+    /// How hard a row going by pulls itself to head height: the natural frequency of that spring, in
+    /// radians per second. With rows 0.7 m apart it takes 1.5 m/s to push one past, 2.7 for two
+    /// and 3.8 for three; the rows go `TwoHandTurntableGesture.liftPerHandMeter` as fast as the fists.
+    static let pull: Float = 3
+    /// The natural frequency, in radians per second, of the spring that brings the row it ends on to
+    /// head height once it can go no further.
+    static let settleStiffness: Float = 5
+
+    /// How far above the eyes each row is, in meters, lowest first.
+    private(set) var rows: [Float]
+    /// How fast they all rise, in meters per second.
+    private(set) var velocity: Float
+    /// The row that comes to head height, once there is no pushing past it.
+    private var ending: Int?
+
+    /// Nil without any rows. `rows` need not be near head height.
+    init?(rows: [Float], velocity: Float) {
+        guard !rows.isEmpty else { return nil }
+        self.rows = rows
+        self.velocity = velocity
+    }
+
+    /// The row at head height, or nearest to it.
+    private var current: Int { rows.indices.min { abs(rows[$0]) < abs(rows[$1]) }! }
+
+    /// The row that ends at head height if the rows cannot pass it as they go now.
+    private var stopping: Int? {
+        let current = current, above = rows[current]
+        // As the rows rise, the next one down comes to head height.
+        let next = velocity > 0 ? current - 1 : current + 1
+        guard velocity != 0, rows.indices.contains(next) else { return current }
+        // On its way away from head height, it goes as far as its speed takes it before it falls back.
+        guard above * velocity < 0 else { return nil }
+        // On its way there: with the speed it would arrive with, could it get halfway to the next?
+        let halfway = (rows[current] - rows[next]) / 2
+        return velocity * velocity + Self.pull * Self.pull * (above * above - halfway * halfway) > 0 ? nil : current
+    }
+
+    /// Pushes or pulls the rows `scale` times as far from the eyes.
+    mutating func scale(by scale: Float) { rows = rows.map { $0 * scale } }
+
+    /// Moves on by `deltaTime` and returns how far everything rose. At rest, and over, once `isAtRest`.
+    mutating func step(deltaTime: Float) -> Float {
+        let start = rows[0]
+        var remaining = deltaTime
+        while remaining > 0, !isAtRest {
+            let dt = min(remaining, 1.0 / 240)
+            remaining -= dt
+            if ending == nil { ending = stopping }
+            let row = ending ?? current
+            var above = rows[row]
+            if ending != nil {
+                LayoutSpring.step(&above, &velocity, toward: 0, omega: Self.settleStiffness, deltaTime: dt)
+                if abs(above) < 0.0005, abs(velocity) < 0.0005 { (above, velocity) = (0, 0) }
+            } else {
+                let direction = velocity
+                velocity -= (Self.pull * Self.pull * above + Self.drag * velocity) * dt
+                above += velocity * dt
+                // It has gone as far as it could, and falls back.
+                if velocity * direction <= 0 { ending = row }
+            }
+            let rise = above - rows[row]
+            for index in rows.indices where index != row { rows[index] += rise }
+            rows[row] = above
+        }
+        return rows[0] - start
+    }
+
+    var isAtRest: Bool { ending.map { rows[$0] == 0 && velocity == 0 } ?? false }
+
+    /// Goes straight to where it ends, and returns how far everything rose.
+    mutating func finish() -> Float {
+        var rise: Float = 0
+        while !isAtRest { rise += step(deltaTime: 0.1) }
+        return rise
+    }
+}
+
 extension SpatialTurntableController {
     /// Natural frequency of every window's spring, in radians per second: Scottland's ease of 0.18
     /// of the way per 60 Hz tick, as a rate.
@@ -97,8 +195,7 @@ extension SpatialTurntableController {
     func drawnOrientation(_ window: SpatialChatWindow) -> simd_quatf {
         let own = Self.orientation(of: drawnWindow(window))
         guard let carry = window.activity.carry, let indicator = indicators.worldPose(of: window.agentID) else { return own }
-        let turntable = simd_quatf(angle: turntableYaw, axis: SIMD3(0, 1, 0))
-        return turntable.inverse * simd_slerp(indicator.orientation, turntable * own, carry.morph.progress)
+        return simd_slerp(indicator.orientation, own, carry.morph.progress)
     }
 
     func isPoppingIn(_ agentID: String) -> Bool { drawn[agentID].map { $0.appearance != .one } ?? false }
@@ -302,13 +399,13 @@ extension SpatialTurntableController {
     /// meet behind the user, the turntable grows: every resting window but the new one, which stays
     /// where it opened, moves out from the eye in proportion, just enough for the sweep to fit.
     /// These are real moves: homes change and are saved.
-    /// Measured from where the head will be once any swing to the front has ended.
+    /// Anything still on its way somewhere is taken to be there already, and springs on there.
     func makeRoomForOpenedWindows() {
         guard !newlyOpenedAgentIDs.isEmpty else { return }
         let opened = newlyOpenedAgentIDs
         newlyOpenedAgentIDs = []
-        let frame = isAnimatingFocus ? Self.worldTransform(yaw: targetYaw, origin: targetOrigin) : turntableWorldTransform
-        let eye = Self.localPoint(Self.eyePoint(from: latestHeadTransform), in: frame)
+        finishMoves(staying: opened)
+        let eye = localEyePoint(from: latestHeadTransform)
         for agentID in windows.map(\.agentID) where opened.contains(agentID) {
             makeRoom(for: agentID, eye: eye)
         }
@@ -414,55 +511,135 @@ extension SpatialTurntableController {
         return turns
     }
 
+    // MARK: - Rows
+
+    /// How far apart in height the middles of two windows in one row may be, as a share of how far
+    /// away the windows are: 0.4 m at the usual distance, a good half of a window's height. Windows
+    /// farther apart than that are in different rows. A share, so that pushing everything out or
+    /// pulling it in, which moves heights apart and together, leaves the rows as they are.
+    nonisolated static let rowSpread: Float = 0.26
+
+    /// The rows `windows` stand in around a user at `eye`, lowest first: every window is in one, and
+    /// the windows in it are at about the same height, all the way round. This is the one place that
+    /// says which windows are in a row. It goes by where windows were placed, not where they peek.
+    ///
+    /// There are as few rows as `rowSpread` allows, each with its windows as close together in
+    /// height as can be, so a clear gap always parts two rows and a flight of stairs becomes several
+    /// rows. A window so tall that it reaches past a whole row joins the row it overlaps most.
+    nonisolated static func rows(of windows: [SpatialChatWindow], around eye: SIMD3<Float>) -> [SpatialRow] {
+        guard !windows.isEmpty else { return [] }
+        func half(_ window: SpatialChatWindow) -> Float { Float(window.size.height) / WindowOcclusion.pointsPerMeter / 2 }
+        let heights = windows.map { 2 * half($0) }
+        let distances = windows.map { hypot($0.localPosition.x - eye.x, $0.localPosition.z - eye.z) }
+        // Windows stacked edge to edge are always in different rows, however far away.
+        let spread = min(rowSpread * median(distances), median(heights))
+        let tallest = max(2 * spread, median(heights))
+        let tall = windows.filter { 2 * half($0) > tallest }
+
+        var rows = parted(windows.filter { 2 * half($0) <= tallest }, spread: spread)
+        let reaches = rows.map { row in
+            (bottom: row.map { $0.localPosition.y - half($0) }.min()!, top: row.map { $0.localPosition.y + half($0) }.max()!)
+        }
+        var apart: [SpatialChatWindow] = []
+        for window in tall {
+            let y = window.localPosition.y, reach = half(window)
+            func overlap(_ row: Int) -> Float { min(y + reach, reaches[row].top) - max(y - reach, reaches[row].bottom) }
+            func away(_ row: Int) -> Float { abs((reaches[row].bottom + reaches[row].top) / 2 - y) }
+            let beside = reaches.indices.filter { away($0) <= reach }
+            if let row = beside.max(by: { (overlap($0), -away($0)) < (overlap($1), -away($1)) }) {
+                rows[row].append(window)
+            } else {
+                apart.append(window)
+            }
+        }
+        return (rows + parted(apart, spread: spread)).map(SpatialRow.init).sorted { $0.height < $1.height }
+    }
+
+    /// `windows` in as few groups as can be with no group's middles more than `spread` apart in
+    /// height, and of those, the groups whose windows are closest together.
+    private nonisolated static func parted(_ windows: [SpatialChatWindow], spread: Float) -> [[SpatialChatWindow]] {
+        let sorted = windows.sorted { ($0.localPosition.y, $0.agentID) < ($1.localPosition.y, $1.agentID) }
+        let heights = sorted.map(\.localPosition.y)
+        // The best way to part the first `count` windows: how many groups, how loose they are, and
+        // where the last one starts.
+        var best: [(groups: Int, looseness: Float, start: Int)] = [(0, 0, 0)]
+        for count in 1..<(sorted.count + 1) {
+            var choice = (groups: Int.max, looseness: Float.infinity, start: count - 1)
+            for start in (0..<count).reversed() where heights[count - 1] - heights[start] <= spread {
+                let group = heights[start..<count], middle = group.reduce(0, +) / Float(group.count)
+                let looseness = best[start].looseness + group.reduce(0) { $0 + ($1 - middle) * ($1 - middle) }
+                if (best[start].groups + 1, looseness) < (choice.groups, choice.looseness) {
+                    choice = (best[start].groups + 1, looseness, start)
+                }
+            }
+            best.append(choice)
+        }
+        var groups: [[SpatialChatWindow]] = []
+        var end = sorted.count
+        while end > 0 {
+            groups.append(Array(sorted[best[end].start..<end]))
+            end = best[end].start
+        }
+        return groups
+    }
+
+    private nonisolated static func median(_ values: [Float]) -> Float {
+        let sorted = values.sorted()
+        return (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
+    }
+
+    /// The rows of the windows on the turntable now, lowest first. One held by hand is in none until
+    /// it is put down.
+    func rows(around eye: SIMD3<Float>) -> [SpatialRow] {
+        Self.rows(of: windows.filter { $0.activity == .resting }, around: eye)
+    }
+
+    /// The current row: the one at head height, or nearest to it.
+    func currentRow(eye: SIMD3<Float>) -> SpatialRow? {
+        rows(around: eye).min { abs($0.height - eye.y) < abs($1.height - eye.y) }
+    }
+
     // MARK: - Tile Row
 
-    /// How far above or below eye level, seen from the eye, the center of a window in the row may
-    /// be: a little less than the height of one window at the usual distance, so one stacked right
-    /// above or below another at eye level is not in the row.
-    nonisolated static let tileRowAllowance: Float = 20 * .pi / 180
     /// The room between neighbors in the row, seen from the eye: the resize corners of both fit between
     /// them.
     nonisolated static let tileRowGap: Float = 2.5 * .pi / 180
 
-    /// Puts the windows at about eye level next to each other in front of the user, centered on where
+    /// Puts the windows of the current row next to each other in front of the user, centered on where
     /// they face, keeping them in order from left to right; one behind goes to the end of the row it
     /// is nearer. One alone is straight ahead and two are side by side about the middle. More windows
     /// carry on as far round either side, and behind when those are full; if even the full circle has
-    /// no room the row moves out just until it has. They share the middle one of their distances and
-    /// their average height in view. These are real moves: homes change and are saved, and the windows
-    /// spring there.
+    /// no room the row moves out just until it has. The row stays at its height, at head height or not, and its windows
+    /// share that and the middle one of their distances. These are real moves: homes change and are
+    /// saved, and the windows spring there.
     func tileRow(headTransform: simd_float4x4) {
-        stopTurning()
-        // Around where the head will be on the turntable once any swing to the front has ended.
-        let yaw = isAnimatingFocus ? targetYaw : turntableYaw
-        let frame = Self.worldTransform(yaw: yaw, origin: isAnimatingFocus ? targetOrigin : turntableOrigin)
-        let eye = Self.localPoint(Self.eyePoint(from: headTransform), in: frame)
-        let ahead = Self.headForwardAzimuth(from: headTransform) + yaw
+        finishMoves()
+        let eye = localEyePoint(from: headTransform), ahead = Self.headForwardAzimuth(from: headTransform)
+        guard let current = currentRow(eye: eye) else { return }
+        stopTurning(current.agentIDs)
 
-        let row = windows.indices.compactMap { index -> (index: Int, aside: Float, elevation: Float, distance: Float)? in
-            let offset = windows[index].localPosition - eye, angles = HeadSpace.angles(of: offset)
-            guard windows[index].activity == .resting, abs(angles.y) <= Self.tileRowAllowance else { return nil }
-            return (index, Self.shortestAngleDelta(from: ahead, to: angles.x), angles.y, simd_length(offset))
+        let row = windows.indices.filter { current.agentIDs.contains(windows[$0].agentID) }.map { index in
+            let offset = windows[index].localPosition - eye
+            return (index: index, aside: Self.shortestAngleDelta(from: ahead, to: Self.horizontalAzimuth(of: offset)),
+                    distance: hypot(offset.x, offset.z))
         }.sorted { ($0.aside, $0.index) < ($1.aside, $1.index) }
-        guard !row.isEmpty else { return }
 
-        let elevation = row.reduce(0) { $0 + $1.elevation } / Float(row.count)
-        let distances = row.map(\.distance).sorted()
-        var distance = (distances[(row.count - 1) / 2] + distances[row.count / 2]) / 2
-        /// How far round to either side each window reaches at its widest, `distance` from the eye: at
-        /// the corners that tilt toward the user.
+        let rise = current.height - eye.y
+        var distance = Self.median(row.map(\.distance))
+        /// How far round to either side each window reaches at its widest, `distance` from the eye over
+        /// the floor: at the corners that tilt toward the user.
         func reaches(at distance: Float) -> [Float] {
             row.map { item in
                 let half = SIMD2(Float(windows[item.index].size.width), Float(windows[item.index].size.height))
                     / WindowOcclusion.pointsPerMeter / 2
-                return atan2(half.x, distance * cos(elevation) - half.y * abs(sin(elevation)))
+                return atan2(half.x, distance - half.y * abs(sin(atan2(rise, distance))))
             }
         }
         func needed(at distance: Float) -> Float {
             reaches(at: distance).reduce(0) { $0 + 2 * $1 + Self.tileRowGap }
         }
         if needed(at: distance) > 2 * .pi {
-            var near = distance, far = 2 * distance
+            var near = distance, far = max(2 * distance, Self.defaultArcRadius)
             while needed(at: far) > 2 * .pi, far < 1024 { (near, far) = (far, 2 * far) }
             for _ in 0..<24 {
                 let middle = (near + far) / 2
@@ -473,7 +650,7 @@ extension SpatialTurntableController {
 
         var edge = ahead - (needed(at: distance) - Self.tileRowGap) / 2
         for (item, reach) in zip(row, reaches(at: distance)) {
-            let position = eye + HeadSpace.point(at: SIMD2(edge + reach, elevation), distance: distance)
+            let position = SIMD3(eye.x, 0, eye.z) + Self.arcPosition(azimuth: edge + reach, radius: distance, height: current.height)
             edge += 2 * reach + Self.tileRowGap
             windows[item.index].localPosition = position
             Self.aim(&windows[item.index], at: eye)

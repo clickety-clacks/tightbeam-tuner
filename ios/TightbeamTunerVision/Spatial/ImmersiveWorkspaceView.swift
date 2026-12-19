@@ -275,6 +275,7 @@ struct ImmersiveWorkspaceView: View {
             trackingCoordinator.start()
         }
         .onDisappear {
+            turntableController.comeToRest()
             saveChatLayout()
             trackingCoordinator.stop()
             trackingCoordinator.onTwoHandGrab = nil
@@ -314,6 +315,7 @@ struct ImmersiveWorkspaceView: View {
 
     private func setupScene(in content: RealityViewContent) {
         #if DEBUG
+        UITestZoomKeys.indicatorTaps = [:]
         // Turns round the user while a UI test turns the head.
         let content = UITestHeadTurn.Room(content: content)
         #endif
@@ -1097,7 +1099,6 @@ struct ImmersiveWorkspaceView: View {
         guard turntableController.beginCarry(
             agentID: agentID,
             flagSize: flagSize,
-            pointsLeft: rig.indicatorEntities[agentID]?.model.side == .left,
             grabOffset: hand - center,
             hand: hand
         ) else { return }

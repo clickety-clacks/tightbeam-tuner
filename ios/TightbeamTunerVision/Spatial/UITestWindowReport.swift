@@ -4,13 +4,16 @@ import simd
 
 /// Tells a UI test what is open in the Immersive Space, which the simulator does not expose to UI
 /// tests. Launched with `TUNER_UITEST_WINDOW_REPORT` set to an address, the space requests that
-/// address once a second with every open window's center and size, by window key; where the windows
-/// are drawn; the eye and which way it faces (its azimuth); where the agent bar's field is; and for
-/// each off-screen indicator its center, where its point grows from, the point's tip, and the lower
-/// left and upper right corners of its body.
+/// address once a second, or as often as `TUNER_UITEST_WINDOW_REPORT_EVERY` says, with every open
+/// window's center and size, by window key; where the windows are drawn; the rows they are in, lowest
+/// first; whether the turntable moves; the eye and which way it faces (its azimuth); where the agent
+/// bar's field is; and for each off-screen indicator its center, where its point grows from, the
+/// point's tip, and the lower left and upper right corners of its body.
 struct UITestWindowReport {
     static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_REPORT"].flatMap(URL.init(string:))
+    private static let interval = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_REPORT_EVERY"].flatMap(Float.init) ?? 1
     private var untilNext: Float = 0
+    private var time: Float = 0
 
     @MainActor
     mutating func step(
@@ -19,8 +22,9 @@ struct UITestWindowReport {
     ) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
+        time += deltaTime
         guard untilNext <= 0 else { return }
-        untilNext = 1
+        untilNext = Self.interval
         func report(_ place: (SpatialChatWindow) -> SIMD3<Float>) -> [String: [Double]] {
             Dictionary(uniqueKeysWithValues: turntable.windows.map { window in
                 let place = place(window), size = size(window.agentID)
@@ -48,9 +52,15 @@ struct UITestWindowReport {
             "bar": ["bar": [Double(field.x), Double(field.y), Double(field.z)]],
             "eye": ["eye": [Double(eye.x), Double(eye.y), Double(eye.z), Double(facing)]],
         ]
-        let items = values.compactMapValues { try? JSONEncoder().encode($0) }.map {
+        var items = values.compactMapValues { try? JSONEncoder().encode($0) }.map {
             URLQueryItem(name: $0.key, value: String(decoding: $0.value, as: UTF8.self))
         }
+        let rows = turntable.rows(around: turntable.localEyePoint(from: head)).map { $0.agentIDs.sorted().joined(separator: " ") }
+        items += [
+            URLQueryItem(name: "rows", value: rows.joined(separator: ",")),
+            URLQueryItem(name: "moving", value: "\(turntable.isTurntableManipulated)"),
+            URLQueryItem(name: "time", value: "\(time)"),
+        ]
         URLSession.shared.dataTask(with: address.appending(queryItems: items)).resume()
     }
 }

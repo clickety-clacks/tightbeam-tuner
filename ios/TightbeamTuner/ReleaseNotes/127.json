@@ -1,0 +1,57 @@
+{
+  "version": "1.0",
+  "build": 127,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "square.stack.3d.up",
+      "title": "Window rows",
+      "detail": "In Immersive, windows at about the same height now form a row. Move both fists up or down to go from row to row: let go, and the nearest row comes to rest at head height. A weak pull falls back, a stronger one passes one row or more, and past the last row everything bounces back.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "arrow.triangle.2.circlepath",
+      "title": "Each row turns on its own",
+      "detail": "Turning with both fists, or with the rotate buttons, turns only the row at head height. Pushing and pulling still move every row. Tile Row tiles that same row.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "hand.tap",
+      "title": "Tap an indicator to change rows",
+      "detail": "Tapping the indicator of a window in another row brings that row to head height and the window in front of you.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "arrow.up.arrow.down",
+      "title": "Up and down is faster",
+      "detail": "Two fists move the windows up and down a third faster again.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Put windows at two or three heights. Pull up and down weakly, firmly and hard, and say whether it passes as many rows as you expect. Turn one row and check that the others stay. Tap the indicator of a window above or below, and try Tile Row in different rows. If a row settles that you did not mean, please say what you were doing.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only how windows move in Immersive on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
