@@ -41,6 +41,7 @@ final class TurntableWindowEntities {
     func sync(with windows: [SpatialChatWindow], make: (SpatialChatWindow) -> Entity) {
         let open = Set(windows.map(\.agentID))
         for (agentID, container) in containers where !open.contains(agentID) {
+            container.takeOffWebPages()
             container.removeFromParent()
             containers[agentID] = nil
         }
