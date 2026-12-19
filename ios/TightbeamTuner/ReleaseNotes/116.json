@@ -1,0 +1,32 @@
+{
+  "version": "1.0",
+  "build": 116,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "network",
+      "title": "No more SSH",
+      "detail": "Tuner now gets everything from your Chat server. A new device asks only for the Chat server's address; there is no SSH login, host key or device key to set up."
+    },
+    {
+      "symbol": "checkmark.circle",
+      "title": "Already connected? Nothing to do",
+      "detail": "Your connection, agent list, Recent, Replies and unsent messages stay as they were. Your Chat server needs to be up to date; if it isn't, the warning beside Agents says so."
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "After updating, your agents, Recent and Replies should be there as before, and chats should open without asking for anything. On a new device, enter only the Chat server's address in Settings and choose Save and connect."
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and the Chat release that adds each agent's host and plan usage, newer than Chat v0.1.158. With Chat v0.1.158 the agent list, chats and Replies still work, plan usage does not show, and Tuner says that Chat needs updating."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "Tuner needs a newer Chat server than before, and no longer reads the agent list over SSH."
+    }
+  ]
+}
