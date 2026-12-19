@@ -35,7 +35,7 @@ final class VisionReopenUITests: XCTestCase {
                 return PageServer.Response(body: html)
             }
         }
-        server = try await PageServer.start(pages: [:], routes: [
+        let pages: [String: PageServer.Route] = [
             "/chat": page("/chat", UITestChat.page),
             // Goes on to another page by itself, as if a link had been followed.
             "/opened": page("/opened", """
@@ -51,7 +51,8 @@ final class VisionReopenUITests: XCTestCase {
                 }
                 return PageServer.Response(body: "")
             },
-        ])
+        ]
+        server = try await PageServer.start(pages: [:], routes: pages.merging(UITestChat.chatServerRoutes(agentNames: [UITestChat.agentName] + Self.agents)) { $1 })
     }
 
     override func tearDown() async throws {
@@ -167,32 +168,18 @@ final class VisionReopenUITests: XCTestCase {
         let before = try XCTUnwrap(restingReport)
         app.terminate()
 
-        launch(reopening: true, arguments: ["-connection.v1", try connectionWithoutHost()])
-        let field = app.textFields["SSH host"]
+        // The same server, without the Tightbeam user.
+        let incomplete = UITestChat.seededDefaults(chatServer: server.url("").absoluteString, user: "", reopening: true)
+        launch(reopening: true, arguments: Array(incomplete.prefix(2)))
+        let field = app.textFields["Chat server URL"]
         XCTAssertTrue(field.waitForExistence(timeout: 30), "Settings did not open")
         sleep(5)
         XCTAssertTrue(field.exists, "Settings closed by itself")
         XCTAssertTrue(requests.reports.isEmpty, "Immersive opened over Settings")
-        field.tap()
-        field.typeText("127.0.0.1")
         app.buttons["Save and connect"].tap()
-        // Nothing answers at the test's address. With the connection complete, Settings can be closed.
-        let cancel = app.buttons["Cancel"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: 30), "The connection is still incomplete")
-        cancel.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 30), "Settings did not close once connected")
         XCTAssertTrue(waitFor(timeout: 40) { self.restingReport != nil }, "Tuner did not go back into Immersive")
         XCTAssertEqual(restingReport.map { Set($0.keys) }, Set(before.keys))
-    }
-
-    /// The seeded connection with its SSH host left out, as a launch argument.
-    private func connectionWithoutHost() throws -> String {
-        let arguments = UITestChat.seededDefaults()
-        let seeded = arguments[try XCTUnwrap(arguments.firstIndex(of: "-connection.v1")) + 1]
-        let digits = Array(seeded.filter(\.isHexDigit))
-        let data = Data(stride(from: 0, to: digits.count, by: 2).compactMap { UInt8(String(digits[$0...$0 + 1]), radix: 16) })
-        var connection = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        connection["sshHost"] = ""
-        return "<" + (try JSONSerialization.data(withJSONObject: connection)).map { String(format: "%02x", $0) }.joined() + ">"
     }
 
     /// The window outside comes back with its chat or page, also after it was closed.

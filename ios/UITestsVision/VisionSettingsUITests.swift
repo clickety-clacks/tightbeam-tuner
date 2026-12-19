@@ -61,7 +61,7 @@ final class VisionSettingsUITests: XCTestCase {
 
     private static let settings = "settings"
     private static let message = "Message"
-    private static let host = "SSH host"
+    private static let host = "Chat server URL"
     private static let search = "Search agents or URL"
     /// Typed in the search field, this leaves Immersive.
     private static let leaving = "leave"

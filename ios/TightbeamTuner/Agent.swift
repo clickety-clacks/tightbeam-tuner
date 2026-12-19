@@ -1,7 +1,31 @@
 import Foundation
 
+/// The Chat server's agent list. It holds only active agents.
 struct Roster: Decodable {
-    let sessions: [Agent]
+    let agents: [Agent]
+    /// Whether it lacks what newer Chat servers say of each agent: its host and the account it is pinned to.
+    let isFromOlderChat: Bool
+
+    private enum CodingKeys: String, CodingKey { case agents }
+    private struct Host: Decodable {
+        let isGiven: Bool
+        private enum CodingKeys: String, CodingKey { case host }
+        init(from decoder: Decoder) throws { isGiven = try decoder.container(keyedBy: CodingKeys.self).contains(.host) }
+    }
+
+    private struct Row: Decodable {
+        let sessionKey, displayName: String
+        let parent, archetype, harness, host, model, effort, pinnedAccountId: String?
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        isFromOlderChat = try values.decode([Host].self, forKey: .agents).contains { !$0.isGiven }
+        agents = try values.decode([Row].self, forKey: .agents).map {
+            Agent(id: $0.sessionKey, name: $0.displayName, state: "active", parent: $0.parent, archetype: $0.archetype,
+                  harness: $0.harness, host: $0.host, model: $0.model, effort: $0.effort, pinnedAccountID: $0.pinnedAccountId)
+        }
+    }
 }
 
 struct Agent: Codable, Identifiable, Hashable, Sendable {
@@ -68,6 +92,20 @@ struct Agent: Codable, Identifiable, Hashable, Sendable {
         case effort
         case account
         case thinkingLevel
+    }
+
+    init(id: String, name: String, state: String, parent: String?, archetype: String?, harness: String?,
+         host: String?, model: String?, effort: String?, pinnedAccountID: String?) {
+        self.id = id
+        self.name = name
+        self.state = state
+        self.parent = parent
+        self.archetype = archetype
+        self.harness = harness
+        self.host = host
+        self.model = model
+        self.effort = effort
+        self.pinnedAccountID = pinnedAccountID
     }
 
     init(from decoder: Decoder) throws {

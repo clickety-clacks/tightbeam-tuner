@@ -12,17 +12,13 @@ enum UITestChat {
     /// cached agents in place. `agentDetails` adds fields to each agent in turn. Nothing is open,
     /// whatever an earlier test left open, unless `reopening` asks for what was open at the last quit.
     static func seededDefaults(
-        extraAgentNames: [String] = [], agentDetails: [[String: String]] = [], reopening: Bool = false
+        chatServer: String = "https://chat.invalid", extraAgentNames: [String] = [],
+        agentDetails: [[String: String]] = [], user: String = "tester", reopening: Bool = false
     ) -> [String] {
         let connection: [String: Any] = [
-            "chatServer": "https://chat.invalid",
+            "chatServer": chatServer,
             "gateway": "http://127.0.0.1:9",
-            "sshHost": "127.0.0.1",
-            "sshPort": 9,
-            "sshUser": "tester",
-            "sshHostKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAXWEZVxTQJMZqTghRBFjxylNJgpZQtySyEepJnZcjsn uitest",
-            "tightbeamPath": "tightbeam",
-            "tightbeamUser": "tester",
+            "tightbeamUser": user,
         ]
         let roster: [String: Any] = [
             "schemaVersion": 1,
@@ -44,6 +40,21 @@ enum UITestChat {
             // Each test starts with empty message fields.
             "-composerDrafts", plistData([String: String]()),
         ] + (reopening ? [] : ["-openEnvironment.v1", ""])
+    }
+
+    /// What a Chat server answers Tuner: how it is set up, and its agents, named as in `seededDefaults`.
+    static func chatServerRoutes(agentNames: [String] = [agentName]) -> [String: PageServer.Route] {
+        let agents = agentNames.enumerated().map { index, name in
+            ["sessionKey": index == 0 ? "s_uitest" : "s_uitest\(index + 1)", "displayName": name, "archetype": "generic", "host": "one"]
+        }
+        func route(_ answer: [String: Any]) -> PageServer.Route {
+            let body = String(decoding: try! JSONSerialization.data(withJSONObject: answer), as: UTF8.self)
+            return { _ in PageServer.Response(body: body) }
+        }
+        return [
+            "/chat-config.json": route(["gateway": "http://127.0.0.1:9", "sessionKey": "s_uitest", "principalKey": "tester"]),
+            "/__chat/api/tuner/roster": route(["agents": agents, "incompleteCount": 0]),
+        ]
     }
 
     static let style = """
@@ -81,8 +92,10 @@ final class PageServer: @unchecked Sendable {
     struct Request: Sendable {
         let path: String
         let query: [String: String]
+        /// By lowercased name.
+        let headers: [String: String]
         /// The request's `Cookie` header, or "" when the browser sent none.
-        let cookie: String
+        var cookie: String { headers["cookie"] ?? "" }
     }
 
     struct Response: Sendable {
@@ -162,12 +175,15 @@ final class PageServer: @unchecked Sendable {
             let path = components?.path ?? target
             var query: [String: String] = [:]
             for item in components?.queryItems ?? [] { query[item.name] = item.value ?? "" }
-            let cookie = lines.first { $0.lowercased().hasPrefix("cookie:") }
-                .map { String($0.dropFirst("cookie:".count)).trimmingCharacters(in: .whitespaces) } ?? ""
+            var headers: [String: String] = [:]
+            for line in lines.dropFirst().prefix(while: { !$0.isEmpty }) {
+                let parts = line.split(separator: ":", maxSplits: 1)
+                if parts.count == 2 { headers[parts[0].lowercased()] = parts[1].trimmingCharacters(in: .whitespaces) }
+            }
 
             let response: Response
             if let route = routes[path] {
-                response = route(Request(path: path, query: query, cookie: cookie))
+                response = route(Request(path: path, query: query, headers: headers))
             } else if let page = pages[path] {
                 response = Response(body: page)
             } else {
