@@ -274,6 +274,7 @@ struct ImmersiveWorkspaceView: View {
             trackingCoordinator.start()
         }
         .onDisappear {
+            turntableController.comeToRest()
             saveChatLayout()
             trackingCoordinator.stop()
             trackingCoordinator.onTwoHandGrab = nil

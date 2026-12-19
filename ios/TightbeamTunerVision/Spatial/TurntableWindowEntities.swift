@@ -55,7 +55,6 @@ final class TurntableWindowEntities {
     /// Poses the root and every window's container as the controller has them now.
     func apply(_ controller: SpatialTurntableController) {
         root.position = controller.turntableOrigin
-        root.orientation = simd_quatf(angle: controller.turntableYaw, axis: SIMD3<Float>(0, 1, 0))
         for window in controller.windows {
             guard let container = containers[window.agentID] else { continue }
             // Where the layout model draws it, on its spring; where it is is its own business.

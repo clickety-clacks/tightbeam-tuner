@@ -399,27 +399,28 @@ final class VisionSpatialTests: XCTestCase {
         let head = makeHeadTransform(position: SIMD3(0.2, 1.4, -0.1))
         let headPoint = SIMD3<Float>(0.2, 1.4, -0.1)
         controller.arrangeAroundHead(agentIDs: ["a", "b", "c"], headTransform: head)
-        let startYaw = controller.turntableYaw
+        let startBearing = controller.bearing("a", from: head)
+        func turned() -> Float { startBearing - controller.bearing("a", from: head) }
         let startDistances = controller.windows.map { simd_distance(controller.worldPosition(for: $0), headPoint) }
 
         // The fists jump a quarter turn and twice as far apart: nothing moves until the spring steps,
         // then the turntable swings after them.
         controller.beginTwoHandGrab(headTransform: head)
         controller.updateTwoHandGrab(rotation: 0.5, separationScale: 2, headTransform: head)
-        XCTAssertEqual(controller.turntableYaw, startYaw)
+        XCTAssertEqual(turned(), 0)
         controller.step(deltaTime: 1.0 / 90)
-        XCTAssertGreaterThan(controller.turntableYaw - startYaw, 0)
-        XCTAssertLessThan(controller.turntableYaw - startYaw, 0.05, "the turntable lags the fists")
+        XCTAssertGreaterThan(turned(), 0)
+        XCTAssertLessThan(turned(), 0.05, "the turntable lags the fists")
 
         // It overshoots only slightly, as the search field's spring does, then settles on the fists.
         var most: Float = 0
         for _ in 0..<270 {
             controller.step(deltaTime: 1.0 / 90)
-            most = max(most, controller.turntableYaw - startYaw)
+            most = max(most, turned())
         }
         XCTAssertGreaterThan(most, 0.5)
         XCTAssertLessThan(most, 0.5 * 1.08)
-        XCTAssertEqual(controller.turntableYaw - startYaw, 0.5, accuracy: 1e-4)
+        XCTAssertEqual(turned(), 0.5, accuracy: 1e-4)
         // Every window moved with it: twice as far from the head, turned about it together.
         for (window, distance) in zip(controller.windows, startDistances) {
             XCTAssertEqual(simd_distance(controller.worldPosition(for: window), headPoint), distance * 2, accuracy: 1e-3)
@@ -434,7 +435,7 @@ final class VisionSpatialTests: XCTestCase {
             c.updateTwoHandGrab(rotation: 0.5, separationScale: 1, headTransform: head)
             for _ in 0..<9 { c.step(deltaTime: 1.0 / 90) }
         }
-        XCTAssertGreaterThan(tight.turntableYaw, loose.turntableYaw)
+        XCTAssertLessThan(tight.bearing("a", from: head), loose.bearing("a", from: head))
     }
 
     @MainActor
@@ -444,11 +445,13 @@ final class VisionSpatialTests: XCTestCase {
         let headPoint = SIMD3<Float>(0.2, 1.4, -0.1)
         controller.arrangeAroundHead(agentIDs: ["a", "b"], headTransform: head)
         let startDistances = controller.windows.map { simd_distance(controller.worldPosition(for: $0), headPoint) }
+        let startBearing = controller.bearing("a", from: head)
+        func turned() -> Float { startBearing - controller.bearing("a", from: head) }
         controller.beginTwoHandGrab(headTransform: head)
         // The fists turn steadily and spread; the turntable follows a little behind.
         turnFists(controller, head: head, speed: 1.5, seconds: 0.6, scale: 1.4)
-        XCTAssertLessThan(controller.turntableYaw, 1.5 * 0.6, "still behind the fists")
-        let yawAtRelease = controller.turntableYaw
+        XCTAssertLessThan(turned(), 1.5 * 0.6, "still behind the fists")
+        let yawAtRelease = turned()
         let positionsAtRelease = controller.windows.map { controller.worldPosition(for: $0) }
 
         controller.endTwoHandGrab()
@@ -456,10 +459,10 @@ final class VisionSpatialTests: XCTestCase {
         // The coast takes over at the spring's own speed, which had caught up with the fists'.
         XCTAssertEqual(controller.coastAngularVelocity, 1.5, accuracy: 0.05)
         // Nothing jumps at the hand-off.
-        XCTAssertEqual(controller.turntableYaw, yawAtRelease)
+        XCTAssertEqual(turned(), yawAtRelease)
         XCTAssertEqual(controller.windows.map { controller.worldPosition(for: $0) }, positionsAtRelease)
         controller.step(deltaTime: 1.0 / 90)
-        XCTAssertEqual(controller.turntableYaw - yawAtRelease, controller.coastAngularVelocity / 90, accuracy: 0.003)
+        XCTAssertEqual(turned() - yawAtRelease, controller.coastAngularVelocity / 90, accuracy: 0.003)
 
         // Speed falls by iOS's 0.998 per millisecond until it rests.
         let releaseSpeed = controller.coastAngularVelocity
@@ -476,10 +479,10 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertEqual(controller.coastAngularVelocity, 0, "the coast comes to rest")
         XCTAssertLessThan(seconds, 5)
         // A coast covers about half a second's worth of its release speed, in the turn's direction.
-        XCTAssertEqual(controller.turntableYaw - yawAtRelease, 0.75, accuracy: 0.05)
+        XCTAssertEqual(turned() - yawAtRelease, 0.75, accuracy: 0.05)
         // The push had all but caught up with the still spread, so it hardly coasts, and the
         // windows kept moving together.
-        XCTAssertEqual(controller.coast, .zero)
+        XCTAssertFalse(controller.isTurntableManipulated)
         let scales = zip(controller.windows, startDistances).map { simd_distance(controller.worldPosition(for: $0), headPoint) / $1 }
         for scale in scales {
             XCTAssertEqual(scale, 1.4, accuracy: 0.02)
@@ -492,14 +495,15 @@ final class VisionSpatialTests: XCTestCase {
         let controller = SpatialTurntableController()
         let head = makeHeadTransform(position: SIMD3(0, 1.4, 0))
         controller.arrangeAroundHead(agentIDs: ["a"], headTransform: head)
+        func bearing() -> Float { controller.bearing("a", from: head) }
         controller.beginTwoHandGrab(headTransform: head)
         turnFists(controller, head: head, speed: 1, seconds: 0.4)
         settle(controller, seconds: 2) // the fists hold still and the turntable catches up
-        let held = controller.turntableYaw
+        let held = bearing()
         controller.endTwoHandGrab()
         XCTAssertEqual(controller.coastAngularVelocity, 0)
         settle(controller, seconds: 1)
-        XCTAssertEqual(controller.turntableYaw, held)
+        XCTAssertEqual(bearing(), held)
     }
 
     @MainActor
@@ -507,6 +511,7 @@ final class VisionSpatialTests: XCTestCase {
         let controller = SpatialTurntableController()
         let head = makeHeadTransform(position: SIMD3(0, 1.4, 0))
         controller.arrangeAroundHead(agentIDs: ["a"], headTransform: head)
+        func bearing() -> Float { controller.bearing("a", from: head) }
         controller.beginTwoHandGrab(headTransform: head)
         turnFists(controller, head: head, speed: -2, seconds: 0.4)
         controller.endTwoHandGrab()
@@ -514,13 +519,13 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertNotEqual(controller.coastAngularVelocity, 0)
         controller.beginTwoHandGrab(headTransform: head)
         XCTAssertEqual(controller.coastAngularVelocity, 0)
-        let caught = controller.turntableYaw
+        let caught = bearing()
         controller.step(deltaTime: 0.05)
-        XCTAssertEqual(controller.turntableYaw, caught)
+        XCTAssertEqual(bearing(), caught)
         // Letting go with still fists leaves it there.
         controller.endTwoHandGrab()
         controller.step(deltaTime: 0.05)
-        XCTAssertEqual(controller.turntableYaw, caught)
+        XCTAssertEqual(bearing(), caught)
 
         // A tap on an edge indicator, or a rotate button, takes over from a coast too.
         controller.beginTwoHandGrab(headTransform: head)
@@ -622,7 +627,7 @@ final class VisionSpatialTests: XCTestCase {
         // Rotating turntable by +90 deg swings alpha's world position rigidly around Y.
         controller.applyManualTurntableDelta(.pi / 2.0)
         settle(controller)
-        let rotatedWorld = controller.worldPosition(for: alpha)
+        let rotatedWorld = controller.worldPosition(for: try XCTUnwrap(controller.window(for: "alpha")))
         // R_y(+pi/2) maps (x, y, z) -> (z, y, -x).
         XCTAssertEqual(rotatedWorld.x, customPos.z, accuracy: 0.002)
         XCTAssertEqual(rotatedWorld.y, customPos.y, accuracy: 0.002)
@@ -634,7 +639,7 @@ final class VisionSpatialTests: XCTestCase {
         let controller = SpatialTurntableController()
         controller.arrangeAroundHead(agentIDs: ["target"], headTransform: matrix_identity_float4x4)
 
-        // Place target at -170 degrees local azimuth while turntable is currently at +170 degrees.
+        // Place target at -170 degrees azimuth while the user looks to +170 degrees.
         let targetAzimuth: Float = -170.0 * .pi / 180.0
         let pos = SpatialTurntableController.arcPosition(
             azimuth: targetAzimuth,
@@ -642,10 +647,9 @@ final class VisionSpatialTests: XCTestCase {
             height: 1.35
         )
         controller.moveWindow(agentID: "target", toLocalPosition: pos, headTransform: makeHeadTransform(position: SIMD3(0, 1.35, 0)))
-        controller.turntableYaw = 170.0 * .pi / 180.0
-        controller.targetYaw = controller.turntableYaw
 
-        let delta = try XCTUnwrap(controller.focusWindow(agentID: "target"))
+        let lookingBack = makeHeadTransform(position: SIMD3(0, 1.35, 0), yawRadians: -170.0 * .pi / 180.0)
+        let delta = try XCTUnwrap(controller.focusWindow(agentID: "target", headTransform: lookingBack))
         // Shortest delta from +170° to -170° is +20° (not -340°).
         XCTAssertEqual(delta, 20.0 * .pi / 180.0, accuracy: 0.002)
 
@@ -654,11 +658,7 @@ final class VisionSpatialTests: XCTestCase {
             controller.step(deltaTime: 1.0 / 60.0)
         }
         XCTAssertFalse(controller.isAnimatingFocus)
-
-        let window = try XCTUnwrap(controller.window(for: "target"))
-        let worldPos = controller.worldPosition(for: window)
-        XCTAssertEqual(worldPos.x, 0, accuracy: 0.01)
-        XCTAssertEqual(worldPos.z, -1.55, accuracy: 0.01)
+        XCTAssertEqual(controller.bearing("target", from: lookingBack), 170.0 * .pi / 180.0, accuracy: 0.002)
 
         // Now turn user head 90 degrees to the right (looking toward +X, yaw = -pi/2) and re-focus.
         let headLookingRight = makeHeadTransform(position: SIMD3<Float>(0, 1.35, 0), yawRadians: -.pi / 2.0)
@@ -666,7 +666,7 @@ final class VisionSpatialTests: XCTestCase {
         for _ in 0..<180 {
             controller.step(deltaTime: 1.0 / 60.0)
         }
-        let worldForRightGaze = controller.worldPosition(for: window)
+        let worldForRightGaze = controller.worldPosition(for: try XCTUnwrap(controller.window(for: "target")))
         XCTAssertEqual(worldForRightGaze.x, 1.55, accuracy: 0.01)
         XCTAssertEqual(worldForRightGaze.z, 0, accuracy: 0.01)
     }
@@ -751,8 +751,7 @@ final class VisionSpatialTests: XCTestCase {
         _ controller: SpatialTurntableController, _ agentID: String, eye: SIMD3<Float>
     ) throws -> (yaw: Float, pitch: Float, roll: Float) {
         let window = try XCTUnwrap(controller.window(for: agentID))
-        let rotation = simd_quatf(angle: controller.turntableYaw, axis: SIMD3(0, 1, 0))
-            * SpatialTurntableController.orientation(of: window)
+        let rotation = SpatialTurntableController.orientation(of: window)
         let normal = rotation.act(SIMD3(0, 0, 1))
         let toEye = simd_normalize(eye - controller.worldPosition(for: window))
         let yaw = SpatialTurntableController.shortestAngleDelta(from: atan2(toEye.x, toEye.z), to: atan2(normal.x, normal.z))
@@ -821,10 +820,9 @@ final class VisionSpatialTests: XCTestCase {
         let tilted = head * simd_float4x4(simd_quatf(angle: -0.35, axis: SIMD3(1, 0, 0)))
         controller.syncOpenWindows(agentIDs: ["a", "new"], headTransform: tilted)
         // Asking for it in front as it opens, as opening does, does not move it or the turntable.
-        let yaw = controller.turntableYaw
         controller.focusWindow(agentID: "new", headTransform: tilted)
+        XCTAssertFalse(controller.isTurntableManipulated)
         settle(controller)
-        XCTAssertEqual(controller.turntableYaw, yaw)
         let window = try XCTUnwrap(controller.window(for: "new"))
         let inHead = tilted.inverse * SIMD4(controller.worldPosition(for: window), 1)
         XCTAssertEqual(simd_distance(SIMD3(inHead.x, inHead.y, inHead.z), SIMD3(0, 0, -SpatialTurntableController.defaultArcRadius)), 0, accuracy: 1e-3)

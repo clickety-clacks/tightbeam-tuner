@@ -76,7 +76,7 @@ final class VisionWindowStateTests: XCTestCase {
     }
 
     /// Once nothing holds them, every window is resting, goes where it is dragged and stays
-    /// there, and turns with the turntable, in the model and in the scene.
+    /// there, and turns with its row, in the model and in the scene.
     private func assertAllRestingDraggableAndTurning(
         _ controller: SpatialTurntableController, _ entities: TurntableWindowEntities, head: simd_float4x4,
         file: StaticString = #filePath, line: UInt = #line
@@ -105,15 +105,21 @@ final class VisionWindowStateTests: XCTestCase {
             ($0.agentID, controller.worldPosition(for: controller.drawnWindow($0)))
         })
         let angle: Float = 0.4
+        // Only the row at head height turns.
+        let turning = controller.currentRow(eye: controller.localEyePoint(from: head))?.agentIDs ?? []
+        XCTAssertEqual(turning.isEmpty, controller.windows.isEmpty, file: file, line: line)
         controller.applyManualTurntableDelta(angle, headTransform: head)
         settle(controller, head: head)
         entities.apply(controller)
         let pivot = SIMD3<Float>(head.columns.3.x, 0, head.columns.3.z)
         let turn = simd_quatf(angle: angle, axis: SIMD3(0, 1, 0))
         for window in controller.windows {
+            let turn = turning.contains(window.agentID) ? turn : simd_quatf(angle: 0, axis: SIMD3(0, 1, 0))
             let expected = pivot + turn.act(try XCTUnwrap(before[window.agentID]) - pivot)
             XCTAssertEqual(simd_distance(controller.worldPosition(for: window), expected), 0, accuracy: 1e-4,
-                           "\(window.agentID) did not turn with the turntable", file: file, line: line)
+                           "\(window.agentID) did not turn with its row", file: file, line: line)
+            // Windows of two rows may cover each other differently now, and peek elsewhere.
+            guard turning.count == controller.windows.count else { continue }
             let container = try XCTUnwrap(entities.containers[window.agentID])
             let expectedDrawn = pivot + turn.act(try XCTUnwrap(drawnBefore[window.agentID]) - pivot)
             XCTAssertEqual(simd_distance(container.position(relativeTo: nil), expectedDrawn), 0, accuracy: 2e-3,
@@ -189,6 +195,10 @@ final class VisionWindowStateTests: XCTestCase {
         XCTAssertFalse(controller.isHoldingWindowByHand, "a carried window does not hold off the fists")
         controller.beginTwoHandGrab(headTransform: startHead)
         let before = try world(controller, "a")
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 1, headTransform: startHead)
+        settle(controller, seconds: 1, head: startHead)
+        XCTAssertEqual(controller.window(for: "a")?.activity, .resting)
+        XCTAssertEqual(simd_distance(try world(controller, "a"), before), 0, accuracy: 1e-3, "put down where it is")
         controller.updateTwoHandGrab(rotation: 0.6, separationScale: 1, headTransform: startHead)
         settle(controller, head: startHead)
         controller.endTwoHandGrab()

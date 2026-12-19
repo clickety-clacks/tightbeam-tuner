@@ -195,8 +195,7 @@ extension SpatialTurntableController {
     func drawnOrientation(_ window: SpatialChatWindow) -> simd_quatf {
         let own = Self.orientation(of: drawnWindow(window))
         guard let carry = window.activity.carry, let indicator = indicators.worldPose(of: window.agentID) else { return own }
-        let turntable = simd_quatf(angle: turntableYaw, axis: SIMD3(0, 1, 0))
-        return turntable.inverse * simd_slerp(indicator.orientation, turntable * own, carry.morph.progress)
+        return simd_slerp(indicator.orientation, own, carry.morph.progress)
     }
 
     func isPoppingIn(_ agentID: String) -> Bool { drawn[agentID].map { $0.appearance != .one } ?? false }
@@ -400,13 +399,13 @@ extension SpatialTurntableController {
     /// meet behind the user, the turntable grows: every resting window but the new one, which stays
     /// where it opened, moves out from the eye in proportion, just enough for the sweep to fit.
     /// These are real moves: homes change and are saved.
-    /// Measured from where the head will be once any swing to the front has ended.
+    /// Anything still on its way somewhere is taken to be there already, and springs on there.
     func makeRoomForOpenedWindows() {
         guard !newlyOpenedAgentIDs.isEmpty else { return }
         let opened = newlyOpenedAgentIDs
         newlyOpenedAgentIDs = []
-        let frame = isAnimatingFocus ? Self.worldTransform(yaw: targetYaw, origin: targetOrigin) : turntableWorldTransform
-        let eye = Self.localPoint(Self.eyePoint(from: latestHeadTransform), in: frame)
+        finishMoves(staying: opened)
+        let eye = localEyePoint(from: latestHeadTransform)
         for agentID in windows.map(\.agentID) where opened.contains(agentID) {
             makeRoom(for: agentID, eye: eye)
         }
@@ -615,14 +614,10 @@ extension SpatialTurntableController {
     /// share that and the middle one of their distances. These are real moves: homes change and are
     /// saved, and the windows spring there.
     func tileRow(headTransform: simd_float4x4) {
-        stopTurning()
-        finishPaging()
-        // Around where the head will be on the turntable once any swing to the front has ended.
-        let yaw = isAnimatingFocus ? targetYaw : turntableYaw
-        let frame = Self.worldTransform(yaw: yaw, origin: isAnimatingFocus ? targetOrigin : turntableOrigin)
-        let eye = Self.localPoint(Self.eyePoint(from: headTransform), in: frame)
-        let ahead = Self.headForwardAzimuth(from: headTransform) + yaw
+        finishMoves()
+        let eye = localEyePoint(from: headTransform), ahead = Self.headForwardAzimuth(from: headTransform)
         guard let current = currentRow(eye: eye) else { return }
+        stopTurning(current.agentIDs)
 
         let row = windows.indices.filter { current.agentIDs.contains(windows[$0].agentID) }.map { index in
             let offset = windows[index].localPosition - eye
