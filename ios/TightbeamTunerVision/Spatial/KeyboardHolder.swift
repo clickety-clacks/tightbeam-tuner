@@ -40,10 +40,11 @@ final class KeyboardHolder {
         guard let last = Self.currentField, last.window != nil else { return take() }
         let ended = last is UITextField ? UITextField.textDidEndEditingNotification : UITextView.textDidEndEditingNotification
         closing = NotificationCenter.default.addObserver(forName: ended, object: last, queue: .main) { [weak self, weak last] _ in
-            MainActor.assumeIsolated {
-                self?.stopWaiting()
-                // Still in a window, it ended because another field was chosen.
-                if last?.window == nil { self?.take() }
+            MainActor.assumeIsolated { self?.stopWaiting() }
+            // It ends as it is being taken out of its window, so look once that is done. Still in a
+            // window, it ended because another field was chosen.
+            Task { @MainActor in
+                if last?.window == nil, Self.currentField?.window == nil { self?.take() }
             }
         }
     }

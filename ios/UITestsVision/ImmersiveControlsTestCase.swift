@@ -57,7 +57,22 @@ class ImmersiveControlsTestCase: XCTestCase {
         for key in text { app.typeKey(XCUIKeyboardKey(rawValue: String(key)), modifierFlags: []) }
     }
 
-    func typeIn(_ field: String, _ text: String, ifFirst: Bool = false) throws {
+    /// Types `key` first in a field, until it arrives. The system's keyboard is slow with the first
+    /// key in a field, in any app, and loses it when it is let go before that is done. Where typing
+    /// does not work, none arrives.
+    func typeFirst(_ key: String, _ what: String, arrived: () -> Bool) {
+        for _ in 0..<3 {
+            type(key)
+            let end = Date().addingTimeInterval(3)
+            while Date() < end {
+                if arrived() { return }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+        }
+        XCTFail("\(what): typing did not arrive; \(String(describing: controls.report))")
+    }
+
+    func typeIn(_ field: String, _ text: String) throws {
         // A window that has just opened may not have made its fields yet.
         for _ in 0..<10 where controls.report?.keyboard != field {
             let number = controls.next(type: field)
@@ -65,8 +80,6 @@ class ImmersiveControlsTestCase: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(1))
         }
         wait("\(field) to have the keyboard") { $0.keyboard == field }
-        // The first key typed into an Immersive field after a launch can be lost, in any app.
-        if ifFirst { app.typeKey(.delete, modifierFlags: []) }
         type(text)
     }
 

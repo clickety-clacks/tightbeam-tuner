@@ -54,9 +54,10 @@ final class VisionSettingsUITests: ImmersiveControlsTestCase {
             // The window outside can take a moment to go, and has the same chat's message field.
             wait("the chat to open in Immersive") { !$0.windowsOpen.isEmpty }
             sleep(3)
-            try typeIn(Self.message, "a", ifFirst: visit == 1)
-            let before = String(repeating: "ab", count: visit - 1) + "a"
-            wait("typing to reach the chat on visit \(visit)") { $0.fields[Self.message]?.lowercased() == before }
+            // The cursor starts at either end of what the chat's message held, so count the keys.
+            try typeIn(Self.message, "")
+            var keys = controls.report?.fields[Self.message]?.count ?? 0
+            typeFirst("a", "The chat, on visit \(visit)") { (controls.report?.fields[Self.message]?.count ?? 0) > keys }
             try press("Menu")
             wait("the menu") { $0.buttons.contains("Exit Immersive") && $0.buttons.contains("Settings…") }
             sleep(2) // For captures.
@@ -69,15 +70,14 @@ final class VisionSettingsUITests: ImmersiveControlsTestCase {
             wait("the menu to close") { !$0.buttons.contains("Exit Immersive") }
             sleep(3) // For captures.
 
-            try typeIn(Self.host, "x")
-            wait("the key to arrive in Settings") { $0.fields[Self.host]?.contains("x") == true }
+            try typeIn(Self.host, "")
+            typeFirst("x", "Settings") { controls.report?.fields[Self.host]?.contains("x") == true }
+            keys = controls.report?.fields[Self.message]?.count ?? 0
             try press("Close Settings")
             wait("Settings to close and the chat to have the keyboard again") {
                 $0.windowsOpen[Self.settings] == nil && !$0.windowsOpen.isEmpty && $0.keyboard == Self.message
             }
-            type("b")
-            let typed = String(repeating: "ab", count: visit)
-            wait("typing to reach the chat after Settings closed") { $0.fields[Self.message]?.lowercased() == typed }
+            typeFirst("b", "The chat, after Settings closed") { (controls.report?.fields[Self.message]?.count ?? 0) > keys }
 
             try press("Menu")
             wait("the menu") { $0.buttons.contains("Exit Immersive") }

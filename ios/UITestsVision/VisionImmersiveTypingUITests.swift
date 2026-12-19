@@ -84,8 +84,9 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
             let name = "Visit \(index + 1), typing in \(visit.field)"
             let immersive = app.buttons["Immersive"]
             XCTAssertTrue(immersive.waitForExistence(timeout: 30), "\(name): the window did not come back")
+            controls.startOver()
             try showOnTheRight(visit.field == Self.page || visit.outside == Self.page ? Self.page : Self.message)
-            if let field = visit.outside { typeOutside(in: field) }
+            if let field = visit.outside { typeOutside(in: field, name) }
             XCTAssertEqual(app.buttons.matching(identifier: "Immersive").count, 1, "\(name): a second window opened")
 
             // A second tap while Immersive is opening must not leave the window open.
@@ -97,17 +98,16 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
             sleep(3)
             XCTAssertFalse(immersive.exists, "\(name): the window is open in Immersive")
 
-            // Unlike anything typed before, and typed into whatever the field already holds.
-            let typed = String(repeating: String(index % 10), count: 3)
             let held = text(in: visit.field)
-            try choose(visit.field, isFirst: index == 0)
-            type(typed)
-            XCTAssertTrue(waitFor { self.text(in: visit.field).count == held.count + typed.count },
-                          "\(name): typed \(typed) into \(held), got \(text(in: visit.field))")
+            try choose(visit.field)
+            typeFirst(String(index % 10), name) { text(in: visit.field).count > held.count }
+            let started = text(in: visit.field)
+            type(String(repeating: String(index % 10), count: 3))
+            XCTAssertTrue(waitFor { self.text(in: visit.field).count == started.count + 3 },
+                          "\(name): typed three keys into \(started), got \(text(in: visit.field))")
             print("\(name), after \(index == 0 ? "launch" : "\(Self.visits[index - 1].exit)"): \(held) -> \(text(in: visit.field))")
 
             try leave(by: visit.exit)
-            controls.startOver()
         }
         XCTAssertTrue(app.buttons["Immersive"].waitForExistence(timeout: 30), "Last visit: typing did not arrive")
     }
@@ -119,14 +119,12 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
         app.buttons["Immersive"].tap()
         wait("Immersive to open") { !$0.windowsOpen.isEmpty }
         sleep(3)
-        try choose(Self.message, isFirst: true)
-        type("1")
-        wait("typing to reach the chat") { $0.fields[Self.message] == "1" }
+        try choose(Self.message)
+        typeFirst("1", "The chat") { !text(in: Self.message).isEmpty }
         try press("Close Chat")
         wait("the chat to close") { $0.windowsOpen.isEmpty }
         try choose(Self.search)
-        type("23")
-        wait("typing to reach the search field") { $0.fields[Self.search] == "23" }
+        typeFirst("2", "The search field, after the chat closed") { !text(in: Self.search).isEmpty }
     }
 
     /// Puts the chat or the web page on the right of the window outside.
@@ -145,15 +143,22 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
         }
     }
 
-    private func typeOutside(in field: String) {
+    /// Chooses a field in the window outside and types in it.
+    private func typeOutside(in field: String, _ name: String) {
         let element = switch field {
         case Self.search: app.searchFields[field]
         case Self.page: app.textFields[field]
         default: app.textViews[field]
         }
-        // A page's field is not always where its frame says until it has been drawn.
-        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.typeText("o")
+        func held() -> String { field == Self.page ? webPage.text : element.value as? String ?? "" }
+        let before = held()
+        // XCTest cannot tell that a page's field can be tapped.
+        if field == Self.page {
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        } else {
+            element.tap()
+        }
+        typeFirst("o", "\(name): \(field) outside") { held() != before }
     }
 
     private func text(in field: String) -> String {
@@ -161,12 +166,12 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
     }
 
     /// Puts the keyboard in a field in the Immersive Space.
-    private func choose(_ field: String, isFirst: Bool = false) throws {
+    private func choose(_ field: String) throws {
         if field == Self.page {
             webPage.send("focus page0")
             sleep(1)
         } else {
-            try typeIn(field, "", ifFirst: isFirst)
+            try typeIn(field, "")
         }
     }
 

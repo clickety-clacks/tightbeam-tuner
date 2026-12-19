@@ -49,26 +49,41 @@ private struct VisionMainSceneView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var scenePhase
 
+    /// The system brought this window back during a visit, which closes it again. It shows nothing
+    /// meanwhile: a web page is in one place at a time, and would leave its panel in the space for good.
+    @State private var cameBackDuringVisit: Bool
+
+    init(model: VisionAppModel) {
+        self.model = model
+        _cameBackDuringVisit = State(initialValue: model.isWindowClosedForImmersive)
+    }
+
     var body: some View {
-        VisionMainWindow(model: model, onEnterImmersive: { enterImmersive() }, onSheetClosed: windowAppeared)
-            .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
-            .onChange(of: scenePhase, initial: true) { _, phase in
-                if phase == .active { windowAppeared() }
+        ZStack {
+            if cameBackDuringVisit, model.isWindowClosedForImmersive {
+                Color.clear
+            } else {
+                VisionMainWindow(model: model, onEnterImmersive: { enterImmersive() }, onSheetClosed: windowAppeared)
             }
-            #if DEBUG
-            // UI tests cannot reach the close button, which the system draws outside the window, and
-            // `dismissWindow` leaves an app's only window open.
-            .overlay(alignment: .bottomTrailing) {
-                if ProcessInfo.processInfo.environment["TUNER_UITEST_CLOSE_BUTTON"] != nil {
-                    Button("Close Window") {
-                        for scene in UIApplication.shared.connectedScenes where scene is UIWindowScene {
-                            UIApplication.shared.requestSceneSessionDestruction(scene.session, options: nil)
-                        }
+        }
+        .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { windowAppeared() }
+        }
+        #if DEBUG
+        // UI tests cannot reach the close button, which the system draws outside the window, and
+        // `dismissWindow` leaves an app's only window open.
+        .overlay(alignment: .bottomTrailing) {
+            if ProcessInfo.processInfo.environment["TUNER_UITEST_CLOSE_BUTTON"] != nil {
+                Button("Close Window") {
+                    for scene in UIApplication.shared.connectedScenes where scene is UIWindowScene {
+                        UIApplication.shared.requestSceneSessionDestruction(scene.session, options: nil)
                     }
-                    .padding(60)
                 }
+                .padding(60)
             }
-            #endif
+        }
+        #endif
     }
 
     private func windowAppeared() {
