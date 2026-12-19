@@ -245,16 +245,20 @@ enum PeripheralIndicatorLayout {
     /// two side by side do not swap places with every small movement of the head.
     static let turnMargin: Float = 2 * .pi / 180
 
+    /// `isGathered` is whether they are round a fist, where they come in front of every window. None moves
+    /// aside for one then, so the ring, which has them in the order of these places, keeps that order as
+    /// a window is dragged by.
     static func layout(
         windows: [PeripheralWindowInput],
         agentList: SpatialPanel?,
         headTransform: simd_float4x4,
-        previous: [String: PeripheralIndicatorTarget] = [:]
+        previous: [String: PeripheralIndicatorTarget] = [:],
+        isGathered: Bool = false
     ) -> [PeripheralIndicatorTarget] {
         // Windows behind the indicators are drawn over; only what is in front hides them, worked
         // out in true 3D from the eye: each panel's shadow on the indicator (see `WindowOcclusion`).
         // A panel no nearer than the indicators anywhere can hide none of them.
-        let panels = windows.map(\.panel)
+        let panels = (isGathered ? [] : windows).map(\.panel)
             .filter { $0.nearestDistance(from: headTransform) < distance }
             .map { WindowQuad($0, inHead: headTransform) }
         // The agent list is kept clear of whichever is in front.
@@ -525,7 +529,8 @@ struct ImmersiveIndicatorModel: Sendable {
             windows: windows,
             agentList: agentList,
             headTransform: indicatorHead,
-            previous: targets
+            previous: targets,
+            isGathered: fist != nil
         )
         targets = Dictionary(uniqueKeysWithValues: natural.map { ($0.agentID, $0) })
         let fromWorld = indicatorHead.inverse
