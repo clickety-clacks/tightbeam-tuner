@@ -44,15 +44,8 @@ struct ImmersivePalmPanel: View {
     /// The list with clear room on both sides out to the arm. A view in the space is cut off at its
     /// edges, so without it rows would appear at the list's edge instead of coming from the arm.
     static let flightWidth = size.width + armDistance * 2
-    /// Between one row starting and the next. Shorter than the search matches' stagger, so ten rows
-    /// are all on their way in the time five take at that one.
-    static let rowStagger: TimeInterval = 0.016
-    /// How loud each of `count` rows' swooshes is. Separate takes of noise add in power, so past
-    /// five rows each is quieter by the square root of their number: together they stay as loud as
-    /// five at full level.
-    static func swooshGain(of count: Int) -> Double {
-        count > 5 ? (5 / Double(count)).squareRoot() : 1
-    }
+    /// Between one row starting and the next: a full list's, however many rows there are.
+    static let rowStagger = ListItemMotion.stagger(of: rowLimit)
     /// Long enough for every row to fly back into the arm before the list hides.
     static let flightTime = ListItemMotion.duration + rowStagger * TimeInterval(rowLimit)
 
@@ -118,7 +111,7 @@ struct ImmersivePalmPanel: View {
                 direction: shown ? .appear : .disappear,
                 from: shown ? from : place,
                 to: shown ? place : from,
-                gain: Self.swooshGain(of: count)
+                gain: ListItemMotion.swooshGain(of: count)
             )
             let wait = delay(forRowAt: index, of: count)
             Task { @MainActor in
