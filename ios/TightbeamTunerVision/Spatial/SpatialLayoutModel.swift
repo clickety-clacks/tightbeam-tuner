@@ -158,8 +158,9 @@ extension SpatialTurntableController {
     ///   in sight; less is all but hidden. Only when its place fails does it look for another.
     /// - It only moves to where a whole strip is in sight and a held window is clear by half a
     ///   strip's width, in depth too.
-    /// - It remembers the scene in which its place failed (`PeekScene`), and while things are still
-    ///   about where they were then, it only goes to a place that would have been right there too.
+    /// - It remembers the scene in which its place failed, home or not (`PeekScene`), and while
+    ///   things are still about where they were then, it only goes to a place that would have been
+    ///   right there too, home included. Once no such scene is left, home is as good as before.
     /// - Two windows change places in the order only once one is clearly the nearer.
     func updatePeeks(eye: SIMD3<Float>) {
         let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.agentID, $0) })
@@ -182,10 +183,20 @@ extension SpatialTurntableController {
                 eye: eye, places: places, held: held, before: placed, after: Array(homes[(index + 1)...]), window: window
             )
             peekScenes[agentID]?.removeAll { !$0.isAbout(now) }
-            let home = WindowPeek(way: .right, angle: 0)
+            let home = WindowPeek(way: .right, angle: 0), last = peeks[agentID]
+            let lastHolds = now.allowsStaying(at: last ?? home)
+            if !lastHolds { peekScenes[agentID, default: []].append(now) }
+            let isHome: Bool
+            if last == nil {
+                isHome = lastHolds
+            } else if peekScenes[agentID, default: []].isEmpty {
+                // What sent it away is gone: home is as good as it was before.
+                isHome = now.allowsStaying(at: home)
+            } else {
+                isHome = canMove(to: home, in: now)
+            }
             var quad = homes[index]
-            let stays = peekMemory[agentID] == nil ? now.allowsStaying(at: home) : canMove(to: home, in: now)
-            if !stays, let peek = smallestPeek(in: now) {
+            if !isHome, let peek = smallestPeek(in: now) {
                 found[agentID] = peek
                 peekMemory[agentID] = peek
                 quad = now.quad(at: peek)
@@ -243,7 +254,6 @@ extension SpatialTurntableController {
                 canMove(to: WindowPeek(way: kept.way, angle: $0), in: now)
             })
         }
-        peekScenes[agentID, default: []].append(now)
 
         let home = now.quad(at: WindowPeek(way: .right, angle: 0))
         let inTheWay = (now.held + now.before).first { Self.overlap(home, $0, from: now.eye) }?.center ?? home.center

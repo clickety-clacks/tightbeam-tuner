@@ -485,6 +485,66 @@ final class VisionLayoutModelTests: XCTestCase {
         }
     }
 
+    /// L2, V3: a window carried over others, held still just as one of them goes home.
+    func testNothingSwingsWhenTheHandStopsAsAWindowGoesHome() throws {
+        var rng = Seeded(state: 105)
+        var stops = 0
+        for crowd in 0..<12 {
+            let ids = (0..<Int.random(in: 2...6, using: &rng)).map { "w\($0)" }
+            let head = self.head()
+            let controller = workspace(["held"] + ids, head: head)
+            let spread = Float.random(in: 10...45, using: &rng), carried = Float.random(in: 0.8...1.5, using: &rng)
+            for id in ids {
+                place(controller, id, azimuth: .random(in: -spread...spread, using: &rng), elevation: .random(in: -10...10, using: &rng),
+                      distance: .random(in: 1.2...2.1, using: &rng), head: head)
+            }
+            controller.beginDrag(agentID: "held")
+            place(controller, "held", azimuth: -90, distance: carried, head: head)
+            settle(controller, head: head)
+            for step in 1...720 {
+                let last = controller.peeks
+                place(controller, "held", azimuth: -90 + Float(step) / 4, distance: carried, head: head)
+                controller.step(deltaTime: 1.0 / 90, headTransform: head)
+                guard last.contains(where: { $0.value.angle > 0.03 && controller.peeks[$0.key] == nil }) else { continue }
+                stops += 1
+                let sway: Float = crowd.isMultiple(of: 2) ? 0.002 : 0.008
+                try assertNothingSwings(controller, held: "held", sway: sway, using: &rng, "crowd \(crowd), stopped at step \(step)")
+                break
+            }
+        }
+        XCTAssertGreaterThan(stops, 6, "hardly any window went home")
+    }
+
+    /// V3: a window carried across the others and put back exactly where it was leaves each window
+    /// that was in its own place there.
+    func testADragThatEndsWhereItBeganSendsEveryWindowHome() throws {
+        var rng = Seeded(state: 106)
+        for crowd in 0..<40 {
+            let ids = (0..<Int.random(in: 3...8, using: &rng)).map { "w\($0)" }
+            let head = self.head()
+            let controller = workspace(ids, head: head)
+            let spread = crowd.isMultiple(of: 2) ? Float.random(in: 50...90, using: &rng) : .random(in: 15...35, using: &rng)
+            for id in ids {
+                place(controller, id, azimuth: .random(in: -spread...spread, using: &rng), elevation: .random(in: -12...12, using: &rng),
+                      distance: .random(in: 1.1...2.3, using: &rng), head: head)
+            }
+            settle(controller, head: head)
+            let home = Set(ids).subtracting(controller.peeks.keys)
+            guard let dragged = ids.first(where: home.contains) else { continue }
+            let eye = self.eye(controller, head), start = try self.home(controller, dragged).localPosition
+            controller.beginDrag(agentID: dragged)
+            for frame in 0...450 {
+                let turn = simd_quatf(angle: 1.2 * sin(2 * .pi * Float(frame) / 450), axis: SIMD3(0, 1, 0))
+                controller.moveWindow(agentID: dragged, toLocalPosition: eye + turn.act(start - eye), headTransform: head)
+                controller.step(deltaTime: 1.0 / 90, headTransform: head)
+            }
+            controller.moveWindow(agentID: dragged, toLocalPosition: start, headTransform: head)
+            controller.endHandMoves()
+            settle(controller, head: head)
+            XCTAssertEqual(home.intersection(controller.peeks.keys), [], "not back home: crowd \(crowd), \(ids.count) windows within \(spread) degrees")
+        }
+    }
+
     func testGrabbingAPeekingWindowMakesWhereItPeeksItsOwnPlace() throws {
         let head = self.head()
         let controller = workspace(["a", "b"], head: head)
