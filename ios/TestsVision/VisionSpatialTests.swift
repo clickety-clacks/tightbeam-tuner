@@ -1279,8 +1279,12 @@ final class VisionSpatialTests: XCTestCase {
     /// covers none of it and the line still passes beneath every indicator, faded ones too.
     func testFastSweepsOfTheArmNeverPassInFrontOfTheRingOrIndicators() {
         // One on each side is faded, its window partly in view.
-        let natural = (0..<3).map { naturalTarget("l\($0)", .left, elevation: Float($0) * 5 - 5, opacity: $0 == 1 ? 0.3 : 1) }
-            + (0..<4).map { naturalTarget("r\($0)", .right, elevation: Float($0) * 5 - 8, opacity: $0 == 1 ? 0.6 : 1) }
+        let natural = [
+            naturalTarget("l0", .left, elevation: -5), naturalTarget("l1", .left, elevation: 0, opacity: 0.3),
+            naturalTarget("l2", .left, elevation: 5),
+            naturalTarget("r0", .right, elevation: -8), naturalTarget("r1", .right, elevation: -3, opacity: 0.6),
+            naturalTarget("r2", .right, elevation: 2), naturalTarget("r3", .right, elevation: 7),
+        ]
         let flags = Dictionary(uniqueKeysWithValues: natural.enumerated().map { ($1.agentID, SIMD2(2.7 + Float($0 % 3), 0.9) * .pi / 180) })
         let up = SIMD3<Float>(0, 1, 0), frame: Float = 1 / 90
         for forearm in [SIMD3<Float>(0, 0, -1), SIMD3(0, 1, -1), SIMD3(-1, 0, -0.3), SIMD3(-0.05, 0.17, 0.38), SIMD3(-1, 1, -0.2), SIMD3(0, 1, 0)] {
