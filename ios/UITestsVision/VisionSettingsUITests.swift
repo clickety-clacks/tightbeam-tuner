@@ -2,7 +2,8 @@ import XCTest
 
 /// Settings on Vision Pro: one Settings, over the window outside the Immersive Space and floating
 /// in front among the chats inside it, opened there from the menu beside the search field. Typing
-/// reaches Settings and, once it closes, the chat that had the keyboard, on a second visit too.
+/// reaches Settings and, once it closes, the chat that had the keyboard, on a second visit too, after
+/// leaving the first with Settings open.
 ///
 /// The Immersive Space's panels are not exposed to UI tests, so the app runs their controls' actions
 /// by name as this test's server tells it (`UITestControls`); the keys typed are real. The simulator
@@ -79,6 +80,13 @@ final class VisionSettingsUITests: ImmersiveControlsTestCase {
             }
             typeFirst("b", "The chat, after Settings closed") { (controls.report?.fields[Self.message]?.count ?? 0) > keys }
 
+            // Leaving with Settings open does not give the keyboard back to the chat left behind,
+            // which would keep it from the next visit.
+            if visit == 1 {
+                try press("Menu")
+                try press("Settings…")
+                wait("Settings to open again") { $0.windowsOpen[Self.settings] != nil && !$0.buttons.contains("Exit Immersive") }
+            }
             try press("Menu")
             wait("the menu") { $0.buttons.contains("Exit Immersive") }
             // Nothing is left in Immersive to say it was done; the window coming back does.

@@ -291,7 +291,12 @@ struct ImmersiveWorkspaceView: View {
             consumePendingFocusIfNeeded()
         }
         .onChange(of: model.isSettingsFloating) { _, isOpen in
-            if isOpen { rig.keyboardBeforeSettings.remember() } else { rig.keyboardBeforeSettings.giveBack() }
+            if isOpen {
+                rig.keyboardBeforeSettings.remember()
+            } else if model.isImmersiveActive {
+                // Settings also closes as the visit ends, when every field here lets go for good.
+                rig.keyboardBeforeSettings.giveBack()
+            }
         }
         // A window catching fire whumps from where it is in the room.
         .onChange(of: model.openChatFlameStates) { old, new in
