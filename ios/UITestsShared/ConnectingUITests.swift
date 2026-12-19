@@ -8,6 +8,8 @@ final class ConnectingUITests: XCTestCase {
     private var older: PageServer!
     /// One that doesn't say its gateway and user.
     private var silent: PageServer!
+    /// One that takes a while to list its agents again, once it has listed them.
+    private var slow: PageServer!
     private var app: XCUIApplication!
 
     override func setUp() async throws {
@@ -15,13 +17,20 @@ final class ConnectingUITests: XCTestCase {
         chat = try await start { _ in }
         older = try await start { $0["/__chat/api/tuner/roster"] = nil }
         silent = try await start { $0["/chat-config.json"] = { _ in PageServer.Response(body: "{}") } }
+        slow = try await start { routes in
+            let list = routes["/__chat/api/tuner/roster"]!, asked = Counter()
+            routes["/__chat/api/tuner/roster"] = { request in
+                if asked.next() == 2 { Thread.sleep(forTimeInterval: 8) }
+                return list(request)
+            }
+        }
         app = XCUIApplication()
         app.launchArguments += UITestChat.seededDefaults() + ["-connection.v1", "", "-rosterSnapshot.v1", ""]
     }
 
     override func tearDown() async throws {
         app?.terminate()
-        [chat, older, silent].forEach { $0?.stop() }
+        [chat, older, silent, slow].forEach { $0?.stop() }
     }
 
     /// The Chat server's address is all a new device needs. One that can't serve Tuner changes
@@ -40,14 +49,25 @@ final class ConnectingUITests: XCTestCase {
 
         connect(to: chat, in: field)
         XCTAssertTrue(field.waitForNonExistence(timeout: 30), "Settings did not close once connected")
-        let agent = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
-        // An iPad in portrait opens on the chat area, with the agent list behind Show Sidebar.
-        let sidebar = app.buttons["Show Sidebar"]
-        if !agent.waitForExistence(timeout: 5), sidebar.exists { sidebar.tap() }
+        showAgentList()
         XCTAssertTrue(agent.waitForExistence(timeout: 30), "The agents are not listed")
         keepPicture("connected")
         agent.tap()
         XCTAssertTrue(app.staticTexts[UITestChat.replyText].waitForExistence(timeout: 30), "The chat did not open")
+    }
+
+    /// Closing Settings once the server has answered still brings its agents.
+    func testClosingSettingsWhileTheListLoadsStillListsTheAgents() throws {
+        app.launch()
+        let field = app.textFields["Chat server URL"]
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "Settings did not open")
+        connect(to: slow, in: field)
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 7), "Settings can't be closed")
+        cancel.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "Settings did not close")
+        showAgentList()
+        XCTAssertTrue(agent.waitForExistence(timeout: 30), "The agents are not listed")
     }
 
     /// A server that doesn't say its gateway and user has Tuner ask for them.
@@ -64,6 +84,16 @@ final class ConnectingUITests: XCTestCase {
         user.typeText("tester")
         app.buttons["Save and connect"].tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 30), "Settings did not close once connected")
+    }
+
+    private var agent: XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
+    }
+
+    /// An iPad in portrait opens on the chat area, with the agent list behind Show Sidebar.
+    private func showAgentList() {
+        let sidebar = app.buttons["Show Sidebar"]
+        if !agent.waitForExistence(timeout: 5), sidebar.exists { sidebar.tap() }
     }
 
     private func start(_ change: (inout [String: PageServer.Route]) -> Void) async throws -> PageServer {
@@ -93,4 +123,10 @@ final class ConnectingUITests: XCTestCase {
         add(picture)
 #endif
     }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func next() -> Int { lock.withLock { count += 1; return count } }
 }

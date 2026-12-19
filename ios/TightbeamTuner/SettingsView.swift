@@ -43,10 +43,7 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if store.connection.isComplete {
-                        Button("Cancel") {
-                            connecting?.cancel()
-                            showing = false
-                        }
+                        Button("Cancel") { showing = false }
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -71,6 +68,7 @@ struct SettingsView: View {
                 asksForAll = store.connection.isComplete
             }
         }
+        .onDisappear { connecting?.cancel() }
     }
 
     private var connectionSettings: some View {

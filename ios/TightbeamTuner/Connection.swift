@@ -147,7 +147,8 @@ final class TunerStore {
         _ = try await asked.data(.roster)
         try Task.checkCancellation()
         save(new)
-        await refresh()
+        // Saved, so the new list is read even if Settings closes now.
+        await Task { await refresh() }.value
     }
 
     func select(_ agent: Agent) {

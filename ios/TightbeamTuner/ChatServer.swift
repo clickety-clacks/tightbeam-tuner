@@ -11,7 +11,7 @@ enum ChatServerError: LocalizedError, Equatable {
         case .notChat:
             "That address didn't answer as a Tightbeam Chat server."
         case .incomplete:
-            "Enter the gateway URL, such as http://127.0.0.1:11373, and the Tightbeam user. The Chat server didn't give both."
+            "Enter the gateway URL, such as http://127.0.0.1:11373, and the Tightbeam user."
         case .failed(let status):
             "The Chat server couldn't answer (error \(status)). Try again in a moment."
         }
