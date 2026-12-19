@@ -4,8 +4,8 @@ import XCTest
 /// in front among the chats inside it, opened there from the menu beside the search field. Typing
 /// reaches Settings and, once it closes, the chat that had the keyboard, on a second visit too.
 ///
-/// The Immersive Space's panels are not exposed to UI tests, so the app presses their controls by
-/// name as this test's server tells it (`UITestControls`); the keys typed are real. The simulator
+/// The Immersive Space's panels are not exposed to UI tests, so the app runs their controls' actions
+/// by name as this test's server tells it (`UITestControls`); the keys typed are real. The simulator
 /// drops the Command key, so Command-comma is for the headset. To see the panels, record the
 /// simulator with `xcrun simctl io <device> recordVideo` while this test runs.
 @MainActor

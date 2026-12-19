@@ -57,6 +57,10 @@ struct ImmersiveHUDMenu: View {
                         .hoverEffect(.highlight)
                 }
                 .buttonStyle(.plain)
+                .pressedInUITests(as: item.title) {
+                    isShown = false
+                    item.action()
+                }
             }
         }
         .padding(Self.padding)

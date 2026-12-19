@@ -1223,7 +1223,12 @@ struct ImmersiveWorkspaceView: View {
             entity.components.set(ViewAttachmentComponent(rootView: view))
             container.addChild(entity)
         }
-        add("chat-attachment-", ImmersiveSettingsPanel(model: model, state: state, cornerRadius: Self.chatCornerRadius))
+        // The sounds a volume slider plays come from here. Not from the container, which holds the
+        // view: the two would keep each other for good.
+        let soundSource = Entity()
+        container.addChild(soundSource)
+        add("chat-attachment-", ImmersiveSettingsPanel(model: model, state: state, cornerRadius: Self.chatCornerRadius)
+            .environment(\.soundPreviewSource, soundSource))
         add("chat-title-", ImmersiveSettingsTitle(model: model, state: state, inset: Self.chatCornerRadius))
         container.addChild(makeGrabHandleEntity(
             name: "chat-grab-handle-\(key)", width: ChatWindowControlLayout.barWidth, role: .chatWindow(agentID: key)
@@ -1871,6 +1876,7 @@ private struct ChatWindowControlButton: View {
         // target; the dot's own effects show the gaze.
         .buttonStyle(DotButtonStyle())
         .accessibilityLabel(accessibilityLabel)
+        .pressedInUITests(as: accessibilityLabel, action)
     }
 
     private struct DotButtonStyle: ButtonStyle {

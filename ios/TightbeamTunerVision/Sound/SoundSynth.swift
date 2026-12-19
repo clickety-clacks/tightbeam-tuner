@@ -146,6 +146,26 @@ struct SoundPatch: Sendable, Equatable {
     var variation: SoundVariation
 }
 
+/// How loud a sound is to a listener, as a share of the level its patch is written at: 1 plays
+/// the patch as written, and 0.5 is heard as half as loud.
+enum SoundVolume {
+    /// A sound heard as half as loud is this many decibels lower. Ten is the usual figure, and
+    /// what a loudness model (ISO 532-1) gives for these sounds at ordinary listening levels.
+    static let decibelsPerHalving: Double = 10
+
+    /// How far a sound's volume can be set: from silence to twice as loud as its patch is written.
+    static let range: ClosedRange<Double> = 0...2
+    /// How far the master volume can be set: from silence to every sound at its own volume.
+    static let masterRange: ClosedRange<Double> = 0...1
+    /// The master volume until it is set otherwise.
+    static let defaultMaster: Double = 1
+
+    /// What to multiply a sound's samples by to play it at `volume`. No volume is silence.
+    static func gain(for volume: Double) -> Double {
+        pow(10, decibelsPerHalving * log2(volume) / 20)
+    }
+}
+
 /// The random numbers behind a take. The same seed always gives the same numbers, so a take can
 /// be rendered again exactly.
 struct SoundRandom: Sendable {
