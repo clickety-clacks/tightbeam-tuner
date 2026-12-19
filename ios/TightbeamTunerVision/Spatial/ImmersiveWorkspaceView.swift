@@ -313,6 +313,9 @@ struct ImmersiveWorkspaceView: View {
     // MARK: - Scene Assembly
 
     private func setupScene(in content: RealityViewContent) {
+        #if DEBUG
+        UITestZoomKeys.indicatorTaps = [:]
+        #endif
         content.add(rig.turntableRoot)
 
         // Hidden until the head is found, so nothing shows at the floor first.
