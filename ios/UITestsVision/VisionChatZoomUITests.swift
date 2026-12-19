@@ -5,8 +5,9 @@ import XCTest
 /// simulator drops the Command key. So the zoom is set as saved defaults, as the keys save it, and
 /// read when the windows open, or the app asks this runner's server what to do as if keys had been
 /// pressed (`UITestZoomKeys`). Every page tells the server how wide it finds its window, which
-/// shrinks as the page is zoomed, also in the Immersive Space, whose panels UI tests cannot see. A
-/// web page also tells it how far its content runs past the window's side.
+/// shrinks as the page is zoomed, also in the Immersive Space, whose panels UI tests cannot see, how
+/// far its content runs past the window's side, and how much it keeps clear at the bottom, where
+/// Tuner's message field covers a chat.
 @MainActor
 final class VisionChatZoomUITests: XCTestCase {
     private var server: PageServer!
@@ -15,19 +16,27 @@ final class VisionChatZoomUITests: XCTestCase {
     private static let secondAgent = "Zoom Test Agent"
 
     /// What the app is to do next, and what each page last reported, by its name: the width of its
-    /// window, how much wider its content is, and what has been typed in its field.
+    /// window, how much wider its content is, what it keeps clear at the bottom, and what has been
+    /// typed in its field.
     private final class Pages: @unchecked Sendable {
         private let lock = NSLock()
         private var commands: [String] = []
         private var widths: [String: Double] = [:]
         private var overflows: [String: Double] = [:]
+        private var clear: [String: Double] = [:]
         private var typed: [String: String] = [:]
 
         func send(_ command: String) { lock.withLock { commands.append(command) } }
         func next() -> String { lock.withLock { commands.isEmpty ? "" : commands.removeFirst() } }
-        func note(_ name: String, width: Double, overflow: Double, typed text: String) {
-            lock.withLock { widths[name] = width; overflows[name] = overflow; typed[name] = text }
+        func note(_ name: String, width: Double, overflow: Double, clear bottom: Double, typed text: String) {
+            lock.withLock { widths[name] = width; overflows[name] = overflow; clear[name] = bottom; typed[name] = text }
         }
+        /// Forgets what the pages reported, so that only pages opened from here on count.
+        func forget() { lock.withLock { widths = [:]; overflows = [:]; clear = [:]; typed = [:] } }
+        /// What the page keeps clear at the bottom, as a part of its window's width, which its zoom
+        /// does not change.
+        func clearShare(_ name: String) -> Double? { lock.withLock { clear[name].flatMap { bottom in widths[name].map { bottom / $0 } } } }
+        func clear(_ name: String) -> Double { lock.withLock { clear[name] ?? -1 } }
         func overflow(_ name: String) -> Double? { lock.withLock { overflows[name] } }
         var allWidths: [String: Double] { lock.withLock { widths } }
         func text(_ name: String) -> String { lock.withLock { typed[name] ?? "" } }
@@ -39,16 +48,22 @@ final class VisionChatZoomUITests: XCTestCase {
     private static let reporter = """
         <script>(() => {
           const name = new URLSearchParams(location.search).get('session') || location.pathname.slice(1);
+          const bottom = document.body.appendChild(document.createElement('div'));
+          bottom.style.cssText = 'position: fixed; visibility: hidden; height: env(safe-area-inset-bottom)';
           let last = '';
           setInterval(() => {
             const now = new URLSearchParams({
               name, width: innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-              typed: document.querySelector('input')?.value ?? ''
+              clear: bottom.getBoundingClientRect().height, typed: document.querySelector('input')?.value ?? ''
             }).toString();
             if (now !== last && innerWidth > 0) fetch('/page-state?' + (last = now));
           }, 100);
         })()</script>
         """
+
+    /// Fills its window as Chat does, which is when a page is told what to keep clear.
+    private static let chatPage = UITestChat.page
+        .replacingOccurrences(of: "initial-scale=1", with: "initial-scale=1, viewport-fit=cover") + reporter
 
     private static func webPage(_ title: String) -> String {
         """
@@ -60,12 +75,13 @@ final class VisionChatZoomUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         server = try await PageServer.start(
-            pages: ["/chat": UITestChat.page + Self.reporter, "/first": Self.webPage("First page"), "/second": Self.webPage("Second page")],
+            pages: ["/chat": Self.chatPage, "/first": Self.webPage("First page"), "/second": Self.webPage("Second page")],
             routes: [
                 "/keys": { [pages] _ in PageServer.Response(body: pages.next()) },
                 "/page-state": { [pages] request in
                     if let name = request.query["name"], let width = request.query["width"].flatMap(Double.init) {
-                        pages.note(name, width: width, overflow: request.query["overflow"].flatMap(Double.init) ?? 0, typed: request.query["typed"] ?? "")
+                        pages.note(name, width: width, overflow: request.query["overflow"].flatMap(Double.init) ?? 0,
+                                   clear: request.query["clear"].flatMap(Double.init) ?? 0, typed: request.query["typed"] ?? "")
                     }
                     return PageServer.Response(body: "")
                 },
@@ -78,14 +94,24 @@ final class VisionChatZoomUITests: XCTestCase {
         server?.stop()
     }
 
+    /// Chats opened at a zoom kept from before: after a launch, from the list, on entering the
+    /// Immersive Space and on leaving it. Their text and layout have that size, and whatever the
+    /// zoom they keep the same space clear for the message field, also once it has grown.
     func testSavedZoomScalesTextAndLayoutInEveryChat() throws {
-        let normal = try chatFrames(zoom: "1")
-        app.terminate()
-        let zoomed = try chatFrames(zoom: "1.5")
-        for (before, after) in zip(normal, zoomed) {
-            XCTAssertEqual(after.height / before.height, 1.5, accuracy: 0.08, "Text: \(before) -> \(after)")
-            XCTAssertEqual(after.width / before.width, 1.5, accuracy: 0.08, "Text: \(before) -> \(after)")
-            XCTAssertGreaterThan(after.minY / before.minY, 1.3, "Layout: \(before) -> \(after)")
+        let normal = try openedChats(zoom: 1)
+        XCTAssertGreaterThan(try XCTUnwrap(normal.clear["outside, first"]), 40)
+        XCTAssertGreaterThan(try XCTUnwrap(normal.clear["outside, field grown"]), try XCTUnwrap(normal.clear["outside, second"]) + 10)
+        for zoom in [1.05, 1.5, 2, 0.7] {
+            app.terminate()
+            let zoomed = try openedChats(zoom: zoom)
+            for (when, space) in normal.clear {
+                XCTAssertEqual(try XCTUnwrap(zoomed.clear[when]), space, accuracy: 1.5, "Space for the message field at \(zoom), \(when)")
+            }
+            for (before, after) in zip(normal.frames, zoomed.frames) {
+                XCTAssertEqual(after.height / before.height, zoom, accuracy: 0.08, "Text: \(before) -> \(after)")
+                XCTAssertEqual(after.width / before.width, zoom, accuracy: 0.08, "Text: \(before) -> \(after)")
+                XCTAssertEqual(after.minY / before.minY, zoom, accuracy: 0.08, "Layout: \(before) -> \(after)")
+            }
         }
     }
 
@@ -104,16 +130,19 @@ final class VisionChatZoomUITests: XCTestCase {
         XCTAssertTrue(waitFor(timeout: 60) { self.pages.allWidths.count == 4 }, "Reported: \(pages.allWidths)")
         sleep(3)
         let start = pages.allWidths
+        let clear = try XCTUnwrap(pages.clearShare(chats[0]))
 
         try press(["tap page0", "in", "in", "in", "in"], zooms: [first: 1.2], from: start)
         try press(["use page1", "out", "out"], zooms: [first: 1.2, second: 0.9], from: start)
         try press(["tap " + chats[0], "in", "in"], zooms: [first: 1.2, second: 0.9, chats[0]: 1.1, chats[1]: 1.1], from: start)
 
+        for chat in chats { try assertClear(chat, clear) }
+
         // The first page's field takes the keyboard and a real key is typed in it.
         pages.send("focus page0")
         sleep(1)
         XCTAssertTrue(waitFor { app.typeKey(XCUIKeyboardKey(rawValue: "z"), modifierFlags: []); return !pages.text(first).isEmpty }, "Typing did not reach the page")
-        for page in [first, second] { XCTAssertEqual(pages.overflow(page), 0, "\(page) runs past its window's side") }
+        for page in [first, second] + chats { XCTAssertEqual(pages.overflow(page), 0, "\(page) runs past its window's side") }
         try press(["in"], zooms: [first: 1.25, second: 0.9, chats[0]: 1.1, chats[1]: 1.1], from: start)
         try press(["actual"], zooms: [second: 0.9, chats[0]: 1.1, chats[1]: 1.1], from: start)
         // Leaves the chats at their usual size, which is kept, for other tests.
@@ -131,8 +160,11 @@ final class VisionChatZoomUITests: XCTestCase {
         row.tap()
         XCTAssertTrue(waitFor { self.pages.allWidths.count == 1 })
         sleep(1)
+        let clear = try XCTUnwrap(pages.clearShare("s_uitest"))
         try press(["in", "in"], zooms: ["s_uitest": 1.1], from: pages.allWidths)
+        try assertClear("s_uitest", clear)
         let chatWidth = pages.allWidths["s_uitest"]
+        XCTAssertEqual(pages.overflow("s_uitest"), 0, "The zoomed chat runs past the window's side")
 
         field.tap()
         field.typeText(server.url("/first").absoluteString + "\n")
@@ -156,6 +188,7 @@ final class VisionChatZoomUITests: XCTestCase {
         sleep(2)
         let width = try XCTUnwrap(chatWidth)
         XCTAssertEqual(try XCTUnwrap(pages.allWidths["s_uitest"]), width, accuracy: 2)
+        try assertClear("s_uitest", clear)
         // Leaves the chats at their usual size, which is kept, for other tests.
         try press(["actual"], zooms: ["s_uitest": 1 / 1.1], from: ["s_uitest": width])
     }
@@ -187,22 +220,77 @@ final class VisionChatZoomUITests: XCTestCase {
         print("After \(commands): " + start.keys.sorted().map { "\($0) \(String(format: "%.2f", start[$0]! / (pages.allWidths[$0] ?? 0)))" }.joined(separator: ", "))
     }
 
-    /// The reply's frame in each of two agents' chats, chosen one after the other in the list.
-    private func chatFrames(zoom: String) throws -> [CGRect] {
+    /// The chat keeps as much of its window clear for the message field as `share` says.
+    private func assertClear(_ chat: String, _ share: Double) throws {
+        XCTAssertGreaterThan(share, 0.04, "No space was kept clear for the message field")
+        XCTAssertEqual(try XCTUnwrap(pages.clearShare(chat)), share, accuracy: 0.002, "\(chat)'s space for the message field")
+    }
+
+    /// Launches at a kept `zoom` and opens two agents' chats, one after the other in the list, then
+    /// both in the Immersive Space, then the second one outside again. The message field in the
+    /// second chat grows and shrinks on the way. Returns the reply's frame on each chat's page, and how much each
+    /// chat kept clear at the bottom, as it looks on screen.
+    private func openedChats(zoom: Double) throws -> (frames: [CGRect], clear: [String: Double]) {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: [Self.secondAgent])
-        app.launchArguments += ["-chatPageZoom", zoom]
+        app.launchArguments += ["-chatPageZoom", "\(zoom)", "-immersiveChatLayout.v1", "{}"]
+        pages.forget()
         app.launch()
-        return try [UITestChat.agentName, Self.secondAgent].map { name in
+        var clear: [String: Double] = [:]
+        func note(_ when: String, _ chat: String) {
+            clear[when] = pages.clear(chat) * zoom
+            print("Clear at \(zoom), \(when): \(pages.clear(chat)) on the page, \(clear[when]!) on screen")
+        }
+        let chats = [("outside, first", UITestChat.agentName, "s_uitest"), ("outside, second", Self.secondAgent, "s_uitest2")]
+        let frames = try chats.map { when, name, chat in
             let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 20))
             row.tap()
             let reply = app.staticTexts[UITestChat.replyText]
-            XCTAssertTrue(waitFor { reply.exists }, "Expected \(name)'s chat")
+            XCTAssertTrue(waitFor { self.pages.allWidths[chat] != nil && reply.exists }, "Expected \(name)'s chat")
             sleep(2)
-            return reply.frame
+            note(when, chat)
+            let page = app.webViews.firstMatch.frame.origin
+            return reply.frame.offsetBy(dx: -page.x, dy: -page.y)
         }
+
+        let field = app.textViews["Message"], height = field.frame.height
+        field.focus()
+        let message = String(repeating: "long enough to need more lines ", count: 5)
+        app.typeText(message)
+        XCTAssertTrue(waitFor { field.frame.height > height + 10 }, "The message field did not grow")
+        sleep(1)
+        note("outside, field grown", "s_uitest2")
+        app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: message.count))
+        XCTAssertTrue(waitFor { field.frame.height < height + 1 }, "The message field did not shrink")
+        sleep(1)
+        note("outside, field emptied", "s_uitest2")
+        app.typeText(message)
+        XCTAssertTrue(waitFor { field.frame.height > height + 10 }, "The message field did not grow")
+
+        pages.forget()
+        let immersive = app.buttons["Immersive"]
+        immersive.tap()
+        XCTAssertTrue(waitFor(timeout: 60) { self.pages.allWidths.count == 2 }, "Reported: \(pages.allWidths)")
+        sleep(3)
+        note("in Immersive, first", "s_uitest")
+        note("in Immersive, field grown", "s_uitest2")
+
+        pages.forget()
+        // The simulator sometimes misses a press.
+        for _ in 0..<3 where app.state == .runningForeground {
+            XCUIDevice.shared.press(.home)
+            _ = app.wait(for: .runningBackground, timeout: 10)
+        }
+        XCTAssertEqual(app.state, .runningBackground, "The Digital Crown did not leave")
+        app.activate()
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30))
+        XCTAssertTrue(waitFor { self.pages.allWidths["s_uitest2"] != nil }, "The chat did not come back")
+        sleep(2)
+        note("outside again, field grown", "s_uitest2")
+        return (frames, clear)
     }
 
     private func waitFor(timeout: TimeInterval = 15, _ condition: () -> Bool) -> Bool {

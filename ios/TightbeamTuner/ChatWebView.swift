@@ -151,8 +151,8 @@ struct ChatWebView: UIViewControllerRepresentable {
           const viewport = document.querySelector('meta[name=viewport]');
           if (viewport && !/user-scalable/.test(viewport.content)) viewport.content += ', maximum-scale=1, user-scalable=no';
           let zoom = Number(window.__tunerTextZoom) || 1;
-          // The keyboard's page zoom: the web view scales the page, and the text size set here
-          // includes it, since a set text size otherwise holds text at that size through it.
+          // The keyboard's page zoom, where the web view itself scales the page: the text size set
+          // here includes it, since a set text size otherwise holds text at that size through it.
           let page = Number(window.__tunerPageZoom) || 1;
           let start = zoom;
           const apply = () => { document.documentElement.style.webkitTextSizeAdjust = Math.round(zoom * page * 100) + '%'; };
@@ -194,7 +194,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         configuration.userContentController.add(bridge, name: ChatHostBridge.messageHandlerName)
         let zoomRange = Coordinator.zoomRange
         let pinchScript = "window.__tunerTextZoom = \(context.coordinator.savedZoom);\n"
-            + "window.__tunerPageZoom = \(Coordinator.savedPageZoom);\n" + Self.pinchScript
+            + "window.__tunerPageZoom = \(Coordinator.webViewPageZoom);\n" + Self.pinchScript
             .replacingOccurrences(of: "MIN_ZOOM", with: "\(zoomRange.lowerBound)")
             .replacingOccurrences(of: "MAX_ZOOM", with: "\(zoomRange.upperBound)")
         configuration.userContentController.addUserScript(WKUserScript(
@@ -230,7 +230,7 @@ struct ChatWebView: UIViewControllerRepresentable {
             )
         }
         bridge.webView = webView
-        webView.pageZoom = Coordinator.savedPageZoom
+        webView.pageZoom = Coordinator.webViewPageZoom
         context.coordinator.bridge = bridge
         context.coordinator.webView = webView
         context.coordinator.onUserInteraction = onUserInteraction
@@ -241,16 +241,31 @@ struct ChatWebView: UIViewControllerRepresentable {
         webView.load(URLRequest(url: url))
         context.coordinator.loadedURL = url
         let controller = UIViewController()
+        #if os(visionOS)
+        let holder = ZoomedPageHolder()
+        holder.zoom = Coordinator.savedPageZoom
+        holder.autoresizesSubviews = false
+        controller.view = holder
+        context.coordinator.holder = holder
+        #endif
         controller.view.backgroundColor = UIColor(resource: .chatBackground)
         controller.view.clipsToBounds = true
         let pageController = UIViewController()
         pageController.view = webView
-        pageController.additionalSafeAreaInsets.bottom = composerInset
         context.coordinator.pageController = pageController
+        context.coordinator.composerInset = composerInset
         controller.addChild(pageController)
         pageController.view.frame = controller.view.bounds
         pageController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        #if os(visionOS)
+        // The holder enlarges a view around the page, not the page's own: UIKit stops passing
+        // `additionalSafeAreaInsets` on to a controller's view that is itself enlarged.
+        let enlarged = UIView(frame: holder.bounds)
+        enlarged.addSubview(pageController.view)
+        holder.addSubview(enlarged)
+        #else
         controller.view.addSubview(pageController.view)
+        #endif
         pageController.didMove(toParent: controller)
         return controller
     }
@@ -258,10 +273,7 @@ struct ChatWebView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIViewController, context: Context) {
         context.coordinator.onUserInteraction = onUserInteraction
         context.coordinator.onOpenLink = onOpenLink
-        if let pageController = context.coordinator.pageController,
-           pageController.additionalSafeAreaInsets.bottom != composerInset {
-            pageController.additionalSafeAreaInsets.bottom = composerInset
-        }
+        context.coordinator.composerInset = composerInset
         guard let webView = context.coordinator.webView else { return }
         if context.coordinator.loadedURL != url {
             context.coordinator.cancelRecovery(resetBackoff: true)
@@ -285,6 +297,14 @@ struct ChatWebView: UIViewControllerRepresentable {
         var loadedURL: URL?
         var reloadToken = 0
         var pageController: UIViewController?
+        #if os(visionOS)
+        /// Shows the page at the keyboard's page zoom.
+        weak var holder: ZoomedPageHolder?
+        #endif
+        /// Height of the native composer over the bottom of the page, as it looks on screen.
+        var composerInset: CGFloat = 0 {
+            didSet { if composerInset != oldValue { insetPage() } }
+        }
         weak var bridge: ChatHostBridge?
         var onUserInteraction: (() -> Void)?
         var onOpenLink: ((URL) -> Void)?
@@ -318,6 +338,25 @@ struct ChatWebView: UIViewControllerRepresentable {
             return value > 0 ? min(max(value, zoomRange.lowerBound), zoomRange.upperBound) : 1
         }
 
+        /// The part of the page zoom the web view itself does: all of it on iPhone and iPad, and none
+        /// on Vision Pro, where the page is laid out again by its holder.
+        static var webViewPageZoom: Double {
+            #if os(visionOS)
+            1
+            #else
+            savedPageZoom
+            #endif
+        }
+
+        /// The page measures its bottom inset in its own points, which its holder scales.
+        private func insetPage() {
+            var inset = composerInset
+            #if os(visionOS)
+            inset /= Self.savedPageZoom
+            #endif
+            pageController?.additionalSafeAreaInsets.bottom = inset
+        }
+
         /// Zooms every open chat page and keeps the new size.
         static func changePageZoom(_ change: ChatPageZoomChange) {
             guard let next = change.zoom(from: savedPageZoom) else { return }
@@ -326,9 +365,14 @@ struct ChatWebView: UIViewControllerRepresentable {
         }
 
         @objc private func pageZoomChanged() {
+            #if os(visionOS)
+            holder?.zoom = Self.savedPageZoom
+            insetPage()
+            #else
             guard let webView else { return }
             webView.pageZoom = Self.savedPageZoom
             webView.evaluateJavaScript("window.__tunerSetPageZoom?.(\(Self.savedPageZoom))")
+            #endif
         }
 
         @objc func handleScrollPan(_ recognizer: UIPanGestureRecognizer) {
@@ -445,7 +489,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             // A reload starts from the size chosen when this view opened; reapply the latest.
             webView.evaluateJavaScript("window.__tunerSetTextZoom?.(\(savedZoom))")
-            webView.evaluateJavaScript("window.__tunerSetPageZoom?.(\(Self.savedPageZoom))")
+            webView.evaluateJavaScript("window.__tunerSetPageZoom?.(\(Self.webViewPageZoom))")
             if isReadyAndConnected {
                 cancelRecovery(resetBackoff: true)
             } else if bridge?.hostModeDeclined != true {

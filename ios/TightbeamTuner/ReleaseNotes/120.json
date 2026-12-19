@@ -1,0 +1,49 @@
+{
+  "version": "1.0",
+  "build": 120,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "rectangle.split.3x1",
+      "title": "Tile Row",
+      "detail": "In Immersive, the menu beside the search field has a third item, Tile Row. It spreads the windows at about eye level evenly around you, going on behind you only when there is no more room in front. Windows well above or below stay where they are.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "keyboard",
+      "title": "Typing after going back into Immersive",
+      "detail": "Leaving Immersive while typing in a field could leave every field dead on the next visit. Fields now let go of the keyboard first.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "plus.magnifyingglass",
+      "title": "Zoomed chats wrap to fit",
+      "detail": "With Command-plus, a chat's text ran off the right edge. Its lines now wrap inside the window at every zoom.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open several chats in Immersive, scatter them, then choose Tile Row. Leave Immersive while typing in a chat, by the menu and by the Digital Crown, go back in and type. Zoom a chat with Command-plus and look at its right edge.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only how Immersive windows are placed, where the keyboard goes and how a zoomed chat is laid out on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

@@ -1,9 +1,8 @@
 import SwiftUI
 
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
-/// the field outlined in white and a button beside it with a menu: leave Immersive, or open
-/// Settings. While something is
-/// typed, up to ten matching agents float above it in white text, the best match nearest the
+/// the field outlined in white and a button beside it with a menu: leave Immersive, open Settings,
+/// or spread the windows around the user. While something is typed, up to ten matching agents float above it in white text, the best match nearest the
 /// field, and a few past web pages matching it above them. Each match rises out of
 /// the field to its row as it arrives and sinks back into the field as it goes. Recent agents are
 /// on the arm list instead (`ImmersivePalmPanel`).
@@ -17,6 +16,7 @@ struct ImmersiveSpotlightHUD: View {
     let onOpenAgent: (Agent) -> Void
     let onExitImmersive: () -> Void
     let onOpenSettings: () -> Void
+    let onTileRow: () -> Void
     let onRotateTurntableStep: (Float) -> Void
     /// Called as each match starts to rise out of the field or sink back into it.
     var onItemMotion: (ListItemMotionPoints) -> Void = { _ in }
@@ -254,6 +254,7 @@ struct ImmersiveSpotlightHUD: View {
         ImmersiveHUDMenu(isShown: $isMenuShown, items: [
             .init(title: "Exit Immersive", systemImage: "arrow.down.right.and.arrow.up.left", action: onExitImmersive),
             .init(title: "Settings…", systemImage: "gearshape", action: onOpenSettings),
+            .init(title: "Tile Row", systemImage: "rectangle.split.3x1", action: onTileRow),
         ])
     }
 

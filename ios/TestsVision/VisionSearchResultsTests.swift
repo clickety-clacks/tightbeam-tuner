@@ -52,7 +52,7 @@ final class VisionSearchResultsTests: XCTestCase {
             window = UIWindow(windowScene: scene)
             window.rootViewController = UIHostingController(rootView: ImmersiveSpotlightHUD(
                 model: model, trackingCoordinator: SpatialTrackingCoordinator(),
-                onOpenAgent: { _ in }, onExitImmersive: {}, onOpenSettings: {}, onRotateTurntableStep: { _ in },
+                onOpenAgent: { _ in }, onExitImmersive: {}, onOpenSettings: {}, onTileRow: {}, onRotateTurntableStep: { _ in },
                 onItemMotion: { [weak self] in self?.motions.append(($0, Date())) },
                 onListReach: { [weak self] in self?.reach = $0 }
             ))

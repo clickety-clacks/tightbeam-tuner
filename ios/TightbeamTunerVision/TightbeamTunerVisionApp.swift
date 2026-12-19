@@ -6,6 +6,8 @@ struct TightbeamTunerVisionApp: App {
     @State private var immersionStyle: ImmersionStyle = .mixed
     @AppStorage("appearance") private var appearance = "system"
 
+    init() { KeyboardHolder.letGoInEndingScenes() }
+
     var body: some Scene {
         // Outside the Immersive Space, one standard window like the iPad app's.
         WindowGroup(id: VisionWindowID.main) {
@@ -47,36 +49,57 @@ private struct VisionMainSceneView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.scenePhase) private var scenePhase
 
+    /// The system brought this window back during a visit, which closes it again. It shows nothing
+    /// meanwhile: a web page is in one place at a time, and would leave its panel in the space for good.
+    @State private var cameBackDuringVisit: Bool
+
+    init(model: VisionAppModel) {
+        self.model = model
+        _cameBackDuringVisit = State(initialValue: model.isWindowClosedForImmersive)
+    }
+
     var body: some View {
-        VisionMainWindow(model: model, onEnterImmersive: { enterImmersive() }, onSheetClosed: windowAppeared)
-            .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
-            .onChange(of: scenePhase, initial: true) { _, phase in
-                if phase == .active { windowAppeared() }
+        ZStack {
+            if cameBackDuringVisit, model.isWindowClosedForImmersive {
+                Color.clear
+            } else {
+                VisionMainWindow(model: model, onEnterImmersive: { enterImmersive() }, onSheetClosed: windowAppeared)
             }
-            #if DEBUG
-            // UI tests cannot reach the close button, which the system draws outside the window, and
-            // `dismissWindow` leaves an app's only window open.
-            .overlay(alignment: .bottomTrailing) {
-                if ProcessInfo.processInfo.environment["TUNER_UITEST_CLOSE_BUTTON"] != nil {
-                    Button("Close Window") {
-                        for scene in UIApplication.shared.connectedScenes where scene is UIWindowScene {
-                            UIApplication.shared.requestSceneSessionDestruction(scene.session, options: nil)
-                        }
+        }
+        .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { windowAppeared() }
+        }
+        #if DEBUG
+        // UI tests cannot reach the close button, which the system draws outside the window, and
+        // `dismissWindow` leaves an app's only window open.
+        .overlay(alignment: .bottomTrailing) {
+            if ProcessInfo.processInfo.environment["TUNER_UITEST_CLOSE_BUTTON"] != nil {
+                Button("Close Window") {
+                    for scene in UIApplication.shared.connectedScenes where scene is UIWindowScene {
+                        UIApplication.shared.requestSceneSessionDestruction(scene.session, options: nil)
                     }
-                    .padding(60)
                 }
+                .padding(60)
             }
-            #endif
+        }
+        #endif
     }
 
     private func windowAppeared() {
         // First, so release notes to show are known.
         model.startIfNeeded()
+        // After the Digital Crown ends a visit, the system can open this window before the space's
+        // view is told that it has gone. This window is then the way back, with no second one.
+        if model.isWindowClosedForImmersive, !UIApplication.shared.isImmersiveSpaceOpen {
+            _ = model.takeWindowReturn(from: model.immersiveVisit)
+        }
         if model.windowAppeared() { enterImmersive(resuming: true) }
     }
 
     private func enterImmersive(resuming: Bool = false) {
         guard let visit = model.prepareToEnterImmersive(resuming: resuming) else { return }
+        KeyboardHolder.letGo()
         Task {
             var opened = false
             if case .opened = await openImmersiveSpace(id: VisionWindowID.immersive) { opened = true }
@@ -111,7 +134,13 @@ private struct ClosesDuringImmersive: ViewModifier {
     }
 
     private func closeIfVisiting() {
-        if model.isWindowClosedForImmersive { close() }
+        if model.isWindowClosedForImmersive, UIApplication.shared.isImmersiveSpaceOpen { close() }
+    }
+}
+
+private extension UIApplication {
+    var isImmersiveSpaceOpen: Bool {
+        connectedScenes.contains { $0.session.role == .immersiveSpaceApplication }
     }
 }
 
@@ -170,6 +199,8 @@ private struct VisionImmersiveSceneView: View {
     /// The system can also end the space without the Exit button.
     private func returnToWindow() {
         guard model.takeWindowReturn(from: visit) else { return }
+        // Before the window opens: after that is too late for the next visit's fields.
+        KeyboardHolder.letGo()
         openWindow(id: VisionWindowID.main)
     }
 }

@@ -414,7 +414,97 @@ extension SpatialTurntableController {
         return turns
     }
 
+    // MARK: - Tile Row
+
+    /// How far above or below eye level, seen from the eye, the center of a window in the row may
+    /// be: a little less than the height of one window at the usual distance, so one stacked right
+    /// above or below another at eye level is not in the row.
+    nonisolated static let tileRowAllowance: Float = 20 * .pi / 180
+    /// The least room between neighbors in the row, seen from the eye, so the resize corners of both
+    /// fit between them. A row whose windows would be nearer than this in a semicircle goes on behind.
+    nonisolated static let tileRowSmallestGap: Float = 2.5 * .pi / 180
+
+    /// Spreads the windows at about eye level evenly in a semicircle around the user, centered on
+    /// where they face, keeping them in order from left to right; one behind goes to the end of the
+    /// row it is nearer. Each window has the same share of room to either side, so one alone is
+    /// straight ahead and two are as far to the left as to the right. The row goes on behind, as far
+    /// on either side, only as far as it needs to, and if even the full circle has no room it moves
+    /// out just until it has. They share the middle one of their distances and their average height
+    /// in view. These are real moves: homes change and are saved, and the windows spring there.
+    func tileRow(headTransform: simd_float4x4) {
+        stopTurning()
+        // Around where the head will be on the turntable once any swing to the front has ended.
+        let yaw = isAnimatingFocus ? targetYaw : turntableYaw
+        let frame = Self.worldTransform(yaw: yaw, origin: isAnimatingFocus ? targetOrigin : turntableOrigin)
+        let eye = Self.localPoint(Self.eyePoint(from: headTransform), in: frame)
+        let ahead = Self.headForwardAzimuth(from: headTransform) + yaw
+
+        let row = windows.indices.compactMap { index -> (index: Int, aside: Float, elevation: Float, distance: Float)? in
+            let offset = windows[index].localPosition - eye, angles = HeadSpace.angles(of: offset)
+            guard windows[index].activity == .resting, abs(angles.y) <= Self.tileRowAllowance else { return nil }
+            return (index, Self.shortestAngleDelta(from: ahead, to: angles.x), angles.y, simd_length(offset))
+        }.sorted { ($0.aside, $0.index) < ($1.aside, $1.index) }
+        guard !row.isEmpty else { return }
+
+        let elevation = row.reduce(0) { $0 + $1.elevation } / Float(row.count)
+        let distances = row.map(\.distance).sorted()
+        var distance = (distances[(row.count - 1) / 2] + distances[row.count / 2]) / 2
+        /// How far round to either side each window reaches at its widest, `distance` from the eye: at
+        /// the corners that tilt toward the user.
+        func reaches(at distance: Float) -> [Float] {
+            row.map { item in
+                let half = SIMD2(Float(windows[item.index].size.width), Float(windows[item.index].size.height))
+                    / WindowOcclusion.pointsPerMeter / 2
+                return atan2(half.x, distance * cos(elevation) - half.y * abs(sin(elevation)))
+            }
+        }
+        func needed(at distance: Float) -> Float {
+            reaches(at: distance).reduce(0) { $0 + 2 * $1 + Self.tileRowSmallestGap }
+        }
+        if needed(at: distance) > 2 * .pi {
+            var near = distance, far = 2 * distance
+            while needed(at: far) > 2 * .pi, far < 1024 { (near, far) = (far, 2 * far) }
+            for _ in 0..<24 {
+                let middle = (near + far) / 2
+                if needed(at: middle) > 2 * .pi { near = middle } else { far = middle }
+            }
+            distance = far
+        }
+
+        let reaches = reaches(at: distance), span = max(needed(at: distance), .pi)
+        let gap = (span - 2 * reaches.reduce(0, +)) / Float(row.count)
+        var edge = ahead - span / 2 + gap / 2
+        for (item, reach) in zip(row, reaches) {
+            let position = eye + HeadSpace.point(at: SIMD2(edge + reach, elevation), distance: distance)
+            edge += 2 * reach + gap
+            windows[item.index].localPosition = position
+            Self.aim(&windows[item.index], at: eye)
+            windows[item.index].hasCustomPlacement = true
+            savedCustomPlacements[windows[item.index].agentID] = position
+        }
+        rebaseGrab(row.map { windows[$0.index].agentID })
+        layoutChangedByModel = true
+    }
+
     // MARK: - Springs
+
+    /// How far round the user a window's spring reaches ahead of it at most.
+    nonisolated static let springReach: Float = .pi / 3
+
+    /// Where a window drawn at `position` springs toward on its way to `target`: there, or while that
+    /// is far round `eye`, a place on the way round, so it goes round the user and not through them.
+    nonisolated static func onTheWay(
+        to target: SpatialChatWindow, from position: SIMD3<Float>, around eye: SIMD3<Float>
+    ) -> SpatialChatWindow {
+        let offset = target.localPosition - eye
+        let round = shortestAngleDelta(from: horizontalAzimuth(of: position - eye), to: horizontalAzimuth(of: offset))
+        guard abs(round) > springReach else { return target }
+        var onTheWay = target
+        let back = round - (round < 0 ? -springReach : springReach)
+        onTheWay.localPosition = eye + simd_quatf(angle: back, axis: SIMD3(0, 1, 0)).act(offset)
+        aim(&onTheWay, at: eye)
+        return onTheWay
+    }
 
     /// Moves every window's drawn pose a frame along its spring toward its target: where the hand
     /// has it if held, else its home or where it peeks. Scale and opacity spring to 1, which is a
@@ -427,7 +517,8 @@ extension SpatialTurntableController {
             if window.activity != .resting {
                 state.snapPose(to: window)
             } else {
-                let target = peeks[window.agentID].map { Self.aside(window, $0.way, by: $0.angle, around: peekEye) } ?? window
+                let place = peeks[window.agentID].map { Self.aside(window, $0.way, by: $0.angle, around: peekEye) } ?? window
+                let target = Self.onTheWay(to: place, from: state.position, around: peekEye)
                 let targetAngles = SIMD2(
                     state.angles.x + Self.shortestAngleDelta(from: state.angles.x, to: target.localYaw),
                     target.localPitch

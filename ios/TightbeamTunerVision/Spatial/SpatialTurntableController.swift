@@ -609,8 +609,7 @@ final class SpatialTurntableController {
             focusOriginVelocity = .zero
         }
         isAnimatingFocus = true
-        coast = .zero
-        buttonTurn = (0, 0)
+        stopTurning()
         // Every window turns to face the head as the swing goes: see `faceLiveEye`.
         return delta
     }
@@ -626,6 +625,12 @@ final class SpatialTurntableController {
         isAnimatingFocus = false
         coast = .zero
         buttonTurn.remaining += deltaYaw
+    }
+
+    /// Stops a coast, and a turn from the rotate buttons, where they are.
+    func stopTurning() {
+        coast = .zero
+        buttonTurn = (0, 0)
     }
 
     /// Springs what is left of a turn from the rotate buttons toward none.
