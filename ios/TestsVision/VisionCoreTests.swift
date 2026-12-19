@@ -425,10 +425,11 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertNil(store.selectedID)
         XCTAssertTrue(model.openBrowsers.isEmpty)
 
-        // A second address replaces the page; only the one shown is kept.
+        // A second address takes its place on the right, and both stay open.
         let page = model.browserPage(for: first)
         let second = model.openBrowser(try XCTUnwrap(URL(string: "https://example.com/two")))
-        XCTAssertFalse(model.browserPage(for: first) === page)
+        XCTAssertTrue(model.browserPage(for: first) === page)
+        XCTAssertEqual(model.listedPages.map(\.request.id), [first.id, second.id])
 
         let shown = model.browserPage(for: second)
         XCTAssertTrue(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive()), opened: true))
@@ -439,7 +440,7 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertEqual(model.shownPage?.id, second.id)
         XCTAssertTrue(model.browserPage(for: second) === shown)
 
-        // Choosing a chat takes the right side back; the page stays in Immersive.
+        // Choosing a chat takes the right side back; the pages stay open.
         // The choice also puts the agent first in Recent and reads its reply.
         let other = try decodeAgent(id: "agent:b", name: "Agent B")
         store.agents.append(other)
@@ -457,6 +458,39 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertFalse(model.repliedFeed.state.hasUnreadReply(agent.id))
         XCTAssertTrue(model.browserPage(for: second) === shown)
         model.closeBrowser(second.windowKey)
+        XCTAssertTrue(model.openBrowsers.isEmpty)
+        XCTAssertEqual(model.listedPages.map(\.request.id), [first.id, second.id])
+        model.closeWindowPage(second.windowKey)
+        XCTAssertEqual(model.listedPages.map(\.request.id), [first.id])
+        XCTAssertFalse(model.browserPage(for: second) === shown)
+    }
+
+    /// The pages open in the window come back, each with its zoom, and so does the one page an
+    /// earlier build saved.
+    func testWindowPagesComeBackAlsoFromAnEarlierBuild() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func launch() -> VisionAppModel {
+            VisionAppModel(store: TunerStore(defaults: defaults), repliedFeed: RepliedFeed(defaults: defaults), defaults: defaults)
+        }
+        // As build 122 saved it.
+        let id = UUID()
+        defaults.set(Data(#"""
+            {"chats":[],"chatNames":{},"pages":[],"useOrder":[],"isImmersive":false,
+             "shownPage":{"request":{"id":"\#(id.uuidString)","url":"https://example.com/opened"},"url":"https://example.com/followed"}}
+            """#.utf8), forKey: "openEnvironment.v1")
+        var model = launch()
+        XCTAssertEqual(model.shownPage?.id, id)
+        XCTAssertEqual(model.listedPages.map(\.url.path), ["/followed"])
+
+        let second = model.openBrowser(try XCTUnwrap(URL(string: "https://example.com/two")))
+        model.browserPage(for: second).changeZoom(.zoomIn)
+        model.showPage(try XCTUnwrap(model.windowPages.first))
+        model.noteChatUse("any")
+        model = launch()
+        XCTAssertEqual(model.shownPage?.id, id)
+        XCTAssertEqual(model.listedPages.map(\.url.path), ["/followed", "/two"])
+        XCTAssertEqual(model.browserPage(for: second).zoom, 1.05)
         XCTAssertTrue(model.openBrowsers.isEmpty)
     }
 

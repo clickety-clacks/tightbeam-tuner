@@ -44,19 +44,30 @@ enum BrowserSite {
 
 /// A site's icon, or the first letter of its domain when it has none.
 struct BrowserSiteIcon: View {
-    let page: BrowserPage
+    let icon: UIImage?
+    let siteName: String
     let size: CGFloat
+
+    init(icon: UIImage?, siteName: String, size: CGFloat) {
+        self.icon = icon
+        self.siteName = siteName
+        self.size = size
+    }
+
+    init(page: BrowserPage, size: CGFloat) {
+        self.init(icon: page.siteIcon, siteName: page.siteName, size: size)
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
         Group {
-            if let icon = page.siteIcon {
+            if let icon {
                 Image(uiImage: icon)
                     .resizable()
                     .scaledToFit()
                     .clipShape(shape)
             } else {
-                Text(page.siteName.prefix(1).uppercased())
+                Text(siteName.prefix(1).uppercased())
                     .font(.system(size: size * 0.64, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .frame(width: size, height: size)
