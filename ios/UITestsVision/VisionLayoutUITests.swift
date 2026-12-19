@@ -189,9 +189,13 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertTrue(reopened.values.contains { zip($0, place).allSatisfy { abs($0 - $1) < 0.01 } }, "L6: none came back at \(place): \(reopened)")
         }
 
-        launchTileRow(chats: (0..<11).map {
-            Left(azimuth: Double($0 % 6) * 14 - ($0 < 6 ? 40 : 35), elevation: $0 < 6 ? 5 : -8, distance: 1.4 + Double($0 % 4) * 0.15)
-        }, around: eye)
+        // Six a little above eye level and five below, crowded together in front.
+        let crowd = (0..<11).map { index -> Left in
+            let isAbove = index < 6
+            let azimuth = Double(index % 6) * 14, distance = Double(index % 4) * 0.15
+            return Left(azimuth: azimuth - (isAbove ? 40.0 : 35.0), elevation: isAbove ? 5 : -8, distance: 1.4 + distance)
+        }
+        launchTileRow(chats: crowd, around: eye)
         try checkTileRow("too many for the semicircle", inRow: 11)
 
         launchTileRow(chats: [
