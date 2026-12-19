@@ -435,6 +435,10 @@ private struct BrowserWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> Holder {
         let holder = Holder()
         show(page, in: holder, context: context)
+        // Whatever it holds then: the page may have moved on to another holder by itself.
+        context.environment.panelWebPages?.add { [weak holder] in
+            holder?.subviews.forEach { $0.removeFromSuperview() }
+        }
         return holder
     }
 

@@ -106,8 +106,8 @@ private final class ImmersiveSceneRig {
     #if DEBUG
     var uiTestScript = UITestLayoutScript()
     var uiTestReport = UITestWindowReport()
-    let uiTestControls = UITestControls()
     var uiTestArmList = UITestArmList()
+    let uiTestControls = UITestControls()
     #endif
     /// Kept after a window closes, so a chat reopened in the same visit keeps its size.
     var chatPanelStates: [String: ImmersiveChatPanelState] = [:]
@@ -1171,8 +1171,10 @@ struct ImmersiveWorkspaceView: View {
             dismiss: { [state] in state.popover = nil }
         )
 
+        let webPages = PanelWebPages()
         let panelAttachment = Entity()
         panelAttachment.name = "chat-attachment-\(agentID)"
+        panelAttachment.components.set(PanelWebPagesComponent(pages: webPages))
         panelAttachment.components.set(
             ViewAttachmentComponent(
                 rootView: ImmersiveChatPanelAttachment(
@@ -1183,6 +1185,7 @@ struct ImmersiveWorkspaceView: View {
                     haloWidth: Self.chatHaloWidth,
                     cornerRadius: Self.chatCornerRadius
                 )
+                .environment(\.panelWebPages, webPages)
             )
         )
         container.addChild(panelAttachment)
@@ -1290,8 +1293,10 @@ struct ImmersiveWorkspaceView: View {
         let key = request.windowKey
         let page = model.browserPage(for: request)
 
+        let webPages = PanelWebPages()
         let panelAttachment = Entity()
         panelAttachment.name = "chat-attachment-\(key)"
+        panelAttachment.components.set(PanelWebPagesComponent(pages: webPages))
         panelAttachment.components.set(
             ViewAttachmentComponent(
                 rootView: ImmersiveBrowserPanelAttachment(
@@ -1301,6 +1306,7 @@ struct ImmersiveWorkspaceView: View {
                     state: state,
                     cornerRadius: Self.chatCornerRadius
                 )
+                .environment(\.panelWebPages, webPages)
             )
         )
         container.addChild(panelAttachment)
