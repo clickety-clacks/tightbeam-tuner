@@ -10,12 +10,12 @@ final class SetupCodeUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         let visits = visits
-        server = try await PageServer.start(pages: [:], routes: [
-            "/": { request in
-                visits.add(request.cookie)
-                return PageServer.Response(body: UITestChat.page)
-            },
-        ].merging(UITestChat.chatServerRoutes(key: "right-key")) { $1 })
+        var routes = UITestChat.chatServerRoutes(key: "right-key")
+        routes["/"] = { request in
+            visits.add(request.cookie)
+            return PageServer.Response(body: UITestChat.page)
+        }
+        server = try await PageServer.start(pages: [:], routes: routes)
         app = XCUIApplication()
         app.launchArguments += UITestChat.seededDefaults() + ["-connection.v1", "", "-rosterSnapshot.v1", ""]
     }
