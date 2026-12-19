@@ -35,7 +35,7 @@ final class VisionReopenUITests: XCTestCase {
                 return PageServer.Response(body: html)
             }
         }
-        server = try await PageServer.start(pages: [:], routes: [
+        let pages: [String: PageServer.Route] = [
             "/chat": page("/chat", UITestChat.page),
             // Goes on to another page by itself, as if a link had been followed.
             "/opened": page("/opened", """
@@ -51,7 +51,8 @@ final class VisionReopenUITests: XCTestCase {
                 }
                 return PageServer.Response(body: "")
             },
-        ].merging(UITestChat.chatServerRoutes(agentNames: [UITestChat.agentName] + Self.agents)) { $1 })
+        ]
+        server = try await PageServer.start(pages: [:], routes: pages.merging(UITestChat.chatServerRoutes(agentNames: [UITestChat.agentName] + Self.agents)) { $1 })
     }
 
     override func tearDown() async throws {
