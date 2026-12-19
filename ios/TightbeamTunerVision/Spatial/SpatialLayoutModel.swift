@@ -83,11 +83,11 @@ struct SpatialRow: Equatable, Sendable {
 /// way has none behind it to go on to, and bounces. It always ends with a row at head height.
 struct RowPaging: Equatable, Sendable {
     /// How fast the rows slow as they go by, per second.
-    static let drag: Float = 1
+    static let drag: Float = 4.0 / 3
     /// How hard a row going by pulls itself to head height: the natural frequency of that spring, in
-    /// radians per second. With rows 0.7 m apart it takes 1 m/s to push one past, 1.7 for two and
-    /// 2.4 for three; the fists move three quarters as fast as the rows.
-    static let pull: Float = 2
+    /// radians per second. With rows 0.7 m apart the fists let go at 0.75 m/s to push one past,
+    /// 1.25 for two and 1.75 for three; the rows go `TwoHandTurntableGesture.liftPerHandMeter` as fast.
+    static let pull: Float = 8.0 / 3
     /// The natural frequency, in radians per second, of the spring that brings the row it ends on to
     /// head height once it can go no further.
     static let settleStiffness: Float = 5

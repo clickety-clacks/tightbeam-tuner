@@ -751,7 +751,7 @@ final class VisionLayoutModelTests: XCTestCase {
     /// Let go at a speed, the rows go by like the Price Is Right wheel: too slow to push one past, it
     /// falls back; faster, one or several go by; and at the last one they bounce.
     func testAFlickPushesAsManyRowsPastAsItsSpeedCarriesIt() throws {
-        for (speed, passed) in [(Float(0), 0), (0.6, 0), (1.3, 1), (1.9, 2), (6, 3), (-0.6, 0), (-3, 0)] {
+        for (speed, passed) in [(Float(0), 0), (0.8, 0), (1.75, 1), (2.6, 2), (8, 3), (-0.8, 0), (-4, 0)] {
             let head = self.head(), ids = ["top", "topToo", "second", "third", "bottom"]
             let heights: [Float] = [0.05, -0.05, -0.7, -1.4, -2.1]
             let controller = workspace(ids, head: head), eye = self.eye(controller, head)
@@ -776,7 +776,7 @@ final class VisionLayoutModelTests: XCTestCase {
             }
             XCTAssertFalse(controller.isTurntableManipulated, "at rest")
             print("\(speed) m/s after \(moved) m: \(last - eye.y - 0.05) m up, \(highest - eye.y - 0.05) at most")
-            if speed == 0.6 { XCTAssertGreaterThan(highest - last, 0.1, "it did not go on and fall back") }
+            if speed == 0.8 { XCTAssertGreaterThan(highest - last, 0.1, "it did not go on and fall back") }
             // The whole row is at head height, its windows as far apart as they were.
             for (id, height) in zip(ids, heights) {
                 XCTAssertEqual(try home(controller, id).localPosition.y, eye.y + height + 0.7 * Float(passed), accuracy: 1e-3, "\(speed): \(id)")
@@ -863,7 +863,7 @@ final class VisionLayoutModelTests: XCTestCase {
         _ = gesture.update(TwoHandInput(leftHand: fist(SIMD3(-0.2, 1, -0.4)), rightHand: fist(SIMD3(0.2, 1, -0.4))))
         let both = gesture.update(TwoHandInput(leftHand: fist(SIMD3(-0.2, 1.1, -0.4)), rightHand: fist(SIMD3(0.2, 1.1, -0.4))))
         XCTAssertTrue(both.isEngaged)
-        XCTAssertEqual(both.lift, 0.1 * 4 / 3, accuracy: 1e-5)
+        XCTAssertEqual(both.lift, 0.1 * 16 / 9, accuracy: 1e-5)
         XCTAssertEqual(both.rotation, 0, accuracy: 1e-5)
         XCTAssertEqual(both.separationScale, 1, accuracy: 1e-5)
     }
