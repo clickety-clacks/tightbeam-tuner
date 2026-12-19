@@ -1,23 +1,75 @@
 import XCTest
 
-/// Typing in the Immersive Space, on the first visit and after leaving and entering again. UI tests
-/// cannot reach the Immersive Space's panels, so the app is launched with its immersive search field
-/// taking the keyboard. The test types a word there with real key presses, and only that word leaves
-/// Immersive, so the list coming back shows that the typing arrived.
+/// Typing in the Immersive Space on every visit, however the last one ended and whatever had the
+/// keyboard outside: in a chat, in a web page and in the search field, left with the button, by
+/// typing, and with the Digital Crown, each while a field still has the keyboard.
 @MainActor
-final class VisionImmersiveTypingUITests: XCTestCase {
+final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
+    /// Typed in the search field, this leaves Immersive.
     private static let word = "leave"
+    private static let message = "Message"
+    private static let search = "Search agents or URL"
+    private static let page = "Page field"
 
+    private enum Exit { case button, typing, crown }
+
+    /// The field typed in on each visit, the one that has the keyboard outside before it, and how
+    /// the visit ends.
+    private static let visits: [(field: String, outside: String?, exit: Exit)] = [
+        (message, nil, .button),
+        (message, message, .button),
+        (search, search, .button),
+        (search, nil, .crown),
+        (message, search, .crown),
+        (page, page, .button),
+        (page, nil, .typing),
+        (search, page, .typing),
+        (page, search, .crown),
+        (message, nil, .button),
+        (search, nil, .typing),
+    ]
+
+    /// What the web page's field holds, and what `UITestZoomKeys` is to do next.
+    private final class WebPage: @unchecked Sendable {
+        private let lock = NSLock()
+        private var held = "", commands: [String] = []
+
+        var text: String { lock.withLock { held } }
+        func note(_ text: String) { lock.withLock { held = text } }
+        func send(_ command: String) { lock.withLock { commands.append(command) } }
+        func next() -> String { lock.withLock { commands.isEmpty ? "" : commands.removeFirst() } }
+    }
+
+    private let webPage = WebPage()
     private var server: PageServer!
-    private var app: XCUIApplication!
 
     override func setUp() async throws {
         continueAfterFailure = false
-        server = try await PageServer.start(pages: ["/chat": UITestChat.page])
+        let controls = controls, webPage = webPage
+        server = try await PageServer.start(pages: [
+            "/chat": UITestChat.page,
+            "/page": """
+                <!doctype html><html><head><title>Page</title>\(UITestChat.style)</head><body>
+                <h1>Page</h1><input aria-label="\(Self.page)"><script>
+                let last = '';
+                setInterval(() => {
+                  const now = document.querySelector('input').value;
+                  if (now !== last) fetch('/typed?text=' + encodeURIComponent(last = now));
+                }, 100);
+                </script></body></html>
+                """,
+        ], routes: [
+            "/controls": { PageServer.Response(body: controls.answer($0.query["state"] ?? "")) },
+            "/keys": { _ in PageServer.Response(body: webPage.next()) },
+            "/typed": { webPage.note($0.query["text"] ?? ""); return PageServer.Response(body: "") },
+        ])
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_IMMERSIVE_TYPING"] = Self.word
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        app.launchEnvironment["TUNER_UITEST_ZOOM_KEYS"] = server.url("/keys").absoluteString
         app.launchArguments += UITestChat.seededDefaults()
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
     }
 
     override func tearDown() async throws {
@@ -27,31 +79,123 @@ final class VisionImmersiveTypingUITests: XCTestCase {
 
     func testTypingArrivesOnEveryVisitToImmersive() throws {
         app.launch()
-        for visit in 1...8 {
-            // Straight back in as soon as the list returns, while the last visit may still be closing.
+        // The chat and the page join the space on the first visits that need them.
+        for (index, visit) in Self.visits.enumerated() {
+            let name = "Visit \(index + 1), typing in \(visit.field)"
             let immersive = app.buttons["Immersive"]
-            XCTAssertTrue(immersive.waitForExistence(timeout: 30), "Visit \(visit): typing did not arrive")
-            // A second tap while Immersive is opening must not leave the window open.
-            if visit.isMultiple(of: 3) { immersive.doubleTap() } else { immersive.tap() }
+            XCTAssertTrue(immersive.waitForExistence(timeout: 30), "\(name): the window did not come back")
+            controls.startOver()
+            try showOnTheRight(visit.field == Self.page || visit.outside == Self.page ? Self.page : Self.message)
+            if let field = visit.outside { typeOutside(in: field, name) }
+            XCTAssertEqual(app.buttons.matching(identifier: "Immersive").count, 1, "\(name): a second window opened")
 
+            // A second tap while Immersive is opening must not leave the window open.
+            if (index + 1).isMultiple(of: 3) { immersive.doubleTap() } else { immersive.tap() }
             // Everything outside closes for the visit. The system can bring a window back a moment
             // later, which Tuner closes again: one left open takes the keyboard.
-            let list = app.searchFields["Search agents or URL"]
-            XCTAssertTrue(waitFor(timeout: 20) { !list.exists }, "Visit \(visit): the list did not close")
+            XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "\(name): the window did not close")
+            wait("Immersive to open") { !$0.windowsOpen.isEmpty }
             sleep(3)
-            XCTAssertFalse(list.exists, "Visit \(visit): the list is open in Immersive")
+            XCTAssertFalse(immersive.exists, "\(name): the window is open in Immersive")
 
-            // The first key typed into an Immersive field after a launch can be lost, in any app.
-            if visit == 1 { app.typeKey(.delete, modifierFlags: []) }
-            for key in Self.word + "\n" {
-                app.typeKey(XCUIKeyboardKey(rawValue: String(key)), modifierFlags: [])
-            }
+            let held = text(in: visit.field)
+            try choose(visit.field)
+            typeFirst(String(index % 10), name) { text(in: visit.field).count > held.count }
+            let started = text(in: visit.field)
+            type(String(repeating: String(index % 10), count: 3))
+            XCTAssertTrue(waitFor { self.text(in: visit.field).count == started.count + 3 },
+                          "\(name): typed three keys into \(started), got \(text(in: visit.field))")
+            print("\(name), after \(index == 0 ? "launch" : "\(Self.visits[index - 1].exit)"): \(held) -> \(text(in: visit.field))")
+
+            try leave(by: visit.exit)
         }
         XCTAssertTrue(app.buttons["Immersive"].waitForExistence(timeout: 30), "Last visit: typing did not arrive")
     }
 
-    private func waitFor(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
-        let end = Date().addingTimeInterval(timeout)
+    /// Closing a window in the Immersive Space while its field has the keyboard leaves it to others.
+    func testTypingArrivesAfterClosingTheWindowThatHadTheKeyboard() throws {
+        app.launch()
+        try showOnTheRight(Self.message)
+        app.buttons["Immersive"].tap()
+        wait("Immersive to open") { !$0.windowsOpen.isEmpty }
+        sleep(3)
+        try choose(Self.message)
+        typeFirst("1", "The chat") { !text(in: Self.message).isEmpty }
+        try press("Close Chat")
+        wait("the chat to close") { $0.windowsOpen.isEmpty }
+        try choose(Self.search)
+        typeFirst("2", "The search field, after the chat closed") { !text(in: Self.search).isEmpty }
+    }
+
+    /// Puts the chat or the web page on the right of the window outside.
+    private func showOnTheRight(_ field: String) throws {
+        if field == Self.page {
+            guard !app.textFields[Self.page].exists else { return }
+            let address = app.searchFields[Self.search]
+            address.tap()
+            address.typeText(server.url("/page").absoluteString + "\n")
+            XCTAssertTrue(app.textFields[Self.page].waitForExistence(timeout: 20))
+        } else {
+            let agent = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
+            XCTAssertTrue(agent.waitForExistence(timeout: 30))
+            agent.tap()
+            XCTAssertTrue(app.textViews[Self.message].waitForExistence(timeout: 20))
+        }
+    }
+
+    /// Chooses a field in the window outside and types in it.
+    private func typeOutside(in field: String, _ name: String) {
+        let element = switch field {
+        case Self.search: app.searchFields[field]
+        case Self.page: app.textFields[field]
+        default: app.textViews[field]
+        }
+        func held() -> String { field == Self.page ? webPage.text : element.value as? String ?? "" }
+        let before = held()
+        switch field {
+        case Self.search: element.tap()
+        // XCTest cannot tell that a page's field can be tapped.
+        case Self.page: element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        default: element.focus()
+        }
+        typeFirst("o", "\(name): \(field) outside") { held() != before }
+    }
+
+    private func text(in field: String) -> String {
+        field == Self.page ? webPage.text : controls.report?.fields[field] ?? ""
+    }
+
+    /// Puts the keyboard in a field in the Immersive Space.
+    private func choose(_ field: String) throws {
+        if field == Self.page {
+            webPage.send("focus page0")
+            sleep(1)
+        } else {
+            try typeIn(field, "")
+        }
+    }
+
+    private func leave(by exit: Exit) throws {
+        switch exit {
+        case .button:
+            try press("Menu")
+            wait("the menu") { $0.buttons.contains("Exit Immersive") }
+            // Nothing is left in Immersive to say it was done; the window coming back does.
+            _ = controls.next(press: "Exit Immersive")
+        case .typing:
+            try typeIn(Self.search, "")
+            for _ in text(in: Self.search) { app.typeKey(.delete, modifierFlags: []) }
+            typeFirst(String(Self.word.prefix(1)), "Leaving by typing") { !text(in: Self.search).isEmpty }
+            type(Self.word.dropFirst() + "\n")
+        case .crown:
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10), "The Digital Crown did not leave")
+            app.activate()
+        }
+    }
+
+    private func waitFor(_ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(10)
         while Date() < end {
             if condition() { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
