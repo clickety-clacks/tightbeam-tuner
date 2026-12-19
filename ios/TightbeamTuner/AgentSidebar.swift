@@ -238,8 +238,23 @@ struct AgentSidebar: View {
         return roots.compactMap(project)
     }
 
+    /// An older Chat server's list loads, without all that Tuner shows.
+    private var rosterErrorTitle: LocalizedStringKey {
+        store.isRosterStale || store.agents.isEmpty ? "Could not load agents" : "Chat needs updating"
+    }
+
     var body: some View {
         List(selection: $store.selectedID) {
+#if os(visionOS)
+            // The toolbar has no room for it on visionOS, and would hide it in a menu.
+            if store.error != nil {
+                Button { showingRosterError = true } label: {
+                    Label(rosterErrorTitle, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Color.nordicCaution)
+                }
+                .listRowBackground(Color.nordicSurface)
+            }
+#endif
             if let address, let url = address.url(query) {
                 webSection("Web address") {
                     webRow("Open in Browser", url: url, systemImage: "safari") { address.open(url) }
@@ -325,8 +340,7 @@ struct AgentSidebar: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding()
                     }
-                    // An older Chat server's list loads, without all that Tuner shows.
-                    .navigationTitle(store.isRosterStale || store.agents.isEmpty ? "Could not load agents" : "Chat needs updating")
+                    .navigationTitle(rosterErrorTitle)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -384,7 +398,9 @@ struct AgentSidebar: View {
                         .controlSize(.small)
                         .accessibilityLabel("Loading agents")
                 }
-            } else if store.error != nil {
+            }
+#if !os(visionOS)
+            if !store.isLoading, store.error != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showingRosterError = true
@@ -395,6 +411,7 @@ struct AgentSidebar: View {
                     .accessibilityLabel("Show agent list error")
                 }
             }
+#endif
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Filter archetypes", systemImage: "line.3.horizontal.decrease.circle") {
                     ForEach(archetypes, id: \.self) { archetype in

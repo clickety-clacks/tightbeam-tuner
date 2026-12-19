@@ -8,6 +8,8 @@ final class ConnectingUITests: XCTestCase {
     private var older: PageServer!
     /// One that doesn't say its gateway and user.
     private var silent: PageServer!
+    /// A published one that lists its agents, without what Tuner has shown since.
+    private var lacking: PageServer!
     /// One that takes a while to list its agents again, once it has listed them.
     private var slow: PageServer!
     private var app: XCUIApplication!
@@ -16,6 +18,10 @@ final class ConnectingUITests: XCTestCase {
         continueAfterFailure = false
         chat = try await start { _ in }
         older = try await start { $0["/__chat/api/tuner/roster"] = nil }
+        lacking = try await start { routes in
+            let body = #"{"agents":[{"sessionKey":"s_uitest","displayName":"\#(UITestChat.agentName)","archetype":"generic"}],"incompleteCount":0}"#
+            routes["/__chat/api/tuner/roster"] = { _ in PageServer.Response(body: body) }
+        }
         silent = try await start { $0["/chat-config.json"] = { _ in PageServer.Response(body: "{}") } }
         slow = try await start { routes in
             let list = routes["/__chat/api/tuner/roster"]!, asked = Counter()
@@ -30,7 +36,7 @@ final class ConnectingUITests: XCTestCase {
 
     override func tearDown() async throws {
         app?.terminate()
-        [chat, older, silent, slow].forEach { $0?.stop() }
+        [chat, older, lacking, silent, slow].forEach { $0?.stop() }
     }
 
     /// The Chat server's address is all a new device needs. One that can't serve Tuner changes
@@ -54,6 +60,26 @@ final class ConnectingUITests: XCTestCase {
         keepPicture("connected")
         agent.tap()
         XCTAssertTrue(app.staticTexts[UITestChat.replyText].waitForExistence(timeout: 30), "The chat did not open")
+    }
+
+    /// An older server's agents are listed, and the list says that Chat needs updating.
+    func testAnOlderServersListSaysChatNeedsUpdating() throws {
+        app.launch()
+        let field = app.textFields["Chat server URL"]
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "Settings did not open")
+        connect(to: lacking, in: field)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 30), "Settings did not close once connected")
+        showAgentList()
+        XCTAssertTrue(agent.waitForExistence(timeout: 30), "The agents are not listed")
+#if os(visionOS)
+        let warning = app.buttons["Chat needs updating"]
+#else
+        let warning = app.buttons["Show agent list error"]
+#endif
+        XCTAssertTrue(warning.waitForExistence(timeout: 20), "Nothing says that Chat needs updating")
+        warning.tap()
+        let said = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Update Tightbeam Chat on the server")).firstMatch
+        XCTAssertTrue(said.waitForExistence(timeout: 10), "It does not say what to do")
     }
 
     /// Closing Settings once the server has answered still brings its agents.
