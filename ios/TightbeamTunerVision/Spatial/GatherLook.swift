@@ -74,7 +74,7 @@ final class GatherRingEntity {
         }
         entity.name = "gather-ring"
         entity.isEnabled = false
-        pieces.forEach(entity.addChild)
+        pieces.forEach { entity.addChild($0) }
     }
 
     /// Draws `ring`, `amount` of the way faded in.
