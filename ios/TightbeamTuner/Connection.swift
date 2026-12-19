@@ -1,26 +1,23 @@
 import Foundation
 
+/// Where Tuner is connected. Earlier builds also saved how to reach the agent list over SSH; what
+/// they saved still loads, without it.
 struct Connection: Codable, Equatable, Sendable {
     var chatServer = ""
     var gateway = ""
-    var sshHost = ""
-    var sshPort = 22
-    var sshUser = ""
-    var sshHostKey = ""
-    var tightbeamPath = "tightbeam"
+    /// The Tightbeam user Tuner acts as.
     var tightbeamUser = ""
 
     var isComplete: Bool {
         origin(chatServer) != nil && origin(gateway, allowHTTP: true) != nil
-            && !sshHost.isEmpty && !sshHost.contains(where: \.isWhitespace)
-            && (1...65535).contains(sshPort)
-            && !sshUser.isEmpty && !sshUser.contains(where: \.isWhitespace)
-            && !tightbeamPath.isEmpty && !tightbeamPath.contains(where: \.isNewline)
             && !tightbeamUser.isEmpty && !tightbeamUser.contains(where: \.isNewline)
-            && SSHRoster.validHostKey(sshHostKey)
     }
 
     func origin(_ value: String, allowHTTP: Bool = false) -> URL? {
+#if DEBUG
+        // UI tests run a Chat server on this machine.
+        let allowHTTP = allowHTTP || value.hasPrefix("http://127.0.0.1:")
+#endif
         guard let url = URL(string: value),
               url.scheme == "https" || (allowHTTP && url.scheme == "http"),
               url.host != nil, url.user == nil, url.password == nil,
@@ -88,7 +85,8 @@ final class TunerStore {
     init(
         defaults: UserDefaults = .standard,
         rosterFetcher: @escaping RosterFetcher = { connection in
-            try await SSHRoster.fetch(connection: connection)
+            guard let server = connection.server else { throw ChatServerError.incomplete }
+            return try await server.data(.roster)
         }
     ) {
         self.defaults = defaults
@@ -128,6 +126,29 @@ final class TunerStore {
         agents = []
         error = nil
         isRosterStale = false
+    }
+
+    /// Connects as Settings asks, taking from the Chat server what `draft` leaves open. Nothing changes
+    /// unless the server answers.
+    func connect(to draft: Connection) async throws {
+        var new = draft
+        guard let server = new.origin(new.chatServer) else { throw ChatServerError.notChat }
+        // Another server's gateway and user are its own, so those left from the last one don't count.
+        let moved = server.host?.lowercased() != connection.origin(connection.chatServer)?.host?.lowercased()
+            || (server.port ?? 443) != (connection.origin(connection.chatServer)?.port ?? 443)
+        let needsGateway = new.gateway.isEmpty || (moved && new.gateway == connection.gateway)
+        let needsUser = new.tightbeamUser.isEmpty || (moved && new.tightbeamUser == connection.tightbeamUser)
+        if needsGateway || needsUser {
+            let defaults = try await ChatServer.defaults(at: server)
+            if needsGateway { new.gateway = defaults.gateway ?? new.gateway }
+            if needsUser { new.tightbeamUser = defaults.principalKey ?? new.tightbeamUser }
+        }
+        guard let asked = new.server else { throw ChatServerError.incomplete }
+        _ = try await asked.data(.roster)
+        try Task.checkCancellation()
+        save(new)
+        // Saved, so the new list is read even if Settings closes now.
+        await Task { await refresh() }.value
     }
 
     func select(_ agent: Agent) {
@@ -209,10 +230,10 @@ final class TunerStore {
                     refreshRequested = true
                     continue
                 }
-                let roster = try JSONDecoder().decode(Roster.self, from: data)
-                agents = roster.sessions.filter(Self.isVisibleRosterAgent)
+                guard let roster = try? JSONDecoder().decode(Roster.self, from: data) else { throw ChatServerError.tooOld }
+                agents = roster.agents.filter(Self.isVisibleRosterAgent)
                 if let selectedID, !agents.contains(where: { $0.id == selectedID }) { self.selectedID = nil }
-                error = nil
+                error = roster.isFromOlderChat ? ChatServerError.tooOld.localizedDescription : nil
                 isRosterStale = false
                 hasRosterSnapshot = true
                 persistRosterSnapshotIfAvailable()

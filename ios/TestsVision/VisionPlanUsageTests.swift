@@ -1,16 +1,12 @@
-import Citadel
-import Crypto
 import Foundation
-import NIOCore
-@preconcurrency import NIOSSH
 import SwiftUI
 import XCTest
 @testable import TightbeamTunerVision
 
-/// The plan usage pie, from the gateway's answers over SSH to what each chat window shows.
+/// The plan usage pie, from the Chat server's answer to what each chat window shows.
 @MainActor
 final class VisionPlanUsageTests: XCTestCase {
-    /// In milliseconds, as the CLI writes times.
+    /// In milliseconds, as the gateway writes times.
     nonisolated private static let later = (Date.now.timeIntervalSince1970 + 86_400) * 1000
     nonisolated private static let earlier = (Date.now.timeIntervalSince1970 - 60) * 1000
 
@@ -57,8 +53,12 @@ final class VisionPlanUsageTests: XCTestCase {
         return try JSONDecoder().decode(Agent.self, from: JSONSerialization.data(withJSONObject: payload))
     }
 
+    nonisolated private static func answer(_ capacity: String) -> String {
+        #"{"accounts":\#(accounts),"capacity":\#(capacity)}"#
+    }
+
     nonisolated private static func reading(_ capacity: String) throws -> PlanUsage {
-        try PlanUsage(accountsJSON: Data(accounts.utf8), capacityJSON: Data(capacity.utf8))
+        try PlanUsage(json: Data(answer(capacity).utf8))
     }
 
     /// An app model with one chat on account `acct_a`.
@@ -72,16 +72,8 @@ final class VisionPlanUsageTests: XCTestCase {
                               planUsageFetcher: fetcher, planUsageInterval: interval)
     }
 
-    private func makeConnection(port: Int = 9, hostKey: NIOSSHPrivateKey = NIOSSHPrivateKey(ed25519Key: .init())) -> Connection {
-        var connection = Connection()
-        connection.chatServer = "https://chat.invalid"
-        connection.gateway = "http://127.0.0.1:9"
-        connection.sshHost = "127.0.0.1"
-        connection.sshPort = port
-        connection.sshUser = "tester"
-        connection.sshHostKey = String(openSSHPublicKey: hostKey.publicKey)
-        connection.tightbeamUser = "it's me"
-        return connection
+    private func makeConnection(chatServer: String = "https://chat.invalid") -> Connection {
+        Connection(chatServer: chatServer, gateway: "http://127.0.0.1:9", tightbeamUser: "it's me + you")
     }
 
     func testEachChatShowsTheLimitWithTheLeastLeftOnItsOwnAccount() throws {
@@ -140,51 +132,30 @@ final class VisionPlanUsageTests: XCTestCase {
                        [.plenty, .plenty, .low, .low, .nearlyOut, .nearlyOut])
     }
 
-    /// A real SSH server answers with the CLI's output, as the gateway's host does: the agent list
-    /// still loads, both usage commands run as the configured user, and the pie follows a new reading.
-    func testReadsUsageOverSSHAndStaysCurrent() async throws {
-        let gateway = GatewayHost(accounts: Self.accounts, capacity: Self.capacity(weeklyUsed: 30))
-        let hostKey = NIOSSHPrivateKey(ed25519Key: .init())
-        let port = try freePort()
-        let server = try await SSHServer.host(host: "127.0.0.1", port: port, hostKeys: [hostKey],
-                                              authenticationDelegate: AcceptEveryone())
-        server.enableExec(withDelegate: gateway)
-
-        let connection = makeConnection(port: port, hostKey: hostKey)
-        XCTAssertTrue(connection.isComplete)
-
-        let roster = try JSONDecoder().decode(Roster.self, from: try await SSHRoster.fetch(connection: connection))
-        XCTAssertEqual(roster.sessions.map(\.name), ["Listed"])
-
-        let model = try makeModel(connection: connection, interval: .seconds(6))
+    /// A Chat server answers over HTTP: the usage is read as the configured user, and the pie follows
+    /// a new reading.
+    func testReadsUsageFromTheChatServerAndStaysCurrent() async throws {
+        let chat = UsageServer(Self.answer(Self.capacity(weeklyUsed: 30)))
+        let server = try await PageServer.start(pages: [:], routes: ["/__chat/api/tuner/plan-usage": { chat.answer(to: $0) }])
+        defer { server.stop() }
+        let model = try makeModel(connection: makeConnection(chatServer: server.url("").absoluteString), interval: .milliseconds(500))
         XCTAssertNil(model.planUsageRemaining(for: "s_1"))
         model.syncFeed()
         try await waitUntil { model.planUsageRemaining(for: "s_1").map { abs($0 - 0.7) < 0.001 } ?? false }
 
-        // A command that fails leaves up a reading that still counts.
-        var asked = gateway.capacityReads
-        gateway.answer = .failure
-        try await waitUntil { gateway.capacityReads >= asked + 2 }
+        // A read that fails leaves up a reading that still counts.
+        chat.body = nil
+        let asked = chat.users.count
+        try await waitUntil { chat.users.count >= asked + 2 }
         XCTAssertEqual(try XCTUnwrap(model.planUsageRemaining(for: "s_1")), 0.7, accuracy: 0.001)
-
-        // One that never returns does not hold up the next minute's read.
-        asked = gateway.capacityReads
-        gateway.answer = .never
-        try await waitUntil { gateway.capacityReads >= asked + 2 }
-        gateway.answer = .output(Self.capacity(weeklyUsed: 85))
+        chat.body = Self.answer(Self.capacity(weeklyUsed: 85))
         try await waitUntil { model.planUsageRemaining(for: "s_1").map { abs($0 - 0.15) < 0.001 } ?? false }
-
-        XCTAssertEqual(Set(gateway.commands), [
-            #"'tightbeam' 'list' '--as-user' 'it'"'"'s me'"#,
-            #"'tightbeam' 'accounts' 'list' '--json' '--as-user' 'it'"'"'s me'"#,
-            #"'tightbeam' 'capacity' '--json' '--as-user' 'it'"'"'s me'"#,
-        ])
+        XCTAssertEqual(Set(chat.users), ["it%27s%20me%20%2B%20you"])
 
         model.store.save(Connection())
         model.store.agents = [try makeAgent("s_1")]
         model.syncFeed()
         XCTAssertNil(model.planUsageRemaining(for: "s_1"), "Another gateway's usage is not shown")
-        try? await server.close()
     }
 
     /// Keeps a picture of the pies beside a chat title, over a light and a dark room.
@@ -201,23 +172,6 @@ final class VisionPlanUsageTests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
-    }
-
-    /// A loopback port nothing is using: Citadel's server does not say which one it was given.
-    private func freePort() throws -> Int {
-        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
-        defer { close(descriptor) }
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let found = withUnsafeMutablePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { address in
-                bind(descriptor, address, length) == 0 && getsockname(descriptor, address, &length) == 0
-            }
-        }
-        XCTAssertTrue(found, "No free port")
-        return Int(UInt16(bigEndian: address.sin_port))
     }
 
     private func waitUntil(timeout: TimeInterval = 60, _ condition: () -> Bool) async throws {
@@ -237,59 +191,24 @@ private final class Reads: @unchecked Sendable {
     func next() -> Int { lock.withLock { _count += 1; return _count } }
 }
 
-/// Answers the Tightbeam CLI commands Tuner runs.
-private final class GatewayHost: ExecDelegate, @unchecked Sendable {
-    /// What the capacity command does.
-    enum Answer {
-        case output(String), failure, never
-    }
-
-    private struct Running: ExecCommandContext {
-        func terminate() async throws {}
-    }
-
+/// Answers Tuner's usage reads, with an error while `body` is nil, and keeps who asked.
+private final class UsageServer: @unchecked Sendable {
     private let lock = NSLock()
-    private let accounts: String
-    private var _answer: Answer
-    private var _commands: [String] = []
+    private var _body: String?
+    private var _users: [String] = []
 
-    init(accounts: String, capacity: String) {
-        self.accounts = accounts
-        _answer = .output(capacity)
+    init(_ body: String) { _body = body }
+
+    var body: String? {
+        get { lock.withLock { _body } }
+        set { lock.withLock { _body = newValue } }
     }
+    var users: [String] { lock.withLock { _users } }
 
-    var answer: Answer {
-        get { lock.withLock { _answer } }
-        set { lock.withLock { _answer = newValue } }
-    }
-    var commands: [String] { lock.withLock { _commands } }
-    var capacityReads: Int { commands.count { $0.contains("'capacity'") } }
-
-    func setEnvironmentValue(_ value: String, forKey key: String) async throws {}
-
-    func start(command: String, outputHandler: ExecOutputHandler) async throws -> ExecCommandContext {
-        lock.withLock { _commands.append(command) }
-        let answer: Answer = command.contains("'list' '--as-user'")
-            ? .output(#"{"sessions":[{"sessionKey":"s_listed","displayName":"Listed","state":"active"}]}"#)
-            : command.contains("'accounts'") ? .output(accounts) : self.answer
-        if case .never = answer { return Running() }
-        DispatchQueue.global().async {
-            let output = outputHandler.stdoutPipe.fileHandleForWriting
-            if case .output(let text) = answer { output.write(Data(text.utf8)) }
-            try? output.close()
-            try? outputHandler.stderrPipe.fileHandleForWriting.close()
-            // Citadel's server drops output still in the pipe when the command ends.
-            Thread.sleep(forTimeInterval: 0.2)
-            if case .failure = answer { outputHandler.succeed(exitCode: 1) } else { outputHandler.succeed(exitCode: 0) }
+    func answer(to request: PageServer.Request) -> PageServer.Response {
+        lock.withLock {
+            _users.append(request.headers["x-tightbeam-chat-user"] ?? "")
+            return _body.map { PageServer.Response(body: $0) } ?? PageServer.Response(status: "502 Bad Gateway", body: "")
         }
-        return Running()
-    }
-}
-
-private final class AcceptEveryone: NIOSSHServerUserAuthenticationDelegate {
-    let supportedAuthenticationMethods: NIOSSHAvailableUserAuthenticationMethods = .publicKey
-
-    func requestReceived(request: NIOSSHUserAuthenticationRequest, responsePromise: EventLoopPromise<NIOSSHUserAuthenticationOutcome>) {
-        responsePromise.succeed(.success)
     }
 }

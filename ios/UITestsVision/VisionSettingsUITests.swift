@@ -15,7 +15,7 @@ final class VisionSettingsUITests: ImmersiveControlsTestCase {
 
     private static let settings = "settings"
     private static let message = "Message"
-    private static let host = "SSH host"
+    private static let host = "Chat server URL"
 
     override func setUp() async throws {
         continueAfterFailure = false

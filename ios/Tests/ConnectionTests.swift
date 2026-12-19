@@ -2,56 +2,38 @@ import XCTest
 @testable import TightbeamTuner
 
 final class ConnectionTests: XCTestCase {
-    func testDeviceKeyIsStableAndAcceptedAsSSHKey() throws {
-        let first = try SSHKeyStore.publicKeyLine()
-        XCTAssertEqual(first, try SSHKeyStore.publicKeyLine())
-        XCTAssertTrue(SSHRoster.validHostKey(first))
-        XCTAssertFalse(SSHRoster.validHostKey("ssh-ed25519 invalid"))
-    }
+    /// What build 115 saved for a connected device, as it wrote it, with the fields this build dropped.
+    private static let savedByBuild115 = #"{"chatServer":"https:\/\/chat.example.test","gateway":"http:\/\/gateway.example.test:11373","sshHost":"host.example.test","sshHostKey":"ssh-ed25519 AAAA","sshPort":22,"sshUser":"tuner","tightbeamPath":"tightbeam","tightbeamUser":"someone else"}"#
 
-    private static let rosterJSON = Data(#"{"sessions":[{"sessionKey":"agent:one s_1","displayName":"One","state":"active","archetype":"coder","model":"model-a","effort":"high"}]}"#.utf8)
-    private static let shellWarning = Data(".zshenv:.:19: no such file or directory: ~/.cargo/env\n".utf8)
+    /// An update keeps the connection, with its user, the agent list, Recent and Replies.
+    @MainActor
+    func testConnectionSavedByAnEarlierBuildKeepsEverything() throws {
+        let suiteName = "TunerUpdateTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(Data(Self.savedByBuild115.utf8), forKey: "connection.v1")
+        defaults.set(["s_1"], forKey: "recentAgents.v1")
+        defaults.set(Data(#"{"schemaVersion":1,"connection":\#(Self.savedByBuild115),"agents":[{"sessionKey":"s_1","displayName":"One","state":"active","currentParent":"s_0","account":{"id":"a","pinned":true}}]}"#.utf8),
+                     forKey: "rosterSnapshot.v1")
+        // Replies' own record is written here by this build, then given the connection as build 115 saved it.
+        let connection = try JSONDecoder().decode(Connection.self, from: Data(Self.savedByBuild115.utf8))
+        let before = RepliedFeed(defaults: defaults)
+        before.activateConnection(connection)
+        before.observePromptStatus(.accepted, sessionKey: "s_1", correlationID: "prompt")
+        var replies = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(defaults.data(forKey: "repliedStateSnapshot.v1"))) as? [String: Any])
+        replies["connection"] = try JSONSerialization.jsonObject(with: Data(Self.savedByBuild115.utf8))
+        defaults.set(try JSONSerialization.data(withJSONObject: replies), forKey: "repliedStateSnapshot.v1")
 
-    func testRosterLoadsWhenCommandExitsZeroWithStderrWarnings() throws {
-        let result = SSHRoster.CommandResult(exitCode: nil, stdout: Self.rosterJSON, stderr: Self.shellWarning)
-        let data = try SSHRoster.rosterData(from: result)
-        let roster = try JSONDecoder().decode(Roster.self, from: data)
-        XCTAssertEqual(roster.sessions.map(\.name), ["One"])
-        XCTAssertEqual(roster.sessions.first?.rowDescription, "coder • model-a high")
-
-        let explicitZero = SSHRoster.CommandResult(exitCode: 0, stdout: Self.rosterJSON, stderr: Self.shellWarning)
-        XCTAssertEqual(try SSHRoster.rosterData(from: explicitZero), Self.rosterJSON)
-        let quiet = SSHRoster.CommandResult(exitCode: nil, stdout: Self.rosterJSON, stderr: Data())
-        XCTAssertEqual(try SSHRoster.rosterData(from: quiet), Self.rosterJSON)
-    }
-
-    func testRosterCommandNonZeroExitIsAnErrorCarryingStderr() {
-        let result = SSHRoster.CommandResult(exitCode: 2, stdout: Self.rosterJSON,
-                                             stderr: Self.shellWarning + Data("unknown user\n".utf8))
-        XCTAssertThrowsError(try SSHRoster.rosterData(from: result)) { error in
-            guard case .failed(2, let stderr) = error as? RosterCommandError else {
-                return XCTFail("unexpected error \(error)")
-            }
-            XCTAssertTrue(stderr.hasSuffix("unknown user\n"))
-            let shown = error.localizedDescription
-            XCTAssertTrue(shown.hasPrefix("The roster command exited with status 2."))
-            XCTAssertTrue(shown.contains("unknown user"))
-        }
-    }
-
-    func testRosterCommandUnparseableStdoutIsAnErrorCarryingStderr() {
-        for stdout in [Data(), Data("not json".utf8), Data(#"{"other":[]}"#.utf8)] {
-            let result = SSHRoster.CommandResult(exitCode: 0, stdout: stdout, stderr: Self.shellWarning)
-            XCTAssertThrowsError(try SSHRoster.rosterData(from: result)) { error in
-                XCTAssertEqual(error as? RosterCommandError,
-                               .unreadableOutput(stderr: String(decoding: Self.shellWarning, as: UTF8.self)))
-                XCTAssertTrue(error.localizedDescription.contains("~/.cargo/env"))
-            }
-        }
-        let silent = SSHRoster.CommandResult(exitCode: nil, stdout: Data("oops".utf8), stderr: Data())
-        XCTAssertThrowsError(try SSHRoster.rosterData(from: silent)) { error in
-            XCTAssertEqual(error.localizedDescription, "The roster command did not return an agent list.")
-        }
+        let store = TunerStore(defaults: defaults)
+        XCTAssertTrue(store.connection.isComplete)
+        XCTAssertEqual(store.connection.server?.user, "someone else")
+        XCTAssertEqual(store.agents.map(\.id), ["s_1"])
+        XCTAssertEqual(store.agents.first?.parent, "s_0")
+        XCTAssertEqual(store.agents.first?.pinnedAccountID, "a")
+        XCTAssertEqual(store.recentAgents.map(\.id), ["s_1"])
+        let feed = RepliedFeed(defaults: defaults)
+        feed.activateConnection(store.connection)
+        XCTAssertEqual(feed.state.rowIndicator(for: "s_1"), .waiting)
     }
 
     func testChatURLPreservesOpaqueSessionKey() throws {
@@ -69,9 +51,6 @@ final class ConnectionTests: XCTestCase {
         var connection = Connection()
         connection.chatServer = "https://chat.example.test"
         connection.gateway = "http://gateway.example.test:11373"
-        connection.sshHost = "server.example.test"
-        connection.sshUser = "user"
-        connection.sshHostKey = try SSHKeyStore.publicKeyLine()
         connection.tightbeamUser = "user"
         XCTAssertTrue(connection.isComplete)
 
@@ -86,7 +65,7 @@ final class ConnectionTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let store = TunerStore(defaults: defaults)
-        store.agents = try JSONDecoder().decode(Roster.self, from: Data(#"{"sessions":[{"sessionKey":"agent:existing","displayName":"Existing","state":"active","archetype":"Coder","harness":"codex","model":"gpt-6"},{"sessionKey":"agent:retire","displayName":"Retire me","state":"active"}]}"#.utf8)).sessions
+        store.agents = try JSONDecoder().decode(Roster.self, from: Data(#"{"agents":[{"sessionKey":"agent:existing","displayName":"Existing","archetype":"Coder","harness":"codex","model":"gpt-6"},{"sessionKey":"agent:retire","displayName":"Retire me"}]}"#.utf8)).agents
         store.selectedID = "agent:retire"
 
         store.applyRosterEvent(try rosterEvent(#"""

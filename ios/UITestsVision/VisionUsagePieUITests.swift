@@ -18,12 +18,10 @@ final class VisionUsagePieUITests: XCTestCase {
         server = try await PageServer.start(pages: [
             "/chat": UITestChat.page,
             "/page": "<!doctype html><html><head>\(UITestChat.style)</head><body><p>A web page</p></body></html>",
-            "/usage/accounts": """
-                {"accounts":[{"id":"a","harness":"claude","host":"one","serving":true},
-                             {"id":"b","harness":"codex","host":"one","serving":true}]}
-                """,
         ], routes: [
-            "/usage/capacity": { _ in PageServer.Response(body: #"{"results":[\#(capacity.results)]}"#) },
+            "/__chat/api/tuner/plan-usage": { _ in
+                PageServer.Response(body: #"{"accounts":{"accounts":[{"id":"a","harness":"claude","host":"one","serving":true},{"id":"b","harness":"codex","host":"one","serving":true}]},"capacity":{"results":[\#(capacity.results)]}}"#)
+            },
         ])
     }
 
@@ -104,9 +102,8 @@ final class VisionUsagePieUITests: XCTestCase {
     private func launch() {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
-        app.launchEnvironment["TUNER_UITEST_USAGE"] = server.url("/usage").absoluteString
         app.launchArguments += UITestChat.seededDefaults(
-            extraAgentNames: [Self.agents[1]],
+            chatServer: server.url("").absoluteString, extraAgentNames: [Self.agents[1]],
             agentDetails: [["harness": "claude", "host": "one"], ["harness": "codex", "host": "one"]]
         )
         app.launch()

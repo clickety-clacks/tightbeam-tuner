@@ -4,46 +4,29 @@
   "date": "December 19, 2026",
   "items": [
     {
-      "symbol": "rectangle.split.3x1",
-      "title": "Tile Row",
-      "detail": "In Immersive, the menu beside the search field has a third item, Tile Row. It spreads the windows at about eye level evenly around you, going on behind you only when there is no more room in front. Windows well above or below stay where they are.",
-      "platforms": [
-        "vision"
-      ]
+      "symbol": "network",
+      "title": "No more SSH",
+      "detail": "Tuner now gets everything from your Chat server. A new device asks only for the Chat server's address; there is no SSH login, host key or device key to set up."
     },
     {
-      "symbol": "keyboard",
-      "title": "Typing after going back into Immersive",
-      "detail": "Leaving Immersive while typing in a field could leave every field dead on the next visit. Fields now let go of the keyboard first.",
-      "platforms": [
-        "vision"
-      ]
-    },
-    {
-      "symbol": "plus.magnifyingglass",
-      "title": "Zoomed chats wrap to fit",
-      "detail": "With Command-plus, a chat's text ran off the right edge. Its lines now wrap inside the window at every zoom.",
-      "platforms": [
-        "vision"
-      ]
+      "symbol": "checkmark.circle",
+      "title": "Already connected? Nothing to do",
+      "detail": "Your connection, agent list, Recent, Replies and unsent messages stay as they were. Your Chat server needs to be up to date; if it isn't, a warning with the agent list says so."
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Open several chats in Immersive, scatter them, then choose Tile Row. Leave Immersive while typing in a chat, by the menu and by the Digital Crown, go back in and type. Zoom a chat with Command-plus and look at its right edge.",
-      "platforms": [
-        "vision"
-      ]
+      "detail": "After updating, your agents, Recent and Replies should be there as before, and chats should open without asking for anything. On a new device, enter only the Chat server's address in Settings and choose Save and connect."
     },
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only how Immersive windows are placed, where the keyboard goes and how a zoomed chat is laid out on Vision Pro."
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159. With Chat v0.1.158 the agent list, chats and Replies still work, plan usage does not show, and Tuner says that Chat needs updating."
     },
     {
       "symbol": "exclamationmark.triangle",
       "title": "Breaking changes",
-      "detail": "None."
+      "detail": "Tuner needs Chat v0.1.159 or later, and no longer reads the agent list over SSH."
     }
   ]
 }
