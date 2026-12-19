@@ -7,12 +7,14 @@ final class VisionUsagePieUITests: XCTestCase {
     private var server: PageServer!
     private var app: XCUIApplication!
 
+    private let capacity = Capacity()
+
+    /// Serves the chat page, a web page, two accounts, one for each agent, and what each test gives
+    /// `capacity` for them. The tests are not async: a failed check in one would leave `tearDown`
+    /// waiting for the main actor for good.
     override func setUp() async throws {
         continueAfterFailure = false
-    }
-
-    /// Serves the chat page, two accounts, one for each agent, and `capacity`'s results for them.
-    private func serve(capacity results: String) async throws {
+        let capacity = capacity
         server = try await PageServer.start(pages: [
             "/chat": UITestChat.page,
             "/page": "<!doctype html><html><head>\(UITestChat.style)</head><body><p>A web page</p></body></html>",
@@ -20,7 +22,8 @@ final class VisionUsagePieUITests: XCTestCase {
                 {"accounts":[{"id":"a","harness":"claude","host":"one","serving":true},
                              {"id":"b","harness":"codex","host":"one","serving":true}]}
                 """,
-            "/usage/capacity": #"{"results":[\#(results)]}"#,
+        ], routes: [
+            "/usage/capacity": { _ in PageServer.Response(body: #"{"results":[\#(capacity.results)]}"#) },
         ])
     }
 
@@ -34,18 +37,17 @@ final class VisionUsagePieUITests: XCTestCase {
 
     /// Pictures of the pie in the window and in Immersive: capture the simulator with
     /// `xcrun simctl io <device> screenshot` while this test runs.
-    func testTheWindowShowsTheChosenChatsRemainingUsageBesideReloadChat() async throws {
+    func testTheWindowShowsTheChosenChatsRemainingUsageBesideReloadChat() throws {
         let later = time(86_400), now = time(0)
-        try await serve(capacity: """
+        capacity.results = """
             {"accountId":"a","sample":{"observedAt":\(now),"windows":[{"usedPercent":28,"resetsAt":\(later),"model":null}]}},
             {"accountId":"b","sample":{"observedAt":\(now),"windows":[{"usedPercent":20,"resetsAt":\(later),"model":null},
                                                                      {"usedPercent":91,"resetsAt":\(later),"model":null}]}}
-            """)
+            """
         launch()
         for (agent, left) in [(Self.agents[0], "72%"), (Self.agents[1], "9%")] {
             try choose(agent)
-            XCTAssertTrue(waitFor { pies.count == 1 && pies.firstMatch.value as? String == left }, "\(agent) has no pie at \(left)")
-            XCTAssertEqual(pies.firstMatch.label, "Plan usage left")
+            XCTAssertTrue(waitFor { shown == [left] }, "\(agent) has no pie at \(left), but \(shown): \(app.debugDescription)")
             // At the upper right of the chat, beside the reload button.
             let pie = pies.firstMatch.frame, reload = app.buttons["Reload Chat"].frame, reply = replies.firstMatch.frame
             let apart = max(pie.minX - reload.maxX, reload.minX - pie.maxX)
@@ -71,29 +73,32 @@ final class VisionUsagePieUITests: XCTestCase {
 
     /// One account's login has expired; the other's reading gets too old while the app is open and
     /// the gateway has stopped answering.
-    func testPieGoesWhenItsReadingGetsTooOldAndNeverShowsForAnExpiredLogin() async throws {
+    func testPieGoesWhenItsReadingGetsTooOldAndNeverShowsForAnExpiredLogin() throws {
         let later = time(86_400)
-        try await serve(capacity: """
+        capacity.results = """
             {"accountId":"a","sample":{"observedAt":\(time(150 - 30 * 60)),"windows":[{"usedPercent":28,"resetsAt":\(later),"model":null}]}},
             {"accountId":"b","error":{"code":"CREDENTIAL_EXPIRED"},
              "sample":{"observedAt":\(time(0)),"windows":[{"usedPercent":7,"resetsAt":\(later),"model":null}]}}
-            """)
+            """
         launch()
         try choose(Self.agents[0])
-        XCTAssertTrue(waitFor { pies.count == 1 }, "Expected a pie")
-        XCTAssertEqual(pies.firstMatch.value as? String, "72%")
+        XCTAssertTrue(waitFor { shown == ["72%"] }, "Expected a pie, found \(shown)")
         // The usage has been read by now, so nothing is still to come for the other account.
         try choose(Self.agents[1])
         XCTAssertTrue(waitFor { pies.count == 0 }, "A pie shows for an expired login")
         try choose(Self.agents[0])
-        XCTAssertTrue(waitFor { pies.count == 1 }, "Expected the pie again")
+        XCTAssertTrue(waitFor { shown == ["72%"] }, "Expected the pie again, found \(shown)")
         server.stop()
         XCTAssertTrue(waitFor(timeout: 170) { pies.count == 0 }, "The old reading is still shown")
         XCTAssertEqual(replies.count, 1, "The chat stays")
     }
 
     private static let agents = [UITestChat.agentName, "Pie Test Agent"]
-    private var pies: XCUIElementQuery { app.descendants(matching: .any).matching(identifier: "chat-usage-pie") }
+    /// The window's toolbar can expose the pie more than once, and without its identifier.
+    private var pies: XCUIElementQuery {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Plan usage left'"))
+    }
+    private var shown: Set<String> { Set(pies.allElementsBoundByIndex.compactMap { $0.value as? String }) }
     private var replies: XCUIElementQuery { app.staticTexts.matching(identifier: UITestChat.replyText) }
 
     private func launch() {
@@ -124,5 +129,16 @@ final class VisionUsagePieUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
         }
         return condition()
+    }
+}
+
+/// The results the stand-in gateway gives for `capacity`. The server's routes run on its own queue.
+private final class Capacity: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = ""
+
+    var results: String {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
     }
 }
