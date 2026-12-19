@@ -191,6 +191,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
         var offsets = GatherBadgeOffsets()
         var last: [String: SIMD2<Float>] = [:]
         var covered: [String: Int] = [:], longest = 0
+        var steps: [String: [SIMD2<Float>]] = [:]
         for frame in 0..<720 {
             let x = -0.3 + 0.6 * min(Float(frame) / 540, 1)
             let blockers = try blockers(fist: SIMD3(x, -0.1, -0.42))
@@ -200,6 +201,7 @@ final class GatherBadgeClearanceTests: XCTestCase {
             for badge in badges {
                 let offset = try XCTUnwrap(offsets[badge.key])
                 if let before = last[badge.key] { XCTAssertLessThan(simd_distance(before, offset), 0.03, "\(badge.key), frame \(frame)") }
+                if let before = last[badge.key] { steps[badge.key, default: []].append(offset - before) }
                 last[badge.key] = offset
                 // A twentieth of it, for either eye.
                 let isCovered = hidden(badge.quad.moved(by: offset), by: blockers) > 0.05 * 4 * badge.quad.halfWidth * badge.quad.halfHeight
@@ -208,6 +210,13 @@ final class GatherBadgeClearanceTests: XCTestCase {
             }
         }
         XCTAssertLessThan(longest, 40, "A badge was covered for \(longest) frames on end")
+        // No hop: a step unlike both the one before and the one after.
+        for (key, steps) in steps {
+            for index in steps.indices.dropFirst().dropLast() {
+                let hop = min(simd_distance(steps[index], steps[index - 1]), simd_distance(steps[index], steps[index + 1]))
+                XCTAssertLessThan(hop, 0.006, "\(key) hopped in frame \(index + 1)")
+            }
+        }
         // At rest, each is clear.
         let blockers = try blockers(fist: SIMD3(0.3, -0.1, -0.42))
         for badge in badges {
