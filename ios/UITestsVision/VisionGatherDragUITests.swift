@@ -160,9 +160,18 @@ final class VisionGatherDragUITests: XCTestCase {
         hands.press("Exit Immersive")
         XCTAssertTrue(app.buttons["Immersive"].waitForExistence(timeout: 30), "Exit Immersive did not leave")
         hands.set { ($0.left, $0.right) = (.open, .open) }
+        // The window is back a little before the space has closed, and the space reports until it has.
+        hands.clearReports()
+        var heard = -1
+        while heard != hands.reports.count {
+            heard = hands.reports.count
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        print("Reports after the window was back: \(heard), hands hidden in \(hands.reports.filter(\.areHandsHidden).count)")
         hands.clearReports()
         enterImmersive()
-        XCTAssertFalse(hands.reports.contains(where: \.areHandsHidden), "The hands stayed hidden on the next visit")
+        let next = hands.reports.map { $0.areHandsHidden ? "hidden" : "shown" }
+        XCTAssertFalse(next.contains("hidden"), "The hands stayed hidden on the next visit: \(next)")
     }
 
     private func enterImmersive() {
