@@ -670,7 +670,7 @@ struct ImmersiveWorkspaceView: View {
         let up = simd_normalize(inHead(SIMD3(head.columns.3.x, head.columns.3.y + 1, head.columns.3.z)))
         let ring = handInHead.map { PeripheralIndicatorRing.arrange(natural: targets, hand: $0, up: up, flags: flags) }
         let shown = ring?.targets ?? targets
-        rig.indicatorAnimator.step(toward: shown, deltaTime: deltaTime)
+        rig.indicatorAnimator.step(toward: shown, isGathered: ring != nil, deltaTime: deltaTime)
         if let target = ring?.ring {
             if rig.gatherLook.isGathering {
                 rig.gatherRingPlacement?.step(toward: target, deltaTime: deltaTime)

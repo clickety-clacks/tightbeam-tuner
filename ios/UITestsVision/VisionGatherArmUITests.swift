@@ -161,7 +161,8 @@ final class VisionGatherArmUITests: XCTestCase {
             XCTAssertFalse(line.contains { isCovered($0, from: eye.place) }, "\(pose): the arm covers the ring from the \(eye.name) eye")
         }
 
-        let flags = report.flags.filter { $0.opacity > 0.5 }
+        // Also one faded because its window is partly in view.
+        let flags = report.flags.filter { $0.opacity > 0.05 }
         XCTAssertGreaterThanOrEqual(flags.count, 4, pose)
         XCTAssertEqual(Set(flags.map(\.isRight)), [true, false], pose)
         for flag in flags {
