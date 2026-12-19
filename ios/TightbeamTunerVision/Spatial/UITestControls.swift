@@ -1,11 +1,24 @@
-#if DEBUG
-import UIKit
+import SwiftUI
 
+extension View {
+    /// Lets a UI test press this control by name (`UITestControls`). Nothing outside Debug builds.
+    @ViewBuilder
+    func pressedInUITests(as name: String, _ action: @escaping () -> Void) -> some View {
+        #if DEBUG
+        onAppear { UITestControls.actions[name] = action }
+            .onDisappear { UITestControls.actions[name] = nil }
+        #else
+        self
+        #endif
+    }
+}
+
+#if DEBUG
 /// Lets a UI test use the Immersive Space's panels, which the simulator does not expose to it. With
 /// `TUNER_UITEST_CONTROLS` set to an address, the app asks for it twice a second with a `Report` in
-/// the query's `state`, and does what the answer says once for each new number: presses a control
-/// by its accessibility label, as VoiceOver does, or puts the keyboard in a text field, as a pinch on
-/// it does. The keys the test then types are real.
+/// the query's `state`, and does what the answer says once for each new number: runs a control's
+/// action (`pressedInUITests`), or puts the keyboard in a text field, as a pinch on it does. The keys
+/// the test then types are real. That a pinch lands on the control is for the headset to show.
 @MainActor
 final class UITestControls {
     struct Step: Codable, Equatable {
@@ -26,6 +39,9 @@ final class UITestControls {
         var fields: [String: String] = [:]
     }
 
+    /// What each control in sight does, by name.
+    static var actions: [String: () -> Void] = [:]
+
     static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_CONTROLS"].flatMap(URL.init(string:))
     private var untilNext: Float = 0
     private var report = Report()
@@ -39,7 +55,7 @@ final class UITestControls {
         untilNext = 0.5
         let views = Self.views
         report.windowsOpen = windows()
-        report.buttons = Self.elements(in: views).filter { $0.accessibilityTraits.contains(.button) }.compactMap(\.accessibilityLabel)
+        report.buttons = Self.actions.keys.sorted()
         report.keyboard = KeyboardHolder.currentField.map(Self.name(of:))
         report.fields = Dictionary(views.compactMap { view in Self.text(of: view).map { (Self.name(of: view), $0) } }, uniquingKeysWith: { $1 })
         guard let state = try? JSONEncoder().encode(report) else { return }
@@ -50,8 +66,9 @@ final class UITestControls {
             guard let (data, _) = try? await URLSession.shared.data(from: ask),
                   let step = try? JSONDecoder().decode(Step.self, from: data), step.number > report.done else { return }
             if let label = step.press {
-                let button = Self.elements(in: Self.views).first { $0.accessibilityLabel == label && $0.accessibilityTraits.contains(.button) }
-                report.found = button?.accessibilityActivate() ?? false
+                let action = Self.actions[label]
+                action?()
+                report.found = action != nil
             }
             if let name = step.type {
                 report.found = Self.views.first { Self.text(of: $0) != nil && Self.name(of: $0) == name }?.becomeFirstResponder() ?? false
@@ -64,13 +81,6 @@ final class UITestControls {
     private static var views: [UIView] {
         func all(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(all) }
         return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).flatMap(all)
-    }
-
-    private static func elements(in views: [UIView]) -> [NSObject] {
-        func all(_ element: NSObject) -> [NSObject] {
-            [element] + (element.accessibilityElements ?? []).compactMap { $0 as? NSObject }.flatMap(all)
-        }
-        return views.flatMap(all)
     }
 
     private static func text(of view: UIView) -> String? {

@@ -1872,6 +1872,7 @@ private struct ChatWindowControlButton: View {
         // target; the dot's own effects show the gaze.
         .buttonStyle(DotButtonStyle())
         .accessibilityLabel(accessibilityLabel)
+        .pressedInUITests(as: accessibilityLabel, action)
     }
 
     private struct DotButtonStyle: ButtonStyle {

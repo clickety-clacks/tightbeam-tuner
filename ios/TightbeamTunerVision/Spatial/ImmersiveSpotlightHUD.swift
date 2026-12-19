@@ -352,6 +352,7 @@ private struct HUDIconButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .pressedInUITests(as: label, action)
     }
 }
 
