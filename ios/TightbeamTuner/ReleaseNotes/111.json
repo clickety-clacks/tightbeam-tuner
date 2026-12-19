@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 111,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "character.textbox",
+      "title": "Name badges stay clear of the ring",
+      "detail": "While you hold a fist closed, the ring, its indicators and your hand no longer cover the names on your windows. A badge that would be covered moves aside over its window, just far enough, and goes back when there is room.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "In Immersive, with a few chats and web pages in front of you, close one fist and move it slowly across them. Every name should stay readable, with each badge staying over its own window. Look for badges that jump or tremble.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only the one-fist gather in Vision Pro's Immersive."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

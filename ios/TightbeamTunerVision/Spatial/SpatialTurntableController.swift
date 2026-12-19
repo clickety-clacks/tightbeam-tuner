@@ -57,6 +57,65 @@ struct SpatialChatWindow: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Brings the search field down on its spring while matches are listed above it, only as far as the
+/// whole list needs to be seen. It may go lower as the list grows, but stays there while the list
+/// shortens, so typing does not move the field, and goes back up once the list is gone. The place the
+/// field was dragged to stays as it is.
+struct SearchListDrop: Sendable {
+    /// The highest in view a list may end, in radians above eye level: the top of the band the
+    /// off-screen indicators stack in, 27° up. The very edge of the view, at about 30°, cuts it off.
+    static let highestListElevation = PeripheralIndicatorLayout.stackReach + PeripheralIndicatorLayout.indicatorHalfAngles.y
+
+    /// How far the matches reach above the field's center, in meters: `0` with none.
+    var listReach: Float = 0 {
+        didSet { longestReach = listReach == 0 ? 0 : max(longestReach, listReach) }
+    }
+    /// The furthest the matches have reached since they began to show or a hand moved the field.
+    private var longestReach: Float = 0
+    /// How far down the field is now, in radians at the head.
+    private var angle: Float = 0
+    /// The same spring the field follows the head on, moving `angle` along x.
+    private var spring = SpringPoseFollower(stiffness: ImmersiveFollowSpring.hud.defaultStiffness)
+
+    /// How far a hand must move, in meters, to take a lowered field to a place of its own.
+    static let pickUpDistance: Float = 0.01
+
+    init() { spring.snap(to: matrix_identity_float4x4) }
+
+    /// How far down a field at `offset` from the head must come for its whole list to be seen.
+    static func needed(at offset: SIMD3<Float>, listReach: Float) -> Float {
+        guard listReach > 0 else { return 0 }
+        // The field faces the head, so its list rises square to the line of sight.
+        let list = atan(listReach / simd_length(offset))
+        return max(HeadSpace.angles(of: offset).y + list - highestListElevation, 0)
+    }
+
+    mutating func step(from offset: SIMD3<Float>, stiffness: Float, deltaTime: Float) {
+        var target = matrix_identity_float4x4
+        target.columns.3.x = Self.needed(at: offset, listReach: longestReach)
+        spring.stiffness = stiffness
+        angle = spring.step(toward: target, deltaTime: deltaTime).columns.3.x
+    }
+
+    /// A hand holding the field has moved `distance` meters. True when it takes the field from where
+    /// it is drawn: that is its place now, and nothing is left to ease. A pinch on a lowered field that
+    /// does not really move leaves its place as it was.
+    mutating func pickUp(handMoved distance: Float) -> Bool {
+        let isLowered = abs(angle) > 0.001
+        guard !isLowered || distance >= Self.pickUpDistance else { return false }
+        angle = 0
+        longestReach = listReach
+        spring.snap(to: matrix_identity_float4x4)
+        return true
+    }
+
+    /// Where a field dragged to `offset` is drawn: as far from the head, and as much lower in view.
+    func place(_ offset: SIMD3<Float>) -> SIMD3<Float> {
+        guard angle != 0 else { return offset }
+        return HeadSpace.point(at: HeadSpace.angles(of: offset) - SIMD2(0, angle), distance: simd_length(offset))
+    }
+}
+
 /// Deterministic state and 3D math controller for the immersive turntable, individual chat window
 /// placement, focus-rotation animation, and head-anchored Spotlight HUD offset.
 @MainActor

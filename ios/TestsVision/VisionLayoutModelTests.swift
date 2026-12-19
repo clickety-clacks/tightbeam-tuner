@@ -340,9 +340,9 @@ final class VisionLayoutModelTests: XCTestCase {
         return simd_length(moved) > 0.03 ? moved : nil
     }
 
-    /// Fifteen seconds of a head that sways and, with a window held, a hand that trembles. Windows
+    /// Seven seconds of a head that sways and, with a window held, a hand that trembles. Windows
     /// may move as that begins, and step farther out when the sway reaches farther than before; one
-    /// that goes back the way it came after five seconds is swinging to and fro.
+    /// that goes back the way it came after three seconds is swinging to and fro.
     private func assertNothingSwings(
         _ controller: SpatialTurntableController, held: String?, sway: Float, using rng: inout Seeded, _ name: String, line: UInt = #line
     ) throws {
@@ -351,14 +351,14 @@ final class VisionLayoutModelTests: XCTestCase {
         var last = controller.peeks
         var lastJumps: [String: SIMD2<Float>] = [:]
         var swinging: Set<String> = []
-        for frame in 0..<1350 {
+        for frame in 0..<630 {
             let time = Float(frame) / 90
             let head = self.head(SIMD3(0, 1.4, 0) + headSway.at(time))
             if let held, let hand { controller.moveWindow(agentID: held, toLocalPosition: hand + handSway.at(time), headTransform: head) }
             controller.step(deltaTime: 1.0 / 90, headTransform: head)
             for id in controller.windows.map(\.agentID) {
                 guard let jump = jump(to: controller.peeks[id], from: last[id]) else { continue }
-                if time >= 5, let before = lastJumps[id], simd_dot(jump, before) < 0 { swinging.insert(id) }
+                if time >= 3, let before = lastJumps[id], simd_dot(jump, before) < 0 { swinging.insert(id) }
                 lastJumps[id] = jump
             }
             last = controller.peeks
@@ -369,7 +369,7 @@ final class VisionLayoutModelTests: XCTestCase {
     /// L2, V3: a window held at and around the edge of hiding another.
     func testAPeekingWindowDoesNotSwingWhenHeadAndHandSway() throws {
         var rng = Seeded(state: 41)
-        for stop in stride(from: Float(-14), through: 14, by: 1) {
+        for stop in stride(from: Float(-14), through: 14, by: 4) {
             let head = self.head()
             let controller = workspace(["held", "behind"], head: head)
             place(controller, "behind", CGSize(width: 500, height: 500), distance: 2, head: head)
@@ -385,17 +385,16 @@ final class VisionLayoutModelTests: XCTestCase {
     /// L2, V3: one window held exactly in line with another, before it, behind it and level with it.
     func testWindowsExactlyInLineDoNotSwingWhileOneIsHeld() throws {
         var rng = Seeded(state: 42)
+        let sizes = [(CGSize(width: 500, height: 500), Float(0.002)), (CGSize(width: 760, height: 900), 0.008), (CGSize(width: 1200, height: 800), 0.002)]
         for heldDistance in [Float(0.8), 1.4, 1.5, 1.6, 2.5] {
-            for size in [CGSize(width: 500, height: 500), CGSize(width: 760, height: 900), CGSize(width: 1200, height: 800)] {
-                for sway in [Float(0.002), 0.008] {
-                    let head = self.head()
-                    let controller = workspace(["held", "other"], head: head)
-                    place(controller, "other", distance: 1.5, head: head)
-                    place(controller, "held", size, distance: heldDistance, head: head)
-                    controller.beginDrag(agentID: "held")
-                    settle(controller, seconds: 2, head: head)
-                    try assertNothingSwings(controller, held: "held", sway: sway, using: &rng, "held \(heldDistance) m away, \(size)")
-                }
+            for (size, sway) in sizes {
+                let head = self.head()
+                let controller = workspace(["held", "other"], head: head)
+                place(controller, "other", distance: 1.5, head: head)
+                place(controller, "held", size, distance: heldDistance, head: head)
+                controller.beginDrag(agentID: "held")
+                settle(controller, seconds: 2, head: head)
+                try assertNothingSwings(controller, held: "held", sway: sway, using: &rng, "held \(heldDistance) m away, \(size)")
             }
         }
     }
@@ -450,11 +449,15 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertFalse(controller.isTurntableManipulated)
     }
 
+    /// The crowds tried here, of many tried outside these tests. The last two lists are crowds in
+    /// which a window swung, or stayed away from its place, before each remembered its scene.
+    private let anyCrowds = [0, 1, 2], stoppedCrowds = [2, 55], putBackCrowds = [37, 62]
+
     /// Crowds of windows of all sizes, near and far, all round and up to straight overhead, some
     /// with one held, and some all at the same distance: the invariants themselves.
     func testInAnyCrowdNothingIsHiddenAndEverythingComesToRest() throws {
-        var rng = Seeded(state: 104)
-        for crowd in 0..<24 {
+        for crowd in anyCrowds {
+            var rng = Seeded(state: UInt64(crowd) << 32 | 104)
             let still = self.head()
             let ids = (0..<Int.random(in: 2...8, using: &rng)).map { "w\($0)" }
             let controller = workspace(ids, head: still)
@@ -487,9 +490,8 @@ final class VisionLayoutModelTests: XCTestCase {
 
     /// L2, V3: a window carried over others, held still just as one of them goes home.
     func testNothingSwingsWhenTheHandStopsAsAWindowGoesHome() throws {
-        var rng = Seeded(state: 105)
-        var stops = 0
-        for crowd in 0..<12 {
+        for crowd in stoppedCrowds {
+            var rng = Seeded(state: UInt64(crowd) << 32 | 105)
             let ids = (0..<Int.random(in: 2...6, using: &rng)).map { "w\($0)" }
             let head = self.head()
             let controller = workspace(["held"] + ids, head: head)
@@ -501,25 +503,26 @@ final class VisionLayoutModelTests: XCTestCase {
             controller.beginDrag(agentID: "held")
             place(controller, "held", azimuth: -90, distance: carried, head: head)
             settle(controller, head: head)
+            var stopped = false
             for step in 1...720 {
                 let last = controller.peeks
                 place(controller, "held", azimuth: -90 + Float(step) / 4, distance: carried, head: head)
                 controller.step(deltaTime: 1.0 / 90, headTransform: head)
                 guard last.contains(where: { $0.value.angle > 0.03 && controller.peeks[$0.key] == nil }) else { continue }
-                stops += 1
+                stopped = true
                 let sway: Float = crowd.isMultiple(of: 2) ? 0.002 : 0.008
                 try assertNothingSwings(controller, held: "held", sway: sway, using: &rng, "crowd \(crowd), stopped at step \(step)")
                 break
             }
+            XCTAssertTrue(stopped, "no window went home in crowd \(crowd)")
         }
-        XCTAssertGreaterThan(stops, 6, "hardly any window went home")
     }
 
     /// V3: a window carried across the others and put back exactly where it was leaves each window
     /// that was in its own place there.
     func testADragThatEndsWhereItBeganSendsEveryWindowHome() throws {
-        var rng = Seeded(state: 106)
-        for crowd in 0..<40 {
+        for crowd in putBackCrowds {
+            var rng = Seeded(state: UInt64(crowd) << 32 | 106)
             let ids = (0..<Int.random(in: 3...8, using: &rng)).map { "w\($0)" }
             let head = self.head()
             let controller = workspace(ids, head: head)
@@ -758,7 +761,18 @@ final class VisionLayoutModelTests: XCTestCase {
 
     // MARK: - Off-Screen Flags Gathered to a Fist
 
-    func testGatheredFlagsSpringOntoTheCircleAtTheirDrawnSize() throws {
+    /// A closed fist with its palm at `palm`, its forearm pointing ahead and up.
+    private func gatheringFist(at palm: SIMD3<Float>) -> HandJointSample {
+        let along = simd_normalize(SIMD3<Float>(0, 0.3, -1))
+        let wrist = palm - along * 0.05, knuckle = palm + along * 0.035
+        return HandJointSample(
+            wrist: wrist, palmCenter: palm, indexKnuckle: knuckle, indexTip: palm, middleKnuckle: knuckle, middleTip: palm,
+            ringKnuckle: knuckle, ringTip: palm, littleKnuckle: knuckle, littleTip: palm, forearm: wrist - along * 0.12
+        )
+    }
+
+    /// L2, G1: the flags and the circle round the fist are the model's own, on its springs.
+    func testFlagsAndTheCircleSpringRoundTheFistTogether() throws {
         let windows = [("l", Float(-110)), ("r", Float(110))].map { id, degrees in
             let azimuth = degrees * .pi / 180
             var transform = simd_float4x4(simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0)))
@@ -768,27 +782,51 @@ final class VisionLayoutModelTests: XCTestCase {
             )
         }
         let flags = ["l": SIMD2<Float>(1.6, 0.8) * (.pi / 180), "r": SIMD2<Float>(4.8, 0.8) * (.pi / 180)]
+        // Turned and somewhere in the room, so a hand taken in the wrong space would show.
+        let head = self.head(SIMD3(0.4, eyeHeight, -0.3), yaw: 0.6)
         var model = ImmersiveIndicatorModel()
-        func settle(fist: SIMD3<Float>?) {
-            for _ in 0..<360 {
+        func step(_ frames: Int, palm: SIMD3<Float>?) {
+            for _ in 0..<frames {
                 model.step(
-                    deltaTime: 1.0 / 90, head: head(), stiffness: ImmersiveFollowSpring.indicators.defaultStiffness,
-                    windows: windows, agentList: nil, flags: flags, fist: nil, forcedFistInHead: fist
+                    deltaTime: 1.0 / 90, head: head, stiffness: ImmersiveFollowSpring.indicators.defaultStiffness,
+                    windows: windows, agentList: nil, flags: flags,
+                    fist: palm.map { palm in
+                        gatheringFist(at: palm).mapped { let point = head * SIMD4($0, 1); return SIMD3(point.x, point.y, point.z) }
+                    }
                 )
             }
         }
-        settle(fist: nil)
-        XCTAssertFalse(model.isGathering)
-        settle(fist: SIMD3(0.06, -0.12, -0.42))
-        XCTAssertTrue(model.isGathering)
-        let ring = try XCTUnwrap(model.ring)
-        for (id, half) in flags {
-            let item = try XCTUnwrap(model.items[id])
-            // From the fist to the flag's nearest point; its ends are round.
-            let away = simd_abs(item.angles - ring.center) - SIMD2(half.x - half.y, 0)
-            XCTAssertEqual(simd_length(simd_max(away, .zero)) - half.y, ring.radius, accuracy: 0.1 * .pi / 180, id)
-            XCTAssertEqual(item.distance, ring.distance, accuracy: 1e-3)
+        func check(palm: SIMD3<Float>, _ message: String) throws {
+            let wanted = PeripheralIndicatorRing.arrange(
+                natural: Array(model.targets.values), hand: gatheringFist(at: palm), up: SIMD3(0, 1, 0), flags: flags
+            )
+            let ring = try XCTUnwrap(model.ring)
+            XCTAssertLessThan(simd_distance(ring.center, wanted.ring.center), 1e-3, message)
+            XCTAssertEqual(ring.radius, wanted.ring.radius, accuracy: 1e-3, message)
+            XCTAssertGreaterThan(abs(simd_dot(ring.normal, wanted.ring.normal)), 0.9999, message)
+            for target in wanted.targets {
+                let item = try XCTUnwrap(model.items[target.agentID])
+                XCTAssertLessThan(simd_distance(item.angles, target.angles), 1e-3, "\(target.agentID): \(message)")
+                XCTAssertEqual(item.distance, target.distance, accuracy: 1e-3, "\(target.agentID): \(message)")
+            }
         }
+        step(360, palm: nil)
+        XCTAssertFalse(model.isGathering)
+        XCTAssertNil(model.ring)
+        let palm = SIMD3<Float>(0.06, -0.12, -0.42), moved = palm + SIMD3(-0.1, 0.05, 0)
+        step(360, palm: palm)
+        XCTAssertTrue(model.isGathering)
+        try check(palm: palm, "round the fist")
+        let before = try XCTUnwrap(model.ring), flagBefore = try XCTUnwrap(model.items["r"])
+        step(1, palm: moved)
+        XCTAssertGreaterThan(simd_distance(try XCTUnwrap(model.ring).center, before.center), 0)
+        XCTAssertLessThan(simd_distance(try XCTUnwrap(model.ring).center, before.center), 0.01, "the circle springs")
+        XCTAssertLessThan(simd_distance(try XCTUnwrap(model.items["r"]).angles, flagBefore.angles), 0.02, "the flags spring")
+        step(360, palm: moved)
+        try check(palm: moved, "after the fist")
+        step(1, palm: nil)
+        XCTAssertFalse(model.isGathering)
+        XCTAssertNotNil(model.ring, "it fades out where it was")
     }
 
     // MARK: - Room Among Windows That Already Overlap

@@ -78,6 +78,8 @@ private final class ImmersiveSceneRig {
     /// Follows the head on a spring; the search field HUD rides on it.
     let hudHead = Entity()
     var hudFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.hud.defaultStiffness)
+    /// Brings the search field down while the matches above it would leave the top of the view.
+    var searchListDrop = SearchListDrop()
     /// Follows the head on its own spring; the off-screen indicators ride on it.
     let indicatorHead = Entity()
     /// The arm list, following the open hand it is beside on a spring.
@@ -85,7 +87,7 @@ private final class ImmersiveSceneRig {
     var palmFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.palmPanel.defaultStiffness)
     var palmDetector = PalmPanelDetector()
     /// The arm list's own view, scaled down to arm's-length size, where its rows move.
-    let palmList = Entity()
+    var palmList = Entity()
     /// Whether the arm list's rows are out, and from which arm.
     let armList = ArmListPresence()
     /// While the rows fly back into the arm, how long until the list is hidden, in seconds.
@@ -110,10 +112,20 @@ private final class ImmersiveSceneRig {
     /// The rest of the scene fading back, and the white circle round the fist, while it gathers.
     var gatherLook = GatherLook()
     let gatherRing = GatherRingEntity()
+    #if DEBUG
+    var uiTestGatherArm = UITestGatherArm()
+    #endif
     /// Agent name badges over the windows in view during a gather, by agent ID.
     let gatherBadgeRoot = Entity()
     var gatherBadges: [String: Entity] = [:]
     var gatherBadgeFades = GatherBadgeFades()
+    /// Each badge's drawn size in points, once laid out.
+    var gatherBadgeSizes: [String: CGSize] = [:]
+    var gatherBadgeOffsets = GatherBadgeOffsets()
+    #if DEBUG
+    var uiTestGather = UITestGather()
+    var uiTestClosedPages = UITestClosedPages()
+    #endif
     /// Pinches on indicators, telling short from long.
     var pinchHolds: [String: IndicatorPinchHold] = [:]
     /// The latest pinch on each indicator, until it is picked up or let go.
@@ -139,6 +151,8 @@ private final class ImmersiveSceneRig {
             for child in Array(root.children) { release(child) }
             root.removeFromParent()
         }
+        // Its view holds the workspace, and so this rig, which would keep both alive.
+        palmList = Entity()
         windowEntities.removeAll()
         windowsWithCarryLook = []
         chatPanelStates = [:]
@@ -148,10 +162,13 @@ private final class ImmersiveSceneRig {
         gatherLook.reset()
         gatherBadges = [:]
         gatherBadgeFades.reset()
+        gatherBadgeSizes = [:]
+        gatherBadgeOffsets.reset()
         pinchHolds = [:]
         pinchLocations = [:]
         indicatorOpacityOverride = [:]
         hudFollower.reset()
+        searchListDrop = SearchListDrop()
         palmFollower.reset()
         palmDetector.reset()
         activeDrag = nil
@@ -183,9 +200,6 @@ struct ImmersiveWorkspaceView: View {
     @GestureState private var isSpatialDragging = false
 
     private static let chatWindowSize = CGSize(width: 680, height: 760)
-    /// UI tests hold a fist closed in front of the head, since the simulator tracks no hands.
-    private static let uiTestGatherFist: SIMD3<Float>? =
-        ProcessInfo.processInfo.environment["TUNER_UITEST_FORCE_GATHER"] == nil ? nil : SIMD3(0.06, -0.12, -0.42)
     /// A browser window opens at this size.
     private static let browserWindowSize = CGSize(width: 1040, height: 780)
     /// Smallest a chat window can be resized to, still wide enough for the message field.
@@ -289,7 +303,9 @@ struct ImmersiveWorkspaceView: View {
                     onOpenAgent: { agent in
                         handleSpotlightSelect(agent)
                     },
-                    onItemMotion: { motion in
+                    // Not the entity itself: its view holds this, and would keep both for good.
+                    onItemMotion: { [weak palmList] motion in
+                        guard let palmList else { return }
                         ListItemMotionSound.itemMotionStarted(motion.event(list: .armRecents, entity: palmList))
                     }
                 )
@@ -314,8 +330,12 @@ struct ImmersiveWorkspaceView: View {
                     },
                     onExitImmersive: onExitImmersive,
                     onRotateTurntableStep: { rotateTurntable(by: $0) },
-                    onItemMotion: { motion in
+                    onItemMotion: { [weak spotlightPanel] motion in
+                        guard let spotlightPanel else { return }
                         ListItemMotionSound.itemMotionStarted(motion.event(list: .immersiveSearch, entity: spotlightPanel))
+                    },
+                    onListReach: { reach in
+                        rig.searchListDrop.listReach = Float(reach) / ImmersiveSpotlightHUD.pointsPerMeter
                     }
                 )
             )
@@ -406,9 +426,25 @@ struct ImmersiveWorkspaceView: View {
         rig.hudHead.transform = Transform(matrix: rig.hudFollower.step(toward: head, deltaTime: deltaTime))
         rig.hudHead.isEnabled = true
         rig.indicatorHead.isEnabled = true
-        let offset = turntableController.spotlightHUDOffset
+        stepSearchListDrop(deltaTime: deltaTime)
+        let offset = shownSpotlightHUDOffset
         rig.spotlightContainer.orientation = HeadSpace.levelOrientationFacingHead(
             from: offset, in: rig.hudHead.transform.matrix
+        )
+    }
+
+    /// Where the search field is drawn: where it was dragged, or lower while its matches need it.
+    private var shownSpotlightHUDOffset: SIMD3<Float> {
+        rig.searchListDrop.place(turntableController.spotlightHUDOffset)
+    }
+
+    private func stepSearchListDrop(deltaTime: Float) {
+        // A hand holding the field puts it where it likes; the field comes down once let go.
+        if case .spotlightHUD = rig.activeDrag { return }
+        rig.searchListDrop.step(
+            from: turntableController.spotlightHUDOffset,
+            stiffness: ImmersiveFollowSpring.hud.stiffness(),
+            deltaTime: deltaTime
         )
     }
 
@@ -479,7 +515,7 @@ struct ImmersiveWorkspaceView: View {
 
     private func applySceneTransforms() {
         rig.windowEntities.apply(turntableController)
-        let offset = turntableController.spotlightHUDOffset
+        let offset = shownSpotlightHUDOffset
         rig.spotlightContainer.position = offset
         rig.spotlightContainer.orientation = HeadSpace.levelOrientationFacingHead(
             from: offset, in: rig.hudHead.transform.matrix
@@ -534,7 +570,7 @@ struct ImmersiveWorkspaceView: View {
     private func updatePeripheralIndicators(deltaTime: Float) {
         let leveledHead = HeadSpace.leveled(trackingCoordinator.headTransform)
         let hudHead = rig.hudFollower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
-        let offset = turntableController.spotlightHUDOffset
+        let offset = shownSpotlightHUDOffset
         let agentList = SpatialPanel(
             transform: hudHead * Transform(rotation: HeadSpace.levelOrientationFacingHead(from: offset, in: hudHead), translation: offset).matrix,
             lower: Self.spotlightPanelExtents.lower,
@@ -569,7 +605,12 @@ struct ImmersiveWorkspaceView: View {
             isCarryingFromIndicator: turntableController.carriedWindow != nil,
             timestamp: CACurrentMediaTime()
         )
-        // The flags as drawn, so each sits on the circle round the fist.
+        #if DEBUG
+        let gatheringHand = fist?.hand ?? uiTestGatherHand(deltaTime: deltaTime)
+        #else
+        let gatheringHand = fist?.hand
+        #endif
+        // The flags and tabs as drawn, so the circle round the fist never crosses one.
         let flags = rig.indicatorEntities.compactMapValues { indicator -> SIMD2<Float>? in
             let size = indicator.model.flagSize
             guard size.width > 0 else { return nil }
@@ -583,16 +624,14 @@ struct ImmersiveWorkspaceView: View {
             windows: windows,
             agentList: agentList,
             flags: flags,
-            fist: fist?.hand,
-            forcedFistInHead: Self.uiTestGatherFist
+            fist: gatheringHand
         )
         let indicators = turntableController.indicators
         let head = indicators.follower.transform ?? leveledHead
         rig.indicatorHead.transform = Transform(matrix: head)
         // A gather begins when the ring forms and ends when the fist lets it go.
         rig.gatherLook.step(gathering: indicators.isGathering, deltaTime: deltaTime)
-        applyGatherLook(head: head)
-        updateGatherBadges(deltaTime: deltaTime)
+        applyGatherLook()
 
         var removed: [String] = []
         let faded = rig.indicatorEntities.keys.filter { indicators.items[$0] == nil }
@@ -618,6 +657,18 @@ struct ImmersiveWorkspaceView: View {
             let hidden = rig.indicatorOpacityOverride[agentID] ?? 1
             indicator.entity.components.set(OpacityComponent(opacity: item.opacity * hidden))
         }
+        // Once the ring and the indicators are in their places for this frame.
+        let palm = gatheringHand?.palmCenter
+        updateGatherBadges(palm: palm, deltaTime: deltaTime)
+        #if DEBUG
+        reportGather(palm: palm, deltaTime: deltaTime)
+        rig.uiTestClosedPages.update(model, drawnTabs: Set(drawnFlags.keys), deltaTime: deltaTime)
+        rig.uiTestGatherArm.report(
+            deltaTime: deltaTime, head: head, ring: indicators.ring,
+            lineOpacity: rig.gatherRing.entity.components[OpacityComponent.self]?.opacity ?? 0,
+            flags: rig.indicatorEntities.mapValues { ($0.entity, $0.model) }
+        )
+        #endif
         // Each indicator in sight sounds from itself as it is pulled to the fist and as it goes back.
         rig.fistingSound.update(
             isGathered: rig.gatherLook.isGathering,
@@ -647,27 +698,22 @@ struct ImmersiveWorkspaceView: View {
 
     /// While a fist gathers the indicators, everything else fades to a quarter: the chat and
     /// browser windows with their titles, bars and flames, the search field and the arm list. A
-    /// window being carried out of the ring stays as it is. The circle the indicators sit on is
+    /// window being carried out of the ring stays as it is. The circle under the indicators is
     /// drawn round the fist.
-    private func applyGatherLook(head: simd_float4x4) {
+    private func applyGatherLook() {
         let opacity = rig.gatherLook.sceneOpacity
         applyWindowOpacity()
         dim(rig.hudHead, to: opacity)
         dim(rig.palmPanel, to: opacity)
-        if let placement = turntableController.indicators.ring {
-            rig.gatherRing.update(
-                center: placement.center,
-                radius: placement.radius,
-                distance: placement.distance,
-                opacity: rig.gatherLook.amount,
-                head: head
-            )
+        if let ring = turntableController.indicators.ring {
+            rig.gatherRing.update(ring, amount: rig.gatherLook.amount)
         }
     }
 
     /// During a gather, an opaque badge with the window's name over each window in view from the
-    /// head, facing it and level with the floor. Not over a window being carried out of the ring.
-    private func updateGatherBadges(deltaTime: Float) {
+    /// head, facing it and level with the floor, clear of the ring and the indicators on it. Not
+    /// over a window being carried out of the ring.
+    private func updateGatherBadges(palm: SIMD3<Float>?, deltaTime: Float) {
         let head = trackingCoordinator.headTransform
         var shown: Set<String> = []
         if rig.gatherLook.isGathering {
@@ -683,32 +729,108 @@ struct ImmersiveWorkspaceView: View {
         rig.gatherBadgeFades.step(shown: shown, deltaTime: deltaTime)
 
         let headPosition = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
+        // Where each badge belongs: just in front of its window's center, toward the head.
+        var places: [String: GatherBadgeClearance.Badge] = [:]
         for (key, badge) in rig.gatherBadges {
-            let amount = rig.gatherBadgeFades.amount(for: key)
-            guard amount > 0, let window = rig.chatPanelEntities[key] else {
+            guard rig.gatherBadgeFades.amount(for: key) > 0, let window = rig.chatPanelEntities[key] else {
                 badge.removeFromParent()
                 badge.components.remove(ViewAttachmentComponent.self)
                 rig.gatherBadges[key] = nil
+                rig.gatherBadgeSizes[key] = nil
+                rig.gatherBadgeOffsets.remove(key)
                 continue
             }
-            // Just in front of the window's center, toward the head.
             let center = window.position(relativeTo: nil)
             let position = center + simd_normalize(headPosition - center) * 0.03
-            badge.position = position
-            badge.orientation = HeadSpace.levelOrientationFacingHead(
+            let orientation = HeadSpace.levelOrientationFacingHead(
                 from: position - headPosition, in: Transform(translation: headPosition).matrix
             )
-            badge.components.set(OpacityComponent(opacity: amount))
+            // Not seen until it has been measured and placed, so it never starts in the way.
+            guard let size = rig.gatherBadgeSizes[key] else { continue }
+            badge.orientation = orientation
+            places[key] = GatherBadgeClearance.Badge(
+                key: key,
+                quad: GatherBadgeClearance.Quad(position: position, orientation: orientation, size: size),
+                window: GatherBadgeClearance.Quad(
+                    position: center, orientation: window.orientation(relativeTo: nil),
+                    size: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize
+                )
+            )
+        }
+        #if DEBUG
+        rig.uiTestGather.homes = Dictionary(
+            places.map { (model.windowName(forKey: $0), $1.quad) }, uniquingKeysWith: { first, _ in first }
+        )
+        #endif
+        // Out of the way of the ring, the indicators on it and the fist, as the wearer sees them.
+        rig.gatherBadgeOffsets.step(
+            places.values.filter { shown.contains($0.key) },
+            past: GatherBadgeClearance.blockers(
+                line: rig.gatherRing.line, flags: Array(drawnFlags.values), palm: palm, from: headPosition
+            ),
+            from: GatherBadgeClearance.Eyes(head: head),
+            stiffness: ImmersiveFollowSpring.indicators.stiffness(),
+            deltaTime: deltaTime
+        )
+        for (key, place) in places {
+            guard let badge = rig.gatherBadges[key], let offset = rig.gatherBadgeOffsets[key] else { continue }
+            let moved = place.quad.moved(by: offset)
+            let nearness = GatherBadgeClearance.nearness(of: moved, inFrontOf: place.window, from: headPosition)
+            badge.position = headPosition + (moved.center - headPosition) * nearness
+            badge.scale = SIMD3(repeating: nearness)
+            badge.components.set(OpacityComponent(opacity: rig.gatherBadgeFades.amount(for: key)))
         }
         for key in shown where rig.gatherBadges[key] == nil {
             let badge = Entity()
             badge.name = "gather-badge-\(key)"
-            badge.components.set(ViewAttachmentComponent(rootView: GatherBadgeView(model: model, windowKey: key)))
+            badge.components.set(ViewAttachmentComponent(
+                rootView: GatherBadgeView(model: model, windowKey: key) { [weak rig] in rig?.gatherBadgeSizes[key] = $0 }
+            ))
             badge.components.set(OpacityComponent(opacity: 0))
             rig.gatherBadgeRoot.addChild(badge)
             rig.gatherBadges[key] = badge
         }
     }
+
+    /// The flags and tabs in sight, where they are drawn.
+    private var drawnFlags: [String: GatherBadgeClearance.Quad] {
+        rig.indicatorEntities.compactMapValues { indicator in
+            let size = indicator.model.flagSize
+            guard size.width > 0, (indicator.entity.components[OpacityComponent.self]?.opacity ?? 1) > 0 else { return nil }
+            return GatherBadgeClearance.Quad(indicator.entity, size: size)
+        }
+    }
+
+    #if DEBUG
+    /// The stand-in arm of a UI test, in world space. It rides on the head the indicators ride on.
+    private func uiTestGatherHand(deltaTime: Float) -> HandJointSample? {
+        let head = rig.indicatorHead.transformMatrix(relativeTo: nil)
+        return rig.uiTestGatherArm.hand(deltaTime: deltaTime, head: head, on: rig.indicatorHead)?.mapped { point in
+            let point = head * SIMD4(point, 1)
+            return SIMD3(point.x, point.y, point.z)
+        }
+    }
+
+    /// Tells a UI test how the badges, the ring and the indicators on it are drawn.
+    private func reportGather(palm: SIMD3<Float>?, deltaTime: Float) {
+        guard rig.gatherLook.isGathering else { return }
+        let badges = rig.gatherBadges.compactMap { key, entity -> (panel: UITestGather.Panel, moved: Float)? in
+            guard let size = rig.gatherBadgeSizes[key], rig.gatherBadgeFades.amount(for: key) > 0 else { return nil }
+            return (
+                UITestGather.Panel(name: model.windowName(forKey: key), quad: GatherBadgeClearance.Quad(entity, size: size)),
+                simd_length(rig.gatherBadgeOffsets[key] ?? .zero)
+            )
+        }
+        let windows = rig.chatPanelEntities.map { key, entity in
+            UITestGather.Panel(name: key, quad: GatherBadgeClearance.Quad(entity, size: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize))
+        }
+        rig.uiTestGather.report(
+            deltaTime: deltaTime, arm: rig.uiTestGatherArm, eyes: GatherBadgeClearance.Eyes(head: trackingCoordinator.headTransform), badges: badges,
+            flags: drawnFlags.map { UITestGather.Panel(name: $0, quad: $1) }, line: rig.gatherRing.line, palm: palm,
+            windows: windows
+        )
+    }
+    #endif
 
     private func makeIndicatorEntity(for agentID: String, side: PeripheralEdgeSide) -> IndicatorEntity {
         let indicator = IndicatorEntity(entity: Entity(), model: PeripheralIndicatorModel(side: side))
@@ -1297,10 +1419,12 @@ struct ImmersiveWorkspaceView: View {
             value.convert(point, from: .local, to: rig.hudHead)
         }
         if case .spotlightHUD = rig.activeDrag {} else {
-            rig.activeDrag = .spotlightHUD(
-                startOffset: turntableController.spotlightHUDOffset,
-                startGesturePoint: headPoint(value.startLocation3D)
-            )
+            // Picked up where it is drawn, it moves with the hand from there.
+            let shown = shownSpotlightHUDOffset
+            let hand = headPoint(value.location3D)
+            let moved = simd_distance(hand, headPoint(value.startLocation3D))
+            guard rig.searchListDrop.pickUp(handMoved: moved) else { return }
+            rig.activeDrag = .spotlightHUD(startOffset: shown, startGesturePoint: hand)
         }
         guard case .spotlightHUD(let startOffset, let startGesturePoint) = rig.activeDrag else { return }
         turntableController.setSpotlightHUDOffset(
@@ -1422,12 +1546,16 @@ private struct ImmersiveChatTitleAttachment: View {
     let inset: CGFloat
 
     var body: some View {
-        ChatWindowTitle(model: model, agentID: agentID)
-            .frame(
-                width: max(0, state.size.width - 2 * inset),
-                height: ChatWindowControlLayout.titleHeight,
-                alignment: .bottomLeading
-            )
+        HStack(alignment: .bottom, spacing: 12) {
+            ChatWindowTitle(model: model, agentID: agentID)
+            Spacer(minLength: 0)
+            ChatUsagePie(model: model, agentID: agentID)
+        }
+        .frame(
+            width: max(0, state.size.width - 2 * inset),
+            height: ChatWindowControlLayout.titleHeight,
+            alignment: .bottomLeading
+        )
     }
 }
 

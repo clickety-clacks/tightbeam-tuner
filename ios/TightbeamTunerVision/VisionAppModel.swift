@@ -57,6 +57,7 @@ enum SpotlightAgentSearch {
 @MainActor @Observable
 final class VisionAppModel {
     private static let draftsKey = "composerDrafts"
+    typealias PlanUsageFetcher = @Sendable (Connection) async throws -> PlanUsage
 
     let store: TunerStore
     let repliedFeed: RepliedFeed
@@ -76,6 +77,8 @@ final class VisionAppModel {
     var pendingFocusAgentID: String?
     var showingSettings = false
     var whatsNew: [ReleaseNote] = []
+    /// The last reading of every account's plan usage, for the pie on each chat window.
+    private(set) var planUsage: PlanUsage?
 
     private var textDrafts: [String: String]
     private var attachmentDrafts: [String: [ChatHostBridge.Attachment]] = [:]
@@ -90,6 +93,11 @@ final class VisionAppModel {
     @ObservationIgnored private let photoDrafts: PhotoDraftStore
     @ObservationIgnored private var started = false
     @ObservationIgnored private var feedTask: Task<Void, Never>?
+    @ObservationIgnored private var planUsageTask: Task<Void, Never>?
+    @ObservationIgnored private var planUsageRead: Task<Void, Never>?
+    @ObservationIgnored private var planUsageExpiry: Task<Void, Never>?
+    @ObservationIgnored private let planUsageFetcher: PlanUsageFetcher
+    @ObservationIgnored private let planUsageInterval: Duration
     @ObservationIgnored private var activeFeedConnection: Connection?
     /// The window outside closed for a visit to the Immersive Space and has not come back yet.
     @ObservationIgnored private(set) var isWindowClosedForImmersive = false
@@ -111,8 +119,12 @@ final class VisionAppModel {
         repliedFeed: RepliedFeed = RepliedFeed(),
         defaults: UserDefaults = .standard,
         photoDrafts: PhotoDraftStore = PhotoDraftStore(),
-        browserHistory: BrowserHistory = BrowserHistory()
+        browserHistory: BrowserHistory = BrowserHistory(),
+        planUsageFetcher: @escaping PlanUsageFetcher = { try await PlanUsage.fetch(connection: $0) },
+        planUsageInterval: Duration = .seconds(60)
     ) {
+        self.planUsageFetcher = planUsageFetcher
+        self.planUsageInterval = planUsageInterval
         self.store = store
         self.repliedFeed = repliedFeed
         self.browserHistory = browserHistory
@@ -141,6 +153,7 @@ final class VisionAppModel {
         guard store.connection.isComplete else {
             feedTask?.cancel()
             feedTask = nil
+            stopFollowingPlanUsage()
             activeFeedConnection = nil
             return
         }
@@ -148,6 +161,7 @@ final class VisionAppModel {
         feedTask?.cancel()
         let connection = store.connection
         activeFeedConnection = connection
+        followPlanUsage(of: connection)
         feedTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.repliedFeed.run(
@@ -158,6 +172,53 @@ final class VisionAppModel {
                 onReconnect: { await self.store.refresh() }
             )
         }
+    }
+
+    /// Keeps `planUsage` current. The gateway takes a new reading from each provider about every
+    /// 15 minutes; asking each minute shows it, or a switch to another account, soon after. Each
+    /// minute's read goes ahead whether or not the one before it ever returned. When reads fail the
+    /// last one stays for as long as it counts.
+    private func followPlanUsage(of connection: Connection) {
+        stopFollowingPlanUsage()
+        planUsageTask = Task { [weak self, planUsageInterval] in
+            while !Task.isCancelled {
+                self?.readPlanUsage(of: connection)
+                try? await Task.sleep(for: planUsageInterval)
+            }
+        }
+    }
+
+    private func stopFollowingPlanUsage() {
+        for task in [planUsageTask, planUsageRead, planUsageExpiry] { task?.cancel() }
+        planUsage = nil
+    }
+
+    private func readPlanUsage(of connection: Connection) {
+        planUsageRead?.cancel()
+        planUsageRead = Task { [weak self, planUsageFetcher] in
+            guard let reading = try? await planUsageFetcher(connection), !Task.isCancelled else { return }
+            self?.show(reading)
+        }
+    }
+
+    /// Shows `reading`, and drops each part of it, which redraws the pies, the moment it stops
+    /// counting.
+    private func show(_ reading: PlanUsage) {
+        planUsage = reading.current(at: .now)
+        planUsageExpiry?.cancel()
+        planUsageExpiry = Task { [weak self] in
+            for end in reading.endDates where end > .now {
+                try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))
+                guard !Task.isCancelled else { return }
+                self?.planUsage = reading.current(at: max(end, .now))
+            }
+        }
+    }
+
+    /// The share, from 0 to 1, of plan usage left on the account this chat runs on.
+    func planUsageRemaining(for agentID: String) -> Double? {
+        guard let planUsage, let agent = agent(for: agentID) else { return nil }
+        return planUsage.remaining(for: agent)
     }
 
     func flameState(for agentID: String) -> ChatFlameState {
@@ -365,9 +426,6 @@ final class VisionAppModel {
         if ProcessInfo.processInfo.environment["TUNER_UITEST_FLOAT_ALL_CHATS"] != nil {
             for agent in store.agents { openAgent(id: agent.id) }
         }
-        if let address = ProcessInfo.processInfo.environment["TUNER_UITEST_CLOSE_PAGES"], let url = URL(string: address) {
-            Task { await uiTestClosePages(reportingTo: url) }
-        }
 #endif
         if let page = shownPage {
             addImmersiveBrowser(page)
@@ -376,24 +434,6 @@ final class VisionAppModel {
         }
         return immersiveVisit
     }
-
-#if DEBUG
-    /// Closes the floating pages once their tabs show, the first one after it has been brought in
-    /// front and its tab has faded, and asks for `address` with how many web views are still there
-    /// in the query's `left`.
-    private func uiTestClosePages(reportingTo address: URL) async {
-        struct Kept { weak var webView: AnyObject? }
-        try? await Task.sleep(for: .seconds(8))
-        let kept = openBrowsers.map { Kept(webView: browserPages[$0.id]?.webView) }
-        pendingFocusAgentID = openBrowsers.first?.windowKey
-        try? await Task.sleep(for: .seconds(4))
-        for request in openBrowsers { closeBrowser(request.windowKey) }
-        func left() -> Int { kept.count { $0.webView != nil } }
-        for _ in 0..<50 where left() > 0 { try? await Task.sleep(for: .milliseconds(200)) }
-        let query = [URLQueryItem(name: "closed", value: "\(kept.count)"), URLQueryItem(name: "left", value: "\(left())")]
-        _ = try? await URLSession.shared.data(from: address.appending(queryItems: query))
-    }
-#endif
 
     /// The system answered for `visit`. True when the Immersive Space is open, and the window
     /// outside closes while it is. The window stays when the space did not open, or when the visit
