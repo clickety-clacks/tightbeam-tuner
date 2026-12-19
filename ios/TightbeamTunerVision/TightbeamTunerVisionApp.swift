@@ -14,7 +14,10 @@ struct TightbeamTunerVisionApp: App {
                 .preferredColorScheme(preferredScheme)
         }
         .defaultSize(width: 1280, height: 860)
-        .commands { ZoomCommands(model: model) }
+        .commands {
+            SettingsCommands(model: model)
+            ZoomCommands(model: model)
+        }
 
         ImmersiveSpace(id: VisionWindowID.immersive) {
             VisionImmersiveSceneView(model: model)
@@ -112,6 +115,18 @@ private struct ClosesDuringImmersive: ViewModifier {
     }
 }
 
+/// Command-comma opens Settings, in the window and in the Immersive Space.
+private struct SettingsCommands: Commands {
+    let model: VisionAppModel
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { model.openSettings() }
+                .keyboardShortcut(",", modifiers: .command)
+        }
+    }
+}
+
 /// Command-plus, Command-minus and Command-0 zoom as they zoom a page in Safari, in the window and
 /// in the Immersive Space: the selected web page alone, or else every chat page at once. They work
 /// whichever field has focus, also one in a web page.
@@ -142,6 +157,8 @@ private struct VisionImmersiveSceneView: View {
         ImmersiveWorkspaceView(model: model, onExitImmersive: { Task { await exitImmersive() } })
             .onAppear { visit = model.immersiveVisit }
             .onDisappear(perform: returnToWindow)
+            // Settings can be open here too, where the window outside is not there to see it change.
+            .onChange(of: model.store.connection) { old, new in model.connectionChanged(from: old, to: new) }
     }
 
     @MainActor

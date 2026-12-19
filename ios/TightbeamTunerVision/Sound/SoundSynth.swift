@@ -153,6 +153,13 @@ enum SoundVolume {
     /// what a loudness model (ISO 532-1) gives for these sounds at ordinary listening levels.
     static let decibelsPerHalving: Double = 10
 
+    /// How far a sound's volume can be set: from silence to twice as loud as its patch is written.
+    static let range: ClosedRange<Double> = 0...2
+    /// How far the master volume can be set: from silence to every sound at its own volume.
+    static let masterRange: ClosedRange<Double> = 0...1
+    /// The master volume until it is set otherwise.
+    static let defaultMaster: Double = 1
+
     /// What to multiply a sound's samples by to play it at `volume`. No volume is silence.
     static func gain(for volume: Double) -> Double {
         pow(10, decibelsPerHalving * log2(volume) / 20)

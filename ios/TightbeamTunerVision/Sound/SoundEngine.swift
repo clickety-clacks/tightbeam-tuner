@@ -17,17 +17,36 @@ final class SoundEngine {
 
     private static let log = Logger(subsystem: "co.clicketyclacks.tightbeam-tuner", category: "SoundEngine")
 
+    /// How long a playing sound takes to reach a volume changed under it: short enough to be at
+    /// once, long enough not to click.
+    static let volumeFade: TimeInterval = 0.05
+    /// A sound faded this far down, in decibels, is silent.
+    static let silence: Double = -60
+
     /// Stands in for playing a sound, in tests.
     private let output: ((TunerSound, Entity, Double) -> Void)?
+    private let volumes: SoundVolumes
     private var seeds = SystemRandomNumberGenerator()
 
-    init(output: ((TunerSound, Entity, Double) -> Void)? = nil) {
+    /// A sound that is playing: what it is, and the volume gain its take was rendered at.
+    private struct Playing {
+        let sound: TunerSound
+        let playback: AudioPlaybackController
+        let level: Double
+        let ends: ContinuousClock.Instant
+    }
+
+    private var playing: [Playing] = []
+
+    init(output: ((TunerSound, Entity, Double) -> Void)? = nil, volumes: SoundVolumes = SoundVolumes()) {
         self.output = output
+        self.volumes = volumes
     }
 
     /// Plays a new take of `sound` once from `entity`, as a point source that stays on the entity,
-    /// at the sound's volume. `gain` scales it, for a source that is one of several sounding
-    /// together. The task gives the playback once the take has been rendered and has started.
+    /// at the volume the sound is set to. `gain` scales it, for a source that is one of several
+    /// sounding together. The task gives the playback once the take has been rendered and has
+    /// started.
     @discardableResult
     func play(_ sound: TunerSound, on entity: Entity, gain: Double = 1) -> Task<AudioPlaybackController?, Never> {
         if let output {
@@ -35,22 +54,44 @@ final class SoundEngine {
             return Task { nil }
         }
         let seed = seeds.next()
+        let level = volumes.gain(of: sound)
         return Task {
             let samples = await Task.detached(priority: .userInitiated) {
-                Self.samples(of: sound, seed: seed, gain: gain)
+                SoundSynth.render(sound.patch, seed: seed, gain: gain * level)
             }.value
-            return start(samples, of: sound, on: entity)
+            guard let playback = start(samples, of: sound, on: entity) else { return nil }
+            let length = Duration.seconds(Double(samples.count) / SoundSynth.sampleRate)
+            playing.removeAll { $0.ends < .now }
+            playing.append(Playing(sound: sound, playback: playback, level: level, ends: .now + length))
+            return playback
         }
     }
 
     /// A new take of `sound`, as the buffer a play of it would play.
     func take(of sound: TunerSound, gain: Double = 1) -> AVAudioPCMBuffer? {
-        Self.buffer(Self.samples(of: sound, seed: seeds.next(), gain: gain))
+        Self.buffer(SoundSynth.render(sound.patch, seed: seeds.next(), gain: gain * volumes.gain(of: sound)))
     }
 
-    /// One take of `sound` at its volume, scaled by `gain`.
-    nonisolated static func samples(of sound: TunerSound, seed: UInt64, gain: Double) -> [Float] {
-        SoundSynth.render(sound.patch, seed: seed, gain: gain * SoundVolume.gain(for: sound.defaultVolume))
+    /// Call when a volume has been set. Each sound still playing goes to its new volume at once.
+    /// A playing sound can be turned down but not up past the level its take was made at, so
+    /// one turned up stays as it is, and the next play of it is louder.
+    func volumesChanged() {
+        playing.removeAll { $0.ends < .now }
+        for play in playing where play.level > 0 {
+            let change = 20 * log10(volumes.gain(of: play.sound) / play.level)
+            play.playback.fade(to: min(0, change), duration: Self.volumeFade)
+        }
+    }
+
+    /// Fades a play of a sound out over `seconds` and stops it.
+    func fadeOut(_ play: Task<AudioPlaybackController?, Never>, over seconds: TimeInterval) {
+        Task {
+            guard let playback = await play.value else { return }
+            playing.removeAll { $0.playback === playback }
+            playback.fade(to: Self.silence, duration: seconds)
+            try? await Task.sleep(for: .seconds(seconds))
+            playback.stop()
+        }
     }
 
     /// Mono, as spatial audio plays a source from a point.
@@ -78,7 +119,7 @@ final class SoundEngine {
             }
             let playback = entity.playAudio(resource)
             let peak = 20 * log10(Double(samples.reduce(0) { max($0, abs($1)) }))
-            Self.log.notice("\(sound.rawValue, privacy: .public) from \(entity.name, privacy: .public), peak \(peak, format: .fixed(precision: 1), privacy: .public) dBFS, playing: \(playback.isPlaying, privacy: .public)")
+            Self.log.notice("\(sound.rawValue, privacy: .public) from \(entity.name, privacy: .public), peak \(peak, format: .fixed(precision: 1), privacy: .public) dBFS, in a scene: \(entity.scene != nil, privacy: .public)")
             return playback
         } catch {
             Self.log.error("\(sound.rawValue, privacy: .public) did not play: \(error.localizedDescription, privacy: .public)")
