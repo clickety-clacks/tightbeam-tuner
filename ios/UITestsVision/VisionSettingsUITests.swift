@@ -106,7 +106,8 @@ final class VisionSettingsUITests: XCTestCase {
             wait("the chat to open in Immersive") { !$0.windowsOpen.isEmpty }
             sleep(3)
             try typeIn(Self.message, "a", ifFirst: visit == 1)
-            let before = String(repeating: "ab", count: visit - 1) + "a"
+            // On a new visit the field starts with its cursor before the text the last one left.
+            let before = "a" + String(repeating: "ab", count: visit - 1)
             wait("typing to reach the chat on visit \(visit)") { $0.fields[Self.message]?.lowercased() == before }
             try press("Menu")
             wait("the menu") { $0.buttons.contains("Exit Immersive") && $0.buttons.contains("Settings…") }
