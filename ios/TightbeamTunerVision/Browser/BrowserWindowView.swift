@@ -432,15 +432,15 @@ private final class InteractionHandler: NSObject, WKScriptMessageHandler {
 private struct BrowserWebView: UIViewRepresentable {
     let page: BrowserPage
 
-    func makeUIView(context: Context) -> Holder {
-        let holder = Holder()
+    func makeUIView(context: Context) -> ZoomedPageHolder {
+        let holder = ZoomedPageHolder()
         show(page, in: holder, context: context)
         return holder
     }
 
     /// A different page given to the same view replaces the one it showed, so the view never
     /// shows a page other than the one its controls drive.
-    func updateUIView(_ holder: Holder, context: Context) {
+    func updateUIView(_ holder: ZoomedPageHolder, context: Context) {
         if context.coordinator.page !== page {
             show(page, in: holder, context: context)
         }
@@ -453,26 +453,7 @@ private struct BrowserWebView: UIViewRepresentable {
         weak var page: BrowserPage?
     }
 
-    /// Fills itself with the web view at its zoom, as Safari does: the page is laid out in a window
-    /// as much smaller as it is shown larger, so its lines wrap to fit. The web view's own
-    /// `pageZoom` does not do that on visionOS: a page made for phones runs off the right edge, and
-    /// any other is scaled back to the size it was.
-    final class Holder: UIView {
-        var zoom = 1.0 {
-            didSet { if zoom != oldValue { setNeedsLayout() } }
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            for view in subviews {
-                view.transform = CGAffineTransform(scaleX: zoom, y: zoom)
-                view.bounds.size = CGSize(width: bounds.width / zoom, height: bounds.height / zoom)
-                view.center = CGPoint(x: bounds.midX, y: bounds.midY)
-            }
-        }
-    }
-
-    private func show(_ page: BrowserPage, in holder: Holder, context: Context) {
+    private func show(_ page: BrowserPage, in holder: ZoomedPageHolder, context: Context) {
         holder.subviews.forEach { $0.removeFromSuperview() }
         let webView = page.webView
         webView.removeFromSuperview()
