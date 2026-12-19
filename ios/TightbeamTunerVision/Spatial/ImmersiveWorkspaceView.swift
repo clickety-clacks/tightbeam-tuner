@@ -741,6 +741,11 @@ struct ImmersiveWorkspaceView: View {
                 )
             )
         }
+        #if DEBUG
+        rig.uiTestGather.homes = Dictionary(
+            places.map { (model.windowName(forKey: $0), $1.quad) }, uniquingKeysWith: { first, _ in first }
+        )
+        #endif
         // Out of the way of the ring, the indicators on it and the fist, as the wearer sees them.
         rig.gatherBadgeOffsets.step(
             places.values.filter { shown.contains($0.key) },
