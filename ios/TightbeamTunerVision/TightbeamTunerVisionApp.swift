@@ -16,7 +16,7 @@ struct TightbeamTunerVisionApp: App {
         .defaultSize(width: 1280, height: 860)
         .commands {
             SettingsCommands(model: model)
-            ChatZoomCommands()
+            ZoomCommands(model: model)
         }
 
         ImmersiveSpace(id: VisionWindowID.immersive) {
@@ -127,16 +127,19 @@ private struct SettingsCommands: Commands {
     }
 }
 
-/// Command-plus, Command-minus and Command-0 zoom every chat page at once, in the window and in
-/// the Immersive Space, as they zoom a page in Safari. They work whichever window or field has focus.
-private struct ChatZoomCommands: Commands {
+/// Command-plus, Command-minus and Command-0 zoom as they zoom a page in Safari, in the window and
+/// in the Immersive Space: the selected web page alone, or else every chat page at once. They work
+/// whichever field has focus, also one in a web page.
+private struct ZoomCommands: Commands {
+    let model: VisionAppModel
+
     var body: some Commands {
         CommandGroup(after: .toolbar) {
-            Button("Zoom In") { ChatWebView.Coordinator.changePageZoom(.zoomIn) }
+            Button("Zoom In") { model.changeZoom(.zoomIn) }
                 .keyboardShortcut("+", modifiers: .command)
-            Button("Zoom Out") { ChatWebView.Coordinator.changePageZoom(.zoomOut) }
+            Button("Zoom Out") { model.changeZoom(.zoomOut) }
                 .keyboardShortcut("-", modifiers: .command)
-            Button("Actual Size") { ChatWebView.Coordinator.changePageZoom(.actualSize) }
+            Button("Actual Size") { model.changeZoom(.actualSize) }
                 .keyboardShortcut("0", modifiers: .command)
         }
     }

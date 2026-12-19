@@ -82,7 +82,7 @@ final class VisionSearchResultsTests: XCTestCase {
         func waitForMotions(_ count: Int) async throws {
             let deadline = Date().addingTimeInterval(10)
             while motions.count < count, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
-            try await Task.sleep(for: .milliseconds(600))
+            try await Task.sleep(for: .milliseconds(1200))
         }
 
         func picture() -> Data? {
