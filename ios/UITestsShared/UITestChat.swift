@@ -9,9 +9,11 @@ enum UITestChat {
 
     /// A complete connection and a cached roster with one agent, and any `extraAgentNames`, so the
     /// app opens straight to its agent list. The roster refresh itself fails, which leaves the
-    /// cached agents in place. Nothing is open, whatever an earlier test left open, unless
-    /// `reopening` asks for what was open at the last quit.
-    static func seededDefaults(extraAgentNames: [String] = [], reopening: Bool = false) -> [String] {
+    /// cached agents in place. `agentDetails` adds fields to each agent in turn. Nothing is open,
+    /// whatever an earlier test left open, unless `reopening` asks for what was open at the last quit.
+    static func seededDefaults(
+        extraAgentNames: [String] = [], agentDetails: [[String: String]] = [], reopening: Bool = false
+    ) -> [String] {
         let connection: [String: Any] = [
             "chatServer": "https://chat.invalid",
             "gateway": "http://127.0.0.1:9",
@@ -28,6 +30,7 @@ enum UITestChat {
             "agents": ([agentName] + extraAgentNames).enumerated().map { index, name in
                 ["sessionKey": index == 0 ? "s_uitest" : "s_uitest\(index + 1)", "displayName": name,
                  "state": "active", "archetype": "generic"]
+                    .merging(agentDetails.indices.contains(index) ? agentDetails[index] : [:]) { _, detail in detail }
             },
         ]
         func plistData(_ object: Any) -> String {

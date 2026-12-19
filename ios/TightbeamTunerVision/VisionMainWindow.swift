@@ -98,6 +98,11 @@ struct VisionMainWindow: View {
                                 reloadRequests += 1
                             }
                         }
+                        if model.planUsageRemaining(for: agent.id) != nil {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                ChatUsagePie(model: model, agentID: agent.id)
+                            }
+                        }
                     }
             }
             .id(agent.id)
