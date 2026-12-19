@@ -634,6 +634,8 @@ struct ImmersiveWorkspaceView: View {
             upper: Self.spotlightPanelExtents.upper
         )
         var windows: [PeripheralWindowInput] = []
+        // What could cover a gathered indicator, where it is drawn.
+        var drawn = [agentList]
         for current in turntableController.windows {
             // A window being carried out of its indicator keeps its indicator where it was until it
             // is placed, so a cancelled carry can shrink straight back into it. Every other window
@@ -642,15 +644,20 @@ struct ImmersiveWorkspaceView: View {
             let isBrowser = BrowserWindowRequest.isWindowKey(window.agentID)
             let size = rig.chatPanelStates[window.agentID]?.size ?? (isBrowser ? Self.browserWindowSize : Self.chatWindowSize)
             let extents = Self.chatPanelExtents(for: size)
-            let panel = SpatialPanel(
-                transform: turntableController.turntableWorldTransform * Transform(
-                    rotation: chatWindowOrientation(window),
-                    translation: window.localPosition
-                ).matrix,
-                lower: extents.lower,
-                upper: extents.upper
-            )
-            windows.append(PeripheralWindowInput(agentID: window.agentID, panel: panel))
+            func panel(_ window: SpatialChatWindow) -> SpatialPanel {
+                SpatialPanel(
+                    transform: turntableController.turntableWorldTransform * Transform(
+                        rotation: chatWindowOrientation(window),
+                        translation: window.localPosition
+                    ).matrix,
+                    lower: extents.lower,
+                    upper: extents.upper
+                )
+            }
+            windows.append(PeripheralWindowInput(agentID: window.agentID, panel: panel(window)))
+            var covering = panel(turntableController.drawnWindow(current))
+            covering.upper.y = Float(size.height) / 2 / Self.pointsPerMeter + ChatWindowControlLayout.titleTop
+            drawn.append(covering)
         }
         // Fisting: one fist pulls the indicators into a ring around it until it opens.
         let fist = rig.fisting.update(
@@ -681,7 +688,8 @@ struct ImmersiveWorkspaceView: View {
             windows: windows,
             agentList: agentList,
             flags: flags,
-            fist: palm
+            fist: palm,
+            panels: drawn
         )
         let indicators = turntableController.indicators
         let hidesHands = rig.fisting.isForming || indicators.areGathered
@@ -1639,6 +1647,8 @@ private enum ChatWindowControlLayout {
     static let titleGap: Float = 0.006
     /// The title's two lines, in points.
     static let titleHeight: CGFloat = 120
+    /// From the window's top edge to the title's, in meters.
+    static let titleTop = titleGap + Float(titleHeight) / 1360
 }
 
 /// Chat panel view mounted on each 3D window entity in `turntableRoot`.

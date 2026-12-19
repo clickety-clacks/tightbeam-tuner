@@ -185,7 +185,11 @@ final class GatherBadgeClearanceTests: XCTestCase {
             let offsets = GatherBadgeClearance.offsets(for: pair, past: blockers, from: eyes)
             let drawn = try pair.map { $0.quad.moved(by: try XCTUnwrap(offsets[$0.key])) }
             XCTAssertLessThan(hidden(drawn[0], by: [drawn[1].corners]) + hidden(drawn[1], by: [drawn[0].corners]), 1e-5, "fist at \(x)")
-            for quad in drawn { XCTAssertLessThan(hidden(quad, by: blockers), 1e-5, "fist at \(x)") }
+            for quad in drawn { XCTAssertLessThan(hidden(quad, by: blockers.solid), 1e-5, "fist at \(x)") }
+            // The first is placed as if it were alone, the second clear of it.
+            for (index, quad) in drawn.enumerated() where hidden(quad, by: blockers.line) >= 1e-5 {
+                XCTAssertNil(clearPlace(for: pair[index], past: blockers, and: Array(drawn[..<index])), "The line crosses a badge for nothing, fist at \(x)")
+            }
         }
     }
 

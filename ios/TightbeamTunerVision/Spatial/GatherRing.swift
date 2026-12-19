@@ -48,10 +48,14 @@ struct GatherRing: Equatable, Sendable {
 /// the indicator itself faces the eye, level with the floor. Each side's indicators go round their
 /// own side of the circle, in the order of their usual places, at different heights as the eye sees
 /// them, so none covers another. The circle is as large as that takes. Each is raised off the circle
-/// toward the head just far enough for the line to run beneath it.
+/// toward the head just far enough for the line to run beneath it, and in front of any window that
+/// would cover it.
 extension PeripheralIndicatorRing {
     /// The largest the ring is made, as an angle from the fist.
     private static let widestRing = 40 * Float.pi / 180
+    /// How far in front of a window's face an indicator goes that the window would cover, in meters:
+    /// past the window's title and its name badge too.
+    static let windowClearance: Float = 0.05
     /// Left free at the top and bottom of the ring. An indicator right at either end would slide
     /// along it with the least movement of the hand.
     private static let endAngle = 0.5 * Float.pi / 180
@@ -121,6 +125,23 @@ extension PeripheralIndicatorRing {
     /// Half the angular size an indicator takes up with its flame.
     static func room(for agentID: String, flags: [String: SIMD2<Float>]) -> SIMD2<Float> {
         flags[agentID].map { $0 + flameAngle } ?? PeripheralIndicatorLayout.indicatorHalfAngles
+    }
+
+    /// How far away, up to `furthest`, an indicator at `angles` can be for none of `panels` to cover
+    /// it from either eye. One on its line of sight and nearer has it come toward the head, to just in
+    /// front, where it looks the same size in the same place and takes its own pinch.
+    static func distance(
+        inFrontOf panels: [(quad: WindowQuad, distance: Float)], at angles: SIMD2<Float>, half: SIMD2<Float>, atMost furthest: Float
+    ) -> Float {
+        panels.reduce(furthest) { nearest, panel in
+            let clear = max(panel.distance - windowClearance, panel.distance / 2)
+            guard clear < nearest else { return nearest }
+            // As wide as either eye could see it past the panel, and behind every panel.
+            let reach = half + SIMD2(atan(GatherBadgeClearance.Eyes.offset / panel.distance), 0)
+            var indicator = PeripheralIndicatorLayout.quad(at: angles, distance: 100)
+            (indicator.halfWidth, indicator.halfHeight) = (100 * tan(reach.x), 100 * tan(reach.y))
+            return WindowOcclusion.covers(panel.quad, indicator, from: .zero) ? clear : nearest
+        }
     }
 
     /// The last value going from `holding`, where `holds` is taken to be true, toward `other` at which

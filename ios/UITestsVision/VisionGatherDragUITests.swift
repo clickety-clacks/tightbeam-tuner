@@ -68,20 +68,26 @@ final class VisionGatherDragUITests: XCTestCase {
         let behind = try XCTUnwrap(hands.report?.flags.first { $0.name == flag }), next = try XCTUnwrap(behind.nextDistance)
         print("The window's surface is \(next - behind.distance) m behind the indicator")
         XCTAssertGreaterThan(next, behind.distance, "The window took the indicator's pinch")
-        XCTAssertLessThan(next - behind.distance, 0.04, "The window is not close behind the indicator")
+        XCTAssertLessThan(next - behind.distance, 0.07, "The window is not close behind the indicator")
     }
 
     /// A window held between the user and the gathered indicators, at full strength, and then let go
-    /// there, faded with its badge, for captures: the indicators show through it in their places.
+    /// there, faded with its badge: each indicator it would cover comes in front of it, where it looks
+    /// the same size in the same place and takes its own pinch.
     func testAWindowBetweenTheUserAndTheIndicators() throws {
-        let flag = try bringAWindow(to: -0.12)
+        let name = try bringAWindow(to: -0.12), uncovered = try XCTUnwrap(hands.reports.last { !$0.windows.contains(where: \.isDragged) })
+        let before = try XCTUnwrap(uncovered.flags.first { $0.name == name }), eye = point(uncovered.eye)
         for isHeld in [true, false] {
             if !isHeld { hands.set { $0.pinch = nil } }
             wait("the window to be \(isHeld ? "held" : "let go")", for: 5) { $0.windows.contains(where: \.isDragged) == isHeld }
             RunLoop.current.run(until: Date().addingTimeInterval(4))
-            let covered = try XCTUnwrap(hands.report?.flags.first { $0.name == flag })
-            XCTAssertLessThan(try XCTUnwrap(covered.nextDistance), covered.distance, "The window is not in front of the indicator")
-            print("Window \(isHeld ? "held" : "let go") in front of the indicator")
+            let report = try XCTUnwrap(hands.report), flag = try XCTUnwrap(report.flags.first { $0.name == name })
+            let next = try XCTUnwrap(flag.nextDistance)
+            XCTAssertLessThan(next, before.distance, "The window is not in front of where the indicator was")
+            XCTAssertLessThan(flag.distance, next, "The window covers the indicator and takes its pinch")
+            let turned = simd_distance(simd_normalize(point(flag.position) - eye), simd_normalize(point(before.position) - eye))
+            XCTAssertLessThan(turned, 0.5 * .pi / 180, "The indicator moved as the user sees it")
+            print("Window \(isHeld ? "held" : "let go") at \(next) m, the indicator at \(flag.distance) m, \(before.distance) m before")
         }
     }
 
@@ -125,7 +131,9 @@ final class VisionGatherDragUITests: XCTestCase {
         enterImmersive()
         func gather(_ name: String) {
             hands.set { ($0.left, $0.right) = (.open, .open) }
-            wait("the hands to show before \(name)", for: 10) { !$0.isGathering && !$0.areHandsHidden }
+            hands.clearReports()
+            // The app has the open hands once it reports again after being told of them.
+            wait("the hands to show before \(name)", for: 10) { !$0.isGathering && !$0.areHandsHidden && self.hands.reports.count > 2 }
             hands.clearReports()
             hands.set { $0.left = .fist }
             wait("the gather before \(name)", for: 10) { $0.isGathering && $0.flags.count >= 2 }

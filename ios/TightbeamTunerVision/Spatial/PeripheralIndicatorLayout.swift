@@ -319,13 +319,13 @@ struct PeripheralIndicatorAnimator: Sendable {
     /// Whether any indicator is round a fist, or still on its way back from one.
     var isAwayFromSides: Bool { items.values.contains { $0.sliding < 0.99 } }
 
-    /// Brings each indicator near enough, at once, for the line of `ring` to be beneath it.
-    mutating func raise(above ring: GatherRing, flags: [String: SIMD2<Float>]) {
+    /// Brings each indicator near enough, at once, for the line of `ring` to be beneath it and none of
+    /// `panels` to cover it.
+    mutating func raise(above ring: GatherRing, inFrontOf panels: [(quad: WindowQuad, distance: Float)], flags: [String: SIMD2<Float>]) {
         for (agentID, item) in items {
-            items[agentID]?.distance = ring.distance(
-                above: HeadSpace.point(at: item.drawnAngles, distance: 1),
-                half: PeripheralIndicatorRing.room(for: agentID, flags: flags), atMost: item.distance
-            )
+            let half = PeripheralIndicatorRing.room(for: agentID, flags: flags)
+            let above = ring.distance(above: HeadSpace.point(at: item.drawnAngles, distance: 1), half: half, atMost: item.distance)
+            items[agentID]?.distance = PeripheralIndicatorRing.distance(inFrontOf: panels, at: item.drawnAngles, half: half, atMost: above)
         }
     }
 
@@ -384,7 +384,8 @@ struct ImmersiveIndicatorModel: Sendable {
 
     /// `head` is the level head; `windows` are in world space. `flags` is half
     /// the angular size of each flag as drawn, so the circle never crosses a gathered flag. `fist`
-    /// is where a fist gathering the indicators is, in world space, if any.
+    /// is where a fist gathering the indicators is, in world space, if any, and `panels` everything that
+    /// could cover the gathered indicators, where it is drawn.
     mutating func step(
         deltaTime: Float,
         head: simd_float4x4,
@@ -392,7 +393,8 @@ struct ImmersiveIndicatorModel: Sendable {
         windows: [PeripheralWindowInput],
         agentList: SpatialPanel?,
         flags: [String: SIMD2<Float>] = [:],
-        fist: SIMD3<Float>?
+        fist: SIMD3<Float>?,
+        panels: [SpatialPanel] = []
     ) {
         follower.stiffness = stiffness
         animator.stiffness = stiffness
@@ -430,7 +432,10 @@ struct ImmersiveIndicatorModel: Sendable {
         }
         animator.step(toward: shown, isGathered: isGathering, deltaTime: deltaTime)
         // On their way to the ring or back, they may pass over its line.
-        if areGathered, let ring { animator.raise(above: ring, flags: flags) }
+        if areGathered, let ring {
+            let panels = panels.map { (quad: WindowQuad($0, inHead: indicatorHead), distance: $0.nearestDistance(from: indicatorHead)) }
+            animator.raise(above: ring, inFrontOf: panels, flags: flags)
+        }
     }
 
     /// Where an indicator is drawn in the space, and the way it faces.
