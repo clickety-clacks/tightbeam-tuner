@@ -382,12 +382,8 @@ struct ImmersiveWorkspaceView: View {
         #if DEBUG
         if rig.hasArrangedWindows {
             rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
-            rig.uiTestReport.step(deltaTime: deltaTime) {
-                Dictionary(uniqueKeysWithValues: turntableController.windows.map { window in
-                    let place = turntableController.worldPosition(for: window)
-                    let size = rig.chatPanelStates[window.agentID]?.size ?? .zero
-                    return (window.agentID, [Double(place.x), Double(place.y), Double(place.z), size.width, size.height])
-                })
+            rig.uiTestReport.step(deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform) {
+                rig.chatPanelStates[$0]?.size ?? .zero
             }
         }
         #endif
