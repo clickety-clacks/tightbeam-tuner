@@ -340,8 +340,8 @@ final class SoundEngineTests: XCTestCase {
     func testAVolumeTurnedDownReachesASoundAlreadyPlaying() async throws {
         let engine = SoundEngine(volumes: SoundVolumes(defaults: defaults))
         let source = Entity()
-        let flame = try XCTUnwrap(await engine.play(.flameWhump, on: source).value)
-        let tap = try XCTUnwrap(await engine.play(.indicatorBonk, on: source).value)
+        let playingFlame = await engine.play(.flameWhump, on: source).value, playingTap = await engine.play(.indicatorBonk, on: source).value
+        let flame = try XCTUnwrap(playingFlame), tap = try XCTUnwrap(playingTap)
         XCTAssertEqual(flame.gain, 0)
 
         defaults.set(0.5, forKey: SoundVolumes.key(for: .flameWhump))
