@@ -488,7 +488,7 @@ final class VisionLayoutUITests: XCTestCase {
             ("One row", [Left(-25, up: 0.05), Left(12, up: -0.05)], [[1, 2]], Buttons.Fists(lift: 0.3, seconds: 0.6, hold: 1), 0),
             ("Two rows, let go between them", [Left(-22, up: 0), Left(22, up: 0), Left(-22, up: 0.7), Left(22, up: 0.7)],
              [[1, 2], [3, 4]], .init(lift: -0.35, seconds: 0.7, hold: 1), 1),
-            ("Stairs", (0..<6).map { Left(Double($0) * 34 - 85, up: Double($0) * 0.18) }, [[1, 2, 3], [4, 5, 6]], .init(lift: -0.2, seconds: 0.25), 1),
+            ("Stairs", (0..<6).map { Left(Double($0) * 34 - 85, up: Double($0) * 0.18) }, [[1, 2, 3], [4, 5, 6]], .init(lift: -0.4, seconds: 0.25), 1),
             ("A tall window", [Left(0, up: 0.42, size: [680, 1500]), Left(-40, up: 0), Left(40, up: 0), Left(-40, up: 0.95), Left(40, up: 0.95)],
              [[1, 2, 3], [4, 5]], .init(lift: 0.1, seconds: 0.5, hold: 1), 0),
         ] {
