@@ -112,17 +112,13 @@ struct FistingGesture: Sendable {
 /// What the ring of indicators around a fist is laid out with (`arrange` in `GatherRing.swift`).
 ///
 /// Each indicator keeps its side: right-side indicators go round the right of the fist and
-/// left-side ones the left. Within its side, an indicator aims for the direction of its usual
-/// place as seen from the fist, so the vertical order on each side is kept; indicators that would
-/// collide are spread apart by the least total movement.
+/// left-side ones the left, in the vertical order of their usual places. They go evenly round the
+/// side; indicators that would collide are spread apart by the least total movement.
 enum PeripheralIndicatorRing {
     /// Roughly half the width of a closed fist, in meters.
     static let fistRadius: Float = 0.05
-    /// Space between the fist and the ring, seen flat, and each indicator, in radians.
+    /// Space between the fist and each indicator beside it, in radians.
     static let gap: Float = 1 * .pi / 180
-    /// However close to level with the fist an indicator's usual place is, it aims at least this
-    /// far toward its own side, so it stays on that side of the fist.
-    static let minimumSideward: Float = 10 * .pi / 180
 
     /// Room left round a flag for its flame, lit or not.
     static let flameAngle = atan(Float(PeripheralIndicatorBubble.haloWidth) / ImmersiveSpotlightHUD.pointsPerMeter / PeripheralIndicatorLayout.distance)

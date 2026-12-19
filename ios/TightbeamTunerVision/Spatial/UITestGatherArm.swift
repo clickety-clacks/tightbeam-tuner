@@ -49,10 +49,13 @@ struct UITestGatherArm {
         var held: Float
         /// Everything here is in meters in the room.
         var eye: [Float]
+        /// The left and the right one; `eye` is midway.
+        var eyes: [[Float]]
         var palm: [Float]
         var forearm: [Float]
         /// The arm as the app takes it to be: centers and radii of balls.
         var arm: [[Float]]
+        /// The middle of each piece of the ring's line.
         var ring: [[Float]]
         var lineOpacity: Float
         var flags: [Flag]
@@ -120,10 +123,10 @@ struct UITestGatherArm {
     }
 
     mutating func report(
-        deltaTime: Float, head: simd_float4x4, ring: GatherRing?, lineOpacity: Float,
+        deltaTime: Float, head: simd_float4x4, ring: [SIMD3<Float>], lineOpacity: Float,
         flags: [String: (entity: Entity, model: PeripheralIndicatorModel)]
     ) {
-        guard let address = Self.address, let hand, let ring else { return }
+        guard let address = Self.address, let hand, lineOpacity > 0 else { return }
         untilReport -= deltaTime
         guard untilReport <= 0 else { return }
         untilReport = 0.5
@@ -134,9 +137,9 @@ struct UITestGatherArm {
         let forearm = head * SIMD4(hand.forearmDirection, 0)
         let report = Report(
             pose: index, held: held,
-            eye: room(.zero, in: head), palm: room(hand.palmCenter, in: head), forearm: [forearm.x, forearm.y, forearm.z],
+            eye: room(.zero, in: head), eyes: PeripheralIndicatorRing.eyes.map { room($0, in: head) }, palm: room(hand.palmCenter, in: head), forearm: [forearm.x, forearm.y, forearm.z],
             arm: PeripheralIndicatorRing.armBalls(hand).map { room($0.center, in: head) + [$0.radius] },
-            ring: ring.points(64).map { room($0, in: head) }, lineOpacity: lineOpacity,
+            ring: ring.map { room($0, in: matrix_identity_float4x4) }, lineOpacity: lineOpacity,
             flags: flags.map { name, flag in
                 let half = SIMD2(Float(flag.model.flagSize.width), Float(flag.model.flagSize.height)) / 2 / ImmersiveSpotlightHUD.pointsPerMeter
                 let matrix = flag.entity.transformMatrix(relativeTo: nil)

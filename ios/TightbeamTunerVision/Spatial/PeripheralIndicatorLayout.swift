@@ -312,6 +312,14 @@ struct PeripheralIndicatorAnimator: Sendable {
     var stiffness: Float = ImmersiveFollowSpring.indicators.defaultStiffness
     private static let hidden: Float = 0.01
 
+    /// Brings each indicator to within `distances`, at once.
+    mutating func bringForward(to distances: [String: Float]) {
+        for (agentID, distance) in distances {
+            guard let item = items[agentID] else { continue }
+            items[agentID]?.distance = min(item.distance, distance)
+        }
+    }
+
     mutating func step(toward targets: [PeripheralIndicatorTarget], deltaTime: Float) {
         let byID = Dictionary(targets.map { ($0.agentID, $0) }, uniquingKeysWith: { first, _ in first })
 
@@ -390,12 +398,14 @@ struct ImmersiveIndicatorModel: Sendable {
         var shown = natural
         let wasGathering = isGathering
         isGathering = fist != nil
-        if let fist {
-            let eye = SIMD3(indicatorHead.columns.3.x, indicatorHead.columns.3.y, indicatorHead.columns.3.z)
+        let hand = fist?.mapped(inHead)
+        let eye = SIMD3(indicatorHead.columns.3.x, indicatorHead.columns.3.y, indicatorHead.columns.3.z)
+        let up = simd_normalize(inHead(eye + SIMD3(0, 1, 0)))
+        if let hand {
             let gathered = PeripheralIndicatorRing.arrange(
                 natural: natural,
-                hand: fist.mapped(inHead),
-                up: simd_normalize(inHead(eye + SIMD3(0, 1, 0))),
+                hand: hand,
+                up: up,
                 flags: flags
             )
             shown = gathered.targets
@@ -407,6 +417,13 @@ struct ImmersiveIndicatorModel: Sendable {
             }
         }
         animator.step(toward: shown, deltaTime: deltaTime)
+        // They spring after the hand, so a quick one would pass in front of them.
+        if let hand, var drawn = ring {
+            animator.bringForward(to: PeripheralIndicatorRing.bringForward(
+                ring: &drawn, indicators: animator.items, hand: hand, up: up, flags: flags
+            ))
+            ring = drawn
+        }
     }
 
     /// Where an indicator is drawn in the space, and the way it faces.

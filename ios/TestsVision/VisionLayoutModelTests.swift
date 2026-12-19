@@ -819,8 +819,10 @@ final class VisionLayoutModelTests: XCTestCase {
         try check(palm: palm, "round the fist")
         let before = try XCTUnwrap(model.ring), flagBefore = try XCTUnwrap(model.items["r"])
         step(1, palm: moved)
-        XCTAssertGreaterThan(simd_distance(try XCTUnwrap(model.ring).center, before.center), 0)
-        XCTAssertLessThan(simd_distance(try XCTUnwrap(model.ring).center, before.center), 0.01, "the circle springs")
+        // It may come nearer at once, out from behind the arm, which the eye does not see.
+        let turned = simd_distance(simd_normalize(try XCTUnwrap(model.ring).center), simd_normalize(before.center))
+        XCTAssertGreaterThan(turned, 0)
+        XCTAssertLessThan(turned, 0.02, "the circle springs, as the eye sees it")
         XCTAssertLessThan(simd_distance(try XCTUnwrap(model.items["r"]).angles, flagBefore.angles), 0.02, "the flags spring")
         step(360, palm: moved)
         try check(palm: moved, "after the fist")

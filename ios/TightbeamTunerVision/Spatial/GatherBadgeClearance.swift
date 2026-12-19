@@ -273,13 +273,15 @@ enum GatherBadgeClearance {
     /// edge of one of them, straight out from zero, or where two edges cross.
     private static func nearestFree(of taken: [Region], within bounds: Region?, previous: SIMD2<Float>?) -> SIMD2<Float>? {
         var best: SIMD2<Float>?
-        // The nearest one the same way round as the last answer.
+        // The one nearest the last answer, the same way round.
         var kept: SIMD2<Float>?
         func consider(_ point: SIMD2<Float>) {
             let length = simd_length(point)
             let isBest = best.map { length < simd_length($0) } ?? true
-            let isKept = previous.map { $0 != .zero && simd_distance(point, $0) < sameWay } ?? false
-                && (kept.map { length < simd_length($0) } ?? true)
+            let isKept = previous.map { previous in
+                let change = simd_distance(point, previous)
+                return previous != .zero && change < sameWay && (kept.map { change < simd_distance($0, previous) } ?? true)
+            } ?? false
             guard isBest || isKept, bounds?.contains(point, orEdge: true) ?? true,
                   !taken.contains(where: { $0.contains(point) }) else { return }
             if isBest { best = point }
@@ -384,9 +386,14 @@ extension GatherBadgeClearance.Quad {
 struct GatherBadgeOffsets: Sendable {
     /// The fastest a badge is carried along, in meters a second: 2 cm in a frame on the headset.
     private static let carrySpeed: Float = 1.8
+    /// The most that speed changes from one frame to the next while where it goes moves smoothly.
+    /// A single short jump changes it by more.
+    private static let smoothChange: Float = 0.3
 
     private struct Motion {
         var goal: SIMD2<Float>
+        /// How fast the goal last moved, in meters a second.
+        var velocity: SIMD2<Float> = .zero
         /// How far the badge has been carried. The spring takes it the rest of the way.
         var carried: SIMD2<Float>
         var spring: SpringPoseFollower
@@ -409,8 +416,12 @@ struct GatherBadgeOffsets: Sendable {
         let goals = GatherBadgeClearance.offsets(for: badges, past: blockers, from: eyes, previous: motions.mapValues(\.goal))
         for (key, goal) in goals {
             var motion = motions[key] ?? Motion(goal: goal, carried: goal, spring: SpringPoseFollower(stiffness: stiffness))
-            if simd_distance(goal, motion.goal) <= Self.carrySpeed * deltaTime { motion.carried += goal - motion.goal }
+            let velocity = deltaTime > 0 ? (goal - motion.goal) / deltaTime : .zero
+            if simd_length(velocity) <= Self.carrySpeed, simd_distance(velocity, motion.velocity) <= Self.smoothChange {
+                motion.carried += goal - motion.goal
+            }
             motion.goal = goal
+            motion.velocity = velocity
             motion.spring.stiffness = stiffness
             motion.spring.step(toward: Transform(translation: SIMD3(goal - motion.carried, 0)).matrix, deltaTime: deltaTime)
             motions[key] = motion
