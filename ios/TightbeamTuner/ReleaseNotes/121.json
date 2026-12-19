@@ -1,0 +1,41 @@
+{
+  "version": "1.0",
+  "build": 121,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "circle.dashed",
+      "title": "The gather ring faces you",
+      "detail": "Make a fist and the ring round it faces your head again, whichever way your arm points.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "hand.raised",
+      "title": "Nothing in front of the indicators",
+      "detail": "While you gather, windows, flames and badges no longer cover the agent indicators, and your hands are meant to go behind them too. Hands look normal again once the indicators have flown back.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Make a fist and pass your arm and your other hand in front of the indicators: does either cover one? Pinch an indicator with the other hand. Then open the fist, drop the hand out of sight, or leave Immersive with the fist closed: do your hands come back each time?",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only the gather ring and how it is drawn on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
