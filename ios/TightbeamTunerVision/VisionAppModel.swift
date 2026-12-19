@@ -396,8 +396,12 @@ final class VisionAppModel {
         pendingFocusAgentID = request.windowKey
     }
 
-    /// The pages in the window's list.
-    var listedPages: [SavedEnvironment.Page] { windowPages.map(saved) }
+    /// The pages in the window's list. The window makes the shown page as it draws itself; made only
+    /// after the list has read it, the page's title and icon would not reach its row.
+    var listedPages: [SavedEnvironment.Page] {
+        if let shownPage { _ = browserPage(for: shownPage) }
+        return windowPages.map(saved)
+    }
 
     /// Shows `request`'s page on the right of the window outside the Immersive Space, as it was left.
     func showPage(_ request: BrowserWindowRequest) {
