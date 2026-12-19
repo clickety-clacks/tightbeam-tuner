@@ -1476,12 +1476,16 @@ private struct ImmersiveChatTitleAttachment: View {
     let inset: CGFloat
 
     var body: some View {
-        ChatWindowTitle(model: model, agentID: agentID)
-            .frame(
-                width: max(0, state.size.width - 2 * inset),
-                height: ChatWindowControlLayout.titleHeight,
-                alignment: .bottomLeading
-            )
+        HStack(alignment: .bottom, spacing: 12) {
+            ChatWindowTitle(model: model, agentID: agentID)
+            Spacer(minLength: 0)
+            ChatUsagePie(model: model, agentID: agentID)
+        }
+        .frame(
+            width: max(0, state.size.width - 2 * inset),
+            height: ChatWindowControlLayout.titleHeight,
+            alignment: .bottomLeading
+        )
     }
 }
 

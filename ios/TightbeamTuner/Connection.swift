@@ -150,6 +150,9 @@ final class TunerStore {
             if refreshInProgress { refreshRequested = true }
             if Self.isVisibleRosterAgent(agent) {
                 if let index = agents.firstIndex(where: { $0.id == agent.id }) {
+                    // Live updates do not say which account an agent is pinned to; the list does.
+                    var agent = agent
+                    agent.pinnedAccountID = agent.pinnedAccountID ?? agents[index].pinnedAccountID
                     agents[index] = agent
                 } else {
                     agents.append(agent)
