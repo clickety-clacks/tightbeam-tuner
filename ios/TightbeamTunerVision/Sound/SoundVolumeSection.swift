@@ -84,6 +84,8 @@ private struct VolumeSlider: View {
             } maximumValueLabel: {
                 Image(systemName: "speaker.wave.3.fill").font(.caption)
             }
+            // Only the title: the speakers at its ends would be read out with it.
+            .accessibilityLabel(title)
             .accessibilityValue(Text(String(format: "%.0f%%", volume * 100)))
         }
         .onChange(of: volume) { moved() }
