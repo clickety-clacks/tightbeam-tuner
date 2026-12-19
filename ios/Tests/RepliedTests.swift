@@ -8,14 +8,14 @@ final class RepliedTests: XCTestCase {
             #"{"items":[{"userId":"reader","scopeKey":"one","marker":1,"updatedAt":1}],"page":{"hasMoreAfter":true,"newestCursor":"cursor /+?&%"}}"#,
             #"{"future":true,"items":[{"userId":"reader","scopeKey":"two","marker":"2","updatedAt":2,"future":{}}],"page":{"hasMoreAfter":false,"future":[]}}"#
         ])
-        let result = await RepliedAPI.fetchMarkers(gateway: "https://gateway.example.test", user: "reader",
-                                                  fetchData: { await pages.fetch($0) })
+        let result = await RepliedAPI.fetchMarkers(server: server(),
+                                                  fetchData: { await pages.fetch(Self.chat.request($0, query: $1).url!) })
         XCTAssertTrue(result.isComplete)
         XCTAssertEqual(result.items.compactMap(\.marker), [1, 2])
         let urls = await pages.urls
         XCTAssertEqual(urls.count, 2)
         XCTAssertEqual(queryValue("after", in: urls.last), "cursor /+?&%")
-        XCTAssertEqual(queryValue("limit", in: urls.last), "500")
+        XCTAssertNil(queryValue("limit", in: urls.last), "The Chat server sets the page size")
     }
 
     func testReadMarkerPagesPreserveEarlierRowsWhenIncomplete() async {
@@ -32,8 +32,8 @@ final class RepliedTests: XCTestCase {
         ]
         for (responses, requestCount, expected) in cases {
             let pages = PageFixture(responses)
-            let result = await RepliedAPI.fetchMarkers(gateway: "https://gateway.example.test", user: "reader",
-                                                      fetchData: { await pages.fetch($0) })
+            let result = await RepliedAPI.fetchMarkers(server: server(),
+                                                      fetchData: { await pages.fetch(Self.chat.request($0, query: $1).url!) })
             XCTAssertFalse(result.isComplete)
             XCTAssertEqual(result.items.compactMap(\.marker), expected)
             let urls = await pages.urls
@@ -45,8 +45,8 @@ final class RepliedTests: XCTestCase {
         let oldPage = #"{"items":[{"seq":1,"sessionKey":"older","role":"user","clientMessageId":"prompt"}]}"#
         let legacy = PageFixture([oldPage])
         let legacyResult = await RepliedAPI.fetchPendingMessages(
-            gateway: "https://gateway.example.test", sessionKey: "older", promptIDs: ["prompt"],
-            fetchData: { await legacy.fetch($0) })
+            server: server(), sessionKey: "older", promptIDs: ["prompt"],
+            fetchData: { await legacy.fetch(Self.chat.request($0, query: $1).url!) })
         XCTAssertTrue(legacyResult.isComplete)
         XCTAssertEqual(legacyResult.items.map(\.seq), [1])
 
@@ -55,14 +55,14 @@ final class RepliedTests: XCTestCase {
             #"{"items":[{"seq":1,"sessionKey":"older","role":"user","clientMessageId":"prompt"}],"page":{"hasMoreBefore":true}}"#
         ])
         let result = await RepliedAPI.fetchPendingMessages(
-            gateway: "https://gateway.example.test", sessionKey: "older", promptIDs: ["prompt"],
-            fetchData: { await modern.fetch($0) })
+            server: server(), sessionKey: "older", promptIDs: ["prompt"],
+            fetchData: { await modern.fetch(Self.chat.request($0, query: $1).url!) })
         XCTAssertTrue(result.isComplete, "Finding every prompt completes the search without further pages")
         XCTAssertEqual(result.items.map(\.seq), [1, 2])
         let urls = await modern.urls
         XCTAssertEqual(urls.count, 2)
         XCTAssertEqual(queryValue("before", in: urls.last), "opaque /+?&%")
-        XCTAssertEqual(queryValue("limit", in: urls.last), "500")
+        XCTAssertEqual(queryValue("limit", in: urls.last), "50")
     }
 
     func testPendingHistoryPreservesEarlierRowsWhenIncomplete() async {
@@ -78,8 +78,8 @@ final class RepliedTests: XCTestCase {
         for response in cases {
             let pages = PageFixture([first, response])
             let result = await RepliedAPI.fetchPendingMessages(
-                gateway: "https://gateway.example.test", sessionKey: "older", promptIDs: ["prompt"],
-                fetchData: { await pages.fetch($0) })
+                server: server(), sessionKey: "older", promptIDs: ["prompt"],
+                fetchData: { await pages.fetch(Self.chat.request($0, query: $1).url!) })
             XCTAssertFalse(result.isComplete)
             XCTAssertEqual(result.items.map(\.seq), [2])
             let urls = await pages.urls
@@ -95,8 +95,8 @@ final class RepliedTests: XCTestCase {
         feed.activateConnection(connection)
         let baseline = [RepliedSessionMessageSequence(sessionKey: "older", latestMessageSeq: 10)]
         let newer = [RepliedSessionMessageSequence(sessionKey: "older", latestMessageSeq: 20)]
-        await feed.loadSnapshot(gateway: connection.gateway, user: "reader", sessionKeys: ["older"], limit: 500,
-            mode: .initial, fetchSequences: { _, _ in baseline }, fetchMarkers: { _, _ in .complete([]) })
+        await feed.loadSnapshot(server: server(connection), sessionKeys: ["older"], limit: 500,
+            mode: .initial, fetchSequences: { _ in baseline }, fetchMarkers: { _ in .complete([]) })
 
         feed.observePromptStatus(.accepted, sessionKey: "older", correlationID: "found")
         feed.observePromptStatus(.accepted, sessionKey: "older", correlationID: "missing")
@@ -104,8 +104,8 @@ final class RepliedTests: XCTestCase {
         let reply = try message(#"{"seq":20,"sessionKey":"older","role":"assistant","turnIncludesHuman":true}"#)
         let marker = try JSONDecoder().decode(RepliedReadMarker.self, from:
             Data(#"{"userId":"reader","scopeKey":"older:session-read-position","marker":10,"updatedAt":2}"#.utf8))
-        await feed.loadSnapshot(gateway: connection.gateway, user: "reader", sessionKeys: ["older"], limit: 100,
-            fetchSequences: { _, _ in newer }, fetchMarkers: { _, _ in .incomplete([marker]) },
+        await feed.loadSnapshot(server: server(connection), sessionKeys: ["older"], limit: 100,
+            fetchSequences: { _ in newer }, fetchMarkers: { _ in .incomplete([marker]) },
             fetchPendingMessages: { _, _, _ in .incomplete([prompt, reply]) })
         XCTAssertEqual(feed.state.readMarkerBySession["older"]?.marker, 10)
         XCTAssertEqual(feed.state.pendingPromptIDs(for: "older"), ["missing"])
@@ -116,8 +116,8 @@ final class RepliedTests: XCTestCase {
         XCTAssertEqual(restored.state.rowIndicator(for: "older"), .reply)
         let fetched = FetchKeyRecorder()
         for _ in 0..<2 {
-            await restored.loadSnapshot(gateway: connection.gateway, user: "reader", sessionKeys: ["older"],
-                limit: 100, fetchSequences: { _, _ in newer }, fetchMarkers: { _, _ in .complete([]) },
+            await restored.loadSnapshot(server: server(connection), sessionKeys: ["older"],
+                limit: 100, fetchSequences: { _ in newer }, fetchMarkers: { _ in .complete([]) },
                 fetchMessages: { _, key, _ in await fetched.record(key); return [] })
         }
         let calls = await fetched.values
@@ -144,11 +144,7 @@ final class RepliedTests: XCTestCase {
         }
     }
 
-    func testSequenceEndpointAndEnvelopeUseRosterVisibility() throws {
-        let url = try XCTUnwrap(RepliedAPI.sequencesURL(gateway: "https://gateway.example.test", user: "reader + one"))
-        let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        XCTAssertEqual(parts.path, "/api/session-message-sequences")
-        XCTAssertEqual(parts.queryItems, [URLQueryItem(name: "asUser", value: "reader + one")])
+    func testSequenceEnvelopeUsesRosterVisibility() throws {
         let page = try JSONDecoder().decode(RepliedSequencesPage.self, from: Data(
             #"{"items":[{"sessionKey":"empty","latestMessageSeq":0},{"sessionKey":"older","latestMessageSeq":900}]}"#.utf8))
         XCTAssertEqual(page.items.map(\.latestMessageSeq), [0, 900])
@@ -163,27 +159,27 @@ final class RepliedTests: XCTestCase {
         let baseline = [RepliedSessionMessageSequence(sessionKey: "older", latestMessageSeq: 10)]
         let newer = [RepliedSessionMessageSequence(sessionKey: "older", latestMessageSeq: 20)]
         let calls = FetchKeyRecorder()
-        await first.loadSnapshot(gateway: connection.gateway, user: "reader", sessionKeys: ["older"], limit: 500,
-            mode: .initial, fetchSequences: { _, _ in baseline }, fetchMarkers: { _, _ in .complete([]) },
+        await first.loadSnapshot(server: server(connection), sessionKeys: ["older"], limit: 500,
+            mode: .initial, fetchSequences: { _ in baseline }, fetchMarkers: { _ in .complete([]) },
             fetchMessages: { _, key, _ in await calls.record(key); return [] })
         let initialCalls = await calls.values
         XCTAssertTrue(initialCalls.isEmpty, "A bulk baseline must not sweep old histories on first load")
         let restored = RepliedFeed(defaults: defaults)
         restored.activateConnection(connection)
-        await restored.loadSnapshot(gateway: connection.gateway, user: "reader", sessionKeys: ["older"], limit: 100,
-            fetchSequences: { _, _ in newer }, fetchMarkers: { _, _ in .complete([]) },
+        await restored.loadSnapshot(server: server(connection), sessionKeys: ["older"], limit: 100,
+            fetchSequences: { _ in newer }, fetchMarkers: { _ in .complete([]) },
             fetchMessages: { _, key, _ in await calls.record(key); return nil })
         let reply = try message(#"{"seq":20,"sessionKey":"older","role":"assistant","turnIncludesHuman":true}"#)
-        await restored.loadSnapshot(gateway: connection.gateway, user: "reader", sessionKeys: ["older"], limit: 100,
-            fetchSequences: { _, _ in newer }, fetchMarkers: { _, _ in .complete([]) },
+        await restored.loadSnapshot(server: server(connection), sessionKeys: ["older"], limit: 100,
+            fetchSequences: { _ in newer }, fetchMarkers: { _ in .complete([]) },
             fetchMessages: { _, key, limit in
                 XCTAssertEqual(limit, 100)
                 await calls.record(key)
                 return [reply]
             })
         XCTAssertEqual(restored.state.rowIndicator(for: "older"), .reply)
-        await restored.loadSnapshot(gateway: connection.gateway, user: "reader", sessionKeys: ["older"], limit: 100,
-            fetchSequences: { _, _ in newer }, fetchMarkers: { _, _ in .complete([]) },
+        await restored.loadSnapshot(server: server(connection), sessionKeys: ["older"], limit: 100,
+            fetchSequences: { _ in newer }, fetchMarkers: { _ in .complete([]) },
             fetchMessages: { _, key, _ in await calls.record(key); return [] })
         let fetched = await calls.values
         XCTAssertEqual(fetched, ["older", "older"], "Only changed histories retry; successful catch-up advances the baseline")
@@ -194,12 +190,12 @@ final class RepliedTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let feed = RepliedFeed(defaults: defaults)
         let baseline = [RepliedSessionMessageSequence(sessionKey: "older", latestMessageSeq: 10)]
-        await feed.loadSnapshot(gateway: "https://gateway.example.test", user: "reader", sessionKeys: ["older"], limit: 500,
-            mode: .initial, fetchSequences: { _, _ in baseline }, fetchMarkers: { _, _ in .complete([]) })
+        await feed.loadSnapshot(server: server(), sessionKeys: ["older"], limit: 500,
+            mode: .initial, fetchSequences: { _ in baseline }, fetchMarkers: { _ in .complete([]) })
         feed.observePromptStatus(.accepted, sessionKey: "pending", correlationID: "prompt")
         let fetched = FetchKeyRecorder()
-        await feed.loadSnapshot(gateway: "https://gateway.example.test", user: "reader", sessionKeys: ["older", "pending", "recent"], limit: 100,
-            recentSessionKeys: ["recent"], fetchSequences: { _, _ in nil }, fetchMarkers: { _, _ in .complete([]) },
+        await feed.loadSnapshot(server: server(), sessionKeys: ["older", "pending", "recent"], limit: 100,
+            recentSessionKeys: ["recent"], fetchSequences: { _ in nil }, fetchMarkers: { _ in .complete([]) },
             fetchMessages: { _, key, _ in await fetched.record(key); return [] },
             fetchPendingMessages: { _, key, ids in
                 XCTAssertEqual(ids, ["prompt"])
@@ -210,8 +206,8 @@ final class RepliedTests: XCTestCase {
         let fallbackCalls = await fetched.values
         XCTAssertEqual(Set(fallbackCalls), ["pending", "recent"])
         let newer = [RepliedSessionMessageSequence(sessionKey: "older", latestMessageSeq: 11)]
-        await feed.loadSnapshot(gateway: "https://gateway.example.test", user: "reader", sessionKeys: ["older"], limit: 100,
-            fetchSequences: { _, _ in newer }, fetchMarkers: { _, _ in .complete([]) },
+        await feed.loadSnapshot(server: server(), sessionKeys: ["older"], limit: 100,
+            fetchSequences: { _ in newer }, fetchMarkers: { _ in .complete([]) },
             fetchMessages: { _, key, _ in await fetched.record(key); return [] })
         let recoveredCalls = await fetched.values
         XCTAssertTrue(recoveredCalls.contains("older"))
@@ -223,14 +219,14 @@ final class RepliedTests: XCTestCase {
         let feed = RepliedFeed(defaults: defaults)
         let keys = (1...20).map { "older:\($0)" }
         let initial = keys.map { RepliedSessionMessageSequence(sessionKey: $0, latestMessageSeq: 5) }
-        await feed.loadSnapshot(gateway: "https://gateway.example.test", user: "reader", sessionKeys: keys, limit: 500,
-            mode: .initial, fetchSequences: { _, _ in initial }, fetchMarkers: { _, _ in .complete([]) })
+        await feed.loadSnapshot(server: server(), sessionKeys: keys, limit: 500,
+            mode: .initial, fetchSequences: { _ in initial }, fetchMarkers: { _ in .complete([]) })
         let changed = keys.map { RepliedSessionMessageSequence(sessionKey: $0, latestMessageSeq: 6) }
             + [RepliedSessionMessageSequence(sessionKey: "empty", latestMessageSeq: 0)]
         let concurrency = FetchConcurrencyProbe()
         let fetched = FetchKeyRecorder()
-        await feed.loadSnapshot(gateway: "https://gateway.example.test", user: "reader", sessionKeys: keys + ["empty"], limit: 100,
-            fetchSequences: { _, _ in changed }, fetchMarkers: { _, _ in .complete([]) },
+        await feed.loadSnapshot(server: server(), sessionKeys: keys + ["empty"], limit: 100,
+            fetchSequences: { _ in changed }, fetchMarkers: { _ in .complete([]) },
             fetchMessages: { _, key, _ in
                 await concurrency.begin()
                 await fetched.record(key)
@@ -243,8 +239,8 @@ final class RepliedTests: XCTestCase {
         XCTAssertEqual(Set(calls), Set(keys))
         XCTAssertEqual(maximum, 2)
         let unchangedCalls = FetchKeyRecorder()
-        await feed.loadSnapshot(gateway: "https://gateway.example.test", user: "reader", sessionKeys: keys + ["empty"], limit: 100,
-            fetchSequences: { _, _ in changed }, fetchMarkers: { _, _ in .complete([]) },
+        await feed.loadSnapshot(server: server(), sessionKeys: keys + ["empty"], limit: 100,
+            fetchSequences: { _ in changed }, fetchMarkers: { _ in .complete([]) },
             fetchMessages: { _, key, _ in await unchangedCalls.record(key); return [] })
         let remaining = await unchangedCalls.values
         XCTAssertTrue(remaining.isEmpty)
@@ -356,12 +352,11 @@ final class RepliedTests: XCTestCase {
         let roster = try makeAgents(["agent:alpha"])
 
         await feed.loadSnapshot(
-            gateway: "https://gateway.example.test",
-            user: "reader",
+            server: server(),
             sessionKeys: ["agent:alpha"],
             limit: nil,
-            fetchSequences: { _, _ in nil },
-            fetchMarkers: { _, _ in .complete([]) },
+            fetchSequences: { _ in nil },
+            fetchMarkers: { _ in .complete([]) },
             fetchMessages: { _, _, _ in
                 await reads.recordMessageFetch()
                 return []
@@ -1009,12 +1004,11 @@ final class RepliedTests: XCTestCase {
         )
         let requestedPromptIDs = FetchPromptIDsRecorder()
         await feed.loadSnapshot(
-            gateway: "https://gateway.example.test",
-            user: "reader",
+            server: server(),
             sessionKeys: ["agent:alpha"],
             limit: 100,
-            fetchSequences: { _, _ in nil },
-            fetchMarkers: { _, _ in .complete([marker]) },
+            fetchSequences: { _ in nil },
+            fetchMarkers: { _ in .complete([marker]) },
             fetchPendingMessages: { _, _, promptIDs in
                 await requestedPromptIDs.record(promptIDs)
                 return .complete([priorReply, prompt])
@@ -1054,12 +1048,11 @@ final class RepliedTests: XCTestCase {
         let prompt = try message(#"{"seq":11,"sessionKey":"agent:alpha","role":"user","clientMessageId":"\#(outgoing.correlationId)"}"#)
         let requestedPromptIDs = FetchPromptIDsRecorder()
         await feed.loadSnapshot(
-            gateway: "https://gateway.example.test",
-            user: "reader",
+            server: server(),
             sessionKeys: ["agent:alpha"],
             limit: 100,
-            fetchSequences: { _, _ in nil },
-            fetchMarkers: { _, _ in .complete([]) },
+            fetchSequences: { _ in nil },
+            fetchMarkers: { _ in .complete([]) },
             fetchPendingMessages: { _, _, promptIDs in
                 await requestedPromptIDs.record(promptIDs)
                 return .complete([priorReply, prompt])
@@ -1098,12 +1091,11 @@ final class RepliedTests: XCTestCase {
         let reply = try message(#"{"seq":21,"sessionKey":"agent:alpha","role":"assistant","turnIncludesHuman":true}"#)
         let requestedPromptIDs = FetchPromptIDsRecorder()
         await feed.loadSnapshot(
-            gateway: "https://gateway.example.test",
-            user: "reader",
+            server: server(),
             sessionKeys: ["agent:alpha"],
             limit: 100,
-            fetchSequences: { _, _ in nil },
-            fetchMarkers: { _, _ in .complete([]) },
+            fetchSequences: { _ in nil },
+            fetchMarkers: { _ in .complete([]) },
             fetchPendingMessages: { _, _, promptIDs in
                 await requestedPromptIDs.record(promptIDs)
                 return .complete([prompt, reply])
@@ -1272,12 +1264,11 @@ final class RepliedTests: XCTestCase {
         let roster = try makeAgents(["agent:alpha", "agent:beta"])
 
         await feed.loadSnapshot(
-            gateway: "https://gateway.example.test",
-            user: "reader",
+            server: server(),
             sessionKeys: ["agent:alpha", "agent:beta"],
             limit: 100,
-            fetchSequences: { _, _ in nil },
-            fetchMarkers: { _, _ in .complete(markers) },
+            fetchSequences: { _ in nil },
+            fetchMarkers: { _ in .complete(markers) },
             fetchMessages: { _, key, _ in
                 await reads.recordMessageFetch()
                 return history.filter { $0.sessionKey == key }
@@ -1306,14 +1297,13 @@ final class RepliedTests: XCTestCase {
         let fetched = FetchKeyRecorder()
 
         await feed.loadSnapshot(
-            gateway: "https://gateway.example.test",
-            user: "reader",
+            server: server(),
             sessionKeys: rosterKeys,
             limit: 500,
             recentSessionKeys: rosterKeys,
             mode: .initial,
-            fetchSequences: { _, _ in nil },
-            fetchMarkers: { _, _ in .complete(markers) },
+            fetchSequences: { _ in nil },
+            fetchMarkers: { _ in .complete(markers) },
             fetchMessages: { _, key, _ in
                 await fetched.record(key)
                 return []
@@ -1337,14 +1327,13 @@ final class RepliedTests: XCTestCase {
         let concurrency = FetchConcurrencyProbe()
 
         await feed.loadSnapshot(
-            gateway: "https://gateway.example.test",
-            user: "reader",
+            server: server(),
             sessionKeys: recentKeys,
             limit: 100,
             recentSessionKeys: recentKeys,
             mode: .initial,
-            fetchSequences: { _, _ in nil },
-            fetchMarkers: { _, _ in .complete([]) },
+            fetchSequences: { _ in nil },
+            fetchMarkers: { _ in .complete([]) },
             fetchMessages: { _, _, _ in
                 await concurrency.begin()
                 try? await Task.sleep(nanoseconds: 20_000_000)
@@ -1432,12 +1421,11 @@ final class RepliedTests: XCTestCase {
         let feed = RepliedFeed(defaults: defaults)
 
         await feed.loadSnapshot(
-            gateway: "https://gateway.example.test",
-            user: "reader",
+            server: server(),
             sessionKeys: ["agent:alpha"],
             limit: 100,
-            fetchSequences: { _, _ in nil },
-            fetchMarkers: { _, _ in .complete(markers) },
+            fetchSequences: { _ in nil },
+            fetchMarkers: { _ in .complete(markers) },
             fetchMessages: { _, _, _ in
                 await feed.updateShownSessionKey("agent:alpha")
                 return [reply]
@@ -1450,14 +1438,13 @@ final class RepliedTests: XCTestCase {
         let relaunched = RepliedFeed(defaults: defaults)
         relaunched.updateShownSessionKey(nil)
         await relaunched.loadSnapshot(
-            gateway: "https://gateway.example.test",
-            user: "reader",
+            server: server(),
             sessionKeys: ["agent:alpha"],
             limit: 100,
             recentSessionKeys: ["agent:alpha"],
             mode: .initial,
-            fetchSequences: { _, _ in nil },
-            fetchMarkers: { _, _ in .complete(markers) },
+            fetchSequences: { _ in nil },
+            fetchMarkers: { _ in .complete(markers) },
             fetchMessages: { _, _, _ in [reply] }
         )
         XCTAssertTrue(relaunched.state.agents(from: roster).isEmpty)
@@ -1471,7 +1458,7 @@ final class RepliedTests: XCTestCase {
         let (defaults, suiteName) = try testDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let connection = makeConnection()
-        let otherConnection = makeConnection(sshHost: "other.example.test")
+        let otherConnection = makeConnection(chatServer: "https://other.example.test")
         let roster = try makeAgents(["agent:pending", "agent:replied"])
         let original = RepliedFeed(defaults: defaults)
         original.activateConnection(connection)
@@ -1506,14 +1493,13 @@ final class RepliedTests: XCTestCase {
             try message(#"{"seq":11,"sessionKey":"agent:pending","role":"assistant","turnIncludesHuman":true}"#)
         ]
         await restored.loadSnapshot(
-            gateway: connection.gateway,
-            user: connection.tightbeamUser,
+            server: server(connection),
             sessionKeys: ["agent:pending", "agent:replied"],
             limit: nil,
             recentSessionKeys: ["agent:replied"],
             mode: .initial,
-            fetchSequences: { _, _ in nil },
-            fetchMarkers: { _, _ in .complete([readMarker]) },
+            fetchSequences: { _ in nil },
+            fetchMarkers: { _ in .complete([readMarker]) },
             fetchMessages: { _, key, _ in
                 key == "agent:replied" ? repliedMessages : []
             },
@@ -1667,32 +1653,24 @@ final class RepliedTests: XCTestCase {
         XCTAssertTrue(diagnostic.contains("close_code=1008"))
     }
 
-    func testSessionKeyIsPercentEncodedAsOnePathSegment() throws {
-        XCTAssertEqual(RepliedAPI.percentEncodedPathSegment("agent:main:x s_1"), "agent%3Amain%3Ax%20s_1")
-        let url = try XCTUnwrap(RepliedAPI.messagesURL(
-            gateway: "https://gateway.example.test", sessionKey: "agent:main:x s_1", limit: nil
-        ))
-        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        XCTAssertEqual(components.percentEncodedPath, "/api/sessions/agent%3Amain%3Ax%20s_1/messages")
-        XCTAssertEqual(components.queryItems?.map(\.name), ["tail"])
-    }
+    /// Chat's messages route takes pages of 50. Replies needs only the newest reply to a person, so
+    /// the search stops there, and an unfinished one is tried again later.
+    func testHistoryIsReadInPagesBackToTheNewestReplyToAPerson() async throws {
+        let quiet = #"{"items":[{"seq":9,"sessionKey":"a","role":"assistant"}],"page":{"hasMoreBefore":true,"oldestCursor":"c1"}}"#
+        let reply = #"{"items":[{"seq":8,"sessionKey":"a","role":"assistant","turnIncludesHuman":true}],"page":{"hasMoreBefore":true,"oldestCursor":"c2"}}"#
+        let pages = PageFixture([quiet, reply])
+        let found = await RepliedAPI.fetchMessages(server: server(), sessionKey: "a", limit: 500,
+                                                   fetchData: { await pages.fetch(Self.chat.request($0, query: $1).url!) })
+        XCTAssertEqual(found?.map(\.seq), [8, 9])
+        let urls = await pages.urls
+        XCTAssertEqual(urls.map { queryValue("limit", in: $0) }, ["50", "50"])
+        XCTAssertEqual(urls.map { queryValue("tail", in: $0) }, ["true", nil])
+        XCTAssertEqual(urls.map { queryValue("before", in: $0) }, [nil, "c1"])
 
-    func testOlderMessagePagesUseTheOldestCursorInsteadOfTheTailAnchor() throws {
-        let url = try XCTUnwrap(RepliedAPI.messagesURL(
-            gateway: "https://gateway.example.test",
-            sessionKey: "agent:alpha",
-            limit: 500,
-            before: "cursor /+"
-        ))
-        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        XCTAssertEqual(components.queryItems?.map(\.name), ["before", "limit"])
-        XCTAssertEqual(components.queryItems?.first?.value, "cursor /+")
-
-        let page = try JSONDecoder().decode(RepliedMessagesPage.self, from: Data(#"""
-        {"items": [], "page": {"oldestCursor": "older", "hasMoreBefore": true}}
-        """#.utf8))
-        XCTAssertEqual(page.page?.oldestCursor, "older")
-        XCTAssertEqual(page.page?.hasMoreBefore, true)
+        let failing = PageFixture([quiet, nil])
+        let missing = await RepliedAPI.fetchMessages(server: server(), sessionKey: "a", limit: 500,
+                                                     fetchData: { await failing.fetch(Self.chat.request($0, query: $1).url!) })
+        XCTAssertNil(missing)
     }
 
     private func change(_ json: String, file: StaticString = #filePath, line: UInt = #line) throws -> RepliedFrame {
@@ -1716,8 +1694,8 @@ final class RepliedTests: XCTestCase {
             "displayName": $0,
             "state": "active"
         ] }
-        let data = try JSONSerialization.data(withJSONObject: ["sessions": sessions])
-        return try JSONDecoder().decode(Roster.self, from: data).sessions
+        let data = try JSONSerialization.data(withJSONObject: ["agents": sessions])
+        return try JSONDecoder().decode(Roster.self, from: data).agents
     }
 
     private func testDefaults() throws -> (UserDefaults, String) {
@@ -1725,14 +1703,12 @@ final class RepliedTests: XCTestCase {
         return (try XCTUnwrap(UserDefaults(suiteName: suiteName)), suiteName)
     }
 
-    private func makeConnection(sshHost: String = "gateway.example.test") -> Connection {
-        var connection = Connection()
-        connection.chatServer = "https://chat.example.test"
-        connection.gateway = "https://gateway.example.test"
-        connection.sshHost = sshHost
-        connection.sshUser = "reader"
-        connection.tightbeamUser = "reader"
-        return connection
+    private static let chat = ChatServer(origin: URL(string: "https://chat.example.test")!,
+                                         gateway: "https://gateway.example.test", user: "reader")
+    private func server(_ connection: Connection? = nil) -> ChatServer { connection?.server ?? Self.chat }
+
+    private func makeConnection(chatServer: String = "https://chat.example.test") -> Connection {
+        Connection(chatServer: chatServer, gateway: "https://gateway.example.test", tightbeamUser: "reader")
     }
 
     @MainActor private func makeReplyBridge(sessionKey: String, feed: RepliedFeed) -> ChatHostBridge {

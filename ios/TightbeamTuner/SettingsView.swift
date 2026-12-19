@@ -4,9 +4,10 @@ struct SettingsView: View {
     let store: TunerStore
     @Binding var showing: Bool
     @State private var draft = Connection()
-    @State private var discoveryError: String?
+    @State private var connectionError: String?
+    /// A new device is asked only for the Chat server, unless that doesn't say the rest.
+    @State private var asksForAll = false
     @State private var connecting = false
-    @State private var publicKey = ""
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("maxRecents") private var maxRecents = 10
 
@@ -48,26 +49,30 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(connecting ? "Connecting…" : "Save and connect") {
                         connecting = true
-                        store.save(draft)
+                        connectionError = nil
                         Task {
-                            await store.refresh()
+                            do {
+                                try await store.connect(to: draft)
+                                showing = false
+                            } catch {
+                                if error as? ChatServerError == .incomplete { asksForAll = true }
+                                connectionError = error.localizedDescription
+                            }
                             connecting = false
-                            if let error = store.error { discoveryError = error }
-                            else { showing = false }
                         }
                     }
-                    .disabled(!draft.isComplete || publicKey.isEmpty || connecting)
+                    .disabled(draft.origin(draft.chatServer) == nil || connecting)
                 }
             }
             .onAppear {
                 draft = store.connection
-                publicKey = (try? SSHKeyStore.publicKeyLine()) ?? ""
+                asksForAll = store.connection.isComplete
             }
         }
     }
 
     private var connectionSettings: some View {
-        ConnectionSettingsSection(draft: $draft, discoveryError: $discoveryError, publicKey: publicKey)
+        ConnectionSettingsSection(draft: $draft, asksForAll: asksForAll, error: connectionError)
     }
 
     @ViewBuilder

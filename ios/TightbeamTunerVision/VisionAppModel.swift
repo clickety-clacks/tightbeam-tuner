@@ -231,7 +231,7 @@ final class VisionAppModel {
     /// The server was changed in Settings. Chats floating in the Immersive Space belong to the old
     /// one and cannot open on the new one, so they close. Web pages stay.
     func connectionChanged(from old: Connection, to new: Connection) {
-        if old.gateway != new.gateway {
+        if old.gateway != new.gateway || old.chatServer != new.chatServer {
             for id in openChatIDs { closeChatWindow(for: id) }
         }
         syncFeed()
