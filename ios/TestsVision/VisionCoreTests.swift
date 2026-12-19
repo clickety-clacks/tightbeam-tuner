@@ -18,8 +18,6 @@ final class VisionCoreTests: XCTestCase {
         var connection = Connection()
         connection.chatServer = "https://chat.example.test"
         connection.gateway = "https://gateway.example.test"
-        connection.sshHost = "server.example.test"
-        connection.sshUser = "tester"
         connection.tightbeamUser = "tester"
         return connection
     }
@@ -398,7 +396,6 @@ final class VisionCoreTests: XCTestCase {
         var old = Connection()
         old.gateway = "https://old.example.com"
         var new = old
-        new.sshPort = 2222
         model.connectionChanged(from: old, to: new)
         XCTAssertEqual(model.openChatIDs, ["agent:a", "agent:b"])
 

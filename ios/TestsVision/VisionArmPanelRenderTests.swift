@@ -35,8 +35,6 @@ final class VisionArmPanelRenderTests: XCTestCase {
         var connection = Connection()
         connection.chatServer = "https://chat.example.test"
         connection.gateway = "https://gateway.example.test"
-        connection.sshHost = "server.example.test"
-        connection.sshUser = "tester"
         connection.tightbeamUser = "tester"
         store.connection = connection
         feed.activateConnection(connection)

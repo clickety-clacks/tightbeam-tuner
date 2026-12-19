@@ -227,8 +227,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         bridge.recoveryStateObserver = { [weak coordinator = context.coordinator] in
             coordinator?.bridgeStateDidChange()
         }
-        webView.load(URLRequest(url: url))
-        context.coordinator.loadedURL = url
+        context.coordinator.load(url)
         let controller = UIViewController()
         controller.view.backgroundColor = UIColor(resource: .chatBackground)
         controller.view.clipsToBounds = true
@@ -255,8 +254,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         if context.coordinator.loadedURL != url {
             context.coordinator.cancelRecovery(resetBackoff: true)
             context.coordinator.cancelReconnectAttempt()
-            context.coordinator.loadedURL = url
-            webView.load(URLRequest(url: url))
+            context.coordinator.load(url)
         } else if context.coordinator.reloadToken != reloadToken {
             context.coordinator.cancelRecovery(resetBackoff: true)
             context.coordinator.cancelReconnectAttempt()
@@ -347,6 +345,20 @@ struct ChatWebView: UIViewControllerRepresentable {
             UserDefaults.standard.set(zoom, forKey: Self.zoomKey)
         }
 
+        /// Opens the page, signed in with the server's access key where it has one.
+        func load(_ url: URL) {
+            loadedURL = url
+            guard let webView else { return }
+            guard let cookie = ChatAccessKey.cookie(for: url) else {
+                webView.load(URLRequest(url: url))
+                return
+            }
+            Task {
+                await webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+                if loadedURL == url { webView.load(URLRequest(url: url)) }
+            }
+        }
+
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             cancelRecovery(resetBackoff: false)
             cancelReconnectAttempt()
@@ -420,7 +432,7 @@ struct ChatWebView: UIViewControllerRepresentable {
             needsReload = false
             needsHealthCheck = false
             if webView.url == nil, let loadedURL {
-                webView.load(URLRequest(url: loadedURL))
+                load(loadedURL)
             } else {
                 webView.reload()
             }

@@ -73,8 +73,12 @@ struct PlanUsage: Equatable, Sendable {
         return model.lowercased().contains(limited.lowercased().replacingOccurrences(of: " ", with: "-"))
     }
 
-    /// Reads the output of `tightbeam accounts list --json` and `tightbeam capacity --json`.
-    init(accountsJSON: Data, capacityJSON: Data) throws {
+    /// Reads the Chat server's answer: the gateway's accounts, and its latest readings of them.
+    init(json: Data) throws {
+        struct Answer: Decodable {
+            let accounts: Accounts
+            let capacity: Capacity
+        }
         struct Accounts: Decodable { let accounts: [Account] }
         struct Capacity: Decodable {
             struct Result: Decodable {
@@ -93,11 +97,12 @@ struct PlanUsage: Equatable, Sendable {
             }
             let results: [Result]
         }
+        let answer = try JSONDecoder().decode(Answer.self, from: json)
         /// The failures that mean the account's login no longer works.
         let expiredLogin: Set = ["CREDENTIAL_EXPIRED", "CREDENTIAL_REJECTED", "REFRESH_REJECTED", "CREDENTIAL_MISSING"]
-        accounts = try JSONDecoder().decode(Accounts.self, from: accountsJSON).accounts
+        accounts = answer.accounts.accounts
         readings = Dictionary(
-            try JSONDecoder().decode(Capacity.self, from: capacityJSON).results.compactMap { result in
+            answer.capacity.results.compactMap { result in
                 guard let sample = result.sample, result.summary?.subscriptionStatus != "lapsed",
                       !expiredLogin.contains(result.error?.code ?? "") else { return nil }
                 return (result.accountId, Reading(observedAt: Date(timeIntervalSince1970: sample.observedAt / 1000),
@@ -107,22 +112,10 @@ struct PlanUsage: Equatable, Sendable {
         )
     }
 
-    /// Asks the gateway through the same CLI and SSH login as the agent list.
+    /// Asks the Chat server. One that can't say answers 404, and no pie shows.
     static func fetch(connection: Connection) async throws -> PlanUsage {
-#if DEBUG
-        // UI tests serve stand-in readings from the test runner.
-        if let base = ProcessInfo.processInfo.environment["TUNER_UITEST_USAGE"].flatMap(URL.init(string:)) {
-            return try PlanUsage(
-                accountsJSON: await URLSession.shared.data(from: base.appending(path: "accounts")).0,
-                capacityJSON: await URLSession.shared.data(from: base.appending(path: "capacity")).0
-            )
-        }
-#endif
-        let output = try await SSHRoster.output(of: [
-            ["accounts", "list", "--json", "--as-user", connection.tightbeamUser],
-            ["capacity", "--json", "--as-user", connection.tightbeamUser],
-        ], connection: connection)
-        return try PlanUsage(accountsJSON: output[0], capacityJSON: output[1])
+        guard let server = connection.server else { throw ChatServerError.noTightbeam }
+        return try PlanUsage(json: await server.data(.planUsage))
     }
 }
 

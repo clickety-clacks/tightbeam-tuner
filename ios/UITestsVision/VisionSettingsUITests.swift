@@ -53,7 +53,7 @@ final class VisionSettingsUITests: XCTestCase {
 
     private static let settings = "settings"
     private static let message = "Message"
-    private static let host = "SSH host"
+    private static let host = "Setup code"
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -82,7 +82,7 @@ final class VisionSettingsUITests: XCTestCase {
         // The same Settings outside.
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.staticTexts["Immersive follow"].waitForExistence(timeout: 10))
-        app.buttons["Cancel"].tap()
+        app.buttons["Done"].tap()
 
         for visit in 1...2 {
             let immersive = app.buttons["Immersive"]

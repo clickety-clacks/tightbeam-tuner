@@ -33,14 +33,14 @@ final class AgentSectionCountsTests: XCTestCase {
     private func makeAgents() throws -> [Agent] {
         let data = Data(#"""
         {
-          "sessions": [
+          "agents": [
             {"sessionKey":"agent:root","displayName":"Team lead","state":"active","archetype":"orchestrator"},
-            {"sessionKey":"agent:ios-coder","displayName":"iOS coder","state":"active","currentParent":"agent:root","archetype":"coder"},
-            {"sessionKey":"agent:web-coder","displayName":"Web coder","state":"active","currentParent":"agent:root","archetype":"coder"},
-            {"sessionKey":"agent:ios-mentor","displayName":"iOS mentor","state":"active","currentParent":"agent:root","archetype":"mentor"}
+            {"sessionKey":"agent:ios-coder","displayName":"iOS coder","state":"active","parent":"agent:root","archetype":"coder"},
+            {"sessionKey":"agent:web-coder","displayName":"Web coder","state":"active","parent":"agent:root","archetype":"coder"},
+            {"sessionKey":"agent:ios-mentor","displayName":"iOS mentor","state":"active","parent":"agent:root","archetype":"mentor"}
           ]
         }
         """#.utf8)
-        return try JSONDecoder().decode(Roster.self, from: data).sessions
+        return try JSONDecoder().decode(Roster.self, from: data).agents
     }
 }

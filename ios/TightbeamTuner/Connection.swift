@@ -1,26 +1,24 @@
 import Foundation
+import WebKit
 
+/// Where Tuner is connected. Earlier builds also saved how to reach the agent list over SSH; what
+/// they saved still loads, without it.
 struct Connection: Codable, Equatable, Sendable {
     var chatServer = ""
     var gateway = ""
-    var sshHost = ""
-    var sshPort = 22
-    var sshUser = ""
-    var sshHostKey = ""
-    var tightbeamPath = "tightbeam"
+    /// The Tightbeam user Tuner acts as.
     var tightbeamUser = ""
 
     var isComplete: Bool {
         origin(chatServer) != nil && origin(gateway, allowHTTP: true) != nil
-            && !sshHost.isEmpty && !sshHost.contains(where: \.isWhitespace)
-            && (1...65535).contains(sshPort)
-            && !sshUser.isEmpty && !sshUser.contains(where: \.isWhitespace)
-            && !tightbeamPath.isEmpty && !tightbeamPath.contains(where: \.isNewline)
             && !tightbeamUser.isEmpty && !tightbeamUser.contains(where: \.isNewline)
-            && SSHRoster.validHostKey(sshHostKey)
     }
 
     func origin(_ value: String, allowHTTP: Bool = false) -> URL? {
+#if DEBUG
+        // UI tests run a Chat server on this machine.
+        let allowHTTP = allowHTTP || value.hasPrefix("http://127.0.0.1:")
+#endif
         guard let url = URL(string: value),
               url.scheme == "https" || (allowHTTP && url.scheme == "http"),
               url.host != nil, url.user == nil, url.password == nil,
@@ -88,7 +86,8 @@ final class TunerStore {
     init(
         defaults: UserDefaults = .standard,
         rosterFetcher: @escaping RosterFetcher = { connection in
-            try await SSHRoster.fetch(connection: connection)
+            guard let server = connection.server else { throw ChatServerError.noTightbeam }
+            return try await server.data(.roster)
         }
     ) {
         self.defaults = defaults
@@ -128,6 +127,24 @@ final class TunerStore {
         agents = []
         error = nil
         isRosterStale = false
+    }
+
+    /// Connects with a setup code. Nothing changes unless the server in it answers.
+    func connect(with code: SetupCode) async throws {
+        var new = try await ChatServer.connection(from: code)
+        // A new code for the server Tuner is already on keeps the user it acts as there.
+        if connection.isComplete, connection.origin(connection.chatServer)?.host == code.server.host,
+           connection.origin(connection.chatServer)?.port == code.server.port, connection.gateway == new.gateway {
+            new = connection
+        }
+        let server = ChatServer(origin: code.server, gateway: new.gateway, user: new.tightbeamUser, key: code.key)
+        _ = try await server.data(.roster)
+        try ChatAccessKey.save(code.key, for: code.server)
+        if let cookie = ChatAccessKey.cookie(for: code.server) {
+            await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie)
+        }
+        save(new)
+        await refresh()
     }
 
     func select(_ agent: Agent) {
@@ -209,8 +226,8 @@ final class TunerStore {
                     refreshRequested = true
                     continue
                 }
-                let roster = try JSONDecoder().decode(Roster.self, from: data)
-                agents = roster.sessions.filter(Self.isVisibleRosterAgent)
+                guard let roster = try? JSONDecoder().decode(Roster.self, from: data) else { throw ChatServerError.tooOld }
+                agents = roster.agents.filter(Self.isVisibleRosterAgent)
                 if let selectedID, !agents.contains(where: { $0.id == selectedID }) { self.selectedID = nil }
                 error = nil
                 isRosterStale = false

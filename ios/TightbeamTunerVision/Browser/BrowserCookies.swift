@@ -8,6 +8,7 @@ import WebKit
 /// do once its windows are closed, so such a sign-in did not last to the next use. Tuner saves the
 /// session cookies whenever cookies change and puts them back at launch, before any browser window
 /// loads. A site that signs out deletes its cookie, which is then gone from what is saved too.
+/// The Chat server's access key is not among them: it stays in the Keychain.
 @MainActor
 enum BrowserCookies {
     private static var restored = false
@@ -54,7 +55,7 @@ enum BrowserCookies {
     }
 
     fileprivate static func save(_ cookies: [HTTPCookie]) {
-        let list: [[String: Any]] = cookies.filter(\.isSessionOnly).map { cookie in
+        let list: [[String: Any]] = cookies.filter { $0.isSessionOnly && $0.name != ChatAccessKey.cookieName }.map { cookie in
             var properties: [String: Any] = [:]
             for (key, value) in cookie.properties ?? [:] {
                 switch value {

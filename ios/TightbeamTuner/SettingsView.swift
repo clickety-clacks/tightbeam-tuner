@@ -3,10 +3,6 @@ import SwiftUI
 struct SettingsView: View {
     let store: TunerStore
     @Binding var showing: Bool
-    @State private var draft = Connection()
-    @State private var discoveryError: String?
-    @State private var connecting = false
-    @State private var publicKey = ""
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("maxRecents") private var maxRecents = 10
 
@@ -40,34 +36,17 @@ struct SettingsView: View {
             .nordicListStyle()
             .navigationTitle("Tightbeam Tuner")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if store.connection.isComplete {
-                        Button("Cancel") { showing = false }
-                    }
-                }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(connecting ? "Connecting…" : "Save and connect") {
-                        connecting = true
-                        store.save(draft)
-                        Task {
-                            await store.refresh()
-                            connecting = false
-                            if let error = store.error { discoveryError = error }
-                            else { showing = false }
-                        }
+                    if store.connection.isComplete {
+                        Button("Done") { showing = false }
                     }
-                    .disabled(!draft.isComplete || publicKey.isEmpty || connecting)
                 }
-            }
-            .onAppear {
-                draft = store.connection
-                publicKey = (try? SSHKeyStore.publicKeyLine()) ?? ""
             }
         }
     }
 
     private var connectionSettings: some View {
-        ConnectionSettingsSection(draft: $draft, discoveryError: $discoveryError, publicKey: publicKey)
+        ConnectionSettingsSection(store: store) { showing = false }
     }
 
     @ViewBuilder

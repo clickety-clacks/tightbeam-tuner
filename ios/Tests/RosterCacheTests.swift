@@ -6,7 +6,7 @@ final class RosterCacheTests: XCTestCase {
         let agent = try JSONDecoder().decode(
             Roster.self,
             from: roster("agent:coder", "Coder", model: "gpt-6.1", effort: "high")
-        ).sessions[0]
+        ).agents[0]
 
         XCTAssertEqual(agent.model, "gpt-6.1")
         XCTAssertEqual(agent.effort, "high")
@@ -21,7 +21,7 @@ final class RosterCacheTests: XCTestCase {
         let agent = try JSONDecoder().decode(
             Roster.self,
             from: roster("agent:legacy", "Legacy", model: "gpt-6.1")
-        ).sessions[0]
+        ).agents[0]
 
         XCTAssertEqual(agent.model, "gpt-6.1")
         XCTAssertNil(agent.effort)
@@ -36,7 +36,7 @@ final class RosterCacheTests: XCTestCase {
         let agent = try JSONDecoder().decode(
             Roster.self,
             from: roster("agent:legacy", "Legacy")
-        ).sessions[0]
+        ).agents[0]
 
         XCTAssertEqual(agent.rowDescription, "Coder")
     }
@@ -88,7 +88,7 @@ final class RosterCacheTests: XCTestCase {
         let eventUpdate = try JSONDecoder().decode(
             Roster.self,
             from: roster("agent:cached", "Updated from live event")
-        ).sessions[0]
+        ).agents[0]
         store.applyRosterEvent(.sessionUpdated(eventUpdate))
 
         let beforeSnapshot = TunerStore(defaults: defaults, rosterFetcher: { _ in cached })
@@ -127,7 +127,7 @@ final class RosterCacheTests: XCTestCase {
         let seed = TunerStore(defaults: defaults, rosterFetcher: { _ in oldRoster })
         await seed.refresh()
 
-        let store = TunerStore(defaults: defaults, rosterFetcher: { _ in Data(#"{"sessions":[]}"#.utf8) })
+        let store = TunerStore(defaults: defaults, rosterFetcher: { _ in Data(#"{"agents":[]}"#.utf8) })
         XCTAssertEqual(store.agents.map(\.id), ["agent:old"])
         await store.refresh()
 
@@ -135,7 +135,7 @@ final class RosterCacheTests: XCTestCase {
         XCTAssertFalse(store.isRosterStale)
         XCTAssertNil(store.error)
 
-        let nextLaunch = TunerStore(defaults: defaults, rosterFetcher: { _ in Data(#"{"sessions":[]}"#.utf8) })
+        let nextLaunch = TunerStore(defaults: defaults, rosterFetcher: { _ in Data(#"{"agents":[]}"#.utf8) })
         XCTAssertTrue(nextLaunch.agents.isEmpty)
         XCTAssertTrue(nextLaunch.isRosterStale)
     }
@@ -173,7 +173,7 @@ final class RosterCacheTests: XCTestCase {
         otherConnection.tightbeamUser = "another-user"
         defaults.set(try JSONEncoder().encode(otherConnection), forKey: "connection.v1")
 
-        let store = TunerStore(defaults: defaults, rosterFetcher: { _ in Data(#"{"sessions":[]}"#.utf8) })
+        let store = TunerStore(defaults: defaults, rosterFetcher: { _ in Data(#"{"agents":[]}"#.utf8) })
         XCTAssertTrue(store.agents.isEmpty)
         XCTAssertFalse(store.isRosterStale)
     }
@@ -187,12 +187,12 @@ final class RosterCacheTests: XCTestCase {
         let seed = TunerStore(defaults: defaults, rosterFetcher: { _ in oldRoster })
         await seed.refresh()
 
-        let store = TunerStore(defaults: defaults, rosterFetcher: { _ in Data(#"{"sessions":[]}"#.utf8) })
+        let store = TunerStore(defaults: defaults, rosterFetcher: { _ in Data(#"{"agents":[]}"#.utf8) })
         store.save(connection)
 
         XCTAssertTrue(store.agents.isEmpty)
         XCTAssertFalse(store.isRosterStale)
-        let nextLaunch = TunerStore(defaults: defaults, rosterFetcher: { _ in Data(#"{"sessions":[]}"#.utf8) })
+        let nextLaunch = TunerStore(defaults: defaults, rosterFetcher: { _ in Data(#"{"agents":[]}"#.utf8) })
         XCTAssertTrue(nextLaunch.agents.isEmpty)
         XCTAssertFalse(nextLaunch.isRosterStale)
     }
@@ -211,7 +211,7 @@ final class RosterCacheTests: XCTestCase {
 
         let refresh = Task { await store.refresh() }
         await fetcher.waitForFirstCall()
-        let liveAgent = try JSONDecoder().decode(Roster.self, from: roster("agent:live", "Live")).sessions[0]
+        let liveAgent = try JSONDecoder().decode(Roster.self, from: roster("agent:live", "Live")).agents[0]
         store.applyRosterEvent(.sessionSpawned(liveAgent))
         await fetcher.completeFirst(with: outdatedResponse)
         await refresh.value
@@ -234,11 +234,6 @@ final class RosterCacheTests: XCTestCase {
         var connection = Connection()
         connection.chatServer = "https://chat.example.test"
         connection.gateway = "https://gateway.example.test"
-        connection.sshHost = "roster.example.test"
-        connection.sshPort = 22
-        connection.sshUser = "tuner"
-        connection.sshHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea"
-        connection.tightbeamPath = "/usr/local/bin/tightbeam"
         connection.tightbeamUser = "test-user"
         return connection
     }
@@ -250,10 +245,10 @@ final class RosterCacheTests: XCTestCase {
         model: String? = nil,
         effort: String? = nil
     ) -> Data {
-        let parentField = parent.map { #","currentParent":"\#($0)""# } ?? ""
+        let parentField = parent.map { #","parent":"\#($0)""# } ?? ""
         let modelField = model.map { #","model":"\#($0)""# } ?? ""
         let effortField = effort.map { #","effort":"\#($0)""# } ?? ""
-        return Data(#"{"sessions":[{"sessionKey":"\#(id)","displayName":"\#(name)","state":"active","archetype":"Coder","harness":"codex"\#(parentField)\#(modelField)\#(effortField)}]}"#.utf8)
+        return Data(#"{"agents":[{"sessionKey":"\#(id)","displayName":"\#(name)","archetype":"Coder","harness":"codex"\#(parentField)\#(modelField)\#(effortField)}]}"#.utf8)
     }
 }
 

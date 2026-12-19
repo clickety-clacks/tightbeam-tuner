@@ -65,7 +65,7 @@ struct RepliedPageResult<Item: Sendable>: Sendable {
 }
 
 enum RepliedFrame: Sendable, Equatable {
-    case subscriptionReady, message(RepliedMessage), readMarker(RepliedReadMarker)
+    case authenticated, subscriptionReady, message(RepliedMessage), readMarker(RepliedReadMarker)
     case sessionSpawned(Agent), sessionUpdated(Agent), sessionHarnessChanged(Agent)
     case retired(String), serverError, ignored
 
@@ -82,6 +82,7 @@ enum RepliedFrame: Sendable, Equatable {
         switch header.type {
         case "subscription_ready":
             return header.subscriptionId == "replied" ? .subscriptionReady : .ignored
+        case "auth_result": return header.success == true ? .authenticated : .serverError
         case "error": return .serverError
         case "change":
             switch header.changeClass {
@@ -115,9 +116,10 @@ private struct FrameHeader: Decodable {
     struct Refs: Decodable { let sessionKey: String? }
     let type: String
     let subscriptionId, changeClass: String?
+    let success: Bool?
     let refs: Refs?
     private enum CodingKeys: String, CodingKey {
-        case type, subscriptionId, refs
+        case type, subscriptionId, success, refs
         case changeClass = "class"
     }
 }
@@ -610,22 +612,19 @@ struct RepliedShownChat {
         onReconnect: @escaping @MainActor () async -> Void
     ) async {
         activateConnection(connection)
-        let gateway = connection.gateway
         let user = connection.tightbeamUser
-        guard let url = RepliedAPI.webSocketURL(gateway: gateway) else { return }
         var retry: UInt64 = 1
-        while !Task.isCancelled {
+        // The server is read again each time, as a new setup code may have changed its access key.
+        while !Task.isCancelled, let server = connection.server {
             let socketStartedAt = ProcessInfo.processInfo.systemUptime
-            let socket = URLSession.shared.webSocketTask(with: url)
+            let socket = URLSession.shared.webSocketTask(with: server.changesRequest)
             socket.resume()
             var snapshotTask: Task<Void, Never>?
             var ready = false
-            var phase = RepliedSocketPhase.send
+            var phase = RepliedSocketPhase.receive
             var dropDiagnostic: String?
             await withTaskCancellationHandler {
                 do {
-                    phase = .send
-                    try await socket.send(.string(RepliedAPI.subscriptionFrame))
                     receiveLoop: while !Task.isCancelled {
                         phase = .receive
                         let message = try await socket.receive()
@@ -633,6 +632,9 @@ struct RepliedShownChat {
                         guard case .string(let text) = message else { continue }
                         let frame = RepliedFrame.decode(Data(text.utf8))
                         switch frame {
+                        case .authenticated:
+                            phase = .send
+                            try await socket.send(.string(RepliedAPI.subscriptionFrame))
                         case .subscriptionReady:
                             guard !ready else { continue }
                             ready = true
@@ -645,8 +647,7 @@ struct RepliedShownChat {
                             let currentRecentSessionKeys = recentSessionKeys()
                             snapshotTask = Task {
                                 await self.loadSnapshot(
-                                    gateway: gateway,
-                                    user: user,
+                                    server: server,
                                     sessionKeys: currentSessionKeys,
                                     limit: limit,
                                     recentSessionKeys: currentRecentSessionKeys,
@@ -689,24 +690,26 @@ struct RepliedShownChat {
     }
 
     func loadSnapshot(
-        gateway: String,
-        user: String,
+        server: ChatServer,
         sessionKeys: [String],
         limit: Int?,
         recentSessionKeys: [String] = [],
         mode: RepliedSnapshotMode = .reconnect,
-        fetchSequences: @escaping @Sendable (String, String) async -> [RepliedSessionMessageSequence]? = RepliedAPI.fetchSequences,
-        fetchMarkers: @escaping @Sendable (String, String) async -> RepliedPageResult<RepliedReadMarker> = {
-            await RepliedAPI.fetchMarkers(gateway: $0, user: $1)
+        fetchSequences: @escaping @Sendable (ChatServer) async -> [RepliedSessionMessageSequence]? = RepliedAPI.fetchSequences,
+        fetchMarkers: @escaping @Sendable (ChatServer) async -> RepliedPageResult<RepliedReadMarker> = {
+            await RepliedAPI.fetchMarkers(server: $0)
         },
-        fetchMessages: @escaping @Sendable (String, String, Int?) async -> [RepliedMessage]? = RepliedAPI.fetchMessages,
-        fetchPendingMessages: @escaping @Sendable (String, String, Set<String>) async -> RepliedPageResult<RepliedMessage> = {
-            await RepliedAPI.fetchPendingMessages(gateway: $0, sessionKey: $1, promptIDs: $2)
+        fetchMessages: @escaping @Sendable (ChatServer, String, Int) async -> [RepliedMessage]? = {
+            await RepliedAPI.fetchMessages(server: $0, sessionKey: $1, limit: $2)
+        },
+        fetchPendingMessages: @escaping @Sendable (ChatServer, String, Set<String>) async -> RepliedPageResult<RepliedMessage> = {
+            await RepliedAPI.fetchPendingMessages(server: $0, sessionKey: $1, promptIDs: $2)
         }
     ) async {
-        let markers = await fetchMarkers(gateway, user)
+        let user = server.user
+        let markers = await fetchMarkers(server)
         guard !Task.isCancelled else { return }
-        let sequences = await fetchSequences(gateway, user)
+        let sequences = await fetchSequences(server)
         guard !Task.isCancelled else { return }
         let previousState = state
         let previousWatermarks = messageSequenceWatermarks
@@ -754,16 +757,14 @@ struct RepliedShownChat {
                 messageSequenceWatermarks?[key] = 0
             }
         }
-        let requests = keysToFetch.map { key -> (String, Set<String>, Int?) in
-            let promptIDs = state.pendingPromptIDs(for: key)
-            return (key, promptIDs, promptIDs.isEmpty ? (limit ?? 500) : nil)
+        let requests = keysToFetch.map { key in (key, state.pendingPromptIDs(for: key))
         }
-        let fetchHistory: @Sendable ((String, Set<String>, Int?)) async -> (String, RepliedPageResult<RepliedMessage>) = { request in
-            let (key, promptIDs, limit) = request
+        let fetchHistory: @Sendable ((String, Set<String>)) async -> (String, RepliedPageResult<RepliedMessage>) = { request in
+            let (key, promptIDs) = request
             if !promptIDs.isEmpty {
-                return (key, await fetchPendingMessages(gateway, key, promptIDs))
+                return (key, await fetchPendingMessages(server, key, promptIDs))
             }
-            guard let messages = await fetchMessages(gateway, key, limit) else {
+            guard let messages = await fetchMessages(server, key, limit ?? 500) else {
                 return (key, .incomplete([]))
             }
             return (key, .complete(messages))
@@ -797,83 +798,54 @@ struct RepliedShownChat {
 enum RepliedAPI {
     static let subscriptionFrame = #"{"type":"subscribe","protocolVersion":2,"subscriptionId":"replied","filters":{"classes":["message.created","read_marker.updated","session.spawned","session.updated","session.harness_changed","session.retired"]}}"#
 
-    static func percentEncodedPathSegment(_ value: String) -> String {
-        let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        return value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
-    }
-    static func messagesURL(gateway: String, sessionKey: String, limit: Int?, before: String? = nil) -> URL? {
-        guard let base = URL(string: gateway), var url = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
-        url.percentEncodedPath = "/api/sessions/\(percentEncodedPathSegment(sessionKey))/messages"
-        url.queryItems = before.map { [URLQueryItem(name: "before", value: $0)] }
-            ?? [URLQueryItem(name: "tail", value: "true")]
-        if let limit { url.queryItems?.append(URLQueryItem(name: "limit", value: String(limit))) }
-        return url.url
-    }
-    static func markersURL(gateway: String, user: String, after: String?) -> URL? {
-        guard let base = URL(string: gateway), var url = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
-        url.path = "/api/read-markers"
-        url.queryItems = [URLQueryItem(name: "asUser", value: user), URLQueryItem(name: "limit", value: "500")]
-        if let after { url.queryItems?.append(URLQueryItem(name: "after", value: after)) }
-        return url.url
-    }
-    static func webSocketURL(gateway: String) -> URL? {
-        guard let base = URL(string: gateway), var url = URLComponents(url: base, resolvingAgainstBaseURL: false),
-              url.scheme == "http" || url.scheme == "https" else { return nil }
-        url.scheme = url.scheme == "https" ? "wss" : "ws"
-        url.path = "/ws/changes"
-        url.queryItems = [URLQueryItem(name: "protocolVersion", value: "2")]
-        return url.url
-    }
+    /// The only page size the Chat server's messages route takes.
+    static let messagesPageSize = 50
+    typealias Fetch = @Sendable (ChatServer.Route, [(String, String)]) async -> Data?
 
-    static func sequencesURL(gateway: String, user: String) -> URL? {
-        guard let base = URL(string: gateway),
-              var url = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
-        url.path = "/api/session-message-sequences"
-        url.queryItems = [URLQueryItem(name: "asUser", value: user)]
-        return url.url
-    }
-
-    static func fetchSequences(gateway: String, user: String) async -> [RepliedSessionMessageSequence]? {
-        guard let url = sequencesURL(gateway: gateway, user: user),
-              let data = await get(url),
+    static func fetchSequences(server: ChatServer) async -> [RepliedSessionMessageSequence]? {
+        guard let data = try? await server.data(.messageSequences),
               let page = try? JSONDecoder().decode(RepliedSequencesPage.self, from: data) else { return nil }
         return page.items
     }
 
-    static func fetchMessages(gateway: String, sessionKey: String, limit: Int?) async -> [RepliedMessage]? {
-        guard let url = messagesURL(gateway: gateway, sessionKey: sessionKey, limit: limit),
-              let data = await get(url),
-              let page = try? JSONDecoder().decode(RepliedMessagesPage.self, from: data) else { return nil }
-        return page.items
+    /// The newest messages, back to the newest reply to a person: earlier ones cannot change what
+    /// Replies shows. Without such a reply, `limit` messages. Nil when a page could not be read.
+    static func fetchMessages(
+        server: ChatServer, sessionKey: String, limit: Int, fetchData: Fetch? = nil
+    ) async -> [RepliedMessage]? {
+        let history = await fetchHistory(server: server, sessionKey: sessionKey, fetchData: fetchData) { messages in
+            messages.count >= limit || messages.contains { $0.role == "assistant" && $0.turnIncludesHuman }
+        }
+        return history.isComplete ? history.items : nil
     }
 
+    /// Messages back to the earliest of `promptIDs`.
     static func fetchPendingMessages(
-        gateway: String,
-        sessionKey: String,
-        promptIDs: Set<String>,
-        fetchData: @Sendable (URL) async -> Data? = { await get($0) }
+        server: ChatServer, sessionKey: String, promptIDs: Set<String>, fetchData: Fetch? = nil
     ) async -> RepliedPageResult<RepliedMessage> {
         guard !promptIDs.isEmpty else { return .complete([]) }
-        var unmatchedPromptIDs = promptIDs
+        return await fetchHistory(server: server, sessionKey: sessionKey, fetchData: fetchData) { messages in
+            promptIDs.isSubset(of: messages.lazy.filter { $0.role == "user" }.compactMap(\.clientMessageId))
+        }
+    }
+
+    /// Pages back through a conversation until `isEnough` or its start, oldest message first.
+    private static func fetchHistory(
+        server: ChatServer, sessionKey: String, fetchData: Fetch?, until isEnough: ([RepliedMessage]) -> Bool
+    ) async -> RepliedPageResult<RepliedMessage> {
+        let fetchData = fetchData ?? { try? await server.data($0, query: $1) }
         var messages: [RepliedMessage] = []
         var before: String?
         var visitedCursors: Set<String> = []
-
         while true {
-            guard let url = messagesURL(gateway: gateway, sessionKey: sessionKey, limit: 500, before: before),
-                  let data = await fetchData(url),
+            let anchor = before.map { ("before", $0) } ?? ("tail", "true")
+            guard let data = await fetchData(.messages(sessionKey: sessionKey), [("limit", String(messagesPageSize)), anchor]),
                   let page = try? JSONDecoder().decode(RepliedMessagesPage.self, from: data) else {
                 return .incomplete(messages.sorted { $0.seq < $1.seq })
             }
-            for message in page.items where message.sessionKey == sessionKey {
-                messages.append(message)
-                if message.role == "user", let clientMessageId = message.clientMessageId {
-                    unmatchedPromptIDs.remove(clientMessageId)
-                }
-            }
-
+            messages += page.items.filter { $0.sessionKey == sessionKey }
             let hasMore = page.page?.hasMoreBefore
-            if unmatchedPromptIDs.isEmpty || hasMore == false || (hasMore == nil && before == nil) {
+            if isEnough(messages) || hasMore == false || (hasMore == nil && before == nil) {
                 return .complete(messages.sorted { $0.seq < $1.seq })
             }
             guard hasMore == true, let cursor = page.page?.oldestCursor, !cursor.isEmpty,
@@ -884,17 +856,13 @@ enum RepliedAPI {
         }
     }
 
-    static func fetchMarkers(
-        gateway: String,
-        user: String,
-        fetchData: @Sendable (URL) async -> Data? = { await get($0) }
-    ) async -> RepliedPageResult<RepliedReadMarker> {
+    static func fetchMarkers(server: ChatServer, fetchData: Fetch? = nil) async -> RepliedPageResult<RepliedReadMarker> {
+        let fetchData = fetchData ?? { try? await server.data($0, query: $1) }
         var markers: [RepliedReadMarker] = []
         var after: String?
         var visitedCursors: Set<String> = []
         while true {
-            guard let url = markersURL(gateway: gateway, user: user, after: after),
-                  let data = await fetchData(url),
+            guard let data = await fetchData(.readMarkers, after.map { [("after", $0)] } ?? []),
                   let page = try? JSONDecoder().decode(RepliedMarkersPage.self, from: data) else {
                 return .incomplete(markers)
             }
@@ -904,12 +872,5 @@ enum RepliedAPI {
                   visitedCursors.insert(cursor).inserted else { return .incomplete(markers) }
             after = cursor
         }
-    }
-
-    private static func get(_ url: URL) async -> Data? {
-        guard let result = try? await URLSession.shared.data(from: url),
-              let response = result.1 as? HTTPURLResponse,
-              (200..<300).contains(response.statusCode) else { return nil }
-        return result.0
     }
 }

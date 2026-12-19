@@ -1,96 +1,68 @@
 import SwiftUI
 
-/// The connection in Settings: the Chat server and gateway, the agent list over SSH, and this
-/// device's key. Settings saves the draft.
+/// The connection in Settings: which Tightbeam Tuner is connected to, and the setup code that
+/// connects it. Until there is one, this is the first screen.
 struct ConnectionSettingsSection: View {
-    @Binding var draft: Connection
-    /// Why the gateway was not found or the connection failed.
-    @Binding var discoveryError: String?
-    let publicKey: String
-    @State private var discovering = false
+    let store: TunerStore
+    /// Called once Tuner is connected.
+    let onConnected: () -> Void
+    @State private var code = ""
+    @State private var connecting = false
+    @State private var failure: String?
+
+    private static let installSteps = URL(string: "https://github.com/clickety-clacks/tightbeam#readme")!
 
     var body: some View {
-        Section {
-            TextField("Chat server URL", text: $draft.chatServer)
-                .textContentType(.URL)
-                .textInputAutocapitalization(.never)
-                .keyboardType(.URL)
-                .autocorrectionDisabled()
-            TextField("Gateway URL", text: $draft.gateway)
-                .textContentType(.URL)
-                .textInputAutocapitalization(.never)
-                .keyboardType(.URL)
-                .autocorrectionDisabled()
-            Button("Find gateway from Chat") {
-                Task { await discover() }
+        if !store.connection.isComplete {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Tuner needs your own Tightbeam").font(TunerTypography.title)
+                    Text("Tightbeam runs your AI agents on a computer you control. Tuner shows those agents and lets you talk to them. It does nothing without one.")
+                        .foregroundStyle(Color.nordicSecondaryText)
+                }
+                Link("How to install Tightbeam", destination: Self.installSteps)
             }
-            .disabled(discovering || draft.origin(draft.chatServer) == nil)
-        } header: {
-            Text("Chat")
-        } footer: {
-            Text("Chat opens the selected conversation. The gateway is usually published at the Chat server's chat-config.json endpoint.")
         }
         Section {
-            TextField("SSH host", text: $draft.sshHost)
+            if store.connection.isComplete {
+                LabeledContent("Server", value: URL(string: store.connection.chatServer)?.host ?? store.connection.chatServer)
+                LabeledContent("Tightbeam user", value: store.connection.tightbeamUser)
+            }
+            TextField("Setup code", text: $code)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            TextField("SSH port", value: $draft.sshPort, format: .number)
-                .keyboardType(.numberPad)
-            TextField("SSH login", text: $draft.sshUser)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            TextField("Tightbeam CLI path", text: $draft.tightbeamPath)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            TextField("Tightbeam user", text: $draft.tightbeamUser)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            TextField("Server host key (ssh-ed25519 …)", text: $draft.sshHostKey, axis: .vertical)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .lineLimit(2...3)
-        } header: {
-            Text("Agent list over SSH")
-        } footer: {
-            Text("Paste the server's public ssh-ed25519 host key. Tuner verifies it on every connection, then runs the configured CLI with list --as-user. The SSH login needs permission to do that.")
-        }
-        Section {
-            if publicKey.isEmpty {
-                Text("Could not create a device key").foregroundStyle(Color.nordicDanger)
-            } else {
-                Text(publicKey).font(TunerTypography.caption.monospaced()).textSelection(.enabled)
-                Button("Copy public key") { UIPasteboard.general.string = publicKey }
+                .onSubmit(connect)
+            Button(connecting ? "Connecting…" : "Connect", action: connect)
+                .disabled(connecting || code.isEmpty)
+            if let failure {
+                Text(failure).foregroundStyle(Color.nordicDanger)
             }
         } header: {
-            Text("This device's SSH public key")
+            Text("Connection")
         } footer: {
-            Text("Add this public key to the SSH login's authorized_keys file on the server. The private key stays in this device's Keychain.")
-        }
-        if let discoveryError {
-            Section { Text(discoveryError).foregroundStyle(Color.nordicDanger) }
+            Text(store.connection.isComplete
+                 ? "To connect to another Tightbeam, or with a new access key, paste its setup code."
+                 : "Paste the setup code from your Tightbeam Chat server. Whoever runs the server can print one.")
         }
     }
 
-    private func discover() async {
-        guard let base = draft.origin(draft.chatServer) else { return }
-        discovering = true
-        defer { discovering = false }
-        do {
-            let url = base.appending(path: "chat-config.json")
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
-                throw URLError(.badServerResponse)
+    private func connect() {
+        guard !connecting, !code.isEmpty else { return }
+        guard let setupCode = SetupCode(code) else {
+            failure = "That isn't a Tuner setup code. Copy the whole code and paste it again."
+            return
+        }
+        connecting = true
+        failure = nil
+        Task {
+            do {
+                try await store.connect(with: setupCode)
+                code = ""
+                onConnected()
+            } catch {
+                failure = error.localizedDescription
             }
-            let config = try JSONDecoder().decode(ChatDefaults.self, from: data)
-            guard draft.origin(config.gateway, allowHTTP: true) != nil else { throw URLError(.badURL) }
-            draft.gateway = config.gateway
-            discoveryError = nil
-        } catch {
-            discoveryError = error.localizedDescription
+            connecting = false
         }
     }
-}
-
-private struct ChatDefaults: Decodable {
-    let gateway: String
 }

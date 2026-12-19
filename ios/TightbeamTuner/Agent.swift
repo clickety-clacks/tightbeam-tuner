@@ -1,7 +1,22 @@
 import Foundation
 
+/// The Chat server's agent list. It holds only active agents.
 struct Roster: Decodable {
-    let sessions: [Agent]
+    let agents: [Agent]
+
+    private enum CodingKeys: String, CodingKey { case agents }
+
+    private struct Row: Decodable {
+        let sessionKey, displayName: String
+        let parent, archetype, harness, host, model, effort, pinnedAccountId: String?
+    }
+
+    init(from decoder: Decoder) throws {
+        agents = try decoder.container(keyedBy: CodingKeys.self).decode([Row].self, forKey: .agents).map {
+            Agent(id: $0.sessionKey, name: $0.displayName, state: "active", parent: $0.parent, archetype: $0.archetype,
+                  harness: $0.harness, host: $0.host, model: $0.model, effort: $0.effort, pinnedAccountID: $0.pinnedAccountId)
+        }
+    }
 }
 
 struct Agent: Codable, Identifiable, Hashable, Sendable {
@@ -68,6 +83,20 @@ struct Agent: Codable, Identifiable, Hashable, Sendable {
         case effort
         case account
         case thinkingLevel
+    }
+
+    init(id: String, name: String, state: String, parent: String?, archetype: String?, harness: String?,
+         host: String?, model: String?, effort: String?, pinnedAccountID: String?) {
+        self.id = id
+        self.name = name
+        self.state = state
+        self.parent = parent
+        self.archetype = archetype
+        self.harness = harness
+        self.host = host
+        self.model = model
+        self.effort = effort
+        self.pinnedAccountID = pinnedAccountID
     }
 
     init(from decoder: Decoder) throws {
