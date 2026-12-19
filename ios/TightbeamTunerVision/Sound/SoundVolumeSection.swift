@@ -77,16 +77,13 @@ private struct VolumeSlider: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-            Slider(value: $volume, in: range) {
-                Text(title)
-            } minimumValueLabel: {
-                Image(systemName: "speaker.fill").font(.caption)
-            } maximumValueLabel: {
-                Image(systemName: "speaker.wave.3.fill").font(.caption)
+            // The speakers stand beside the slider: as its ends they are read out in its name.
+            HStack(spacing: 8) {
+                Image(systemName: "speaker.fill").font(.caption).accessibilityHidden(true)
+                Slider(value: $volume, in: range) { Text(title) }
+                    .accessibilityValue(Text(String(format: "%.0f%%", volume * 100)))
+                Image(systemName: "speaker.wave.3.fill").font(.caption).accessibilityHidden(true)
             }
-            // Only the title: the speakers at its ends would be read out with it.
-            .accessibilityLabel(title)
-            .accessibilityValue(Text(String(format: "%.0f%%", volume * 100)))
         }
         .onChange(of: volume) { moved() }
     }

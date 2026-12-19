@@ -124,7 +124,12 @@ final class VisionSettingsUITests: XCTestCase {
     }
 
     private func typeIn(_ field: String, _ text: String, ifFirst: Bool = false) throws {
-        try perform(controls.next(type: field), "\(field) did not take the keyboard")
+        // A window that has just opened may not have made its fields yet.
+        for _ in 0..<10 where controls.report?.keyboard != field {
+            let number = controls.next(type: field)
+            wait("step \(number)") { $0.done == number }
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
         wait("\(field) to have the keyboard") { $0.keyboard == field }
         // The first key typed into an Immersive field after a launch can be lost, in any app.
         if ifFirst { app.typeKey(.delete, modifierFlags: []) }
