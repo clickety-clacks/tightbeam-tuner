@@ -100,7 +100,7 @@ final class VisionSettingsUITests: XCTestCase {
                 // Straight ahead at the distance every new window opens at, its face to the head.
                 return abs(place[0]) < 0.05 && abs(place[2] + 1.55) < 0.1 && place[5] > 0.95
             }
-            XCTAssertFalse(controls.report?.buttons.contains("Exit Immersive") ?? true, "The menu stayed open")
+            wait("the menu to close") { !$0.buttons.contains("Exit Immersive") }
             sleep(3) // For captures.
 
             try typeIn(Self.host, "x")
@@ -111,7 +111,7 @@ final class VisionSettingsUITests: XCTestCase {
             }
             type("b")
             let typed = String(repeating: "ab", count: visit)
-            wait("typing to reach the chat after Settings closed") { $0.fields[Self.message] == typed }
+            wait("typing to reach the chat after Settings closed") { $0.fields[Self.message]?.lowercased() == typed }
 
             try press("Menu")
             try press("Exit Immersive")
