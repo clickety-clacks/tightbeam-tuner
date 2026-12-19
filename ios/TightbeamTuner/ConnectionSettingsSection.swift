@@ -31,7 +31,7 @@ struct ConnectionSettingsSection: View {
         } header: {
             Text("Chat")
         } footer: {
-            Text("Tuner gets everything from your Tightbeam Chat server, such as https://chat.example.com.")
+            Text(verbatim: "Tuner gets everything from your Tightbeam Chat server, such as https://chat.example.com.")
         }
     }
 }
