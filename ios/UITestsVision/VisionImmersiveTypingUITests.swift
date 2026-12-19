@@ -14,7 +14,8 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
     private enum Exit { case button, typing, crown }
 
     /// The field typed in on each visit, the one that has the keyboard outside before it, and how
-    /// the visit ends.
+    /// the visit ends. Leaving by typing needs an empty search field: the Delete key this test
+    /// can press does not empty one.
     private static let visits: [(field: String, outside: String?, exit: Exit)] = [
         (message, nil, .button),
         (message, message, .button),
@@ -23,10 +24,10 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
         (message, search, .crown),
         (page, page, .button),
         (page, nil, .typing),
-        (search, page, .typing),
+        (search, page, .button),
         (page, search, .crown),
-        (message, nil, .button),
-        (search, nil, .typing),
+        (message, nil, .typing),
+        (search, nil, .button),
     ]
 
     /// What the web page's field holds, and what `UITestZoomKeys` is to do next.
@@ -109,7 +110,7 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
 
             try leave(by: visit.exit)
         }
-        XCTAssertTrue(app.buttons["Immersive"].waitForExistence(timeout: 30), "Last visit: typing did not arrive")
+        XCTAssertTrue(app.buttons["Immersive"].waitForExistence(timeout: 30), "Last visit: the window did not come back")
     }
 
     /// Closing a window in the Immersive Space while its field has the keyboard leaves it to others.
@@ -184,7 +185,6 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
             _ = controls.next(press: "Exit Immersive")
         case .typing:
             try typeIn(Self.search, "")
-            for _ in text(in: Self.search) { app.typeKey(.delete, modifierFlags: []) }
             typeFirst(String(Self.word.prefix(1)), "Leaving by typing") { !text(in: Self.search).isEmpty }
             type(Self.word.dropFirst() + "\n")
         case .crown:

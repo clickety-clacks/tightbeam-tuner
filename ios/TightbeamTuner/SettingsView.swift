@@ -4,9 +4,10 @@ struct SettingsView: View {
     let store: TunerStore
     @Binding var showing: Bool
     @State private var draft = Connection()
-    @State private var discoveryError: String?
-    @State private var connecting = false
-    @State private var publicKey = ""
+    @State private var connectionError: String?
+    /// A new device is asked only for the Chat server, unless that doesn't say the rest.
+    @State private var asksForAll = false
+    @State private var connecting: Task<Void, Never>?
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("maxRecents") private var maxRecents = 10
 
@@ -46,31 +47,36 @@ struct SettingsView: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(connecting ? "Connecting…" : "Save and connect") {
-                        connecting = true
-                        store.save(draft)
-                        Task {
-                            await store.refresh()
-                            connecting = false
-                            if let error = store.error { discoveryError = error }
-                            else { showing = false }
+                    Button(connecting == nil ? "Save and connect" : "Connecting…") {
+                        connectionError = nil
+                        connecting = Task {
+                            do {
+                                try await store.connect(to: draft)
+                                // Already closed, and perhaps opened again since.
+                                if !Task.isCancelled { showing = false }
+                            } catch {
+                                if error as? ChatServerError == .incomplete { asksForAll = true }
+                                connectionError = error.localizedDescription
+                            }
+                            connecting = nil
                         }
                     }
-                    .disabled(!draft.isComplete || publicKey.isEmpty || connecting)
+                    .disabled(draft.origin(draft.chatServer) == nil || connecting != nil)
                 }
             }
             .onAppear {
                 draft = store.connection
-                publicKey = (try? SSHKeyStore.publicKeyLine()) ?? ""
+                asksForAll = store.connection.isComplete
             }
         }
+        .onDisappear { connecting?.cancel() }
 #if os(visionOS)
         .playsSoundPreviews()
 #endif
     }
 
     private var connectionSettings: some View {
-        ConnectionSettingsSection(draft: $draft, discoveryError: $discoveryError, publicKey: publicKey)
+        ConnectionSettingsSection(draft: $draft, asksForAll: asksForAll, error: connectionError)
     }
 
     @ViewBuilder

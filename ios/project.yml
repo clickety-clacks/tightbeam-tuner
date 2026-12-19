@@ -1,16 +1,6 @@
 name: TightbeamTuner
 options:
   bundleIdPrefix: co.clicketyclacks
-packages:
-  Citadel:
-    url: https://github.com/orlandos-nl/Citadel.git
-    from: 0.12.1
-  Crypto:
-    url: https://github.com/apple/swift-crypto.git
-    from: 3.12.3
-  NIOSSH:
-    url: https://github.com/Wellz26/swift-nio-ssh.git
-    from: 0.3.4
 settings:
   base:
     SWIFT_VERSION: 6.0
@@ -51,12 +41,6 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-    dependencies:
-      - package: Citadel
-      - package: Crypto
-        product: Crypto
-      - package: NIOSSH
-        product: NIOSSH
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner
@@ -115,12 +99,6 @@ targets:
           UIApplicationSupportsMultipleScenes: true
           UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
         NSHandsTrackingUsageDescription: Show your agent list beside your hand when you turn an open palm toward you, and detect a two-hand grab gesture to rotate your chat space like a turntable.
-    dependencies:
-      - package: Citadel
-      - package: Crypto
-        product: Crypto
-      - package: NIOSSH
-        product: NIOSSH
     settings:
       base:
         XROS_DEPLOYMENT_TARGET: '26.0'
