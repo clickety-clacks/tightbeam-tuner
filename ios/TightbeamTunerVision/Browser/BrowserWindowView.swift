@@ -268,7 +268,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     var siteName: String { BrowserSite.name(of: url) ?? title ?? "Browser" }
 
     /// A page in a window of its own, loading `url`.
-    convenience init(url: URL, history: BrowserHistory?) {
+    convenience init(url: URL, zoom: Double = 1, history: BrowserHistory?) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         let interaction = InteractionHandler()
@@ -277,6 +277,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             source: InteractionHandler.script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient
         ))
         self.init(configuration: configuration, url: url, history: history)
+        self.zoom = zoom
         interaction.page = self
         BrowserCookies.afterRestore { [weak self] in
             self?.webView.load(URLRequest(url: url))
