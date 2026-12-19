@@ -238,9 +238,8 @@ struct AgentSidebar: View {
         return roots.compactMap(project)
     }
 
-    /// An older Chat server's list loads, without all that Tuner shows.
     private var rosterErrorTitle: LocalizedStringKey {
-        store.isRosterStale || store.agents.isEmpty ? "Could not load agents" : "Chat needs updating"
+        store.error == ChatServerError.tooOld.localizedDescription ? "Chat needs updating" : "Could not load agents"
     }
 
     var body: some View {
