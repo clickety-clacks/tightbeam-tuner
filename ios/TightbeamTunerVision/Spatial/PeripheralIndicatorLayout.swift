@@ -294,12 +294,16 @@ struct PeripheralIndicatorAnimator: Sendable {
         var angles: SIMD2<Float>
         var opacity: Float
         var distance: Float = PeripheralIndicatorLayout.distance
+        /// `1` at the side of the view to `0` gathered round a fist.
+        var sliding: Float = 1
         /// How fast angles, opacity and distance are changing.
         var velocity: SIMD4<Float> = .zero
+        var slidingVelocity: Float = 0
 
-        /// The drawn position: a fading indicator slides out past the edge of the view.
+        /// The drawn position: a fading indicator slides out past the edge of the view, or, gathered
+        /// round a fist, stays on the ring.
         var drawnAngles: SIMD2<Float> {
-            let slide = (1 - opacity) * 6 * .pi / 180
+            let slide = sliding * (1 - opacity) * 6 * .pi / 180
             return switch side {
             case .left: angles - SIMD2(slide, 0)
             case .right: angles + SIMD2(slide, 0)
@@ -320,11 +324,13 @@ struct PeripheralIndicatorAnimator: Sendable {
         }
     }
 
-    mutating func step(toward targets: [PeripheralIndicatorTarget], deltaTime: Float) {
+    /// `isGathered` is whether `targets` are round a fist.
+    mutating func step(toward targets: [PeripheralIndicatorTarget], isGathered: Bool = false, deltaTime: Float) {
+        let sliding: Float = isGathered ? 0 : 1
         let byID = Dictionary(targets.map { ($0.agentID, $0) }, uniquingKeysWith: { first, _ in first })
 
         for target in targets where items[target.agentID] == nil {
-            items[target.agentID] = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance)
+            items[target.agentID] = Item(side: target.side, angles: target.angles, opacity: 0, distance: target.distance, sliding: sliding)
         }
         for (agentID, current) in items {
             var item = current
@@ -333,7 +339,7 @@ struct PeripheralIndicatorAnimator: Sendable {
             // frame has been drawn without it.
             if onItsSide == nil, current.opacity < Self.hidden {
                 items[agentID] = byID[agentID].map {
-                    Item(side: $0.side, angles: $0.angles, opacity: 0, distance: $0.distance)
+                    Item(side: $0.side, angles: $0.angles, opacity: 0, distance: $0.distance, sliding: sliding)
                 }
                 continue
             }
@@ -344,6 +350,7 @@ struct PeripheralIndicatorAnimator: Sendable {
             item.angles = SIMD2(state.x, state.y)
             item.opacity = min(max(state.z, 0), 1)
             item.distance = state.w
+            LayoutSpring.step(&item.sliding, &item.slidingVelocity, toward: sliding, omega: stiffness, deltaTime: deltaTime)
             items[agentID] = item
         }
     }
@@ -416,7 +423,7 @@ struct ImmersiveIndicatorModel: Sendable {
                 ringMotion = GatherRing.Motion()
             }
         }
-        animator.step(toward: shown, deltaTime: deltaTime)
+        animator.step(toward: shown, isGathered: isGathering, deltaTime: deltaTime)
         // They spring after the hand, so a quick one would pass in front of them.
         if let hand, var drawn = ring {
             animator.bringForward(to: PeripheralIndicatorRing.bringForward(

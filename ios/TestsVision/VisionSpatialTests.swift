@@ -1059,9 +1059,9 @@ final class VisionSpatialTests: XCTestCase {
 
     // MARK: - Fisting
 
-    private func naturalTarget(_ id: String, _ side: PeripheralEdgeSide, elevation degrees: Float) -> PeripheralIndicatorTarget {
+    private func naturalTarget(_ id: String, _ side: PeripheralEdgeSide, elevation degrees: Float, opacity: Float = 1) -> PeripheralIndicatorTarget {
         let x = PeripheralIndicatorLayout.edgeAzimuth * (side == .left ? -1 : 1)
-        return PeripheralIndicatorTarget(agentID: id, side: side, angles: SIMD2(x, degrees * .pi / 180), opacity: 1)
+        return PeripheralIndicatorTarget(agentID: id, side: side, angles: SIMD2(x, degrees * .pi / 180), opacity: opacity)
     }
 
     /// A closed fist with its palm's center at `palm` and its forearm pointing along `forearm`.
@@ -1280,10 +1280,13 @@ final class VisionSpatialTests: XCTestCase {
     }
 
     /// Everything drawn eases after the hand. Swept across the view faster than that, the arm still
-    /// covers none of it and the line still passes beneath every indicator.
+    /// covers none of it and the line still passes beneath every indicator, faded ones too.
     func testFastSweepsOfTheArmNeverPassInFrontOfTheRingOrIndicators() throws {
-        let windows = (0..<3).map { window("l\($0)", at: -110, elevation: Float($0) * 5 - 5) }
-            + (0..<4).map { window("r\($0)", at: 110, elevation: Float($0) * 5 - 8) }
+        // One on each side is faded, its window partly in view.
+        let left: [(azimuth: Float, elevation: Float)] = [(-110, -5), (-49, 0), (-110, 5)]
+        let right: [(azimuth: Float, elevation: Float)] = [(110, -8), (51, -3), (110, 2), (110, 7)]
+        let windows = left.enumerated().map { window("l\($0)", at: $1.azimuth, elevation: $1.elevation) }
+            + right.enumerated().map { window("r\($0)", at: $1.azimuth, elevation: $1.elevation) }
         let flags = Dictionary(uniqueKeysWithValues: windows.enumerated().map { ($1.agentID, SIMD2(2.7 + Float($0 % 3), 0.9) * .pi / 180) })
         let frame: Float = 1 / 90
         func step(_ model: inout ImmersiveIndicatorModel, _ deltaTime: Float, hand: HandJointSample) {
@@ -1300,6 +1303,7 @@ final class VisionSpatialTests: XCTestCase {
             var gathered = ImmersiveIndicatorModel()
             for _ in 0..<30 { step(&gathered, 0.1, hand: hand(0)) }
             XCTAssertEqual(gathered.items.count, windows.count)
+            XCTAssertEqual(Set(gathered.items.filter { 0.05..<0.95 ~= $0.value.opacity }.keys), ["l1", "r1"])
             for seconds in [0.35, 0.7, 1.5] as [Float] {
                 var model = gathered
                 for index in 0...Int((seconds + 0.3) / frame) {
@@ -1309,6 +1313,38 @@ final class VisionSpatialTests: XCTestCase {
                         try XCTUnwrap(model.ring), model.items.map { ($0.key, $0.value.drawnAngles, $0.value.distance) }, flags: flags,
                         hand: hand, head: matrix_identity_float4x4, "forearm \(forearm) swept in \(seconds) s, frame \(index)"
                     )
+                }
+            }
+        }
+    }
+
+    /// One whose window is partly in view is faded. At the side of the view it slides out by how
+    /// much; gathered, it stays on the ring, and it eases between the two.
+    func testAFadedIndicatorStaysOnTheRing() throws {
+        let natural = [naturalTarget("l", .left, elevation: 0, opacity: 0.3), naturalTarget("r", .right, elevation: 0, opacity: 0.5)]
+        let hand = fist(at: SIMD3(0.05, -0.15, -0.42), forearm: SIMD3(0, 1, -1)), frame: Float = 1 / 90
+        let (gathered, ring) = PeripheralIndicatorRing.arrange(natural: natural, hand: hand, up: SIMD3(0, 1, 0))
+        let line = ring.points(720).map { simd_normalize($0) }
+        var animator = PeripheralIndicatorAnimator()
+        for _ in 0..<180 { animator.step(toward: natural, deltaTime: frame) }
+        let outside = animator.items.mapValues(\.drawnAngles)
+        for item in natural { XCTAssertGreaterThan(abs(outside[item.agentID]!.x), abs(item.angles.x) + 2 * .pi / 180) }
+
+        for (targets, isGathered) in [(gathered, true), (natural, false)] {
+            for step in 0..<180 {
+                let before = animator.items
+                animator.step(toward: targets, isGathered: isGathered, deltaTime: frame)
+                for (name, item) in animator.items {
+                    XCTAssertLessThan(simd_distance(item.drawnAngles, before[name]!.drawnAngles), 4 * .pi / 180, "\(name) jumped at \(step)")
+                }
+            }
+            for (name, item) in animator.items {
+                if isGathered {
+                    let seen = HeadSpace.point(at: item.drawnAngles, distance: 1)
+                    let off = try XCTUnwrap(line.map { simd_distance($0, seen) }.min())
+                    XCTAssertLessThan(off, 0.5 * .pi / 180, "\(name) is not on the ring")
+                } else {
+                    XCTAssertLessThan(simd_distance(item.drawnAngles, outside[name]!), 0.01 * .pi / 180, name)
                 }
             }
         }
