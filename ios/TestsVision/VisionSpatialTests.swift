@@ -1221,13 +1221,14 @@ final class VisionSpatialTests: XCTestCase {
         var target = from
         target.center.x += 0.1
         target.normal = -target.normal
-        var animator = PeripheralIndicatorAnimator(), flag = naturalTarget("r", .right, elevation: 0)
+        var animator = PeripheralIndicatorAnimator()
+        let flag = naturalTarget("r", .right, elevation: 0)
         for _ in 0..<600 { animator.step(toward: [flag], deltaTime: 1.0 / 90) }
         let start = flag.angles.y
-        flag.angles.y += 0.1
+        let moved = PeripheralIndicatorTarget(agentID: "r", side: .right, angles: flag.angles + SIMD2(0, 0.1), opacity: flag.opacity)
         for frame in 0..<90 {
             drawn.step(toward: target, motion: &motion, stiffness: animator.stiffness, deltaTime: 1.0 / 90)
-            animator.step(toward: [flag], deltaTime: 1.0 / 90)
+            animator.step(toward: [moved], deltaTime: 1.0 / 90)
             XCTAssertEqual(drawn.center.x - from.center.x, animator.items["r"]!.angles.y - start, accuracy: 1e-4, "\(frame)")
             // The same plane, whichever way it is said to face.
             XCTAssertGreaterThan(simd_dot(drawn.normal, from.normal), 0.9999)
