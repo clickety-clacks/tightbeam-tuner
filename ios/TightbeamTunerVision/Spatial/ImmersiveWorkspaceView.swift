@@ -667,8 +667,7 @@ struct ImmersiveWorkspaceView: View {
         }
         #if DEBUG
         rig.uiTestGatherArm.report(
-            deltaTime: deltaTime, head: head, ring: rig.gatherRingPlacement,
-            lineOpacity: rig.gatherRing.entity.components[OpacityComponent.self]?.opacity ?? 0,
+            deltaTime: deltaTime, head: head, ring: rig.gatherRing.middles(), lineOpacity: rig.gatherRing.lineOpacity,
             flags: rig.indicatorEntities.mapValues { ($0.entity, $0.model) }
         )
         #endif

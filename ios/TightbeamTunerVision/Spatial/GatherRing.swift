@@ -103,7 +103,8 @@ extension HandJointSample {
 ///
 /// Each indicator is raised off the circle, straight toward the head, until all of the line that
 /// passes it is behind it for the left and the right eye. The line then runs beneath every
-/// indicator, from any side, in real 3D.
+/// indicator, from any side, in real 3D. So is each whole piece the line is drawn in, where any of
+/// it passes the indicator, which is what has it drawn first.
 extension PeripheralIndicatorRing {
     /// The least the ring is seen open by: the sine of the angle between its plane and the line of sight.
     private static let leastOpenness = sin(18 * Float.pi / 180)
@@ -113,7 +114,7 @@ extension PeripheralIndicatorRing {
     /// along it with the least movement of the hand.
     private static let endAngle = 0.5 * Float.pi / 180
     /// Points round the ring its line is followed by, where the indicators go and where they are raised.
-    private static let linePoints = 96, finePoints = 240
+    private static let linePoints = 96, finePoints = 2 * GatherRingEntity.pieceCount
     /// Half the space between the eyes, in meters.
     static let eyeOffset: Float = 0.032
     /// Each eye, in the head's space.
@@ -301,17 +302,19 @@ private struct SeenPanel {
     }
 
     /// The furthest away it can be, up to `furthest`, for no point of `line`, `stroke` thick, to be
-    /// in front of it from any of `eyes`.
+    /// in front of it from any of `eyes`, nor the points beside one that it covers. `line` is closed.
     func distance(inFrontOf line: [SIMD3<Float>], stroke: Float, from eyes: [SIMD3<Float>], atMost furthest: Float) -> Float {
         // One over the distance: where an eye sees a point on the panel is in proportion to it.
         var closeness = 1 / furthest
+        let depths = line.map { simd_dot($0, direction) }
         for eye in eyes {
             let eyeAhead = simd_dot(eye, direction)
             let eyeAside = SIMD2(simd_dot(eye, right), simd_dot(eye, above))
-            for point in line {
-                let ahead = simd_dot(point, direction)
+            for (index, point) in line.enumerated() {
+                let ahead = depths[index]
+                let least = min(ahead, depths[(index + 1) % line.count], depths[(index + line.count - 1) % line.count])
                 // Nearer than this point, it is in front of it.
-                let nearest = 1 / max(ahead - stroke, 0.01)
+                let nearest = 1 / max(least - stroke, 0.01)
                 guard ahead - eyeAhead > 0.01, nearest > closeness else { continue }
                 let aside = (SIMD2(simd_dot(point, right), simd_dot(point, above)) - eyeAside) / (ahead - eyeAhead)
                 let shift = eyeAside - aside * eyeAhead

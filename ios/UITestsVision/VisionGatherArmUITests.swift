@@ -49,7 +49,7 @@ final class VisionGatherArmUITests: XCTestCase {
 
     /// More windows out of view, so eight or more indicators share a side.
     func testManyIndicatorsOnASideGoRoundTheRing() throws {
-        let most = try checkDrawn([Self.poses[1], Self.poses[0]], agents: (2...20).map { "Ring Agent \($0)" })
+        let most = try checkDrawn([Self.poses[1], Self.poses[0]], agents: (2...26).map { "Ring Agent \($0)" })
         XCTAssertGreaterThanOrEqual(most, 8)
     }
 
@@ -156,6 +156,7 @@ final class VisionGatherArmUITests: XCTestCase {
         }
         let eyes = zip(["left", "right"], report.eyes.map(point)).map { (name: $0, place: $1) }
         XCTAssertEqual(simd_distance(eyes[0].place, eyes[1].place), 0.064, accuracy: 0.001, pose)
+        let head = eye
         for eye in eyes {
             XCTAssertFalse(line.contains { isCovered($0, from: eye.place) }, "\(pose): the arm covers the ring from the \(eye.name) eye")
         }
@@ -173,15 +174,20 @@ final class VisionGatherArmUITests: XCTestCase {
             let normal = simd_cross(right, up)
             for eye in eyes {
                 XCTAssertFalse((corners + [middle]).contains { isCovered($0, from: eye.place) }, "\(name) is covered by the arm from the \(eye.name) eye")
-                // Where the eye sees each bit of the line on the flag, if it is nearer than the flag.
-                let crossed = line.contains { place in
+                // The bits of the line the eye sees where the flag is, and how far behind it they are.
+                var isOver = false, isDrawnOver = false
+                for (index, place) in line.enumerated() {
                     let reach = simd_dot(middle - eye.place, normal) / simd_dot(place - eye.place, normal)
-                    guard reach > 1 else { return false }
                     let offset = eye.place + (place - eye.place) * reach - middle
-                    return abs(simd_dot(offset, right)) < simd_distance(corners[0], corners[1]) / 2
-                        && abs(simd_dot(offset, up)) < simd_distance(corners[0], corners[3]) / 2
+                    guard reach > 0, abs(simd_dot(offset, right)) < simd_distance(corners[0], corners[1]) / 2,
+                          abs(simd_dot(offset, up)) < simd_distance(corners[0], corners[3]) / 2 else { continue }
+                    isOver = isOver || reach > 1
+                    // See-through things are drawn the furthest first, going by the middle of each.
+                    let piece = ring[(index + 4) / 8 % ring.count]
+                    isDrawnOver = isDrawnOver || simd_distance(piece, head) < simd_distance(middle, head)
                 }
-                XCTAssertFalse(crossed, "The line is in front of \(name) from the \(eye.name) eye")
+                XCTAssertFalse(isOver, "The line is in front of \(name) from the \(eye.name) eye")
+                XCTAssertFalse(isDrawnOver, "The line is drawn over \(name) from the \(eye.name) eye")
             }
 
             let outline = corners.map(seen)
