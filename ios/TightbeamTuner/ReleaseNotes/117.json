@@ -1,0 +1,49 @@
+{
+  "version": "1.0",
+  "build": 117,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "hand.raised",
+      "title": "A larger list beside your raised palm",
+      "detail": "Recent agents are in larger type with more room between them, and the list sits nearer your fingertips. While it is up, everything else turns translucent, as it does when you close one fist.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "rectangle.dashed",
+      "title": "The list's border closes around it",
+      "detail": "As the list beside your palm appears, its border fades in while shrinking around the names. As the list goes, the border fades out while growing.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "list.bullet",
+      "title": "Calmer lists",
+      "detail": "Names in the palm list and the search matches have more space between them, and fly in, out and to new places at half the speed. Their sounds are longer to match.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Raise a palm toward your face. Is the list easy to read and reach, and does everything else fade back and return with it? Lower your hand halfway through and raise it again. Type in the search field and watch the matches. Are the rows slow enough, or too slow?",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only how two lists look and move on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
