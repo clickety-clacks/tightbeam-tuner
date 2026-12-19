@@ -538,8 +538,8 @@ final class VisionCoreTests: XCTestCase {
 
     /// How many times its usual size a chat page is drawn.
     private func shownZoom(_ page: WKWebView) -> Double {
-        page.superview?.layoutIfNeeded()
-        return page.transform.a
+        page.superview?.superview?.layoutIfNeeded()
+        return page.convert(CGRect(x: 0, y: 0, width: 100, height: 100), to: nil).width / 100
     }
 
     func testPageHoldsChatsOwnReadUntilTheChatIsUsed() async throws {

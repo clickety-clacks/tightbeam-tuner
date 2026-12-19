@@ -257,7 +257,15 @@ struct ChatWebView: UIViewControllerRepresentable {
         controller.addChild(pageController)
         pageController.view.frame = controller.view.bounds
         pageController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        #if os(visionOS)
+        // The holder enlarges a view around the page, not the page's own: UIKit stops passing
+        // `additionalSafeAreaInsets` on to a controller's view that is itself enlarged.
+        let enlarged = UIView(frame: holder.bounds)
+        enlarged.addSubview(pageController.view)
+        holder.addSubview(enlarged)
+        #else
         controller.view.addSubview(pageController.view)
+        #endif
         pageController.didMove(toParent: controller)
         return controller
     }
