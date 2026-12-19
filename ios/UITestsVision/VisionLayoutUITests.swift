@@ -369,7 +369,7 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertEqual(start.windows["s_uitest"]![1], eye[1] + 0.05, accuracy: 0.002, "nothing moves until the fists do")
 
         func height(_ row: Set<String>, _ place: Places.Place) -> Double {
-            row.reduce(0) { $0 + place.windows[$1]![1] } / Double(row.count) - place.eye[1]
+            row.reduce(0) { $0 + place.windows[$1]![1] } / Double(row.count) - eye[1]
         }
         /// Makes a move, checks that all the rows rose or sank as one and came to rest with `row` at
         /// head height, and returns how far from there it was before, at most and at the end.
