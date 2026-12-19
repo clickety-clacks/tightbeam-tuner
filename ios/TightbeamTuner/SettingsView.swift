@@ -7,7 +7,7 @@ struct SettingsView: View {
     @State private var connectionError: String?
     /// A new device is asked only for the Chat server, unless that doesn't say the rest.
     @State private var asksForAll = false
-    @State private var connecting = false
+    @State private var connecting: Task<Void, Never>?
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("maxRecents") private var maxRecents = 10
 
@@ -43,14 +43,16 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if store.connection.isComplete {
-                        Button("Cancel") { showing = false }
+                        Button("Cancel") {
+                            connecting?.cancel()
+                            showing = false
+                        }
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(connecting ? "Connecting…" : "Save and connect") {
-                        connecting = true
+                    Button(connecting == nil ? "Save and connect" : "Connecting…") {
                         connectionError = nil
-                        Task {
+                        connecting = Task {
                             do {
                                 try await store.connect(to: draft)
                                 showing = false
@@ -58,10 +60,10 @@ struct SettingsView: View {
                                 if error as? ChatServerError == .incomplete { asksForAll = true }
                                 connectionError = error.localizedDescription
                             }
-                            connecting = false
+                            connecting = nil
                         }
                     }
-                    .disabled(draft.origin(draft.chatServer) == nil || connecting)
+                    .disabled(draft.origin(draft.chatServer) == nil || connecting != nil)
                 }
             }
             .onAppear {

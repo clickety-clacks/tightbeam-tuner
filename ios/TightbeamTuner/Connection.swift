@@ -145,6 +145,7 @@ final class TunerStore {
         }
         guard let asked = new.server else { throw ChatServerError.incomplete }
         _ = try await asked.data(.roster)
+        try Task.checkCancellation()
         save(new)
         await refresh()
     }
