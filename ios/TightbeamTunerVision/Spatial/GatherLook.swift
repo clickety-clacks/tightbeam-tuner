@@ -83,6 +83,20 @@ final class GatherRingEntity {
         entity.isEnabled = true
     }
 
+    /// The line as drawn, in world space. Nil while it is not drawn.
+    var line: GatherBadgeClearance.Line? {
+        guard entity.isEnabled, let meshThickness else { return nil }
+        let toWorld = entity.transformMatrix(relativeTo: nil)
+        return GatherBadgeClearance.Line(
+            points: (0..<24).map { step in
+                let angle = 2 * Float.pi * Float(step) / 24
+                let point = toWorld * SIMD4(cos(angle), sin(angle), 0, 1)
+                return SIMD3(point.x, point.y, point.z)
+            },
+            halfWidth: meshThickness / 2 * entity.scale(relativeTo: nil).x
+        )
+    }
+
     /// A circle of radius one facing +Z, round in section so it is as wide seen from any side.
     static func circleMesh(thickness: Float) -> MeshResource? {
         let segments = 160, sides = 8

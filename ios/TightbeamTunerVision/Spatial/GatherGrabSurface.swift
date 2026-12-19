@@ -15,21 +15,27 @@ final class GatherGrabSurface {
     /// How far the surface stands in front of what it covers: only just, so an indicator in front of
     /// the window always takes its own pinch.
     private static let front: Float = 0.002
+    /// How far the hand moves before the window goes with it, in meters, so a pinch that only
+    /// misses an indicator does nothing to the window behind it.
+    static let pickUpDistance: Float = 0.01
+    private static let namePrefix = "gather-grab-"
 
     private let window = Entity()
     private let badge = Entity()
     private var coveredWindow: (size: SIMD2<Float>, title: (lower: SIMD2<Float>, upper: SIMD2<Float>))?
-    private var coveredBadge: BoundingBox?
+    private var coveredBadge: SIMD2<Float>?
 
     init(agentID: String, container: Entity) {
-        for (entity, name) in [(window, "gather-grab-window-"), (badge, "gather-grab-badge-")] {
-            entity.name = name + agentID
+        for (entity, name) in [(window, "window-"), (badge, "badge-")] {
+            entity.name = Self.namePrefix + name + agentID
             entity.isEnabled = false
             entity.components.set(InputTargetComponent(allowedInputTypes: .all))
             entity.components.set(SpatialDragTargetComponent(role: .chatWindow(agentID: agentID)))
             container.addChild(entity)
         }
     }
+
+    static func isSurface(_ entity: Entity) -> Bool { entity.name.hasPrefix(namePrefix) }
 
     /// Covers a window of `size` meters, its `title`, which floats `titleFront` in front of it, and,
     /// when it is shown, its name badge during a gather, and uncovers them after it. While the
@@ -40,7 +46,7 @@ final class GatherGrabSurface {
         size: SIMD2<Float>,
         title: (lower: SIMD2<Float>, upper: SIMD2<Float>),
         titleFront: Float,
-        badge shownBadge: Entity?
+        badge shownBadge: (entity: Entity, size: SIMD2<Float>)?
     ) {
         guard !isDragged else { return }
         window.isEnabled = isGathering
@@ -54,15 +60,14 @@ final class GatherGrabSurface {
             ]))
             coveredWindow = (size, title)
         }
-        // A badge has no size until it has been drawn.
-        if let shownBadge, let bounds = shownBadge.components[ViewAttachmentComponent.self]?.bounds, !bounds.isEmpty {
-            if coveredBadge != bounds {
+        if let shownBadge {
+            if coveredBadge != shownBadge.size {
                 badge.components.set(CollisionComponent(shapes: [
-                    Self.box(SIMD2(bounds.min.x, bounds.min.y), SIMD2(bounds.max.x, bounds.max.y), front: Self.front)
+                    Self.box(-shownBadge.size / 2, shownBadge.size / 2, front: Self.front)
                 ]))
-                coveredBadge = bounds
+                coveredBadge = shownBadge.size
             }
-            badge.setTransformMatrix(shownBadge.transformMatrix(relativeTo: nil), relativeTo: nil)
+            badge.setTransformMatrix(shownBadge.entity.transformMatrix(relativeTo: nil), relativeTo: nil)
         }
     }
 
