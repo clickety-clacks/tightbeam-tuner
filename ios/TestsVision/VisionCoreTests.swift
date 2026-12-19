@@ -196,8 +196,7 @@ final class VisionCoreTests: XCTestCase {
         let model = VisionAppModel(store: store, repliedFeed: RepliedFeed(defaults: defaults), defaults: defaults)
 
         // Choosing chats outside Immersive floats nothing.
-        store.selectedID = agentA.id
-        model.showSelectedChat()
+        model.chooseChat(agentA.id)
         XCTAssertTrue(model.openWindowKeys.isEmpty)
         XCTAssertFalse(model.takeWindowReturn(from: model.immersiveVisit), "No visit to come back from")
 
@@ -441,9 +440,21 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertTrue(model.browserPage(for: second) === shown)
 
         // Choosing a chat takes the right side back; the page stays in Immersive.
-        store.selectedID = agent.id
-        model.showSelectedChat()
+        // The choice also puts the agent first in Recent and reads its reply.
+        let other = try decodeAgent(id: "agent:b", name: "Agent B")
+        store.agents.append(other)
+        store.select(other)
+        store.selectedID = nil
+        let prompt = try decodeMessage(#"{"seq":9,"sessionKey":"agent:a","role":"user","clientMessageId":"p1"}"#)
+        let reply = try decodeMessage(#"{"seq":10,"sessionKey":"agent:a","role":"assistant","turnIncludesHuman":true}"#)
+        model.repliedFeed.apply(.message(prompt), userID: "tester")
+        model.repliedFeed.apply(.message(reply), userID: "tester")
+        XCTAssertTrue(model.repliedFeed.state.hasUnreadReply(agent.id))
+        model.chooseChat(agent.id)
         XCTAssertNil(model.shownPage)
+        XCTAssertEqual(store.selectedID, agent.id)
+        XCTAssertEqual(store.recentIDs, [agent.id, other.id])
+        XCTAssertFalse(model.repliedFeed.state.hasUnreadReply(agent.id))
         XCTAssertTrue(model.browserPage(for: second) === shown)
         model.closeBrowser(second.windowKey)
         XCTAssertTrue(model.openBrowsers.isEmpty)

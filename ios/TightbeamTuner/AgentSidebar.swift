@@ -158,6 +158,8 @@ struct AgentSidebar: View {
     let isRegularWidthIPad: Bool
     /// Vision Pro only: the web pages offered as the filter field is typed in.
     let address: SidebarAddress?
+    /// Vision Pro only: takes the chosen agent in place of the store.
+    let selection: Binding<String?>?
     @State private var collapsed: Set<String> = []
     @State private var showingRosterError = false
     @State private var keyboardBottomOverlap: CGFloat = 0
@@ -169,7 +171,7 @@ struct AgentSidebar: View {
 
     init(store: TunerStore, repliedFeed: RepliedFeed, openRepliedAgent: @escaping (String) -> Void,
          query: Binding<String>, selectedArchetypes: Binding<Set<String>>, isRegularWidthIPad: Bool,
-         address: SidebarAddress? = nil) {
+         address: SidebarAddress? = nil, selection: Binding<String?>? = nil) {
         self.store = store
         self.repliedFeed = repliedFeed
         self.openRepliedAgent = openRepliedAgent
@@ -177,6 +179,7 @@ struct AgentSidebar: View {
         _selectedArchetypes = selectedArchetypes
         self.isRegularWidthIPad = isRegularWidthIPad
         self.address = address
+        self.selection = selection
     }
 
     private var words: [String] {
@@ -243,7 +246,7 @@ struct AgentSidebar: View {
     }
 
     var body: some View {
-        List(selection: $store.selectedID) {
+        List(selection: selection ?? $store.selectedID) {
 #if os(visionOS)
             // The toolbar has no room for it on visionOS, and would hide it in a menu.
             if store.error != nil {
