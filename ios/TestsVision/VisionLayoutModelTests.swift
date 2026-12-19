@@ -412,7 +412,7 @@ final class VisionLayoutModelTests: XCTestCase {
         settle(controller, head: head)
         XCTAssertNotNil(controller.peeks["b"])
         XCTAssertTrue(controller.beginCarry(
-            agentID: "b", flagSize: CGSize(width: 0.12, height: 0.03), pointsLeft: true, grabOffset: .zero, hand: SIMD3(0.3, 1.2, -0.5)
+            agentID: "b", flagSize: CGSize(width: 0.12, height: 0.03), grabOffset: .zero, hand: SIMD3(0.3, 1.2, -0.5)
         ))
         settle(controller, seconds: 0.5, head: head)
         controller.cancelCarry(agentID: "b")

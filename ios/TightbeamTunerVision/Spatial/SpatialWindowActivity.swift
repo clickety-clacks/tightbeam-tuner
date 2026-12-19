@@ -77,7 +77,6 @@ struct SpatialWindowCarry: Equatable, Sendable {
     var morph = IndicatorWindowMorph()
     /// The indicator's flag measured in the space, so the window starts exactly as large.
     let flagSize: CGSize
-    let pointsLeft: Bool
     /// The window as it was before it was picked up, to put back if the pinch is cancelled.
     let original: SpatialWindowPose
     /// From the window's center to the pinch, in the space, as it was picked up.

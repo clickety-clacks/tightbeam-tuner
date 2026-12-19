@@ -141,7 +141,7 @@ final class VisionWindowStateTests: XCTestCase {
     private func pickUp(_ controller: SpatialTurntableController, _ agentID: String, head: simd_float4x4) throws {
         let start = try world(controller, agentID)
         XCTAssertTrue(controller.beginCarry(
-            agentID: agentID, flagSize: CGSize(width: 0.12, height: 0.03), pointsLeft: true,
+            agentID: agentID, flagSize: CGSize(width: 0.12, height: 0.03),
             grabOffset: .zero, hand: start
         ))
         // The hand brings it round in front.
@@ -418,7 +418,7 @@ final class VisionWindowStateTests: XCTestCase {
             case 6:
                 if pinching == nil, !grabbing, let id = any(), let window = controller.window(for: id) {
                     let began = controller.beginCarry(
-                        agentID: id, flagSize: CGSize(width: 0.1, height: 0.03), pointsLeft: Bool.random(using: &rng),
+                        agentID: id, flagSize: CGSize(width: 0.1, height: 0.03),
                         grabOffset: .zero, hand: controller.worldPosition(for: window)
                     )
                     if began { pinching = id }

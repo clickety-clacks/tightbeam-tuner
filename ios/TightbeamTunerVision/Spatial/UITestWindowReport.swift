@@ -6,7 +6,9 @@ import simd
 /// tests. Launched with `TUNER_UITEST_WINDOW_REPORT` set to an address, the space requests that
 /// address once a second, or as often as `TUNER_UITEST_WINDOW_REPORT_EVERY` says, with every open
 /// window's center and size, by window key; where the windows are drawn; the rows they are in, lowest
-/// first; whether the turntable moves; and the eye and which way it faces (its azimuth).
+/// first; whether the turntable moves; the eye and which way it faces (its azimuth); where the agent
+/// bar's field is; and for each off-screen indicator its center, where its point grows from, the
+/// point's tip, and the lower left and upper right corners of its body.
 struct UITestWindowReport {
     static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_REPORT"].flatMap(URL.init(string:))
     private static let interval = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_REPORT_EVERY"].flatMap(Float.init) ?? 1
@@ -15,7 +17,8 @@ struct UITestWindowReport {
 
     @MainActor
     mutating func step(
-        deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4, size: (String) -> CGSize
+        deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4,
+        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
@@ -30,9 +33,23 @@ struct UITestWindowReport {
         }
         let eye = SpatialTurntableController.eyePoint(from: head)
         let facing = SpatialTurntableController.headForwardAzimuth(from: head)
+        let field = HeadSpace.leveled(head) * SIMD4(bar, 1)
+        var indicatorPlaces: [String: [Double]] = [:]
+        for (key, item) in turntable.indicators.items where item.opacity > 0.5 {
+            guard let model = indicators[key], model.viewSize.width > 0, let pose = turntable.indicators.worldPose(of: key) else { continue }
+            let half = SIMD2(Float(model.viewSize.width), Float(model.viewSize.height)) / 2 - Float(IndicatorPoint.length)
+            let point = IndicatorPoint(toward: model.direction, body: RoundedBox(half: half, radius: min(half.x, half.y)))
+            let scale = item.distance / PeripheralIndicatorLayout.distance / ImmersiveSpotlightHUD.pointsPerMeter
+            indicatorPlaces[key] = [.zero, SIMD2(point.root.x, -point.root.y), SIMD2(point.tip.x, -point.tip.y), -half, half].flatMap { point -> [Double] in
+                let place = pose.position + pose.orientation.act(SIMD3(point * scale, 0))
+                return [Double(place.x), Double(place.y), Double(place.z)]
+            }
+        }
         let values = [
             "windows": report { turntable.worldPosition(for: $0) },
             "drawn": report { turntable.worldPosition(for: turntable.drawnWindow($0)) },
+            "indicators": indicatorPlaces,
+            "bar": ["bar": [Double(field.x), Double(field.y), Double(field.z)]],
             "eye": ["eye": [Double(eye.x), Double(eye.y), Double(eye.z), Double(facing)]],
         ]
         var items = values.compactMapValues { try? JSONEncoder().encode($0) }.map {

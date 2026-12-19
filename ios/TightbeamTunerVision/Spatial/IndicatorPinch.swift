@@ -8,12 +8,12 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
 
     @GestureState private var isPinching = false
     @State private var pinchEnded = false
-    @State private var flagSize: CGSize = .zero
+    @State private var viewSize: CGSize = .zero
 
     private func fromCenter(_ point: Point3D) -> SIMD3<Float> {
         SIMD3(
-            Float(point.x - flagSize.width / 2),
-            Float(point.y - flagSize.height / 2),
+            Float(point.x - viewSize.width / 2),
+            Float(point.y - viewSize.height / 2),
             Float(point.z)
         )
     }
@@ -23,19 +23,19 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
             .updating($isPinching) { _, pinching, _ in pinching = true }
             .onChanged { value in
                 pinchEnded = false
-                onPinch(.changed(location: fromCenter(value.location3D), flagSize: flagSize))
+                onPinch(.changed(location: fromCenter(value.location3D), flagSize: viewSize))
             }
             .onEnded { value in
                 pinchEnded = true
-                onPinch(.ended(location: fromCenter(value.location3D), flagSize: flagSize))
+                onPinch(.ended(location: fromCenter(value.location3D), flagSize: viewSize))
             }
     }
 
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGSize.self) { $0.size } action: {
-                flagSize = $0
-                indicator.flagSize = $0
+                viewSize = $0
+                indicator.viewSize = $0
             }
             .contentShape(outline)
             .contentShape(.hoverEffect, outline)
@@ -58,16 +58,17 @@ extension View {
         modifier(IndicatorPinchModifier(outline: outline, indicator: indicator, onPinch: onPinch))
     }
 
+    /// `direction` is the way to the window, +X right and +Y up.
     func indicatorAccessibility(
         name: String,
-        side: PeripheralEdgeSide,
+        direction: SIMD2<Float>,
         hint: String,
         onTap: @escaping () -> Void
     ) -> some View {
         accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onTap() }
-            .accessibilityLabel("\(name), off-screen \(side.rawValue)")
+            .accessibilityLabel("\(name), off-screen \(IndicatorPoint.name(of: direction))")
             .accessibilityHint(hint)
     }
 }

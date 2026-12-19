@@ -1,10 +1,11 @@
 import SwiftUI
 import WebKit
 
-/// One web page on the right of the window outside the Immersive Space: back, forward, reload and
-/// the page address in the toolbar, and the page below.
+/// One web page on the right of the window outside the Immersive Space: close, back, forward, reload
+/// and the page address in the toolbar, and the page below.
 struct BrowserWindowView: View {
     let page: BrowserPage
+    let onClose: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -12,6 +13,7 @@ struct BrowserWindowView: View {
                 .ignoresSafeArea(.container, edges: .bottom)
                 .toolbar {
                     ToolbarItemGroup(placement: .topBarLeading) {
+                        Button("Close Page", systemImage: "xmark", action: onClose)
                         BrowserBackButton(page: page)
                         BrowserForwardButton(page: page)
                     }
@@ -254,6 +256,8 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var zoom = 1.0
     /// The icon of the site the page is on, once found.
     private(set) var siteIcon: UIImage?
+    /// The icon as a small PNG, to keep across launches.
+    private(set) var siteIconData: Data?
     /// A window the page opened with script, such as a site's sign-in pop-up, shown over the page
     /// until it closes itself or is closed.
     private(set) var popup: BrowserPage?
@@ -268,7 +272,8 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     var siteName: String { BrowserSite.name(of: url) ?? title ?? "Browser" }
 
     /// A page in a window of its own, loading `url`.
-    convenience init(url: URL, zoom: Double = 1, history: BrowserHistory?) {
+    /// `title` and `siteIconData` stand in until the page has loaded.
+    convenience init(url: URL, zoom: Double = 1, title: String? = nil, siteIconData: Data? = nil, history: BrowserHistory?) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         let interaction = InteractionHandler()
@@ -278,6 +283,9 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         ))
         self.init(configuration: configuration, url: url, history: history)
         self.zoom = zoom
+        self.title = title
+        self.siteIconData = siteIconData
+        siteIcon = siteIconData.flatMap(UIImage.init(data:))
         interaction.page = self
         BrowserCookies.afterRestore { [weak self] in
             self?.webView.load(URLRequest(url: url))
@@ -351,6 +359,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         if newURL.host() != url?.host() {
             iconSearch?.cancel()
             siteIcon = nil
+            siteIconData = nil
         }
         url = newURL
     }
@@ -363,6 +372,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
             let icon = await BrowserSite.icon(at: addresses)
             guard !Task.isCancelled, let icon else { return }
             self?.siteIcon = icon
+            self?.siteIconData = icon.preparingThumbnail(of: CGSize(width: 64, height: 64))?.pngData()
         }
     }
 

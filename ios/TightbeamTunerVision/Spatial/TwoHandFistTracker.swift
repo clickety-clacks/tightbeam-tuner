@@ -311,6 +311,10 @@ final class SpatialTrackingCoordinator {
     /// Invoked as the two-fist grab begins, moves, and ends.
     var onTwoHandGrab: ((TwoHandGrabEvent) -> Void)?
 
+    #if DEBUG
+    @ObservationIgnored var uiTestHeadTurn = UITestHeadTurn()
+    #endif
+
     private var gestureMachine = TwoHandTurntableGesture()
     private(set) var latestLeftHand: HandJointSample?
     private(set) var latestRightHand: HandJointSample?
@@ -436,6 +440,9 @@ final class SpatialTrackingCoordinator {
            deviceAnchor.isTracked {
             // Without a fresh pose, the last good one stays.
             headTransform = deviceAnchor.originFromAnchorTransform
+            #if DEBUG
+            headTransform = uiTestHeadTurn.turned(headTransform)
+            #endif
             hasHeadPose = true
         }
         #endif

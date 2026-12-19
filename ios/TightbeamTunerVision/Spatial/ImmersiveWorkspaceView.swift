@@ -32,7 +32,8 @@ private final class ImmersiveChatPanelState {
     /// (`IndicatorWindowMorph`): `1` when it is simply a window.
     var morph: Float = 1
     var morphFlagSize: CGSize = .zero
-    var morphPointsLeft = false
+    /// The way the indicator's point goes, as the window comes out of it and goes back in.
+    var morphDirection = SIMD2<Float>(1, 0)
 
     init(size: CGSize) {
         self.size = size
@@ -315,6 +316,8 @@ struct ImmersiveWorkspaceView: View {
     private func setupScene(in content: RealityViewContent) {
         #if DEBUG
         UITestZoomKeys.indicatorTaps = [:]
+        // Turns round the user while a UI test turns the head.
+        let content = UITestHeadTurn.Room(content: content)
         #endif
         content.add(rig.turntableRoot)
 
@@ -410,10 +413,14 @@ struct ImmersiveWorkspaceView: View {
     private func handleFrameUpdate(deltaTime: Float) {
         #if DEBUG
         if rig.hasArrangedWindows {
+            trackingCoordinator.uiTestHeadTurn.step(deltaTime: deltaTime)
             rig.uiTestArmList.step(deltaTime: deltaTime, tracking: trackingCoordinator, on: rig.gatherBadgeRoot)
             rig.uiTestGatherDrag.holdHands(tracking: trackingCoordinator)
             rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
-            rig.uiTestReport.step(deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform) {
+            rig.uiTestReport.step(
+                deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
+                bar: shownSpotlightHUDOffset, indicators: rig.indicatorEntities.mapValues(\.model)
+            ) {
                 rig.chatPanelStates[$0]?.size ?? .zero
             }
             rig.uiTestControls.step(deltaTime: deltaTime) {
@@ -641,6 +648,11 @@ struct ImmersiveWorkspaceView: View {
             lower: Self.spotlightPanelExtents.lower,
             upper: Self.spotlightPanelExtents.upper
         )
+        // The bar as the indicators keep clear of it at the edge of view: its field with the matches above
+        // it and its grab handle below.
+        var agentBar = agentList
+        agentBar.lower.y -= Float(ImmersiveSpotlightHUD.handleGap) / ImmersiveSpotlightHUD.pointsPerMeter
+        agentBar.upper.y = max(agentBar.upper.y, rig.searchListDrop.listReach)
         var windows: [PeripheralWindowInput] = []
         // What could cover a gathered indicator, where it is drawn.
         var drawn = [CoveringPanel(panel: agentList)]
@@ -698,7 +710,7 @@ struct ImmersiveWorkspaceView: View {
             head: leveledHead,
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
             windows: windows,
-            agentList: agentList,
+            agentList: agentBar,
             flags: flags,
             fist: palm,
             panels: drawn
@@ -735,7 +747,8 @@ struct ImmersiveWorkspaceView: View {
         updateIndicatorOpacityOverrides(targets: Array(indicators.targets.values), deltaTime: deltaTime)
         for (agentID, item) in indicators.items {
             let indicator = rig.indicatorEntities[agentID] ?? makeIndicatorEntity(for: agentID, side: item.side)
-            if indicator.model.side != item.side { indicator.model.side = item.side }
+            indicator.model.side = item.side
+            if let direction = indicators.pointDirection(of: agentID) { indicator.model.point(toward: direction) }
             let position = HeadSpace.point(at: item.drawnAngles, distance: item.distance)
             indicator.entity.position = position
             // Nearer in a fisting ring, and smaller in proportion, so it looks the same size.
@@ -945,9 +958,9 @@ struct ImmersiveWorkspaceView: View {
     /// The flags and tabs in sight, where they are drawn.
     private var drawnFlags: [String: GatherBadgeClearance.Quad] {
         rig.indicatorEntities.compactMapValues { indicator in
-            let size = indicator.model.flagSize
-            guard size.width > 0, (indicator.entity.components[OpacityComponent.self]?.opacity ?? 1) > 0 else { return nil }
-            return GatherBadgeClearance.Quad(indicator.entity, size: size)
+            guard let outline = indicator.model.outline,
+                  (indicator.entity.components[OpacityComponent.self]?.opacity ?? 1) > 0 else { return nil }
+            return GatherBadgeClearance.Quad(indicator.entity, rect: outline)
         }
     }
 
@@ -1083,16 +1096,14 @@ struct ImmersiveWorkspaceView: View {
         // The indicator's flag measured in the space, so the window starts exactly as large.
         let scale = indicator.scale(relativeTo: nil).x
         let flagSize = CGSize(width: pinch.flagSize.width * CGFloat(scale), height: pinch.flagSize.height * CGFloat(scale))
-        let pointsLeft = rig.indicatorEntities[agentID]?.model.side == .left
         guard turntableController.beginCarry(
             agentID: agentID,
             flagSize: flagSize,
-            pointsLeft: pointsLeft,
             grabOffset: hand - center,
             hand: hand
         ) else { return }
         state.morphFlagSize = pinch.flagSize
-        state.morphPointsLeft = pointsLeft
+        if let direction = rig.indicatorEntities[agentID]?.model.direction { state.morphDirection = direction }
         state.morph = 0
         rig.indicatorOpacityOverride[agentID] = 0
         model.recordWindowInteraction(for: agentID)
@@ -1117,6 +1128,9 @@ struct ImmersiveWorkspaceView: View {
     /// place, size and turn.
     private func applyCarryLook(_ carry: SpatialWindowCarry, to entity: Entity, agentID: String) {
         rig.chatPanelStates[agentID]?.morph = carry.morph.progress
+        if let direction = rig.indicatorEntities[agentID]?.model.direction, rig.chatPanelStates[agentID]?.morphDirection != direction {
+            rig.chatPanelStates[agentID]?.morphDirection = direction
+        }
         setChromeOpacity(IndicatorWindowMorph.chromeOpacity(carry.morph.progress), in: entity, agentID: agentID)
     }
 
@@ -1693,7 +1707,7 @@ private struct ImmersiveChatPanelAttachment: View {
                 progress: state.morph,
                 flagSize: state.morphFlagSize,
                 windowSize: state.size,
-                pointsLeft: state.morphPointsLeft,
+                direction: state.morphDirection,
                 name: model.displayName(for: agentID),
                 accent: PeripheralIndicatorBubble.accentColor(for: model.flameState(for: agentID)),
                 cornerRadius: cornerRadius,
@@ -1766,7 +1780,9 @@ private struct ImmersiveBrowserPanelAttachment: View {
             windowSize: state.size,
             isMorphing: state.morph < 1,
             outline: { scale in
-                BrowserTabShape(progress: CGFloat(state.morph), scale: scale, cornerRadius: cornerRadius)
+                BrowserTabShape(
+                    direction: state.morphDirection, progress: CGFloat(state.morph), scale: scale, cornerRadius: cornerRadius
+                )
             },
             look: { shape, scale in
                 BrowserTabBackground(page: page, shape: shape)
@@ -1813,7 +1829,7 @@ private struct ImmersiveSettingsPanel: View {
             progress: state.morph,
             flagSize: state.morphFlagSize,
             windowSize: state.size,
-            pointsLeft: state.morphPointsLeft,
+            direction: state.morphDirection,
             name: model.displayName(for: VisionAppModel.settingsWindowKey),
             accent: PeripheralIndicatorBubble.accentColor(for: .none),
             cornerRadius: cornerRadius,

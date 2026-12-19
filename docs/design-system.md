@@ -160,6 +160,8 @@ The states and token roles below describe the target appearance. Platform contro
 
 **Recent rows.** A row contains the agent name, archetype caption, and clock symbol. Selecting it opens Chat and updates recency. A trailing swipe reveals the destructive remove action; it is not a full-swipe action. Use the native destructive treatment and preserve the system swipe gesture. States are ordinary, selected, swiped, and removed. Settings controls the visible count from Off to 50, with 10 as the default.
 
+**Web page rows (Vision Pro).** A Web Pages section between Recent and Agents, present only while a page is open in the window, has one row per page: the site's icon, or the first letter of its domain, and the page's title. Selecting a row shows the page; a trailing swipe reveals the destructive close action, as in Recent. States are ordinary, selected, swiped, and closed.
+
 **Agent tree rows.** The hierarchical list uses DisclosureGroup and NavigationLink. Parents start expanded; branches can collapse. A name match shows its ancestors as subdued context, with branches expanded while filtering so matches remain reachable. Use Body for names, Secondary text for context-only names, Caption for the harness maker's template logo and the archetype, model and effort, and the native selected-row background. States are ordinary, selected, expanded/collapsed, filtered-context, and focused.
 
 **Archetype filter menu.** The “Filter archetypes” toolbar menu contains a Toggle for each available archetype. Preserve system menu presentation, checkmarks, keyboard/VoiceOver behavior, and visibility while search is active. Use system selection with the theme’s Sage accent. States are menu closed/open and each option checked/unchecked.

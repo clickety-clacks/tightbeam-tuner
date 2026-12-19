@@ -1,4 +1,5 @@
 import XCTest
+import simd
 
 /// The Immersive Space's layout in the running app: a page's window opens in front, popping in as
 /// the window it covers moves aside; two fists turn the turntable; and the page is dragged over a
@@ -38,6 +39,11 @@ final class VisionLayoutUITests: XCTestCase {
             var isMoving: Bool
             /// In seconds, on the app's clock.
             var time: Double
+            /// The middle of the agent bar's field.
+            var bar: [Double]
+            /// Each indicator in sight: its center, where its point grows from, the point's tip, and the
+            /// lower left and upper right corners of its body.
+            var indicators: [String: [Double]]
         }
 
         private let lock = NSLock()
@@ -52,7 +58,10 @@ final class VisionLayoutUITests: XCTestCase {
             let rows = (query["rows"] ?? "").split(separator: ",").map { Set($0.split(separator: " ").map(String.init)) }
             let time = query["time"].flatMap(Double.init) ?? 0
             lock.withLock {
-                places.append(Place(windows: windows, drawn: drawn, eye: eye, rows: rows, isMoving: query["moving"] == "true", time: time))
+                places.append(Place(
+                    windows: windows, drawn: drawn, eye: eye, rows: rows, isMoving: query["moving"] == "true", time: time,
+                    bar: read("bar")?["bar"] ?? [], indicators: read("indicators") ?? [:]
+                ))
                 places.sort { $0.time < $1.time }
             }
         }
@@ -253,7 +262,10 @@ final class VisionLayoutUITests: XCTestCase {
 
     /// Opens Immersive with windows left at these places around `eye` in an earlier visit, or, with
     /// none, as it was when it quit.
-    private func launchTileRow(chats: [Left]?, names: [String] = [], pages: [Left] = [], around eye: [Double], every interval: Double = 1) {
+    private func launchTileRow(
+        chats: [Left]?, names: [String] = [], pages: [Left] = [], around eye: [Double], every interval: Double = 1,
+        environment: [String: String] = [:]
+    ) {
         app?.terminate()
         places.reset()
         buttons.reset()
@@ -262,6 +274,7 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_WINDOW_REPORT"] = server.url("/windows").absoluteString
         app.launchEnvironment["TUNER_UITEST_WINDOW_REPORT_EVERY"] = "\(interval)"
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        app.launchEnvironment.merge(environment) { $1 }
         guard let chats else {
             app.launchArguments += UITestChat.seededDefaults(reopening: true)
             app.launch()
@@ -521,6 +534,131 @@ final class VisionLayoutUITests: XCTestCase {
             print("ROWS " + String(decoding: data, as: UTF8.self))
         }
         return trace
+    }
+
+    // MARK: - Off-Screen Indicators
+
+    /// The eight ways a window can be out of view, with one in view, one behind and browser windows
+    /// among them.
+    private static let allRound = (
+        chats: [
+            Left(azimuth: 0, elevation: 2, distance: 1.5, size: [480, 560]), Left(azimuth: 48, elevation: 40, distance: 1.6),
+            Left(azimuth: 2, elevation: 60, distance: 1.6), Left(azimuth: -85, elevation: 0, distance: 1.5),
+            Left(azimuth: -48, elevation: -42, distance: 1.6), Left(azimuth: 2, elevation: -62, distance: 1.6),
+            Left(azimuth: 160, elevation: 25, distance: 1.7),
+        ],
+        pages: [
+            Left(azimuth: -48, elevation: 40, distance: 1.6), Left(azimuth: 85, elevation: 0, distance: 1.5),
+            Left(azimuth: 48, elevation: -42, distance: 1.6),
+        ]
+    )
+
+    /// Every window out of view has an indicator at the edge of view in its direction, pointing right
+    /// at it, and none covers another or the agent bar. To see them, capture the simulator while this
+    /// runs; a UI test's own screenshots are blank on visionOS.
+    func testIndicatorsPointTowardTheirWindowsAtAnyAngle() throws {
+        launchTileRow(chats: [Left(azimuth: 0, elevation: 0, distance: 1.5)], around: [0, 1.4, 0, 0])
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the window never came to rest")
+        let eye = try XCTUnwrap(places.resting).eye
+
+        launchTileRow(chats: Self.allRound.chats, pages: Self.allRound.pages, around: eye)
+        try checkIndicators("all round", count: 9, areInPlace: true)
+
+        launchTileRow(
+            chats: [Left(azimuth: 0, elevation: 0, distance: 1.5, size: [480, 560])]
+                + [-28, -10, 10, 28].flatMap { [Left(azimuth: $0, elevation: 58, distance: 1.7), Left(azimuth: $0, elevation: -58, distance: 1.7)] },
+            pages: [Left(azimuth: 0, elevation: 50, distance: 1.9), Left(azimuth: 0, elevation: -50, distance: 1.9)], around: eye
+        )
+        try checkIndicators("several up and several down", count: 10, areInPlace: false)
+
+        // Gathered, each still points at its window from where it stands round the fist.
+        launchTileRow(chats: Self.allRound.chats, pages: Self.allRound.pages, around: eye, environment: ["TUNER_UITEST_FORCE_GATHER": "1"])
+        try checkIndicators("gathered", count: 9, areInPlace: false)
+    }
+
+    /// The head turns all the way round, past a chat up and behind and a page down and behind: their
+    /// indicators keep pointing to them.
+    func testIndicatorsPointToAWindowUpAndBehindAsTheHeadTurns() throws {
+        launchTileRow(
+            chats: [Left(azimuth: 0, elevation: 0, distance: 1.5, size: [480, 560]), Left(azimuth: 140, elevation: 42, distance: 1.6)],
+            pages: [Left(azimuth: 165, elevation: -40, distance: 1.6)], around: [0, 1.4, 0, 0], environment: ["TUNER_UITEST_HEAD_TURN": "30"]
+        )
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the windows never came to rest")
+        XCTAssertTrue(waitFor(timeout: 40) {
+            let turned = self.places.all.map { $0.eye[3] }
+            return turned.contains { abs($0) > 3 } && (turned.last.map { abs($0) < 0.02 } ?? false)
+        }, "the head did not turn round")
+        sleep(3)
+        var seen = 0
+        for place in places.all {
+            for (key, shown) in place.indicators {
+                seen += 1
+                // The indicators swing after the head.
+                XCTAssertLessThan(try offAim(shown, window: key, in: place), 20, "\(key) facing \(place.eye[3])")
+            }
+        }
+        XCTAssertGreaterThan(seen, 15)
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    private func checkIndicators(_ name: String, count: Int, areInPlace: Bool) throws {
+        XCTAssertTrue(waitFor(timeout: 60) {
+            self.places.resting != nil && self.places.all.suffix(3).allSatisfy { $0.indicators.count == count }
+        }, "\(name): \(places.all.last?.indicators.count ?? 0) indicators, not \(count)")
+        // Time for them to settle, and for captures.
+        sleep(5)
+        let place = try XCTUnwrap(places.all.last)
+        var taken: [(name: String, low: SIMD2<Double>, high: SIMD2<Double>)] = []
+        if let bar = [place.bar].first(where: { $0.count == 3 }), areInPlace || name != "gathered" {
+            // Half the size of its field, in meters.
+            let center = angles(of: bar, in: place), away = simd_length(offset(bar, in: place)), half = SIMD2(220, 16.5) / 1360 / away
+            taken.append(("the agent bar", center - half, center + half))
+        }
+        for (key, shown) in place.indicators.sorted(by: { $0.key < $1.key }) {
+            let center = angles(of: Array(shown[0..<3]), in: place)
+            let off = try offAim(shown, window: key, in: place)
+            print("INDICATOR \(name): \(key) at \(center * 180 / .pi), \(off) degrees off its window")
+            XCTAssertLessThan(off, 4, "\(name): \(key) does not point at its window")
+            if areInPlace {
+                let way = heading(to: key, side: center.x, in: place)
+                let apart = abs(remainder(atan2(center.y, center.x) - atan2(way.y, way.x), 2 * .pi)) * 180 / .pi
+                XCTAssertLessThan(apart, 35, "\(name): \(key) is not at the edge of view toward its window")
+            }
+            let corners = [angles(of: Array(shown[9..<12]), in: place), angles(of: Array(shown[12..<15]), in: place)]
+            let low = simd_min(corners[0], corners[1]), high = simd_max(corners[0], corners[1])
+            for other in taken {
+                let overlap = simd_min(high, other.high) - simd_max(low, other.low)
+                XCTAssertFalse(overlap.x > 0 && overlap.y > 0, "\(name): \(key) covers \(other.name)")
+            }
+            taken.append((key, low, high))
+        }
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// From the eye to a point in the space, with the way the eye faces ahead, at -Z.
+    private func offset(_ point: [Double], in place: Places.Place) -> SIMD3<Double> {
+        let eye = place.eye, from = SIMD3(point[0] - eye[0], point[1] - eye[1], point[2] - eye[2])
+        return SIMD3(from.x * cos(eye[3]) + from.z * sin(eye[3]), from.y, from.z * cos(eye[3]) - from.x * sin(eye[3]))
+    }
+
+    /// To the right and up, in radians.
+    private func angles(of point: [Double], in place: Places.Place) -> SIMD2<Double> {
+        let from = offset(point, in: place)
+        return SIMD2(atan2(from.x, -from.z), atan2(from.y, hypot(from.x, from.z)))
+    }
+
+    /// The way to turn to a window: one behind counts as straight out to the `side` its indicator is on.
+    private func heading(to window: String, side: Double, in place: Places.Place) -> SIMD3<Double> {
+        let from = offset(place.drawn[window] ?? [0, 0, 0], in: place)
+        return simd_normalize(from.z > 0 ? SIMD3(hypot(from.x, from.z) * (side < 0 ? -1 : 1), from.y, 0) : from)
+    }
+
+    /// How far, in degrees as seen, an indicator's point is turned from the way to its window.
+    private func offAim(_ shown: [Double], window: String, in place: Places.Place) throws -> Double {
+        let root = simd_normalize(offset(Array(shown[3..<6]), in: place)), tip = simd_normalize(offset(Array(shown[6..<9]), in: place))
+        let end = heading(to: window, side: root.x, in: place)
+        func across(_ way: SIMD3<Double>) -> SIMD3<Double> { simd_normalize(way - simd_dot(way, root) * root) }
+        return acos(min(max(simd_dot(across(tip), across(end)), -1), 1)) * 180 / .pi
     }
 
     private func waitFor(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {

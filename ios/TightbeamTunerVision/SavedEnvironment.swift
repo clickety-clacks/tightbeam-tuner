@@ -10,6 +10,9 @@ struct SavedEnvironment: Codable, Equatable {
         var url: URL
         /// How many times its usual size it is shown. Builds before 123 did not save it.
         var zoom: Double?
+        /// What the list shows for it until it loads again. The icon is a small PNG.
+        var title: String?
+        var icon: Data?
     }
 
     /// The chats floating in the Immersive Space, by agent ID.
@@ -20,6 +23,8 @@ struct SavedEnvironment: Codable, Equatable {
     var pages: [Page] = []
     /// The open windows' keys, the latest used first.
     var useOrder: [String] = []
+    /// The pages open in the window outside. Earlier builds kept only `shownPage`.
+    var windowPages: [Page]?
     /// The page on the right of the window outside.
     var shownPage: Page?
     /// The chat on the right of the window outside.

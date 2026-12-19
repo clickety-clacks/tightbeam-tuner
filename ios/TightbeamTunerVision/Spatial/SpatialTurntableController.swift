@@ -507,7 +507,6 @@ final class SpatialTurntableController {
     func beginCarry(
         agentID: String,
         flagSize: CGSize,
-        pointsLeft: Bool,
         grabOffset: SIMD3<Float>,
         hand: SIMD3<Float>
     ) -> Bool {
@@ -517,7 +516,6 @@ final class SpatialTurntableController {
         take(index)
         windows[index].activity = .carried(SpatialWindowCarry(
             flagSize: flagSize,
-            pointsLeft: pointsLeft,
             original: original,
             grabOffset: grabOffset,
             hand: hand

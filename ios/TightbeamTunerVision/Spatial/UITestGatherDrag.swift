@@ -150,7 +150,7 @@ final class UITestGatherDrag {
         guard let start = carryStart ?? (carry.phase == .held ? indicator.entity.position(relativeTo: nil) : nil) else { return nil }
         carryStart = carry.phase == .held ? start : nil
         let hand = indicator.entity.convert(position: start + SIMD3(carry.moved[0], carry.moved[1], carry.moved[2]), from: nil)
-        let location = SIMD3(hand.x, -hand.y, hand.z) * IndicatorCarryMath.pointsPerMeter, size = indicator.model.flagSize
+        let location = SIMD3(hand.x, -hand.y, hand.z) * IndicatorCarryMath.pointsPerMeter, size = indicator.model.viewSize
         let event: IndicatorPinchEvent = switch carry.phase {
         case .held: .changed(location: location, flagSize: size)
         case .opened: .ended(location: location, flagSize: size)
