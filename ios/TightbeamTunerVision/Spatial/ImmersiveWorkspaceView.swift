@@ -26,6 +26,8 @@ private final class ImmersiveChatPanelState {
     var size: CGSize
     var reloadRequests = 0
     var popover: ImmersiveChatPopover?
+    /// While a fist gathers the indicators, a pinch drags the window instead of pressing in it.
+    var isGathering = false
     /// How far the window has come out of its off-screen indicator when a long pinch picks it up
     /// (`IndicatorWindowMorph`): `1` when it is simply a window.
     var morph: Float = 1
@@ -119,6 +121,13 @@ private final class ImmersiveSceneRig {
     let gatherBadgeRoot = Entity()
     var gatherBadges: [String: Entity] = [:]
     var gatherBadgeFades = GatherBadgeFades()
+    /// Lets each window be dragged from anywhere on it during a gather, by agent ID.
+    var gatherGrabSurfaces: [String: GatherGrabSurface] = [:]
+    /// How far each window being dragged during a gather has come back from the fade.
+    var draggedWindowFades = GatherBadgeFades()
+    #if DEBUG
+    let uiTestGatherDrag = UITestGatherDrag()
+    #endif
     /// Pinches on indicators, telling short from long.
     var pinchHolds: [String: IndicatorPinchHold] = [:]
     /// The latest pinch on each indicator, until it is picked up or let go.
@@ -156,6 +165,8 @@ private final class ImmersiveSceneRig {
         gatherRingPlacement = nil
         gatherBadges = [:]
         gatherBadgeFades.reset()
+        gatherGrabSurfaces = [:]
+        draggedWindowFades.reset()
         pinchHolds = [:]
         pinchLocations = [:]
         indicatorOpacityOverride = [:]
@@ -564,14 +575,19 @@ struct ImmersiveWorkspaceView: View {
             previous: rig.indicatorTargets
         )
         rig.indicatorTargets = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
+        #if DEBUG
+        let leftHand = rig.uiTestGatherDrag.fist(head: head) ?? trackingCoordinator.latestLeftHand
+        #else
+        let leftHand = trackingCoordinator.latestLeftHand
+        #endif
         // Fisting: one fist pulls the indicators into a ring around it until it opens.
         let fist = rig.fisting.update(
-            left: trackingCoordinator.latestLeftHand,
+            left: leftHand,
             right: trackingCoordinator.latestRightHand,
             armListHand: rig.palmDetector.shownHand,
             isTurntableGrabbed: trackingCoordinator.isTwoHandFistEngaged,
             isDraggingWindow: turntableController.draggingWindowAgentID != nil,
-            isCarryingFromIndicator: turntableController.carriedWindow != nil,
+            keepsRing: turntableController.windows.contains { $0.activity.isMovedByPinch },
             timestamp: CACurrentMediaTime()
         )
         func inHead(_ point: SIMD3<Float>) -> SIMD3<Float> {
@@ -604,8 +620,17 @@ struct ImmersiveWorkspaceView: View {
         }
         // A gather begins when the ring forms and ends when the fist lets it go.
         rig.gatherLook.step(gathering: ring != nil, deltaTime: deltaTime)
+        rig.draggedWindowFades.step(
+            shown: Set(turntableController.windows.filter { $0.activity == .dragging }.map(\.agentID)), deltaTime: deltaTime
+        )
         applyGatherLook()
         updateGatherBadges(deltaTime: deltaTime)
+        updateGatherGrabSurfaces()
+        #if DEBUG
+        rig.uiTestGatherDrag.report(
+            deltaTime: deltaTime, turntable: turntableController, gather: rig.gatherLook, windows: rig.chatPanelEntities
+        )
+        #endif
 
         var removed: [String] = []
         let faded = rig.indicatorEntities.keys.filter { rig.indicatorAnimator.items[$0] == nil }
@@ -650,8 +675,8 @@ struct ImmersiveWorkspaceView: View {
 
     /// While a fist gathers the indicators, everything else fades to a quarter: the chat and
     /// browser windows with their titles, bars and flames, the search field and the arm list. A
-    /// window being carried out of the ring stays as it is. The circle under the indicators is
-    /// drawn round the fist.
+    /// window being carried out of the ring stays as it is, and one being dragged comes back from
+    /// the fade while it is. The circle under the indicators is drawn round the fist.
     private func applyGatherLook() {
         let opacity = rig.gatherLook.sceneOpacity
         func dim(_ entity: Entity, to opacity: Float) {
@@ -662,7 +687,8 @@ struct ImmersiveWorkspaceView: View {
             }
         }
         for (key, entity) in rig.chatPanelEntities {
-            dim(entity, to: turntableController.carriedWindow?.agentID == key ? 1 : opacity)
+            dim(entity, to: turntableController.carriedWindow?.agentID == key
+                ? 1 : simd_mix(opacity, 1, rig.draggedWindowFades.amount(for: key)))
         }
         dim(rig.hudHead, to: opacity)
         dim(rig.palmPanel, to: opacity)
@@ -672,13 +698,14 @@ struct ImmersiveWorkspaceView: View {
     }
 
     /// During a gather, an opaque badge with the window's name over each window in view from the
-    /// head, facing it and level with the floor. Not over a window being carried out of the ring.
+    /// head, facing it and level with the floor. Not over a window being dragged or carried out of
+    /// the ring.
     private func updateGatherBadges(deltaTime: Float) {
         let head = trackingCoordinator.headTransform
         var shown: Set<String> = []
         if rig.gatherLook.isGathering {
             for (key, entity) in rig.chatPanelEntities
-            where turntableController.carriedWindow?.agentID != key {
+            where turntableController.window(for: key)?.activity.isMovedByPinch != true {
                 let extents = Self.chatPanelExtents(for: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize)
                 let panel = SpatialPanel(
                     transform: entity.transformMatrix(relativeTo: nil), lower: extents.lower, upper: extents.upper
@@ -713,6 +740,31 @@ struct ImmersiveWorkspaceView: View {
             badge.components.set(OpacityComponent(opacity: 0))
             rig.gatherBadgeRoot.addChild(badge)
             rig.gatherBadges[key] = badge
+        }
+    }
+
+    /// During a gather, a pinch anywhere on a window drags it, as one on its bar does.
+    private func updateGatherGrabSurfaces() {
+        rig.gatherGrabSurfaces = rig.gatherGrabSurfaces.filter { rig.chatPanelEntities[$0.key] != nil }
+        for window in turntableController.windows {
+            guard let container = rig.chatPanelEntities[window.agentID],
+                  let state = rig.chatPanelStates[window.agentID] else { continue }
+            let surface = rig.gatherGrabSurfaces[window.agentID]
+                ?? GatherGrabSurface(agentID: window.agentID, container: container)
+            rig.gatherGrabSurfaces[window.agentID] = surface
+            if state.isGathering != rig.gatherLook.isGathering { state.isGathering = rig.gatherLook.isGathering }
+            let size = SIMD2(Float(state.size.width), Float(state.size.height)) / Self.pointsPerMeter
+            let titleHalfWidth = max(0, size.x / 2 - Float(Self.chatCornerRadius) / Self.pointsPerMeter)
+            let titleBottom = size.y / 2 + ChatWindowControlLayout.titleGap
+            let titleHeight = Float(ChatWindowControlLayout.titleHeight) / Self.pointsPerMeter
+            surface.update(
+                isGathering: rig.gatherLook.isGathering,
+                isDragged: window.activity == .dragging,
+                size: size,
+                title: (SIMD2(-titleHalfWidth, titleBottom), SIMD2(titleHalfWidth, titleBottom + titleHeight)),
+                titleFront: ChatWindowControlLayout.frontOffset,
+                badge: rig.gatherBadges[window.agentID]
+            )
         }
     }
 
@@ -1426,6 +1478,8 @@ private struct ImmersiveChatPanelAttachment: View {
                             state.popover = nil
                         }
                         .id(popover.id)
+                        // It stands in front of the surface the window is dragged by.
+                        .allowsHitTesting(!state.isGathering)
                     }
                 }
             }

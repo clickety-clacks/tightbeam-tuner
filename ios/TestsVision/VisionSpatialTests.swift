@@ -1328,38 +1328,38 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertEqual(step(.open, .fist, at: 6.5), .right)
     }
 
-    func testFistingRingStaysWhileAWindowIsCarriedOutOfItUntilTheFistOpens() {
+    func testFistingRingStaysWhileAWindowIsDraggedOrCarriedUntilTheFistOpens() {
         var gesture = FistingGesture()
         let fist = makeClosedFist(wrist: SIMD3(0.15, 1.1, -0.4))
         let open = makeOpenPalm(wrist: SIMD3(-0.15, 1.1, -0.4))
-        func step(_ right: HandSample, at time: TimeInterval, dragging: Bool = false, carrying: Bool = false) -> HandSide? {
+        func step(_ right: HandSample, at time: TimeInterval, holding: Bool = false, moving: Bool = false) -> HandSide? {
             gesture.update(left: open, right: right == .fist ? fist : open, armListHand: nil,
-                           isTurntableGrabbed: false, isDraggingWindow: dragging,
-                           isCarryingFromIndicator: carrying, timestamp: time)?.side
+                           isTurntableGrabbed: false, isDraggingWindow: holding,
+                           keepsRing: moving, timestamp: time)?.side
         }
 
         // The ring forms round the right fist.
         XCTAssertNil(step(.fist, at: 0))
         XCTAssertEqual(step(.fist, at: 0.3), .right)
-        // A long pinch carries a window out of it: the ring stays while the fist stays closed...
-        XCTAssertEqual(step(.fist, at: 0.4, dragging: true, carrying: true), .right)
-        XCTAssertEqual(step(.fist, at: 1.5, dragging: true, carrying: true), .right)
+        // A window is dragged, or carried out of it by a long pinch: the ring stays while the fist stays closed...
+        XCTAssertEqual(step(.fist, at: 0.4, holding: true, moving: true), .right)
+        XCTAssertEqual(step(.fist, at: 1.5, holding: true, moving: true), .right)
         // ...after the window is put down...
         XCTAssertEqual(step(.fist, at: 1.6), .right)
         XCTAssertEqual(step(.fist, at: 2), .right)
         // ...and goes only when the fist opens.
         XCTAssertNil(step(.open, at: 2.1))
 
-        // Dragging a window by its own bar still lets a ring go, until the fist reopens.
+        // Resizing a window lets a ring go, until the fist reopens.
         XCTAssertNil(step(.fist, at: 3))
         XCTAssertEqual(step(.fist, at: 3.3), .right)
-        XCTAssertNil(step(.fist, at: 3.4, dragging: true))
+        XCTAssertNil(step(.fist, at: 3.4, holding: true))
         XCTAssertNil(step(.fist, at: 4))
 
-        // A fist closed while a window is carried, with no ring round it, forms none.
+        // A fist closed while a window is moved, with no ring round it, forms none.
         XCTAssertNil(step(.open, at: 5))
-        XCTAssertNil(step(.fist, at: 5.1, dragging: true, carrying: true))
-        XCTAssertNil(step(.fist, at: 6, dragging: true, carrying: true))
+        XCTAssertNil(step(.fist, at: 5.1, holding: true, moving: true))
+        XCTAssertNil(step(.fist, at: 6, holding: true, moving: true))
     }
 
     private enum HandSample { case open, fist }
