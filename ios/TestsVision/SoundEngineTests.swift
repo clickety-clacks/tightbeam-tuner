@@ -7,6 +7,19 @@ import XCTest
 /// plays as a spatial source from its entity.
 @MainActor
 final class SoundEngineTests: XCTestCase {
+    private var suite = ""
+    private var defaults: UserDefaults!
+
+    /// The volumes as a new install has them, whatever this simulator's Settings were left at.
+    override func setUp() async throws {
+        suite = "SoundEngineTests-\(UUID().uuidString)"
+        defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    }
+
+    override func tearDown() async throws {
+        defaults?.removePersistentDomain(forName: suite)
+    }
+
     private func render(_ sound: TunerSound, seed: UInt64) -> [Float] {
         SoundSynth.render(sound.patch, seed: seed)
     }
@@ -273,9 +286,14 @@ final class SoundEngineTests: XCTestCase {
         }
     }
 
-    /// Each play synthesizes its own mono buffer: two plays of one sound are two takes.
-    func testEachPlaySynthesizesItsOwnMonoBuffer() throws {
-        let engine = SoundEngine()
+    /// Each play synthesizes its own mono buffer: two plays of one sound are two takes. Until a
+    /// volume is set, the flame plays as its patch is written and every other sound half as
+    /// loud, ten decibels down. Each sound then plays as loud as it is set, under the master.
+    func testEachPlaySynthesizesItsOwnMonoBufferAtTheSoundsVolume() throws {
+        let engine = SoundEngine(volumes: SoundVolumes(defaults: defaults))
+        func level(_ sound: TunerSound) throws -> Double {
+            20 * log10(SoundMeasure.peak(try samples(try XCTUnwrap(engine.take(of: sound)))) / sound.patch.peak)
+        }
         for sound in TunerSound.allCases {
             let first = try XCTUnwrap(engine.take(of: sound))
             let second = try XCTUnwrap(engine.take(of: sound))
@@ -285,10 +303,93 @@ final class SoundEngineTests: XCTestCase {
             let patch = sound.patch
             let seconds = Double(first.frameLength) / first.format.sampleRate
             XCTAssertEqual(seconds, patch.duration, accuracy: patch.duration * patch.variation.time + 0.001)
+            XCTAssertEqual(sound.defaultVolume, sound == .flameWhump ? 1 : 0.5, "\(sound)")
+            for _ in 0..<2 {
+                XCTAssertEqual(try level(sound), sound == .flameWhump ? 0 : -10, accuracy: patch.variation.level + 0.01, "\(sound)")
+            }
         }
         // A source that is one of several is quieter by its gain.
         let quiet = try samples(try XCTUnwrap(engine.take(of: .gather, gain: 0.5)))
-        XCTAssertLessThan(SoundMeasure.peak(quiet), 0.23 * 0.5)
+        XCTAssertLessThan(SoundMeasure.peak(quiet), 0.23 * 0.5 * SoundVolume.gain(for: TunerSound.effectVolume))
+
+        // Set in Settings: a sound turned up to twice as loud as written is ten decibels up, one
+        // turned down to a quarter is twenty down, and one turned off is silent.
+        let variation = TunerSound.variation.level + 0.01
+        defaults.set(2.0, forKey: SoundVolumes.key(for: .indicatorBonk))
+        defaults.set(0.25, forKey: SoundVolumes.key(for: .flameWhump))
+        defaults.set(0.0, forKey: SoundVolumes.key(for: .gather))
+        XCTAssertEqual(try level(.indicatorBonk), 10, accuracy: variation)
+        XCTAssertEqual(try level(.flameWhump), -20, accuracy: variation)
+        XCTAssertEqual(SoundMeasure.peak(try samples(try XCTUnwrap(engine.take(of: .gather)))), 0)
+        XCTAssertEqual(try level(.release), -10, accuracy: variation)
+        // The master at half turns every sound down ten decibels more.
+        defaults.set(0.5, forKey: SoundVolumes.masterKey)
+        XCTAssertEqual(try level(.indicatorBonk), 0, accuracy: variation)
+        XCTAssertEqual(try level(.flameWhump), -30, accuracy: variation)
+        XCTAssertEqual(try level(.release), -20, accuracy: variation)
+        // No sound can be set loud enough to clip.
+        defaults.set(SoundVolume.masterRange.upperBound, forKey: SoundVolumes.masterKey)
+        for sound in TunerSound.allCases {
+            defaults.set(SoundVolume.range.upperBound, forKey: SoundVolumes.key(for: sound))
+            XCTAssertLessThan(SoundMeasure.peak(try samples(try XCTUnwrap(engine.take(of: sound)))), 1, "\(sound)")
+        }
+    }
+
+    /// A sound playing as its volume is turned down goes down with it at once. Turned up past
+    /// the level its take was made at, it stays, and the next play is louder.
+    func testAVolumeTurnedDownReachesASoundAlreadyPlaying() async throws {
+        let engine = SoundEngine(volumes: SoundVolumes(defaults: defaults))
+        let source = Entity()
+        let flame = try XCTUnwrap(await engine.play(.flameWhump, on: source).value)
+        let tap = try XCTUnwrap(await engine.play(.indicatorBonk, on: source).value)
+        XCTAssertEqual(flame.gain, 0)
+
+        defaults.set(0.5, forKey: SoundVolumes.key(for: .flameWhump))
+        engine.volumesChanged()
+        try await Task.sleep(for: .seconds(SoundEngine.volumeFade * 4))
+        XCTAssertEqual(flame.gain, -10, accuracy: 0.1)
+        XCTAssertEqual(tap.gain, 0)
+
+        defaults.set(0.25, forKey: SoundVolumes.masterKey)
+        engine.volumesChanged()
+        try await Task.sleep(for: .seconds(SoundEngine.volumeFade * 4))
+        XCTAssertEqual(flame.gain, -30, accuracy: 0.1)
+
+        defaults.set(2.0, forKey: SoundVolumes.key(for: .flameWhump))
+        defaults.set(1.0, forKey: SoundVolumes.masterKey)
+        engine.volumesChanged()
+        try await Task.sleep(for: .seconds(SoundEngine.volumeFade * 4))
+        XCTAssertEqual(flame.gain, 0, accuracy: 0.1)
+        flame.stop()
+        tap.stop()
+    }
+
+    /// A slider dragged fast plays its sound one take at a time: each take has its stretch
+    /// before the next starts, and the take after the slider stops is of the sound last moved.
+    func testADraggedSliderPlaysOneTakeAtATime() async throws {
+        var played: [(sound: TunerSound, at: ContinuousClock.Instant)] = []
+        let engine = SoundEngine(output: { sound, _, _ in played.append((sound, .now)) })
+        let preview = SoundPreview(engine: engine)
+        let source = Entity()
+        let began = ContinuousClock.now
+        for step in 0..<60 {
+            preview.play(step < 30 ? .gather : .indicatorBonk, from: source)
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        let dragged = ContinuousClock.now - began
+        try await Task.sleep(for: .seconds(SoundPreview.stretch * 2))
+
+        XCTAssertEqual(played.first?.sound, .gather)
+        XCTAssertEqual(played.last?.sound, .indicatorBonk)
+        XCTAssertGreaterThanOrEqual(played.count, 3)
+        XCTAssertLessThanOrEqual(Double(played.count), dragged / .seconds(SoundPreview.stretch) + 2)
+        for (take, following) in zip(played, played.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(following.at - take.at, .seconds(SoundPreview.stretch))
+        }
+        // Nothing more plays once the slider is still.
+        let count = played.count
+        try await Task.sleep(for: .seconds(SoundPreview.stretch * 2))
+        XCTAssertEqual(played.count, count)
     }
 
     /// A play is a spatial point source on its entity: a take just synthesized, heard from where

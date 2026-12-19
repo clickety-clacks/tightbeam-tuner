@@ -15,8 +15,8 @@ import Foundation
 /// - Only the tap starts sharply. Every other sound swells in, so nothing thumps.
 /// - Each play varies by the same small amounts.
 ///
-/// To change a sound, change the numbers in its patch below; `scripts/render_tuner_sounds.sh`
-/// writes takes of every sound to listen to.
+/// To change a sound, change the numbers in its patch below; to change how loud it plays, change
+/// its volume. `scripts/render_tuner_sounds.sh` writes takes of every sound to listen to.
 enum TunerSound: String, CaseIterable, Sendable {
     /// A chat window catching fire, or its flame turning green as its agent answers: a gas grill
     /// lighting. A soft whump of gas, a fluttering burn, and a crackle of grains.
@@ -33,6 +33,19 @@ enum TunerSound: String, CaseIterable, Sendable {
     case listIn
     /// A list item flying back out: the same swish falling, the grains riding down it.
     case listOut
+
+    /// The flame plays at the level its patch is written at.
+    static let flameVolume: Double = 1
+    /// Every other sound plays half as loud as its patch is written.
+    static let effectVolume: Double = 0.5
+
+    /// How loud the sound plays until it is set otherwise in Settings, as a `SoundVolume`.
+    var defaultVolume: Double {
+        switch self {
+        case .flameWhump: Self.flameVolume
+        case .indicatorBonk, .gather, .release, .listIn, .listOut: Self.effectVolume
+        }
+    }
 
     /// The family's root note, in hertz: the lowest note of the wind.
     static let root: Double = 196

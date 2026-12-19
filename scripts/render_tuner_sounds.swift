@@ -14,9 +14,10 @@ enum RenderTunerSounds {
         for sound in TunerSound.allCases {
             var exact = sound.patch
             exact.variation = .none
-            try SoundSynth.wav(SoundSynth.render(exact, seed: 0)).write(to: output.appendingPathComponent("\(sound.rawValue)-as-written.wav"))
+            let gain = SoundVolume.gain(for: sound.defaultVolume)
+            try SoundSynth.wav(SoundSynth.render(exact, seed: 0, gain: gain)).write(to: output.appendingPathComponent("\(sound.rawValue)-as-written.wav"))
             for take in 1...max(takes, 1) {
-                let samples = SoundSynth.render(sound.patch, seed: UInt64.random(in: .min ... .max))
+                let samples = SoundSynth.render(sound.patch, seed: UInt64.random(in: .min ... .max), gain: gain)
                 try SoundSynth.wav(samples).write(to: output.appendingPathComponent("\(sound.rawValue)-take\(take).wav"))
             }
         }
