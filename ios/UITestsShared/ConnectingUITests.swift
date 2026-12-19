@@ -3,25 +3,30 @@ import XCTest
 /// Connecting a new device, on every platform.
 @MainActor
 final class ConnectingUITests: XCTestCase {
-    private var servers: [PageServer] = []
+    private var chat: PageServer!
+    /// One without Tuner's agent list.
+    private var older: PageServer!
+    /// One that doesn't say its gateway and user.
+    private var silent: PageServer!
     private var app: XCUIApplication!
 
     override func setUp() async throws {
         continueAfterFailure = false
+        chat = try await start { _ in }
+        older = try await start { $0["/__chat/api/tuner/roster"] = nil }
+        silent = try await start { $0["/chat-config.json"] = { _ in PageServer.Response(body: "{}") } }
         app = XCUIApplication()
         app.launchArguments += UITestChat.seededDefaults() + ["-connection.v1", "", "-rosterSnapshot.v1", ""]
     }
 
     override func tearDown() async throws {
         app?.terminate()
-        servers.forEach { $0.stop() }
+        [chat, older, silent].forEach { $0?.stop() }
     }
 
     /// The Chat server's address is all a new device needs. One that can't serve Tuner changes
     /// nothing, and Tuner says why.
-    func testTheChatServersAddressConnects() async throws {
-        let older = try await start { $0["/__chat/api/tuner/roster"] = nil }
-        let chat = try await start { _ in }
+    func testTheChatServersAddressConnects() throws {
         app.launch()
         let field = app.textFields["Chat server URL"]
         XCTAssertTrue(field.waitForExistence(timeout: 30), "Settings did not open")
@@ -36,6 +41,9 @@ final class ConnectingUITests: XCTestCase {
         connect(to: chat, in: field)
         XCTAssertTrue(field.waitForNonExistence(timeout: 30), "Settings did not close once connected")
         let agent = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
+        // An iPad in portrait opens on the chat area, with the agent list behind Show Sidebar.
+        let sidebar = app.buttons["Show Sidebar"]
+        if !agent.waitForExistence(timeout: 5), sidebar.exists { sidebar.tap() }
         XCTAssertTrue(agent.waitForExistence(timeout: 30), "The agents are not listed")
         keepPicture("connected")
         agent.tap()
@@ -43,12 +51,11 @@ final class ConnectingUITests: XCTestCase {
     }
 
     /// A server that doesn't say its gateway and user has Tuner ask for them.
-    func testAsksForWhatTheServerDoesNotSay() async throws {
-        let chat = try await start { $0["/chat-config.json"] = { _ in PageServer.Response(body: "{}") } }
+    func testAsksForWhatTheServerDoesNotSay() throws {
         app.launch()
         let field = app.textFields["Chat server URL"]
         XCTAssertTrue(field.waitForExistence(timeout: 30), "Settings did not open")
-        connect(to: chat, in: field)
+        connect(to: silent, in: field)
         let gateway = app.textFields["Gateway URL"], user = app.textFields["Tightbeam user"]
         XCTAssertTrue(gateway.waitForExistence(timeout: 20), "Does not ask for the gateway")
         gateway.tap()
@@ -62,9 +69,7 @@ final class ConnectingUITests: XCTestCase {
     private func start(_ change: (inout [String: PageServer.Route]) -> Void) async throws -> PageServer {
         var routes = UITestChat.chatServerRoutes()
         change(&routes)
-        let server = try await PageServer.start(pages: ["/": UITestChat.page], routes: routes)
-        servers.append(server)
-        return server
+        return try await PageServer.start(pages: ["/": UITestChat.page], routes: routes)
     }
 
     private func connect(to server: PageServer, in field: XCUIElement) {
