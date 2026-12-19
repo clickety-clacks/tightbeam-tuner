@@ -96,12 +96,15 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
                 XCTAssertEqual(report.badges.count, 3, "\(name): \(report)")
                 XCTAssertGreaterThanOrEqual(report.flags, 3, "\(name): \(report)")
                 for badge in report.badges { XCTAssertLessThan(badge.covered + badge.crossed, 0.0001, "\(name): \(badge) in \(report)") }
+                for badge in report.badges where badge.wouldBe == 0 {
+                    XCTAssertLessThan(badge.moved, 0.005, "\(name): \(badge) moved with nothing in its way in \(report)")
+                }
                 let moved = report.badges.filter { $0.moved > 0.005 }.map(\.name)
                 if pose < Self.poses.count - 1 {
-                    XCTAssertEqual(moved, [front], "\(name): only the window behind the fist moves its badge: \(report)")
+                    XCTAssertTrue(moved.contains(front), "\(name): the badge of the window behind the fist moves: \(report)")
                 } else {
+                    XCTAssertFalse(moved.isEmpty, "\(name): the badge on the left moves: \(report)")
                     XCTAssertFalse(moved.contains(front), "\(name): nothing is in front of it now: \(report)")
-                    XCTAssertEqual(moved.count, 1, "\(name): the badge on the left moves: \(report)")
                 }
             }
         }
@@ -131,6 +134,8 @@ final class VisionBrowserIndicatorUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] =
             "http://localhost:\(server.port)/loading \(server.url("/site").absoluteString)"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: Self.agents)
+        // No window places left by an earlier test, so the same ones are in front every time.
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
@@ -163,6 +168,7 @@ private struct GatherReport: Decodable {
         let name: String
         let covered: Float
         let crossed: Float
+        let wouldBe: Float
         let moved: Float
     }
 

@@ -74,6 +74,8 @@ final class VisionGatherArmUITests: XCTestCase {
             }.joined(separator: " ")
         }
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: agents)
+        // No window places left by an earlier test, so the same ones are out of view every time.
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))

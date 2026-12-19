@@ -26,6 +26,9 @@ struct UITestGather {
             var covered: Float
             /// How much of it the ring's line crosses, the same way.
             var crossed: Float
+            /// How much of it would be hidden or crossed where it belongs, with the room left round
+            /// the line and the indicators counted in.
+            var wouldBe: Float
             /// How far it is from where it belongs, in meters.
             var moved: Float
         }
@@ -39,6 +42,9 @@ struct UITestGather {
 
     private var untilReport: Float = 0
 
+    /// Where each badge belongs, by name.
+    var homes: [String: GatherBadgeClearance.Quad] = [:]
+
     /// Measures the drawn badges against the fist and the drawn ring, flags and windows, by rays from each eye.
     mutating func report(
         deltaTime: Float, arm: UITestGatherArm, eyes: GatherBadgeClearance.Eyes, badges: [(panel: Panel, moved: Float)], flags: [Panel],
@@ -48,17 +54,20 @@ struct UITestGather {
         untilReport -= deltaTime
         guard untilReport <= 0 else { return }
         untilReport = 0.5
+        let blockers = GatherBadgeClearance.blockers(line: line, flags: flags.map(\.quad), palm: palm, from: eyes.center)
         let measured = badges.map { badge, moved in
             let inTheWay = (flags + windows + badges.map(\.panel).filter { $0.name != badge.name }).map(\.quad.corners)
                 + (palm.map { [GatherBadgeClearance.fist(at: $0, from: eyes.center)] } ?? [])
-            func share(hiddenBy outlines: [[SIMD3<Float>]]) -> Float {
+            func share(of quad: GatherBadgeClearance.Quad? = nil, hiddenBy outlines: [[SIMD3<Float>]]) -> Float {
+                let quad = quad ?? badge.quad
                 let hidden = [eyes.left, eyes.right].map { eye in
-                    outlines.reduce(Float(0)) { $0 + GatherBadgeClearance.hiddenArea(of: badge.quad, by: $1, from: eye) }
+                    outlines.reduce(Float(0)) { $0 + GatherBadgeClearance.hiddenArea(of: quad, by: $1, from: eye) }
                 }
-                return max(hidden[0], hidden[1]) / (4 * badge.quad.halfWidth * badge.quad.halfHeight)
+                return max(hidden[0], hidden[1]) / (4 * quad.halfWidth * quad.halfHeight)
             }
             return Report.Badge(
-                name: badge.name, covered: share(hiddenBy: inTheWay), crossed: share(hiddenBy: line?.strips(from: eyes.center) ?? []), moved: moved
+                name: badge.name, covered: share(hiddenBy: inTheWay), crossed: share(hiddenBy: line?.strips(from: eyes.center) ?? []),
+                wouldBe: share(of: homes[badge.name], hiddenBy: blockers.solid + blockers.line), moved: moved
             )
         }
         let report = Report(pose: arm.index, held: arm.held, flags: flags.count, badges: measured)
