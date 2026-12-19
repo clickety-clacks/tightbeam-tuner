@@ -45,7 +45,7 @@ private struct VisionMainSceneView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        VisionMainWindow(model: model, onEnterImmersive: { enterImmersive() }, onNotesClosed: windowAppeared)
+        VisionMainWindow(model: model, onEnterImmersive: { enterImmersive() }, onSheetClosed: windowAppeared)
             .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
             .onChange(of: scenePhase, initial: true) { _, phase in
                 if phase == .active { windowAppeared() }

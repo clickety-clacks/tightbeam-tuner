@@ -110,8 +110,8 @@ final class VisionAppModel {
     /// Counts the pages made, so the saved environment follows the address of each new one.
     private var browserPagesMade = 0
     @ObservationIgnored private var savedEnvironment: SavedEnvironment?
-    /// Tuner quit in the Immersive Space and has not gone back into it yet.
-    @ObservationIgnored private var resumesImmersive = false
+    /// Tuner quit in the Immersive Space and has not gone back into it yet, or is on its way in.
+    private var resumesImmersive = false
     /// Saved as being in the Immersive Space. It stays true after the space ends until the window
     /// outside is back, because quitting Tuner in the space ends the space first.
     private var wasInImmersive = false
@@ -188,15 +188,11 @@ final class VisionAppModel {
         environment.save(to: defaults)
     }
 
-    /// The window outside is in front, with nothing over it. True once after a launch that follows
-    /// quitting in the Immersive Space, to go back into it. Going in closes the window, so release
-    /// notes shown in it after an update are read first.
+    /// The window outside is in front. True after a launch that follows quitting in the Immersive
+    /// Space, to go back into it. Going in closes the window, so release notes shown in it after an
+    /// update are read first, and Settings is finished first when the connection is incomplete.
     func windowAppeared() -> Bool {
-        if resumesImmersive {
-            guard whatsNew.isEmpty else { return false }
-            resumesImmersive = false
-            return true
-        }
+        if resumesImmersive { return !isOpeningImmersive && whatsNew.isEmpty && !showingSettings }
         // With no visit open or opening, this is where Tuner is now.
         if immersiveVisit == endedImmersiveVisit { wasInImmersive = false }
         return false
@@ -397,6 +393,15 @@ final class VisionAppModel {
         return knownAgentNames[agentID] ?? agentID
     }
 
+    /// The chat on the right while the window is in front, as on iPad: its replies are read as they
+    /// arrive instead of being listed in Replies. None while the window is closed for Immersive, even
+    /// if the system takes a moment to close it, or is only passing on the way back in after a launch.
+    func shownChatID(windowInFront: Bool) -> String? {
+        guard windowInFront, !isWindowClosedForImmersive, !resumesImmersive, shownPage == nil,
+              let agent = store.selectedAgent, chatURL(for: agent.id) != nil else { return nil }
+        return agent.id
+    }
+
     func chatURL(for agentID: String) -> URL? {
         store.connection.chatURL(forSessionKey: agentID)
     }
@@ -493,6 +498,7 @@ final class VisionAppModel {
         // An answer about an earlier visit says nothing about this one.
         guard visit == immersiveVisit else { return false }
         isOpeningImmersive = false
+        resumesImmersive = false
         guard opened, endedImmersiveVisit != visit else {
             endedImmersiveVisit = visit
             isImmersiveActive = false
@@ -515,6 +521,7 @@ final class VisionAppModel {
         guard visit == immersiveVisit, endedImmersiveVisit != visit else { return false }
         endedImmersiveVisit = visit
         isOpeningImmersive = false
+        resumesImmersive = false
         isImmersiveActive = false
         guard isWindowClosedForImmersive else { return false }
         isWindowClosedForImmersive = false

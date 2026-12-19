@@ -300,9 +300,10 @@ final class VisionCoreTests: XCTestCase {
 
         model = launch()
         XCTAssertTrue(model.windowAppeared(), "Quit in Immersive")
-        XCTAssertFalse(model.windowAppeared(), "Only once")
         XCTAssertEqual(model.openBrowsers, [page])
-        XCTAssertTrue(model.didEnterImmersive(visit: try XCTUnwrap(model.prepareToEnterImmersive(resuming: true)), opened: true))
+        let resumed = try XCTUnwrap(model.prepareToEnterImmersive(resuming: true))
+        XCTAssertFalse(model.windowAppeared(), "Only once")
+        XCTAssertTrue(model.didEnterImmersive(visit: resumed, opened: true))
         XCTAssertTrue(model.takeWindowReturn(from: model.immersiveVisit))
         XCTAssertFalse(model.windowAppeared())
         await saved()
@@ -327,6 +328,57 @@ final class VisionCoreTests: XCTestCase {
         model = launch()
         XCTAssertFalse(model.windowAppeared(), "Was refused")
         XCTAssertEqual(model.openBrowsers, [page])
+    }
+
+    /// The window is in front for a moment on the way back into the Immersive Space. Replies that came
+    /// while Tuner was closed arrive then, and its chat's are not read: they show a green flame. If
+    /// the space does not open, the window shows its chat as usual and reads its replies.
+    func testRepliesStayUnreadOnTheWayBackIntoImmersive() async throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var connection = Connection()
+        connection.chatServer = "https://chat.example.test"
+        connection.gateway = "https://gateway.example.test"
+        let agent = try JSONDecoder().decode(Agent.self, from: Data(#"{"sessionKey":"agent:a","displayName":"A","state":"active"}"#.utf8))
+        func launch() -> VisionAppModel {
+            let store = TunerStore(defaults: defaults)
+            store.connection = connection
+            store.agents = [agent]
+            return VisionAppModel(store: store, repliedFeed: RepliedFeed(defaults: defaults), defaults: defaults)
+        }
+        // The window, in front, tells the feed which chat it shows, and then a reply arrives.
+        func reply(in model: VisionAppModel) throws -> ChatFlameState {
+            model.repliedFeed.updateShownSessionKey(model.shownChatID(windowInFront: true))
+            for json in [
+                #"{"seq":1,"sessionKey":"agent:a","role":"user","clientMessageId":"p"}"#,
+                #"{"seq":2,"sessionKey":"agent:a","role":"assistant","turnIncludesHuman":true}"#,
+            ] {
+                model.repliedFeed.apply(.message(try JSONDecoder().decode(RepliedMessage.self, from: Data(json.utf8))), userID: "tester")
+            }
+            return model.flameState(for: agent.id)
+        }
+
+        let first = launch()
+        first.store.selectedID = agent.id
+        XCTAssertEqual(first.shownChatID(windowInFront: true), agent.id)
+        XCTAssertTrue(first.didEnterImmersive(visit: try XCTUnwrap(first.prepareToEnterImmersive()), opened: true))
+        for _ in 0..<10 { await Task.yield() }
+
+        let due = launch()
+        XCTAssertEqual(due.store.selectedID, agent.id)
+        XCTAssertEqual(try reply(in: due), .answered, "A return is due")
+
+        let opening = launch()
+        XCTAssertTrue(opening.windowAppeared())
+        let visit = try XCTUnwrap(opening.prepareToEnterImmersive(resuming: true))
+        XCTAssertEqual(try reply(in: opening), .answered, "Immersive is opening")
+        XCTAssertFalse(opening.didEnterImmersive(visit: visit, opened: false))
+        XCTAssertEqual(opening.shownChatID(windowInFront: true), agent.id)
+
+        let refused = launch()
+        XCTAssertTrue(refused.windowAppeared())
+        XCTAssertFalse(refused.didEnterImmersive(visit: try XCTUnwrap(refused.prepareToEnterImmersive(resuming: true)), opened: false))
+        XCTAssertEqual(try reply(in: refused), .none, "The window shows the chat")
     }
 
     /// Chats of the old server cannot open on a new one, so they are gone, also after a relaunch. A

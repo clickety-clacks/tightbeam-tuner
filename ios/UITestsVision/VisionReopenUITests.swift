@@ -157,6 +157,44 @@ final class VisionReopenUITests: XCTestCase {
         XCTAssertFalse(immersive.exists, "The window is open in Immersive")
     }
 
+    /// Settings opens in the window when the connection is incomplete, and finishing it goes back
+    /// into Immersive.
+    func testAnIncompleteConnectionIsFinishedBeforeGoingBackIntoImmersive() throws {
+        launch(reopening: false, environment: ["TUNER_UITEST_FLOAT_ALL_CHATS": "1"])
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30))
+        immersive.tap()
+        XCTAssertTrue(waitFor(timeout: 60) { self.restingReport != nil }, "Immersive did not open")
+        let before = try XCTUnwrap(restingReport)
+        app.terminate()
+
+        launch(reopening: true, arguments: ["-connection.v1", try connectionWithoutUser()])
+        let field = app.textFields["Tightbeam user"]
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "Settings did not open")
+        sleep(5)
+        XCTAssertTrue(field.exists, "Settings closed by itself")
+        XCTAssertTrue(requests.reports.isEmpty, "Immersive opened over Settings")
+        field.tap()
+        field.typeText("tester")
+        app.buttons["Save and connect"].tap()
+        // Nothing answers at the test's address. With the connection complete, Settings can be closed.
+        let cancel = app.buttons["Cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 30), "The connection is still incomplete")
+        cancel.tap()
+        XCTAssertTrue(waitFor(timeout: 40) { self.restingReport != nil }, "Tuner did not go back into Immersive")
+        XCTAssertEqual(restingReport.map { Set($0.keys) }, Set(before.keys))
+    }
+
+    /// The seeded connection with its Tightbeam user left out, as a launch argument.
+    private func connectionWithoutUser() throws -> String {
+        let arguments = UITestChat.seededDefaults()
+        let seeded = arguments[try XCTUnwrap(arguments.firstIndex(of: "-connection.v1")) + 1]
+        let digits = Array(seeded.filter(\.isHexDigit))
+        let data = Data(stride(from: 0, to: digits.count, by: 2).compactMap { UInt8(String(digits[$0...$0 + 1]), radix: 16) })
+        var connection = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        connection["tightbeamUser"] = ""
+        return "<" + (try JSONSerialization.data(withJSONObject: connection)).map { String(format: "%02x", $0) }.joined() + ">"
+    }
+
     /// The window outside comes back with its chat or page, also after it was closed.
     func testWindowOutsideComesBack() throws {
         launch(reopening: false)
