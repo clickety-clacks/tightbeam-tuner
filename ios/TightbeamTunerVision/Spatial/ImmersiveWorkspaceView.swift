@@ -79,6 +79,8 @@ private final class ImmersiveSceneRig {
     /// Follows the head on a spring; the search field HUD rides on it.
     let hudHead = Entity()
     var hudFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.hud.defaultStiffness)
+    /// Brings the search field down while the matches above it would leave the top of the view.
+    var searchListDrop = SearchListDrop()
     /// Follows the head on its own spring; the off-screen indicators ride on it.
     let indicatorHead = Entity()
     var indicatorFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.indicators.defaultStiffness)
@@ -87,7 +89,7 @@ private final class ImmersiveSceneRig {
     var palmFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.palmPanel.defaultStiffness)
     var palmDetector = PalmPanelDetector()
     /// The arm list's own view, scaled down to arm's-length size, where its rows move.
-    let palmList = Entity()
+    var palmList = Entity()
     /// Whether the arm list's rows are out, and from which arm.
     let armList = ArmListPresence()
     /// While the rows fly back into the arm, how long until the list is hidden, in seconds.
@@ -148,6 +150,8 @@ private final class ImmersiveSceneRig {
             for child in Array(root.children) { release(child) }
             root.removeFromParent()
         }
+        // Its view holds the workspace, and so this rig, which would keep both alive.
+        palmList = Entity()
         windowEntities.removeAll()
         windowsWithCarryLook = []
         chatPanelStates = [:]
@@ -164,6 +168,7 @@ private final class ImmersiveSceneRig {
         pinchLocations = [:]
         indicatorOpacityOverride = [:]
         hudFollower.reset()
+        searchListDrop = SearchListDrop()
         indicatorFollower.reset()
         palmFollower.reset()
         palmDetector.reset()
@@ -300,7 +305,9 @@ struct ImmersiveWorkspaceView: View {
                     onOpenAgent: { agent in
                         handleSpotlightSelect(agent)
                     },
-                    onItemMotion: { motion in
+                    // Not the entity itself: its view holds this, and would keep both for good.
+                    onItemMotion: { [weak palmList] motion in
+                        guard let palmList else { return }
                         ListItemMotionSound.itemMotionStarted(motion.event(list: .armRecents, entity: palmList))
                     }
                 )
@@ -325,8 +332,12 @@ struct ImmersiveWorkspaceView: View {
                     },
                     onExitImmersive: onExitImmersive,
                     onRotateTurntableStep: { rotateTurntable(by: $0) },
-                    onItemMotion: { motion in
+                    onItemMotion: { [weak spotlightPanel] motion in
+                        guard let spotlightPanel else { return }
                         ListItemMotionSound.itemMotionStarted(motion.event(list: .immersiveSearch, entity: spotlightPanel))
+                    },
+                    onListReach: { reach in
+                        rig.searchListDrop.listReach = Float(reach) / ImmersiveSpotlightHUD.pointsPerMeter
                     }
                 )
             )
@@ -421,9 +432,25 @@ struct ImmersiveWorkspaceView: View {
         rig.indicatorHead.transform = Transform(matrix: rig.indicatorFollower.step(toward: head, deltaTime: deltaTime))
         rig.hudHead.isEnabled = true
         rig.indicatorHead.isEnabled = true
-        let offset = turntableController.spotlightHUDOffset
+        stepSearchListDrop(deltaTime: deltaTime)
+        let offset = shownSpotlightHUDOffset
         rig.spotlightContainer.orientation = HeadSpace.levelOrientationFacingHead(
             from: offset, in: rig.hudHead.transform.matrix
+        )
+    }
+
+    /// Where the search field is drawn: where it was dragged, or lower while its matches need it.
+    private var shownSpotlightHUDOffset: SIMD3<Float> {
+        rig.searchListDrop.place(turntableController.spotlightHUDOffset)
+    }
+
+    private func stepSearchListDrop(deltaTime: Float) {
+        // A hand holding the field puts it where it likes; the field comes down once let go.
+        if case .spotlightHUD = rig.activeDrag { return }
+        rig.searchListDrop.step(
+            from: turntableController.spotlightHUDOffset,
+            stiffness: ImmersiveFollowSpring.hud.stiffness(),
+            deltaTime: deltaTime
         )
     }
 
@@ -496,7 +523,7 @@ struct ImmersiveWorkspaceView: View {
 
     private func applySceneTransforms() {
         rig.windowEntities.apply(turntableController)
-        let offset = turntableController.spotlightHUDOffset
+        let offset = shownSpotlightHUDOffset
         rig.spotlightContainer.position = offset
         rig.spotlightContainer.orientation = HeadSpace.levelOrientationFacingHead(
             from: offset, in: rig.hudHead.transform.matrix
@@ -555,7 +582,7 @@ struct ImmersiveWorkspaceView: View {
     private func updatePeripheralIndicators(deltaTime: Float) {
         let head = rig.indicatorFollower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
         let hudHead = rig.hudFollower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
-        let offset = turntableController.spotlightHUDOffset
+        let offset = shownSpotlightHUDOffset
         let agentList = SpatialPanel(
             transform: hudHead * Transform(rotation: HeadSpace.levelOrientationFacingHead(from: offset, in: hudHead), translation: offset).matrix,
             lower: Self.spotlightPanelExtents.lower,
@@ -1345,10 +1372,12 @@ struct ImmersiveWorkspaceView: View {
             value.convert(point, from: .local, to: rig.hudHead)
         }
         if case .spotlightHUD = rig.activeDrag {} else {
-            rig.activeDrag = .spotlightHUD(
-                startOffset: turntableController.spotlightHUDOffset,
-                startGesturePoint: headPoint(value.startLocation3D)
-            )
+            // Picked up where it is drawn, it moves with the hand from there.
+            let shown = shownSpotlightHUDOffset
+            let hand = headPoint(value.location3D)
+            let moved = simd_distance(hand, headPoint(value.startLocation3D))
+            guard rig.searchListDrop.pickUp(handMoved: moved) else { return }
+            rig.activeDrag = .spotlightHUD(startOffset: shown, startGesturePoint: hand)
         }
         guard case .spotlightHUD(let startOffset, let startGesturePoint) = rig.activeDrag else { return }
         turntableController.setSpotlightHUDOffset(
