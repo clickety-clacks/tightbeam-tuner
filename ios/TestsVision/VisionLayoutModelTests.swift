@@ -761,16 +761,6 @@ final class VisionLayoutModelTests: XCTestCase {
 
     // MARK: - Off-Screen Flags Gathered to a Fist
 
-    /// A closed fist with its palm at `palm`, its forearm pointing ahead and up.
-    private func gatheringFist(at palm: SIMD3<Float>) -> HandJointSample {
-        let along = simd_normalize(SIMD3<Float>(0, 0.3, -1))
-        let wrist = palm - along * 0.05, knuckle = palm + along * 0.035
-        return HandJointSample(
-            wrist: wrist, palmCenter: palm, indexKnuckle: knuckle, indexTip: palm, middleKnuckle: knuckle, middleTip: palm,
-            ringKnuckle: knuckle, ringTip: palm, littleKnuckle: knuckle, littleTip: palm, forearm: wrist - along * 0.12
-        )
-    }
-
     /// L2, G1: the flags and the circle round the fist are the model's own, on its springs.
     func testFlagsAndTheCircleSpringRoundTheFistTogether() throws {
         let windows = [("l", Float(-110)), ("r", Float(110))].map { id, degrees in
@@ -790,20 +780,17 @@ final class VisionLayoutModelTests: XCTestCase {
                 model.step(
                     deltaTime: 1.0 / 90, head: head, stiffness: ImmersiveFollowSpring.indicators.defaultStiffness,
                     windows: windows, agentList: nil, flags: flags,
-                    fist: palm.map { palm in
-                        gatheringFist(at: palm).mapped { let point = head * SIMD4($0, 1); return SIMD3(point.x, point.y, point.z) }
-                    }
+                    fist: palm.map { let point = head * SIMD4($0, 1); return SIMD3(point.x, point.y, point.z) }
                 )
             }
         }
         func check(palm: SIMD3<Float>, _ message: String) throws {
             let wanted = PeripheralIndicatorRing.arrange(
-                natural: Array(model.targets.values), hand: gatheringFist(at: palm), up: SIMD3(0, 1, 0), flags: flags
+                natural: Array(model.targets.values), fist: palm, up: SIMD3(0, 1, 0), flags: flags
             )
             let ring = try XCTUnwrap(model.ring)
             XCTAssertLessThan(simd_distance(ring.center, wanted.ring.center), 1e-3, message)
             XCTAssertEqual(ring.radius, wanted.ring.radius, accuracy: 1e-3, message)
-            XCTAssertGreaterThan(abs(simd_dot(ring.normal, wanted.ring.normal)), 0.9999, message)
             for target in wanted.targets {
                 let item = try XCTUnwrap(model.items[target.agentID])
                 XCTAssertLessThan(simd_distance(item.angles, target.angles), 1e-3, "\(target.agentID): \(message)")
@@ -819,10 +806,9 @@ final class VisionLayoutModelTests: XCTestCase {
         try check(palm: palm, "round the fist")
         let before = try XCTUnwrap(model.ring), flagBefore = try XCTUnwrap(model.items["r"])
         step(1, palm: moved)
-        // It may come nearer at once, out from behind the arm, which the eye does not see.
-        let turned = simd_distance(simd_normalize(try XCTUnwrap(model.ring).center), simd_normalize(before.center))
-        XCTAssertGreaterThan(turned, 0)
-        XCTAssertLessThan(turned, 0.02, "the circle springs, as the eye sees it")
+        let wentBy = simd_distance(try XCTUnwrap(model.ring).center, before.center)
+        XCTAssertGreaterThan(wentBy, 0)
+        XCTAssertLessThan(wentBy, 0.01, "the circle springs")
         XCTAssertLessThan(simd_distance(try XCTUnwrap(model.items["r"]).angles, flagBefore.angles), 0.02, "the flags spring")
         step(360, palm: moved)
         try check(palm: moved, "after the fist")

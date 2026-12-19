@@ -107,8 +107,7 @@ struct UITestArmList {
         return HandJointSample(
             wrist: wrist, palmCenter: wrist * 0.4 + middle * 0.6,
             indexKnuckle: index, indexTip: tip(index, 0.078), middleKnuckle: middle, middleTip: tip(middle, 0.088),
-            ringKnuckle: ring, ringTip: tip(ring, 0.08), littleKnuckle: little, littleTip: tip(little, 0.063),
-            forearm: wrist + SIMD3(0.03 * out, -0.2, 0.06)
+            ringKnuckle: ring, ringTip: tip(ring, 0.08), littleKnuckle: little, littleTip: tip(little, 0.063)
         )
     }
 
@@ -119,7 +118,7 @@ struct UITestArmList {
                 (hand.ringKnuckle, hand.ringTip, 0.009), (hand.littleKnuckle, hand.littleTip, 0.008),
                 (hand.wrist, hand.indexKnuckle, 0.014), (hand.wrist, hand.middleKnuckle, 0.014),
                 (hand.wrist, hand.ringKnuckle, 0.014), (hand.wrist, hand.littleKnuckle, 0.014),
-                (hand.forearm ?? hand.wrist, hand.wrist, 0.028),
+                (hand.wrist + (hand.wrist - hand.middleKnuckle) * 2.2, hand.wrist, 0.028),
             ] as [(SIMD3<Float>, SIMD3<Float>, Float)]
         } ?? []
         if bones.isEmpty {
@@ -156,6 +155,19 @@ struct UITestArmList {
         guard let state = try? JSONEncoder().encode(report), var components = URLComponents(string: address) else { return }
         components.queryItems = [URLQueryItem(name: "state", value: String(decoding: state, as: UTF8.self))]
         if let url = components.url { URLSession.shared.dataTask(with: url).resume() }
+    }
+}
+
+private extension HandJointSample {
+    /// The hand with each joint moved by `transform`.
+    func mapped(_ transform: (SIMD3<Float>) -> SIMD3<Float>) -> HandJointSample {
+        HandJointSample(
+            wrist: transform(wrist), palmCenter: transform(palmCenter),
+            indexKnuckle: transform(indexKnuckle), indexTip: transform(indexTip),
+            middleKnuckle: transform(middleKnuckle), middleTip: transform(middleTip),
+            ringKnuckle: transform(ringKnuckle), ringTip: transform(ringTip),
+            littleKnuckle: transform(littleKnuckle), littleTip: transform(littleTip)
+        )
     }
 }
 #endif

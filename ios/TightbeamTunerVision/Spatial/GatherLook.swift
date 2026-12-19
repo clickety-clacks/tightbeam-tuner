@@ -3,7 +3,7 @@ import RealityKit
 import simd
 
 /// How the scene looks while a fist gathers the indicators: everything else fades back to a
-/// quarter of its opacity and a thin white circle is drawn round the fist, flat on the arm under
+/// quarter of its opacity and a thin white circle is drawn round the fist, facing the head, under
 /// the indicators, easing in as the fist closes and back out when it opens. While the arm list is
 /// up, everything but the list fades back the same way, the indicators too, and there is no circle.
 struct GatherLook: Sendable {
@@ -66,8 +66,8 @@ struct GatherLook: Sendable {
 /// The thin white line of the ring round the fist (`GatherRing`).
 ///
 /// It is drawn as many short pieces, end to end. RealityKit draws see-through things the furthest
-/// first, going by the middle of each, so a ring in one piece would be drawn over the indicators on
-/// its far side, though they are in front of the line there.
+/// first, going by the middle of each, and the middle of a ring in one piece is nearer than the
+/// indicators on it, so it would be drawn over them.
 @MainActor
 final class GatherRingEntity {
     /// Width of the line at the fist, as an angle seen from the head.
@@ -112,8 +112,7 @@ final class GatherRingEntity {
             meshThickness = thickness
         }
         entity.position = ring.center
-        // Either side of the plane will do, and turning to the nearer one is never a half turn.
-        entity.orientation = simd_quatf(from: SIMD3(0, 0, 1), to: ring.normal.z < 0 ? -ring.normal : ring.normal)
+        entity.orientation = simd_quatf(from: SIMD3(0, 0, 1), to: ring.normal)
         entity.scale = SIMD3(repeating: ring.radius)
         if lineOpacity != amount * Self.opacity {
             lineOpacity = amount * Self.opacity

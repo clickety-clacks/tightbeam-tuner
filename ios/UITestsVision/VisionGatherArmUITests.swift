@@ -4,8 +4,9 @@ import simd
 /// Enters Immersive with many windows floating and holds one fist closed with the arm in several
 /// poses, which the app does when launched for this test since the simulator tracks no hands. The
 /// app draws the arm and reports what it has drawn in 3D, and the test looks at it from each eye:
-/// the ring lies flat on the arm and runs beneath every indicator, the arm covers nothing, and the
-/// indicators are level and face the eye, on their own sides and clear of each other. To see it,
+/// the ring faces the head round the fist however the arm points and runs beneath every indicator,
+/// the hands are hidden, and the indicators are level and face the eye, on their own sides and clear
+/// of each other. To see it,
 /// capture the simulator with `xcrun simctl io <device> screenshot` while this test runs; a UI
 /// test's own screenshots are blank on visionOS.
 @MainActor
@@ -43,7 +44,7 @@ final class VisionGatherArmUITests: XCTestCase {
         server?.stop()
     }
 
-    func testTheRingLiesOnTheArmAndRunsBeneathTheIndicators() throws {
+    func testTheRingFacesTheHeadAndRunsBeneathTheIndicators() throws {
         try checkDrawn(Self.poses, agents: Self.agents)
     }
 
@@ -108,29 +109,20 @@ final class VisionGatherArmUITests: XCTestCase {
 
     private func check(_ report: ArmReport, _ pose: String) {
         XCTAssertEqual(report.lineOpacity, 0.25, accuracy: 0.001, pose)
-        let eye = point(report.eye), palm = point(report.palm), forearm = simd_normalize(point(report.forearm))
+        let eye = point(report.eye), palm = point(report.palm)
         let ring = report.ring.map(point)
         let center = ring.reduce(.zero, +) / Float(ring.count)
         let normal = simd_normalize(simd_cross(ring[0] - center, ring[ring.count / 4] - center))
 
-        // A real circle, flat along the arm, and round the fist as the eye sees it.
+        XCTAssertTrue(report.areHandsHidden, "\(pose): the arm may cover the indicators")
+
+        // A real circle round the fist, facing the head.
         for place in ring {
             XCTAssertEqual(simd_distance(place, center), simd_distance(ring[0], center), accuracy: 0.0005, pose)
             XCTAssertEqual(simd_dot(place - center, normal), 0, accuracy: 0.0005, pose)
         }
-        XCTAssertGreaterThan(simd_dot(simd_normalize(center - eye), simd_normalize(palm - eye)), 0.9999, pose)
-        // Flat on the arm, unless the eye would see it nearly edge-on: then it leans a little open.
-        let sight = simd_normalize(palm - eye), least = sin(18 * Float.pi / 180)
-        XCTAssertGreaterThan(abs(simd_dot(normal, sight)), least - 0.01, "\(pose): the ring is seen edge-on")
-        if abs(forearm.y) < 0.9 {
-            let across = simd_normalize(simd_cross(forearm, SIMD3(0, 1, 0)))
-            if abs(simd_dot(simd_cross(across, forearm), sight)) > least {
-                XCTAssertEqual(simd_dot(normal, forearm), 0, accuracy: 0.02, "\(pose): the ring is not along the forearm")
-                XCTAssertEqual(simd_dot(normal, across), 0, accuracy: 0.12, "\(pose): the ring leans across the arm")
-            }
-        } else {
-            XCTAssertEqual(simd_dot(normal, forearm), 0, accuracy: 0.02, "\(pose): the ring is not along the forearm")
-        }
+        XCTAssertLessThan(simd_distance(center, palm), 0.003, pose)
+        XCTAssertGreaterThan(abs(simd_dot(normal, simd_normalize(palm - eye))), 0.9999, "\(pose): the ring does not face the head")
 
         // What the eye sees: across and up from the way to the palm, level with the floor.
         func seen(_ place: SIMD3<Float>) -> SIMD2<Float> {
@@ -139,17 +131,6 @@ final class VisionGatherArmUITests: XCTestCase {
             let x = simd_dot(offset, right), z = simd_dot(offset, ahead)
             return SIMD2(atan2(x, z), atan2(offset.y, hypot(x, z)))
         }
-        /// Whether the arm is between `eye` and `place`.
-        func isCovered(_ place: SIMD3<Float>, from eye: SIMD3<Float>) -> Bool {
-            let far = simd_distance(place, eye), direction = (place - eye) / far
-            return report.arm.contains { ball in
-                let toBall = point(ball) - eye, along = simd_dot(direction, toBall)
-                let off = simd_length_squared(toBall) - along * along
-                guard off < ball[3] * ball[3] else { return false }
-                let entry = along - (ball[3] * ball[3] - off).squareRoot()
-                return entry > 0 && entry < far
-            }
-        }
         // The ring's line, with more points than were reported.
         let line = ring.indices.flatMap { index in
             (0..<8).map { ring[index] + (ring[(index + 1) % ring.count] - ring[index]) * Float($0) / 8 }
@@ -157,9 +138,6 @@ final class VisionGatherArmUITests: XCTestCase {
         let eyes = zip(["left", "right"], report.eyes.map(point)).map { (name: $0, place: $1) }
         XCTAssertEqual(simd_distance(eyes[0].place, eyes[1].place), 0.064, accuracy: 0.001, pose)
         let head = eye
-        for eye in eyes {
-            XCTAssertFalse(line.contains { isCovered($0, from: eye.place) }, "\(pose): the arm covers the ring from the \(eye.name) eye")
-        }
 
         // Also one faded because its window is partly in view.
         let flags = report.flags.filter { $0.opacity > 0.05 }
@@ -174,7 +152,6 @@ final class VisionGatherArmUITests: XCTestCase {
             XCTAssertGreaterThan(simd_dot(simd_cross(right, up), simd_normalize(eye - middle)), 0.999, "\(name) does not face the eye")
             let normal = simd_cross(right, up)
             for eye in eyes {
-                XCTAssertFalse((corners + [middle]).contains { isCovered($0, from: eye.place) }, "\(name) is covered by the arm from the \(eye.name) eye")
                 // The bits of the line the eye sees where the flag is, and how far behind it they are.
                 var isOver = false, isDrawnOver = false
                 for (index, place) in line.enumerated() {
@@ -198,7 +175,7 @@ final class VisionGatherArmUITests: XCTestCase {
             let toward = simd_normalize(middle - eye), center = seen(middle)
             let nearest = line.min { simd_distance(seen($0), center) < simd_distance(seen($1), center) }!
             XCTAssertLessThan(simd_distance(seen(nearest), center), 0.5 * .pi / 180, "\(name) is not on the ring")
-            XCTAssertLessThan(simd_dot(nearest - middle, toward), 0.05, "\(name) is far off the ring")
+            XCTAssertLessThan(simd_dot(nearest - middle, toward), 0.02, "\(name) is far off the ring")
         }
         for eye in eyes {
             for (index, one) in flags.enumerated() {
@@ -245,8 +222,7 @@ private struct ArmReport: Decodable {
     let eye: [Float]
     let eyes: [[Float]]
     let palm: [Float]
-    let forearm: [Float]
-    let arm: [[Float]]
+    let areHandsHidden: Bool
     let ring: [[Float]]
     let lineOpacity: Float
     let flags: [Flag]

@@ -11,7 +11,8 @@ import simd
 /// `TUNER_UITEST_FORCE_GATHER` holds a fist low in front of the head. `TUNER_UITEST_GATHER_ARM`
 /// holds the arm in each of its poses in turn for `holdTime`, the last for good: the palm's place
 /// from the head in meters and the way the forearm points, level with the floor, as
-/// `x,y,z,x,y,z`, with spaces between poses. The arm is drawn, so a capture shows what it covers.
+/// `x,y,z,x,y,z`, with spaces between poses. The arm is drawn as the headset shows a real one: over
+/// what is behind it, or beneath everything while the app hides the hands.
 /// With `TUNER_UITEST_GATHER_ARM_REPORT` set to an address, the app asks for it twice a second
 /// with what it has drawn in the query's `state`.
 @MainActor
@@ -52,9 +53,7 @@ struct UITestGatherArm {
         /// The left and the right one; `eye` is midway.
         var eyes: [[Float]]
         var palm: [Float]
-        var forearm: [Float]
-        /// The arm as the app takes it to be: centers and radii of balls.
-        var arm: [[Float]]
+        var areHandsHidden: Bool
         /// The middle of each piece of the ring's line.
         var ring: [[Float]]
         var lineOpacity: Float
@@ -63,70 +62,52 @@ struct UITestGatherArm {
 
     private var time: Float = 0
     private var untilReport: Float = 0
-    private var hand: HandJointSample?
+    private var palm: SIMD3<Float>?
+    private var isHidden = false
     private var drawnArm: Entity?
 
     /// Which of the poses this is, and for how long it has been held, in seconds.
     var index: Int { min(Int(time / Self.holdTime), Self.poses.count - 1) }
     var held: Float { time - Float(index) * Self.holdTime }
 
-    /// The hand in `head`'s space this frame, drawn on `parent`, which is there too.
-    mutating func hand(deltaTime: Float, head: simd_float4x4, on parent: Entity) -> HandJointSample? {
+    /// Where the palm is in the room this frame. The arm is drawn on `head`, the one the indicators
+    /// ride on.
+    mutating func palm(deltaTime: Float, on head: Entity, isHidden: Bool) -> SIMD3<Float>? {
         guard !Self.poses.isEmpty else { return nil }
         time += deltaTime
-        let pose = Self.poses[index]
+        self.isHidden = isHidden
+        let pose = Self.poses[index], axis = head.transformMatrix(relativeTo: nil).columns.2
         // The way the head faces, level with the floor.
-        let yaw = atan2(head.columns.2.x, head.columns.2.z)
-        let room = head.inverse * Transform(
-            rotation: simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)),
-            translation: SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
-        ).matrix
-        let hand = Self.fist(pose).mapped { point in
-            let point = room * SIMD4(point, 1)
-            return SIMD3(point.x, point.y, point.z)
-        }
-        self.hand = hand
-        draw(hand, on: parent)
-        return hand
-    }
-
-    private static func fist(_ pose: Pose) -> HandJointSample {
-        let (palm, along) = (pose.palm, pose.forearm)
-        let level = simd_cross(along, abs(along.y) < 0.95 ? SIMD3(0, 1, 0) : SIMD3(0, 0, 1))
-        let across = simd_normalize(level)
-        let wrist = palm - along * 0.05
-        return HandJointSample(
-            wrist: wrist, palmCenter: palm,
-            indexKnuckle: palm + along * 0.033 - across * 0.025, indexTip: palm + along * 0.01 - across * 0.02,
-            middleKnuckle: palm + along * 0.035, middleTip: palm + along * 0.01,
-            ringKnuckle: palm + along * 0.032 + across * 0.02, ringTip: palm + along * 0.01 + across * 0.018,
-            littleKnuckle: palm + along * 0.028 + across * 0.038, littleTip: palm + along * 0.008 + across * 0.034,
-            forearm: wrist - along * 0.12
-        )
-    }
-
-    private mutating func draw(_ hand: HandJointSample, on parent: Entity) {
-        let arm = drawnArm ?? {
-            let skin = SimpleMaterial(color: UIColor(red: 0.72, green: 0.52, blue: 0.42, alpha: 1), roughness: 0.9, isMetallic: false)
-            let arm = Entity()
-            arm.name = "uitest-arm"
-            arm.addChild(ModelEntity(mesh: .generateSphere(radius: 0.045), materials: [skin]))
-            let forearm = ModelEntity(mesh: .generateCylinder(height: 0.3, radius: 0.033), materials: [skin])
-            forearm.position.y = -0.17
-            arm.addChild(forearm)
-            return arm
-        }()
-        if arm.parent !== parent { parent.addChild(arm) }
-        arm.position = hand.palmCenter
-        arm.orientation = simd_quatf(from: SIMD3(0, 1, 0), to: hand.forearmDirection)
+        let level = simd_quatf(angle: atan2(axis.x, axis.z), axis: SIMD3(0, 1, 0))
+        let palm = head.position(relativeTo: nil) + level.act(pose.palm)
+        self.palm = palm
+        let arm = drawnArm ?? Self.makeArm()
         drawnArm = arm
+        if arm.parent !== head { head.addChild(arm) }
+        arm.setPosition(palm, relativeTo: nil)
+        arm.setOrientation(level * simd_quatf(from: SIMD3(0, 1, 0), to: pose.forearm), relativeTo: nil)
+        var skin = UnlitMaterial(color: UIColor(red: 0.72, green: 0.52, blue: 0.42, alpha: 1))
+        // Anything drawn after it, however far behind it, is then drawn over it.
+        skin.writesDepth = !isHidden
+        for part in arm.children { (part as? ModelEntity)?.model?.materials = [skin] }
+        return palm
+    }
+
+    private static func makeArm() -> Entity {
+        let arm = Entity()
+        arm.name = "uitest-arm"
+        arm.addChild(ModelEntity(mesh: .generateSphere(radius: 0.045), materials: []))
+        let forearm = ModelEntity(mesh: .generateCylinder(height: 0.3, radius: 0.033), materials: [])
+        forearm.position.y = -0.17
+        arm.addChild(forearm)
+        return arm
     }
 
     mutating func report(
         deltaTime: Float, head: simd_float4x4, ring: [SIMD3<Float>], lineOpacity: Float,
         flags: [String: (entity: Entity, model: PeripheralIndicatorModel)]
     ) {
-        guard let address = Self.address, let hand, lineOpacity > 0 else { return }
+        guard let address = Self.address, let palm, lineOpacity > 0 else { return }
         untilReport -= deltaTime
         guard untilReport <= 0 else { return }
         untilReport = 0.5
@@ -134,12 +115,12 @@ struct UITestGatherArm {
             let point = matrix * SIMD4(point, 1)
             return [point.x, point.y, point.z].map { ($0 * 100_000).rounded() / 100_000 }
         }
-        let forearm = head * SIMD4(hand.forearmDirection, 0)
+        let eyes = GatherBadgeClearance.Eyes(head: head)
+        func array(_ point: SIMD3<Float>) -> [Float] { room(point, in: matrix_identity_float4x4) }
         let report = Report(
             pose: index, held: held,
-            eye: room(.zero, in: head), eyes: PeripheralIndicatorRing.eyes.map { room($0, in: head) }, palm: room(hand.palmCenter, in: head), forearm: [forearm.x, forearm.y, forearm.z],
-            arm: PeripheralIndicatorRing.armBalls(hand).map { room($0.center, in: head) + [$0.radius] },
-            ring: ring.map { room($0, in: matrix_identity_float4x4) }, lineOpacity: lineOpacity,
+            eye: array(eyes.center), eyes: [array(eyes.left), array(eyes.right)], palm: array(palm), areHandsHidden: isHidden,
+            ring: ring.map(array), lineOpacity: lineOpacity,
             flags: flags.map { name, flag in
                 let half = SIMD2(Float(flag.model.flagSize.width), Float(flag.model.flagSize.height)) / 2 / ImmersiveSpotlightHUD.pointsPerMeter
                 let matrix = flag.entity.transformMatrix(relativeTo: nil)

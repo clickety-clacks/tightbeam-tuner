@@ -4,7 +4,7 @@ import simd
 /// Drags a chat and a web page from the middle of their content while a fist gathers the
 /// indicators: the window moves with the hand and is fully visible, the gather stays up, a fist
 /// opening mid-drag drops nothing, a pinch that does not move does nothing, and afterwards nothing
-/// is left in front of the window to take its taps.
+/// is left in front of the window to take its taps. Also how long a gather hides the user's hands.
 ///
 /// The simulator tracks no hands and a UI test's own taps do not reach the Immersive Space, so the
 /// app stands in for both hands as this test's server tells it (`UITestGatherDrag`): the pinch
@@ -26,6 +26,7 @@ final class VisionGatherDragUITests: XCTestCase {
                 return PageServer.Response(body: "")
             },
             "/hands": { request in PageServer.Response(body: hands.answer(request.query["state"] ?? "")) },
+            "/controls": { request in PageServer.Response(body: hands.answerControls(request.query["state"] ?? "")) },
         ])
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
@@ -59,11 +60,39 @@ final class VisionGatherDragUITests: XCTestCase {
 
     /// A window brought right up behind one of the gathered indicators leaves it its pinch.
     func testAnIndicatorJustInFrontOfAWindowKeepsItsPinch() throws {
+        // Two centimeters behind it.
+        let flag = try bringAWindow(to: 0.02)
+        hands.set { $0.pinch = nil }
+        wait("the window to be let go", for: 5) { $0.windows.allSatisfy { !$0.isDragged } }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let behind = try XCTUnwrap(hands.report?.flags.first { $0.name == flag }), next = try XCTUnwrap(behind.nextDistance)
+        print("The window's surface is \(next - behind.distance) m behind the indicator")
+        XCTAssertGreaterThan(next, behind.distance, "The window took the indicator's pinch")
+        XCTAssertLessThan(next - behind.distance, 0.04, "The window is not close behind the indicator")
+    }
+
+    /// A window held between the user and the gathered indicators, at full strength, and then let go
+    /// there, faded with its badge, for captures: the indicators show through it in their places.
+    func testAWindowBetweenTheUserAndTheIndicators() throws {
+        let flag = try bringAWindow(to: -0.12)
+        for isHeld in [true, false] {
+            if !isHeld { hands.set { $0.pinch = nil } }
+            wait("the window to be \(isHeld ? "held" : "let go")", for: 5) { $0.windows.contains(where: \.isDragged) == isHeld }
+            RunLoop.current.run(until: Date().addingTimeInterval(4))
+            let covered = try XCTUnwrap(hands.report?.flags.first { $0.name == flag })
+            XCTAssertLessThan(try XCTUnwrap(covered.nextDistance), covered.distance, "The window is not in front of the indicator")
+            print("Window \(isHeld ? "held" : "let go") in front of the indicator")
+        }
+    }
+
+    /// Gathers the indicators and drags a window on the line from the eye through one of them, to
+    /// `offset` meters behind it. Returns the indicator's name, with the window still held.
+    private func bringAWindow(to offset: Float) throws -> String {
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: (2...7).map { "Drag Agent \($0)" })
         app.launch()
         enterImmersive()
-        hands.set { $0.fist = true }
+        hands.set { $0.left = .fist }
         wait("the gather", for: 10) { $0.isGathering && $0.flags.count >= 2 }
         // The ring needs a moment to come to rest.
         RunLoop.current.run(until: Date().addingTimeInterval(2))
@@ -71,8 +100,7 @@ final class VisionGatherDragUITests: XCTestCase {
         let eye = point(report.eye)
         let window = try XCTUnwrap(report.windows.first { $0.isCovered && !report.flags.map(\.name).contains($0.key) })
         let flag = try XCTUnwrap(report.flags.max { $0.position[0] < $1.position[0] })
-        // Two centimeters behind the flag, as the eye sees it.
-        let place = point(flag.position), target = place + simd_normalize(place - eye) * 0.02
+        let place = point(flag.position), target = place + simd_normalize(place - eye) * offset
         hands.set { $0.pinch = .init(window: window.key, at: [0, -0.15], moved: [0, 0, 0]) }
         wait("a pinch on the window", for: 5) { $0.pinched != nil }
         for _ in 0..<4 {
@@ -84,13 +112,49 @@ final class VisionGatherDragUITests: XCTestCase {
             }
             RunLoop.current.run(until: Date().addingTimeInterval(Double(simd_length(left)) / 0.4 + 1))
         }
-        hands.set { $0.pinch = nil }
-        wait("the window to be let go", for: 5) { $0.windows.allSatisfy { !$0.isDragged } }
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        let behind = try XCTUnwrap(hands.report?.flags.first { $0.name == flag.name }), next = try XCTUnwrap(behind.nextDistance)
-        print("The window's surface is \(next - behind.distance) m behind the indicator")
-        XCTAssertGreaterThan(next, behind.distance, "The window took the indicator's pinch")
-        XCTAssertLessThan(next - behind.distance, 0.04, "The window is not close behind the indicator")
+        return flag.name
+    }
+
+    /// The app asks for the hands to be hidden from the start of a fist until the indicators are
+    /// back at the sides, whichever way the gather ends.
+    func testHandsAreHiddenFromTheFistUntilTheIndicatorsAreBack() throws {
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        app.launchArguments += UITestChat.seededDefaults(extraAgentNames: (2...7).map { "Drag Agent \($0)" })
+        app.launch()
+        enterImmersive()
+        func gather(_ name: String) {
+            hands.set { ($0.left, $0.right) = (.open, .open) }
+            wait("the hands to show before \(name)", for: 10) { !$0.isGathering && !$0.areHandsHidden }
+            hands.clearReports()
+            hands.set { $0.left = .fist }
+            wait("the gather before \(name)", for: 10) { $0.isGathering && $0.flags.count >= 2 }
+            // For captures, and for the ring to come to rest.
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            XCTAssertTrue(hands.reports.filter(\.isGathering).allSatisfy(\.areHandsHidden), "The hands showed during the gather")
+            hands.clearReports()
+        }
+        let endings: [(String, (inout Hands.Held) -> Void)] = [
+            ("the fist opens", { $0.left = .open }), ("the hand is lost", { $0.left = .none }), ("the other hand closes", { $0.right = .fist }),
+        ]
+        for (name, end) in endings {
+            gather(name)
+            hands.set(end)
+            wait("the gather to end as \(name)", for: 10) { !$0.isGathering }
+            wait("the hands to show after \(name)", for: 10) { !$0.areHandsHidden }
+            XCTAssertTrue(hands.reports.contains { !$0.isGathering && $0.areHandsHidden }, "The hands showed before the indicators were back as \(name)")
+            print("As \(name): " + hands.reports.map { "\($0.isGathering ? "gathering" : "let go") \($0.areHandsHidden ? "hidden" : "shown")" }.joined(separator: ", "))
+        }
+
+        gather("leaving Immersive")
+        hands.press("Menu")
+        XCTAssertTrue(waitUntil(10) { hands.buttons.contains("Exit Immersive") }, "The menu did not open")
+        hands.press("Exit Immersive")
+        XCTAssertTrue(app.buttons["Immersive"].waitForExistence(timeout: 30), "Exit Immersive did not leave")
+        hands.set { ($0.left, $0.right) = (.open, .open) }
+        hands.clearReports()
+        enterImmersive()
+        XCTAssertFalse(hands.reports.contains(where: \.areHandsHidden), "The hands stayed hidden on the next visit")
     }
 
     private func enterImmersive() {
@@ -111,7 +175,7 @@ final class VisionGatherDragUITests: XCTestCase {
         hands.clearEvents()
 
         // A pinch that does not move, or barely, does nothing.
-        hands.set { $0.fist = true }
+        hands.set { $0.left = .fist }
         wait("the gather", for: 10) { $0.isGathering && $0.windows[0].isCovered && $0.windows[0].opacity < 0.3 }
         for at in [[Float(0), 0], [0.02, -0.15]] {
             hands.set { $0.pinch = .init(window: key, at: at, moved: [0.005, 0, 0]) }
@@ -132,7 +196,7 @@ final class VisionGatherDragUITests: XCTestCase {
         let held = try position(of: key)
 
         // The fist opens first: the window stays in the pinching hand, where it is.
-        hands.set { $0.fist = false }
+        hands.set { $0.left = .open }
         wait("the gather to end", for: 5) { !$0.isGathering }
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertEqual(hands.report?.windows.first?.isDragged, true, "Opening the fist dropped the window")
@@ -163,12 +227,18 @@ final class VisionGatherDragUITests: XCTestCase {
     private func point(_ values: [Float]) -> SIMD3<Float> { SIMD3(values[0], values[1], values[2]) }
 
     private func wait(_ what: String, for timeout: TimeInterval, until done: (DragReport) -> Bool) {
+        if !waitUntil(timeout, { hands.report.map(done) ?? false }) {
+            XCTFail("Waited \(Int(timeout)) s for \(what); last report: \(String(describing: hands.report))")
+        }
+    }
+
+    private func waitUntil(_ timeout: TimeInterval, _ done: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
-            if let report = hands.report, done(report) { return }
+            if done() { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         }
-        XCTFail("Waited \(Int(timeout)) s for \(what); last report: \(String(describing: hands.report))")
+        return done()
     }
 
     /// A page that is one long button, so a press anywhere on it counts, and tells the server of
@@ -206,6 +276,7 @@ private struct DragReport: Decodable {
 
     var eye: [Float]
     var isGathering: Bool
+    var areHandsHidden: Bool
     var windows: [Window]
     var flags: [Flag]
     var pinched: String?
@@ -216,6 +287,11 @@ private struct DragReport: Decodable {
 /// The hands the test holds, what the app last reported, and what the pages saw. The server's
 /// routes run on its own queue.
 private final class Hands: @unchecked Sendable {
+    private struct ControlStep: Encodable {
+        var number: Int
+        var press: String?
+    }
+
     struct Held: Encodable {
         struct Pinch: Encodable {
             var window: String
@@ -223,25 +299,45 @@ private final class Hands: @unchecked Sendable {
             var moved: [Float]
         }
 
-        var fist = false
+        enum Hand: String, Encodable { case none, open, fist }
+
+        var left = Hand.none
+        var right = Hand.none
         var pinch: Pinch?
     }
 
     private let lock = NSLock()
     private var held = Held()
-    private var last: DragReport?
+    private var all: [DragReport] = []
     private var seen: [String] = []
+    private var step = ControlStep(number: 0)
+    private var named: [String] = []
 
-    var report: DragReport? { lock.withLock { last } }
+    /// Every report, oldest first, and the latest.
+    var reports: [DragReport] { lock.withLock { all } }
+    var report: DragReport? { reports.last }
     var events: [String] { lock.withLock { seen } }
 
     func set(_ change: (inout Held) -> Void) { lock.withLock { change(&held) } }
+    /// Runs the action of one of the space's own buttons (`UITestControls`).
+    func press(_ button: String) { lock.withLock { step = ControlStep(number: step.number + 1, press: button) } }
+    /// The buttons there are to press.
+    var buttons: [String] { lock.withLock { named } }
     func pageSaw(_ event: String) { lock.withLock { seen.append(event) } }
+    func clearReports() { lock.withLock { all = [] } }
     func clearEvents() { lock.withLock { seen = [] } }
+
+    func answerControls(_ state: String) -> String {
+        struct Report: Decodable { var buttons: [String] }
+        return lock.withLock {
+            if let report = try? JSONDecoder().decode(Report.self, from: Data(state.utf8)) { named = report.buttons }
+            return (try? JSONEncoder().encode(step)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        }
+    }
 
     func answer(_ state: String) -> String {
         lock.withLock {
-            if let report = try? JSONDecoder().decode(DragReport.self, from: Data(state.utf8)) { last = report }
+            if let report = try? JSONDecoder().decode(DragReport.self, from: Data(state.utf8)) { all.append(report) }
             return (try? JSONEncoder().encode(held)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         }
     }

@@ -215,6 +215,9 @@ struct ImmersiveWorkspaceView: View {
     /// True while the window bar, corner or search field drag is live; it resets however the drag
     /// ends, including when the system cancels it without `onEnded`.
     @GestureState private var isSpatialDragging = false
+    /// From the start of a fist until the indicators it gathers are back at the sides, so the hand
+    /// and arm never cover them.
+    @State private var hidesHands = false
 
     private static let chatWindowSize = CGSize(width: 680, height: 760)
     /// A browser window opens at this size.
@@ -257,6 +260,7 @@ struct ImmersiveWorkspaceView: View {
             syncChatPanelEntities()
             applySceneTransforms()
         }
+        .upperLimbVisibility(hidesHands ? .hidden : .automatic)
         .gesture(spatialDragGesture)
         .onChange(of: isSpatialDragging) { _, dragging in
             // Cancelled by the system: the window is let go where it is, as if the hand opened.
@@ -275,6 +279,7 @@ struct ImmersiveWorkspaceView: View {
             trackingCoordinator.onTwoHandGrab = nil
             turntableController.windows = []
             turntableController.indicators.reset()
+            hidesHands = false
             rig.tearDown()
         }
         .onChange(of: model.openWindowKeys) { _, newIDs in
@@ -394,6 +399,7 @@ struct ImmersiveWorkspaceView: View {
         #if DEBUG
         if rig.hasArrangedWindows {
             rig.uiTestArmList.step(deltaTime: deltaTime, tracking: trackingCoordinator, on: rig.gatherBadgeRoot)
+            rig.uiTestGatherDrag.holdHands(tracking: trackingCoordinator)
             rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
             rig.uiTestReport.step(deltaTime: deltaTime) {
                 Dictionary(uniqueKeysWithValues: turntableController.windows.map { window in
@@ -646,14 +652,9 @@ struct ImmersiveWorkspaceView: View {
             )
             windows.append(PeripheralWindowInput(agentID: window.agentID, panel: panel))
         }
-        #if DEBUG
-        let leftHand = rig.uiTestGatherDrag.fist(head: leveledHead) ?? trackingCoordinator.latestLeftHand
-        #else
-        let leftHand = trackingCoordinator.latestLeftHand
-        #endif
         // Fisting: one fist pulls the indicators into a ring around it until it opens.
         let fist = rig.fisting.update(
-            left: leftHand,
+            left: trackingCoordinator.latestLeftHand,
             right: trackingCoordinator.latestRightHand,
             armListHand: rig.palmDetector.shownHand,
             isTurntableGrabbed: trackingCoordinator.isTwoHandFistEngaged,
@@ -662,9 +663,9 @@ struct ImmersiveWorkspaceView: View {
             timestamp: CACurrentMediaTime()
         )
         #if DEBUG
-        let gatheringHand = fist?.hand ?? uiTestGatherHand(deltaTime: deltaTime)
+        let palm = fist?.hand.palmCenter ?? rig.uiTestGatherArm.palm(deltaTime: deltaTime, on: rig.indicatorHead, isHidden: hidesHands)
         #else
-        let gatheringHand = fist?.hand
+        let palm = fist?.hand.palmCenter
         #endif
         // The flags and tabs as drawn, so the circle round the fist never crosses one.
         let flags = rig.indicatorEntities.compactMapValues { indicator -> SIMD2<Float>? in
@@ -680,9 +681,11 @@ struct ImmersiveWorkspaceView: View {
             windows: windows,
             agentList: agentList,
             flags: flags,
-            fist: gatheringHand
+            fist: palm
         )
         let indicators = turntableController.indicators
+        let hidesHands = rig.fisting.isForming || indicators.areGathered
+        if self.hidesHands != hidesHands { self.hidesHands = hidesHands }
         let head = indicators.follower.transform ?? leveledHead
         rig.indicatorHead.transform = Transform(matrix: head)
         // A gather begins when the ring forms and ends when the fist lets it go.
@@ -690,7 +693,7 @@ struct ImmersiveWorkspaceView: View {
         if let fist { rig.lastFist = (fist.side, now) }
         rig.gatherLook.step(
             gathering: indicators.isGathering, listShown: rig.armList.shown,
-            changingOver: rig.fisting.isForming || isOpeningToArmList(left: leftHand, at: now), deltaTime: deltaTime
+            changingOver: rig.fisting.isForming || isOpeningToArmList(at: now), deltaTime: deltaTime
         )
         rig.draggedWindowFades.step(
             shown: Set(turntableController.windows.filter { $0.activity == .dragging }.map(\.agentID)), deltaTime: deltaTime
@@ -722,7 +725,6 @@ struct ImmersiveWorkspaceView: View {
             indicator.entity.components.set(OpacityComponent(opacity: item.opacity * hidden * rig.gatherLook.indicatorOpacity))
         }
         // Once the ring and the indicators are in their places for this frame.
-        let palm = gatheringHand?.palmCenter
         updateGatherBadges(palm: palm, deltaTime: deltaTime)
         updateGatherGrabSurfaces()
         #if DEBUG
@@ -736,7 +738,7 @@ struct ImmersiveWorkspaceView: View {
         case nil: break
         }
         rig.uiTestGatherDrag.report(
-            deltaTime: deltaTime, head: head, isGathering: rig.gatherLook.isGathering, turntable: turntableController,
+            deltaTime: deltaTime, head: head, isGathering: rig.gatherLook.isGathering, areHandsHidden: hidesHands, turntable: turntableController,
             windows: rig.chatPanelEntities, indicators: rig.indicatorEntities.mapValues(\.entity)
         )
         reportGather(palm: palm, deltaTime: deltaTime)
@@ -763,9 +765,9 @@ struct ImmersiveWorkspaceView: View {
 
     /// Whether the fist that held the ring opened a moment ago with its palm turned to the user, and
     /// so may be about to show the arm list.
-    private func isOpeningToArmList(left: HandJointSample?, at time: TimeInterval) -> Bool {
+    private func isOpeningToArmList(at time: TimeInterval) -> Bool {
         guard let fist = rig.lastFist, time - fist.time <= TimeInterval(GatherLook.handoverTime),
-              let hand = fist.side == .left ? left : trackingCoordinator.latestRightHand else { return false }
+              let hand = fist.side == .left ? trackingCoordinator.latestLeftHand : trackingCoordinator.latestRightHand else { return false }
         let head = trackingCoordinator.headTransform.columns.3
         let angle = PalmPanelDetector.facingAngle(of: hand, side: fist.side, headPosition: SIMD3(head.x, head.y, head.z))
         return angle.map { $0 < .pi / 2 } ?? false
@@ -927,15 +929,6 @@ struct ImmersiveWorkspaceView: View {
     }
 
     #if DEBUG
-    /// The stand-in arm of a UI test, in world space. It rides on the head the indicators ride on.
-    private func uiTestGatherHand(deltaTime: Float) -> HandJointSample? {
-        let head = rig.indicatorHead.transformMatrix(relativeTo: nil)
-        return rig.uiTestGatherArm.hand(deltaTime: deltaTime, head: head, on: rig.indicatorHead)?.mapped { point in
-            let point = head * SIMD4(point, 1)
-            return SIMD3(point.x, point.y, point.z)
-        }
-    }
-
     /// Tells a UI test how the badges, the ring and the indicators on it are drawn.
     private func reportGather(palm: SIMD3<Float>?, deltaTime: Float) {
         guard rig.gatherLook.isGathering else { return }
