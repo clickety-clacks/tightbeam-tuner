@@ -19,18 +19,19 @@ struct VisionMainWindow: View {
             AgentSidebar(
                 store: model.store,
                 repliedFeed: model.repliedFeed,
-                openRepliedAgent: openAgent,
+                openRepliedAgent: { model.chooseChat($0) },
                 query: $sidebarQuery,
                 selectedArchetypes: $selectedArchetypes,
                 isRegularWidthIPad: false,
-                address: SidebarAddress(url: BrowserAddress.url(from:), pages: pastPages, open: openAddress)
+                address: SidebarAddress(url: BrowserAddress.url(from:), pages: pastPages, open: openAddress),
+                selection: Binding(get: { model.store.selectedID }, set: { model.chooseChat($0) })
             )
             .onSubmit(of: .search) {
                 if let url = BrowserAddress.url(from: sidebarQuery) {
                     openAddress(url)
                 } else if let top = model.searchAgents(matching: sidebarQuery).first {
                     sidebarQuery = ""
-                    openAgent(top.id)
+                    model.chooseChat(top.id)
                 } else if let page = pastPages(sidebarQuery).first {
                     openAddress(page.url)
                 }
@@ -64,13 +65,6 @@ struct VisionMainWindow: View {
         }
         .task { model.startIfNeeded() }
         .onChange(of: model.store.connection) { old, new in model.connectionChanged(from: old, to: new) }
-        .onChange(of: model.store.selectedID) { _, value in
-            // Opening an agent in the Immersive Space chooses it too, which is not for this window.
-            guard !model.isWindowClosedForImmersive, let value, let agent = model.store.agents.first(where: { $0.id == value }) else { return }
-            model.showSelectedChat()
-            model.store.select(agent)
-            model.repliedFeed.markOpened(value)
-        }
         .onChange(of: model.shownChatID(windowInFront: scenePhase == .active), initial: true) { _, key in
             model.repliedFeed.updateShownSessionKey(key)
         }
@@ -110,17 +104,6 @@ struct VisionMainWindow: View {
             ContentUnavailableView("Choose an agent", systemImage: "bubble.left.and.bubble.right")
                 .foregroundStyle(Color.nordicSecondaryText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    /// Choosing an agent whose chat is already chosen, from Replies or with Return, still shows it
-    /// and reads it.
-    private func openAgent(_ id: String) {
-        if model.store.selectedID == id {
-            model.showSelectedChat()
-            model.repliedFeed.markOpened(id)
-        } else {
-            model.store.selectedID = id
         }
     }
 

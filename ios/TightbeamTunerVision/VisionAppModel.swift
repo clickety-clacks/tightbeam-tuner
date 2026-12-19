@@ -394,8 +394,17 @@ final class VisionAppModel {
         store.selectedID = nil
     }
 
-    /// The chat chosen in the list replaces a page on the right.
-    func showSelectedChat() {
+    /// Every choice of a chat outside the Immersive Space: from the list, from Replies or with Return.
+    /// The chat replaces a page on the right, and its replies are read, also when it was chosen already.
+    func chooseChat(_ id: String?) {
+        store.selectedID = id
+        guard let id, let agent = store.agents.first(where: { $0.id == id }) else { return }
+        showSelectedChat()
+        store.select(agent)
+        repliedFeed.markOpened(id)
+    }
+
+    private func showSelectedChat() {
         releaseShownPage(unless: nil)
         shownPage = nil
     }
