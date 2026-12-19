@@ -194,7 +194,7 @@ struct TwoHandTurntableGesture: Sendable {
     /// between them has no usable direction, so the turn holds until they spread again.
     static let minimumHorizontalSeparation: Float = 0.05
     /// How far the turntable goes up or down for each meter both fists do.
-    static let liftPerHandMeter: Float = 4.0 / 3
+    static let liftPerHandMeter: Float = 16.0 / 9
     /// How far back the turning speed at release is measured, as a scroll view measures a flick.
     static let velocityWindow: TimeInterval = 0.1
 

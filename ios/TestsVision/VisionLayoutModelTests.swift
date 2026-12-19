@@ -232,11 +232,15 @@ final class VisionLayoutModelTests: XCTestCase {
             controller.updateTwoHandGrab(rotation: 0, separationScale: 1, lift: 5 * Float(frame) / 360, headTransform: head)
             controller.step(deltaTime: 1.0 / 90, headTransform: head)
         }
-        controller.endTwoHandGrab()
-        settle(controller, head: head)
         for window in controller.windows { XCTAssertGreaterThan(window.localPosition.y, 4) }
+        settle(controller, head: head)
         assertNothingHidden(controller, head: head, "raised 5 m")
-        // Walking in under them lines them up overhead.
+        // Let go, the row comes back. Put up there by hand and walked in under, they line up overhead.
+        let raised = controller.windows
+        controller.endTwoHandGrab()
+        settle(controller, seconds: 6, head: head)
+        assertNothingHidden(controller, head: head, "back at head height")
+        for window in raised { controller.moveWindow(agentID: window.agentID, toLocalPosition: window.localPosition, headTransform: head) }
         let under = self.head(SIMD3(0, 1.4, -1.3))
         settle(controller, head: under)
         assertNothingHidden(controller, head: under, "from underneath")
@@ -408,7 +412,7 @@ final class VisionLayoutModelTests: XCTestCase {
         settle(controller, head: head)
         XCTAssertNotNil(controller.peeks["b"])
         XCTAssertTrue(controller.beginCarry(
-            agentID: "b", flagSize: CGSize(width: 0.12, height: 0.03), pointsLeft: true, grabOffset: .zero, hand: SIMD3(0.3, 1.2, -0.5)
+            agentID: "b", flagSize: CGSize(width: 0.12, height: 0.03), grabOffset: .zero, hand: SIMD3(0.3, 1.2, -0.5)
         ))
         settle(controller, seconds: 0.5, head: head)
         controller.cancelCarry(agentID: "b")
@@ -437,15 +441,17 @@ final class VisionLayoutModelTests: XCTestCase {
     func testTheRotateButtonsTurnOnTheTurntablesSpring() throws {
         let head = self.head(SIMD3(0.5, 1.4, 0.3))
         let controller = workspace(["a", "b"], head: head)
+        let start = controller.bearing("a", from: head)
+        func turned() -> Float { start - controller.bearing("a", from: head) }
         controller.applyManualTurntableDelta(0.5, headTransform: head)
-        XCTAssertEqual(controller.turntableYaw, 0)
+        XCTAssertEqual(turned(), 0)
         controller.step(deltaTime: 1.0 / 90, headTransform: head)
-        XCTAssertGreaterThan(controller.turntableYaw, 0)
-        XCTAssertLessThan(controller.turntableYaw, 0.05)
+        XCTAssertGreaterThan(turned(), 0)
+        XCTAssertLessThan(turned(), 0.05)
         // Pressed again on the way: both turns arrive.
         controller.applyManualTurntableDelta(0.5, headTransform: head)
         settle(controller, head: head)
-        XCTAssertEqual(controller.turntableYaw, 1, accuracy: 1e-3)
+        XCTAssertEqual(turned(), 1, accuracy: 1e-3)
         XCTAssertFalse(controller.isTurntableManipulated)
     }
 
@@ -659,7 +665,7 @@ final class VisionLayoutModelTests: XCTestCase {
             XCTAssertEqual(simd_distance(position, pivot + turn.act(before[id]! + SIMD3(0.6, 0, -0.3) - pivot)), 0, accuracy: 1e-3)
             // Every window faces the user's eyes where they are now.
             let window = try home(controller, id)
-            let facing = simd_quatf(angle: controller.turntableYaw, axis: SIMD3(0, 1, 0)) * SpatialTurntableController.orientation(of: window)
+            let facing = SpatialTurntableController.orientation(of: window)
             let toEye = simd_normalize(SpatialTurntableController.eyePoint(from: walked) - position)
             XCTAssertGreaterThan(simd_dot(facing.act(SIMD3(0, 0, 1)), toEye), 0.999, "\(id) faces the user")
         }
@@ -670,9 +676,11 @@ final class VisionLayoutModelTests: XCTestCase {
 
     /// Moves the fists for half a second at a steady pace and lets go: `pull` is the rate of the
     /// spread's logarithm, `lift` meters, both per second.
-    private func flick(_ controller: SpatialTurntableController, pull: Float = 0, lift: Float = 0, head: simd_float4x4) {
+    private func flick(
+        _ controller: SpatialTurntableController, pull: Float = 0, lift: Float = 0, frames: Int = 45, head: simd_float4x4
+    ) {
         controller.beginTwoHandGrab(headTransform: head)
-        for frame in 1...45 {
+        for frame in 1...frames {
             let time = Float(frame) / 90
             controller.updateTwoHandGrab(rotation: 0, separationScale: exp(pull * time), lift: lift * time, headTransform: head)
             controller.step(deltaTime: 1.0 / 90, headTransform: head)
@@ -687,7 +695,7 @@ final class VisionLayoutModelTests: XCTestCase {
             let eye = self.eye(controller, head)
             flick(controller, pull: pull, head: head)
             let released = simd_distance(try home(controller, "a").localPosition, eye)
-            XCTAssertEqual(controller.coast.y, pull, accuracy: 0.1, "it goes on at the speed it was let go at")
+            XCTAssertEqual(controller.pushCoast, pull, accuracy: 0.1, "it goes on at the speed it was let go at")
             var previous = released
             for _ in 0..<20 {
                 controller.step(deltaTime: 1.0 / 90, headTransform: head)
@@ -696,13 +704,13 @@ final class VisionLayoutModelTests: XCTestCase {
                 previous = now
             }
             settle(controller, head: head)
-            XCTAssertEqual(controller.coast, .zero, "it comes to rest")
+            XCTAssertFalse(controller.isTurntableManipulated, "it comes to rest")
             let rest = simd_distance(try home(controller, "a").localPosition, eye)
             // About half a second's worth of its release speed, as a turn coasts.
             XCTAssertEqual(log(rest / released), pull / SpatialTurntableController.coastDecelerationPerSecond, accuracy: 0.05)
             settle(controller, seconds: 1, head: head)
             XCTAssertEqual(simd_distance(try home(controller, "a").localPosition, eye), rest)
-            XCTAssertEqual(controller.turntableYaw, 0, accuracy: 1e-5, "it only scales")
+            XCTAssertEqual(controller.bearing("a", from: head), 0, accuracy: 1e-5, "it only scales")
         }
     }
 
@@ -715,7 +723,7 @@ final class VisionLayoutModelTests: XCTestCase {
                        SpatialTurntableController.headClearance, accuracy: 1e-3)
     }
 
-    func testRaisingTheFistsLiftsEverythingAndItCoastsOnRelease() throws {
+    func testRaisingTheFistsLiftsEverythingAndTheRowComesBackToHeadHeight() throws {
         let head = self.head()
         let controller = workspace(["a", "b", "c"], head: head)
         let before = try ["a", "b", "c"].map { try home(controller, $0).localPosition }
@@ -729,16 +737,117 @@ final class VisionLayoutModelTests: XCTestCase {
         for (id, start) in zip(["a", "b", "c"], before) {
             XCTAssertEqual(simd_distance(try home(controller, id).localPosition, start + SIMD3(0, 0.3, 0)), 0, accuracy: 1e-3)
         }
+        // Let go, the only row springs back.
         controller.endTwoHandGrab()
-
-        // Let go while lowering: it goes on down, then rests.
-        flick(controller, lift: -0.8, head: head)
-        let released = try home(controller, "a").localPosition.y
-        XCTAssertEqual(controller.coast.z, -0.8, accuracy: 0.05)
+        controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        XCTAssertEqual(try home(controller, "a").localPosition.y - before[0].y, 0.3, accuracy: 0.01, "no jump")
         settle(controller, head: head)
-        XCTAssertEqual(controller.coast, .zero)
-        XCTAssertEqual(try home(controller, "a").localPosition.y - released,
-                       -0.8 / SpatialTurntableController.coastDecelerationPerSecond, accuracy: 0.03)
+        for (id, start) in zip(["a", "b", "c"], before) {
+            XCTAssertEqual(simd_distance(try home(controller, id).localPosition, start), 0, accuracy: 1e-3)
+        }
+        XCTAssertFalse(controller.isTurntableManipulated)
+    }
+
+    /// Let go at a speed, the rows go by like the Price Is Right wheel: too slow to push one past, it
+    /// falls back; faster, one or several go by; and at the last one they bounce.
+    func testAFlickPushesAsManyRowsPastAsItsSpeedCarriesIt() throws {
+        for (speed, passed) in [(Float(0), 0), (0.8, 0), (1.75, 1), (2.6, 2), (8, 3), (-0.8, 0), (-4, 0)] {
+            let head = self.head(), ids = ["top", "topToo", "second", "third", "bottom"]
+            let heights: [Float] = [0.05, -0.05, -0.7, -1.4, -2.1]
+            let controller = workspace(ids, head: head), eye = self.eye(controller, head)
+            for (index, id) in ids.enumerated() {
+                let place = SpatialTurntableController.arcPosition(azimuth: Float(index), radius: 1.55, height: heights[index])
+                controller.moveWindow(agentID: id, toLocalPosition: eye + place, headTransform: head)
+            }
+            // Dropping windows moves nothing.
+            settle(controller, seconds: 1, head: head)
+            XCTAssertEqual(try home(controller, "top").localPosition.y, eye.y + 0.05, accuracy: 1e-5)
+
+            // Tight on the fists, so the rows go at their speed after a short flick.
+            controller.grabSpringStiffness = 80
+            flick(controller, lift: speed, frames: 12, head: head)
+            var last = try home(controller, "top").localPosition.y, highest = last
+            let moved = last - eye.y - 0.05
+            for frame in 0..<(6 * 90) {
+                controller.step(deltaTime: 1.0 / 90, headTransform: head)
+                let now = try home(controller, "top").localPosition.y
+                if frame == 0 { XCTAssertEqual((now - last) * 90, speed, accuracy: 0.1 + 0.2 * abs(speed), "goes on as it was going") }
+                (last, highest) = (now, max(highest, now))
+            }
+            XCTAssertFalse(controller.isTurntableManipulated, "at rest")
+            print("\(speed) m/s after \(moved) m: \(last - eye.y - 0.05) m up, \(highest - eye.y - 0.05) at most")
+            if speed == 0.8 { XCTAssertGreaterThan(highest - last, 0.1, "it did not go on and fall back") }
+            // The whole row is at head height, its windows as far apart as they were.
+            for (id, height) in zip(ids, heights) {
+                XCTAssertEqual(try home(controller, id).localPosition.y, eye.y + height + 0.7 * Float(passed), accuracy: 1e-3, "\(speed): \(id)")
+            }
+            let row = try XCTUnwrap(controller.currentRow(eye: eye))
+            XCTAssertEqual(row.height, eye.y, accuracy: 1e-3)
+        }
+    }
+
+    /// Each row turns on its own, and coasts at its own speed. One it passes in front of peeks, and
+    /// goes back once it is past.
+    func testEachRowTurnsOnItsOwn() throws {
+        let head = self.head(), ids = ["a", "b", "up", "upToo"]
+        let controller = workspace(ids, head: head), eye = self.eye(controller, head)
+        func put(_ id: String, _ azimuth: Float, _ height: Float, _ radius: Float = 1.55) {
+            controller.moveWindow(agentID: id, toLocalPosition: eye + SpatialTurntableController.arcPosition(azimuth: azimuth, radius: radius, height: height), headTransform: head)
+        }
+        // The upper row hangs low enough behind the other that a window of it can all but hide one.
+        put("a", 0, 0, 1); put("b", 2, 0, 1); put("up", -0.9, 0.6, 2.5); put("upToo", 2.6, 0.65, 2.5)
+        controller.setSize(CGSize(width: 900, height: 1300), for: "a")
+        settle(controller, seconds: 1, head: head)
+        XCTAssertEqual(controller.rows(around: eye).map(\.agentIDs), [["a", "b"], ["up", "upToo"]])
+        let before = Dictionary(uniqueKeysWithValues: ids.map { ($0, controller.bearing($0, from: head)) })
+        func turned(_ id: String) -> Float { SpatialTurntableController.shortestAngleDelta(from: controller.bearing(id, from: head), to: before[id]!) }
+
+        // The fists turn the row at head height past one in the other.
+        controller.beginTwoHandGrab(headTransform: head)
+        var peeked = false
+        for frame in 1...180 {
+            controller.updateTwoHandGrab(rotation: 1.8 * Float(frame) / 180, separationScale: 1, headTransform: head)
+            controller.step(deltaTime: 1.0 / 90, headTransform: head)
+            peeked = peeked || controller.peeks["up"] != nil
+        }
+        settle(controller, seconds: 2, head: head)
+        controller.endTwoHandGrab()
+        settle(controller, head: head)
+        XCTAssertEqual(turned("a"), 1.8, accuracy: 1e-3)
+        XCTAssertEqual(turned("b"), 1.8, accuracy: 1e-3)
+        XCTAssertEqual(turned("up"), 0, accuracy: 1e-5)
+        XCTAssertEqual(turned("upToo"), 0, accuracy: 1e-5)
+        XCTAssertTrue(peeked, "V1: nothing made way for the row going by")
+        XCTAssertTrue(controller.peeks.isEmpty)
+        XCTAssertEqual(try drawn(controller, "up"), try home(controller, "up"), "V3")
+
+        // A window taken from a row still coasting stays where it is put, then turns with its new row.
+        controller.beginTwoHandGrab(headTransform: head)
+        for frame in 1...30 {
+            controller.updateTwoHandGrab(rotation: -2 * Float(frame) / 90, separationScale: 1, headTransform: head)
+            controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        }
+        controller.endTwoHandGrab()
+        controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        XCTAssertNotEqual(controller.coastAngularVelocity, 0)
+        let coasting = turned("a")
+        controller.beginDrag(agentID: "b")
+        let place = eye + SpatialTurntableController.arcPosition(azimuth: -2, radius: 1.8, height: 0.6)
+        controller.moveWindow(agentID: "b", toLocalPosition: place, headTransform: head)
+        controller.endHandMoves()
+        settle(controller, seconds: 5, head: head)
+        XCTAssertLessThan(turned("a"), coasting - 0.2, "the rest of the row coasts on")
+        XCTAssertEqual(try home(controller, "b").localPosition, place)
+        XCTAssertEqual(controller.rows(around: eye).map(\.agentIDs), [["a"], ["b", "up", "upToo"]])
+
+        // An indicator of the other row: that row comes to head height, and only it turns.
+        let a = controller.bearing("a", from: head)
+        controller.focusWindow(agentID: "up", headTransform: head)
+        settle(controller, head: head)
+        XCTAssertEqual(controller.bearing("up", from: head), 0, accuracy: 1e-3)
+        XCTAssertEqual(controller.bearing("a", from: head), a, accuracy: 1e-5)
+        XCTAssertEqual(try XCTUnwrap(controller.currentRow(eye: eye)).height, eye.y, accuracy: 1e-3)
+        XCTAssertEqual(try XCTUnwrap(controller.currentRow(eye: eye)).agentIDs, ["b", "up", "upToo"])
     }
 
     func testTheGestureLiftsAThirdFartherThanBothFistsRise() {
@@ -754,7 +863,7 @@ final class VisionLayoutModelTests: XCTestCase {
         _ = gesture.update(TwoHandInput(leftHand: fist(SIMD3(-0.2, 1, -0.4)), rightHand: fist(SIMD3(0.2, 1, -0.4))))
         let both = gesture.update(TwoHandInput(leftHand: fist(SIMD3(-0.2, 1.1, -0.4)), rightHand: fist(SIMD3(0.2, 1.1, -0.4))))
         XCTAssertTrue(both.isEngaged)
-        XCTAssertEqual(both.lift, 0.1 * 4 / 3, accuracy: 1e-5)
+        XCTAssertEqual(both.lift, 0.1 * 16 / 9, accuracy: 1e-5)
         XCTAssertEqual(both.rotation, 0, accuracy: 1e-5)
         XCTAssertEqual(both.separationScale, 1, accuracy: 1e-5)
     }
@@ -863,11 +972,47 @@ final class VisionLayoutModelTests: XCTestCase {
         for window in controller.windows { XCTAssertTrue(simd_length(window.localPosition).isFinite) }
     }
 
+    // MARK: - Rows
+
+    /// The names of the windows of each row, lowest first, of windows of these heights (points) with
+    /// their middles this far above the eye, `distance` away all round the user.
+    private func rows(_ windows: [(id: String, up: Float, height: CGFloat)], distance: Float = 1.55) -> [String] {
+        let eye = SIMD3<Float>(0.3, 1.4, -0.2)
+        let placed = windows.enumerated().map { index, window in
+            SpatialChatWindow(
+                agentID: window.id,
+                localPosition: eye + SpatialTurntableController.arcPosition(azimuth: Float(index) * 2, radius: distance, height: window.up),
+                localYaw: 0, size: CGSize(width: 680, height: window.height)
+            )
+        }
+        return SpatialTurntableController.rows(of: placed, around: eye).map { $0.agentIDs.sorted().joined() }
+    }
+
+    func testRowsAreTheWindowsAtAboutTheSameHeight() {
+        XCTAssertEqual(rows([]), [])
+        XCTAssertEqual(rows([("a", 0.9, 760)]), ["a"])
+        let two: [(String, Float, CGFloat)] = [("a", 0, 760), ("x", 0.7, 760), ("b", 0.15, 760), ("y", 0.6, 760), ("c", -0.1, 780)]
+        XCTAssertEqual(rows(two), ["abc", "xy"])
+        // Pushed out and pulled in, the same rows.
+        for scale: Float in [0.5, 1.4] {
+            XCTAssertEqual(rows(two.map { ($0.0, $0.1 * scale, $0.2) }, distance: 1.55 * scale), ["abc", "xy"], "\(scale)")
+        }
+        // Stacked edge to edge far away.
+        XCTAssertEqual(rows([("a", 0, 760), ("b", 0.6, 760), ("c", 1.2, 760)], distance: 6), ["a", "b", "c"])
+        // A flight of stairs is several rows.
+        XCTAssertEqual(rows((0..<9).map { (String($0), Float($0) * 0.15, 760) }), ["012", "345", "678"])
+        // A tall window beside two rows is in the one it overlaps most, and one beside neither is alone.
+        let tall: [(String, Float, CGFloat)] = [("a", 0, 760), ("b", 0.05, 760), ("x", 0.95, 760), ("y", 1, 760)]
+        XCTAssertEqual(rows(tall + [("t", 0.45, 1500)]), ["abt", "xy"])
+        XCTAssertEqual(rows(tall + [("t", 0.55, 1500)]), ["ab", "txy"])
+        XCTAssertEqual(rows(tall + [("t", 2.4, 1500)]), ["ab", "xy", "t"])
+    }
+
     // MARK: - Tile Row
 
     /// Any windows anywhere, with the turntable turned, pushed out and raised and the user turned and
-    /// standing elsewhere: those at about eye level end up next to each other in front of the user, in
-    /// order, and the others stay. Nothing passes through the user's head on the way.
+    /// standing elsewhere: those of the row at eye level end up next to each other in front of the
+    /// user, in order, and the others stay. Nothing passes through the user's head on the way.
     func testTileRowPutsTheWindowsAtEyeLevelNextToEachOtherInFront() throws {
         var generator = Seeded(state: 7)
         func random(_ range: ClosedRange<Float>) -> Float { Float.random(in: range, using: &generator) }
@@ -876,34 +1021,34 @@ final class VisionLayoutModelTests: XCTestCase {
             let ids = (0..<count).map { "w\($0)" } + ["high", "low"]
             let controller = workspace(ids, head: self.head())
             let head = self.head(SIMD3(random(-1...1), random(1.1...1.7), random(-1...1)), yaw: random(-3...3))
-            controller.turntableYaw = random(-3...3)
-            controller.targetYaw = controller.turntableYaw
             controller.turntableOrigin = SIMD3(random(-1...1), 0, random(-1...1))
             let eye = self.eye(controller, head)
             for id in ids {
-                let elevation: Float = switch id {
-                case "high": 25
-                case "low": -25
-                default: random(-19...19)
+                let rise: Float = switch id {
+                case "high": 1
+                case "low": -1
+                default: random(-0.12...0.12)
                 }
                 controller.setSize(CGSize(width: CGFloat(random(400...1400)), height: CGFloat(random(400...1000))), for: id)
                 controller.moveWindow(
                     agentID: id,
-                    toLocalPosition: eye + HeadSpace.point(at: SIMD2(random(-3.1...3.1), elevation * .pi / 180), distance: random(1.2...3)),
+                    toLocalPosition: eye + SpatialTurntableController.arcPosition(azimuth: random(-3.1...3.1), radius: random(1.2...3), height: rise),
                     headTransform: head
                 )
             }
             settle(controller, seconds: 0.5, head: head)
-            let ahead = SpatialTurntableController.headForwardAzimuth(from: head) + controller.turntableYaw
+            let ahead = SpatialTurntableController.headForwardAzimuth(from: head)
             /// How far round to the right of where the user faces a point is.
             func aside(_ point: SIMD3<Float>) -> Float {
                 SpatialTurntableController.shortestAngleDelta(from: ahead, to: SpatialTurntableController.horizontalAzimuth(of: point - eye))
             }
+            func away(_ window: SpatialChatWindow) -> Float { hypot(window.localPosition.x - eye.x, window.localPosition.z - eye.z) }
             func row() -> [SpatialChatWindow] {
                 controller.windows.filter { $0.agentID.hasPrefix("w") }.sorted { aside($0.localPosition) < aside($1.localPosition) }
             }
             let order = row().map(\.agentID), others = [try home(controller, "high"), try home(controller, "low")]
-            let distances = row().map { simd_distance($0.localPosition, eye) }
+            let distances = row().map { away($0) }
+            let height = row().reduce(0) { $0 + $1.localPosition.y } / Float(count)
 
             controller.tileRow(headTransform: head)
             var nearest = Float.infinity
@@ -917,14 +1062,14 @@ final class VisionLayoutModelTests: XCTestCase {
 
             let tiled = row()
             XCTAssertEqual(tiled.map(\.agentID), order, name)
-            let distance = simd_distance(tiled[0].localPosition, eye)
+            let distance = away(tiled[0])
             var edges: [(left: Float, right: Float)] = []
             for window in tiled {
                 let quad = SpatialTurntableController.quad(of: window), middle = aside(quad.center)
                 let corners = quad.corners.map { SpatialTurntableController.shortestAngleDelta(from: middle, to: aside($0)) }
                 edges.append((middle + corners.min()!, middle + corners.max()!))
-                XCTAssertEqual(simd_distance(window.localPosition, eye), distance, accuracy: 0.001, name)
-                XCTAssertEqual(window.localPosition.y, tiled[0].localPosition.y, accuracy: 0.001, name)
+                XCTAssertEqual(away(window), distance, accuracy: 0.001, name)
+                XCTAssertEqual(window.localPosition.y, height, accuracy: 0.001, name)
                 XCTAssertGreaterThan(simd_dot(quad.normal, simd_normalize(eye - quad.center)), 0.9999, "\(name): L5")
             }
             for (window, next) in zip(edges, edges.dropFirst()) {
@@ -947,4 +1092,15 @@ final class VisionLayoutModelTests: XCTestCase {
             }
         }
     }
+}
+
+extension SpatialTurntableController {
+    /// Which way round the user a window is from straight ahead in the room, to the right.
+    func bearing(_ agentID: String, from head: simd_float4x4) -> Float {
+        guard let window = window(for: agentID) else { return .nan }
+        return Self.horizontalAzimuth(of: worldPosition(for: window) - Self.eyePoint(from: head))
+    }
+
+    /// How fast a row that the fists turned still coasts round, in radians per second.
+    var coastAngularVelocity: Float { rowTurns.first { $0.remaining == nil }?.velocity ?? 0 }
 }
