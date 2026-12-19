@@ -1,0 +1,49 @@
+{
+  "version": "1.0",
+  "build": 115,
+  "date": "December 18, 2026",
+  "items": [
+    {
+      "symbol": "macwindow.on.rectangle",
+      "title": "New windows open in front of you",
+      "detail": "A chat or page you open in Immersive pops in straight ahead, always the same distance away. Windows it would cover move aside just far enough, and if there is no room left around you, the others move farther out.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "square.on.square",
+      "title": "No window gets lost behind others",
+      "detail": "A window that would be completely hidden peeks out far enough to look at and pinch, and goes back to its own place when nothing covers it. The window you are dragging always stays in full view. Every window keeps turning to face you.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "rotate.3d",
+      "title": "The turntable moves in every direction",
+      "detail": "Close both fists and everything turns about your head, moves closer or farther as you bring your fists together or apart, and rises or sinks as you raise or lower them. Let go while it is moving and it coasts to a stop. It comes along if you walk.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open a chat and a web page with others already in front of you, and watch the covered ones move aside. Drag a window across its neighbors: they should peek out, then go home. With two fists, turn, spread, raise and lower everything, then let go mid-move. Look for windows that tremble, jump or don't come back.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only how windows are placed and moved in Vision Pro's Immersive."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

@@ -23,8 +23,7 @@ final class VisionWindowStateTests: XCTestCase {
 
     private func settle(_ controller: SpatialTurntableController, seconds: Float = 3, head: simd_float4x4) {
         for _ in 0..<Int(seconds * 90) {
-            controller.step(deltaTime: 1.0 / 90)
-            controller.stepCarries(deltaTime: 1.0 / 90, headTransform: head, indicatorCenter: { _ in nil })
+            controller.step(deltaTime: 1.0 / 90, headTransform: head)
         }
     }
 
@@ -66,9 +65,11 @@ final class VisionWindowStateTests: XCTestCase {
             }
             XCTAssertTrue(container.parent === entities.root, "\(window.agentID) is off the turntable", file: file, line: line)
             XCTAssertNotNil(entities.dragHandle(of: window.agentID), "\(window.agentID) has no bar", file: file, line: line)
-            XCTAssertEqual(simd_distance(container.position, window.localPosition), 0, accuracy: 1e-5, file: file, line: line)
+            // Drawn where the layout model draws it, which springs toward where it is.
+            let drawn = controller.drawnWindow(window)
+            XCTAssertEqual(simd_distance(container.position, drawn.localPosition), 0, accuracy: 1e-5, file: file, line: line)
             XCTAssertEqual(
-                simd_distance(container.position(relativeTo: nil), controller.worldPosition(for: window)), 0,
+                simd_distance(container.position(relativeTo: nil), controller.worldPosition(for: drawn)), 0,
                 accuracy: 1e-4, file: file, line: line
             )
         }
@@ -97,10 +98,15 @@ final class VisionWindowStateTests: XCTestCase {
             XCTAssertEqual(simd_distance(try XCTUnwrap(controller.window(for: window.agentID)).localPosition, dragged), 0,
                            accuracy: 1e-5, "\(window.agentID) did not stay where it was dragged", file: file, line: line)
         }
+        settle(controller, head: head)
         let before = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, controller.worldPosition(for: $0)) })
+        // A window hidden behind another is drawn peeking out beside it, and turns with it too.
+        let drawnBefore = Dictionary(uniqueKeysWithValues: controller.windows.map {
+            ($0.agentID, controller.worldPosition(for: controller.drawnWindow($0)))
+        })
         let angle: Float = 0.4
         controller.applyManualTurntableDelta(angle, headTransform: head)
-        settle(controller, seconds: 0.5, head: head)
+        settle(controller, head: head)
         entities.apply(controller)
         let pivot = SIMD3<Float>(head.columns.3.x, 0, head.columns.3.z)
         let turn = simd_quatf(angle: angle, axis: SIMD3(0, 1, 0))
@@ -109,7 +115,9 @@ final class VisionWindowStateTests: XCTestCase {
             XCTAssertEqual(simd_distance(controller.worldPosition(for: window), expected), 0, accuracy: 1e-4,
                            "\(window.agentID) did not turn with the turntable", file: file, line: line)
             let container = try XCTUnwrap(entities.containers[window.agentID])
-            XCTAssertEqual(simd_distance(container.position(relativeTo: nil), expected), 0, accuracy: 1e-4, file: file, line: line)
+            let expectedDrawn = pivot + turn.act(try XCTUnwrap(drawnBefore[window.agentID]) - pivot)
+            XCTAssertEqual(simd_distance(container.position(relativeTo: nil), expectedDrawn), 0, accuracy: 2e-3,
+                           "\(window.agentID) was not drawn turning with the turntable", file: file, line: line)
         }
     }
 
@@ -133,7 +141,6 @@ final class VisionWindowStateTests: XCTestCase {
             let t = Float(step) / 30
             controller.moveCarry(agentID: agentID, hand: start + (handPoint(head) - start) * t)
             controller.step(deltaTime: 1.0 / 90)
-            controller.stepCarries(deltaTime: 1.0 / 90, headTransform: head, indicatorCenter: { _ in start })
         }
     }
 
@@ -449,8 +456,7 @@ final class VisionWindowStateTests: XCTestCase {
                 }
             }
             for _ in 0..<Int.random(in: 0...6, using: &rng) {
-                controller.step(deltaTime: 1.0 / 90)
-                controller.stepCarries(deltaTime: 1.0 / 90, headTransform: head, indicatorCenter: { _ in nil })
+                controller.step(deltaTime: 1.0 / 90, headTransform: head)
             }
 
             // Always: on the turntable, at most one window held by hand, and held only by a hand

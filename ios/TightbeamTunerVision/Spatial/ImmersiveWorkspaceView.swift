@@ -85,7 +85,6 @@ private final class ImmersiveSceneRig {
     var searchListDrop = SearchListDrop()
     /// Follows the head on its own spring; the off-screen indicators ride on it.
     let indicatorHead = Entity()
-    var indicatorFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.indicators.defaultStiffness)
     /// The arm list, following the open hand it is beside on a spring.
     let palmPanel = Entity()
     var palmFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.palmPanel.defaultStiffness)
@@ -105,21 +104,18 @@ private final class ImmersiveSceneRig {
     var windowsWithCarryLook: Set<String> = []
     let spotlightContainer = Entity()
     #if DEBUG
+    var uiTestScript = UITestLayoutScript()
     var uiTestReport = UITestWindowReport()
     #endif
     /// Kept after a window closes, so a chat reopened in the same visit keeps its size.
     var chatPanelStates: [String: ImmersiveChatPanelState] = [:]
     var indicatorEntities: [String: IndicatorEntity] = [:]
-    var indicatorAnimator = PeripheralIndicatorAnimator()
-    var indicatorTargets: [String: PeripheralIndicatorTarget] = [:]
     var fisting = FistingGesture()
     /// The wind the indicators make as the ring forms and lets go.
     var fistingSound = FistingSound()
     /// The rest of the scene fading back, and the white circle round the fist, while it gathers.
     var gatherLook = GatherLook()
     let gatherRing = GatherRingEntity()
-    /// The gather circle as last drawn, kept while it fades out after the fist opens.
-    var gatherRingPlacement: GatherRing?
     #if DEBUG
     var uiTestGatherArm = UITestGatherArm()
     #endif
@@ -170,12 +166,9 @@ private final class ImmersiveSceneRig {
         windowsWithCarryLook = []
         chatPanelStates = [:]
         indicatorEntities = [:]
-        indicatorTargets = [:]
-        indicatorAnimator = PeripheralIndicatorAnimator()
         fisting.reset()
         fistingSound.reset()
         gatherLook.reset()
-        gatherRingPlacement = nil
         gatherBadges = [:]
         gatherBadgeFades.reset()
         gatherGrabSurfaces = [:]
@@ -187,7 +180,6 @@ private final class ImmersiveSceneRig {
         indicatorOpacityOverride = [:]
         hudFollower.reset()
         searchListDrop = SearchListDrop()
-        indicatorFollower.reset()
         palmFollower.reset()
         palmDetector.reset()
         activeDrag = nil
@@ -274,6 +266,7 @@ struct ImmersiveWorkspaceView: View {
             trackingCoordinator.stop()
             trackingCoordinator.onTwoHandGrab = nil
             turntableController.windows = []
+            turntableController.indicators.reset()
             rig.tearDown()
         }
         .onChange(of: model.openWindowKeys) { _, newIDs in
@@ -388,6 +381,7 @@ struct ImmersiveWorkspaceView: View {
     private func handleFrameUpdate(deltaTime: Float) {
         #if DEBUG
         if rig.hasArrangedWindows {
+            rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
             rig.uiTestReport.step(deltaTime: deltaTime) {
                 Dictionary(uniqueKeysWithValues: turntableController.windows.map { window in
                     let place = turntableController.worldPosition(for: window)
@@ -408,14 +402,17 @@ struct ImmersiveWorkspaceView: View {
         followHead(deltaTime: deltaTime)
         updatePalmPanel(deltaTime: deltaTime)
         turntableController.grabSpringStiffness = ImmersiveFollowSpring.turntable.stiffness()
-        turntableController.step(deltaTime: deltaTime)
+        for window in turntableController.windows {
+            if let size = rig.chatPanelStates[window.agentID]?.size { turntableController.setSize(size, for: window.agentID) }
+        }
         updateIndicatorPinches()
-        stepCarry(deltaTime: deltaTime)
+        turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform)
+        if turntableController.takeLayoutChange() { saveChatLayout() }
+        finishCarries()
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
 
-        let turntableMoving = turntableController.isTurntableGrabbed || turntableController.isAnimatingFocus
-            || turntableController.coastAngularVelocity != 0 || turntableController.isSettlingPushPull
+        let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
         rig.wasTurntableMoving = turntableMoving
     }
@@ -427,10 +424,11 @@ struct ImmersiveWorkspaceView: View {
             // A grab already held while the space opens would undo the first layout.
             guard rig.hasArrangedWindows else { return }
             turntableController.beginTwoHandGrab(headTransform: head)
-        case .changed(let rotation, let separationScale):
+        case .changed(let rotation, let separationScale, let lift):
             turntableController.updateTwoHandGrab(
                 rotation: rotation,
                 separationScale: separationScale,
+                lift: lift,
                 headTransform: head
             )
         case .ended:
@@ -445,9 +443,7 @@ struct ImmersiveWorkspaceView: View {
         guard trackingCoordinator.hasHeadPose else { return }
         let head = HeadSpace.leveled(trackingCoordinator.headTransform)
         rig.hudFollower.stiffness = ImmersiveFollowSpring.hud.stiffness()
-        rig.indicatorFollower.stiffness = ImmersiveFollowSpring.indicators.stiffness()
         rig.hudHead.transform = Transform(matrix: rig.hudFollower.step(toward: head, deltaTime: deltaTime))
-        rig.indicatorHead.transform = Transform(matrix: rig.indicatorFollower.step(toward: head, deltaTime: deltaTime))
         rig.hudHead.isEnabled = true
         rig.indicatorHead.isEnabled = true
         stepSearchListDrop(deltaTime: deltaTime)
@@ -552,24 +548,24 @@ struct ImmersiveWorkspaceView: View {
         for window in turntableController.windows {
             guard let entity = rig.chatPanelEntities[window.agentID] else { continue }
             if let carry = window.activity.carry {
-                applyCarryLook(carry, to: entity, window: window)
+                applyCarryLook(carry, to: entity, agentID: window.agentID)
                 rig.windowsWithCarryLook.insert(window.agentID)
             } else if rig.windowsWithCarryLook.remove(window.agentID) != nil {
                 rig.chatPanelStates[window.agentID]?.morph = 1
-                entity.scale = .one
                 setChromeOpacity(1, in: entity, agentID: window.agentID)
             }
         }
         rig.windowsWithCarryLook.formIntersection(rig.chatPanelEntities.keys)
+        applyWindowOpacity()
     }
 
-    /// A chat window turned and tilted to face the user's head as it was when the window was last
-    /// placed, as standard windows do.
+    /// A chat window turned and tilted to face the user's head.
     private func chatWindowOrientation(_ window: SpatialChatWindow) -> simd_quatf {
         SpatialTurntableController.orientation(of: window)
     }
 
-    /// Saves where the open windows are now, in the space's coordinates, with their sizes.
+    /// Saves the open windows' own places, in the space's coordinates, with their sizes: not where
+    /// one is drawn while it peeks, nor where a hand has one it is carrying out of its indicator.
     private func saveChatLayout() {
         guard rig.hasArrangedWindows else { return }
         #if DEBUG
@@ -577,7 +573,7 @@ struct ImmersiveWorkspaceView: View {
         if UITestGatherDrag.isOn { return }
         #endif
         rig.browserLayout = rig.browserLayout.filter { !BrowserWindowRequest.isWindowKey($0.key) }
-        for window in turntableController.windows {
+        for window in turntableController.windows.map(\.restingWindow) {
             if BrowserWindowRequest.isWindowKey(window.agentID) {
                 // A browser window closed a moment ago has nothing to save under.
                 guard let request = model.browserRequest(forWindowKey: window.agentID) else { continue }
@@ -602,7 +598,7 @@ struct ImmersiveWorkspaceView: View {
 
     /// Laid out from the spring-following head they ride on, so they swing after the head too.
     private func updatePeripheralIndicators(deltaTime: Float) {
-        let head = rig.indicatorFollower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
+        let leveledHead = HeadSpace.leveled(trackingCoordinator.headTransform)
         let hudHead = rig.hudFollower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
         let offset = shownSpotlightHUDOffset
         let agentList = SpatialPanel(
@@ -613,8 +609,9 @@ struct ImmersiveWorkspaceView: View {
         var windows: [PeripheralWindowInput] = []
         for current in turntableController.windows {
             // A window being carried out of its indicator keeps its indicator where it was until it
-            // is placed, so a cancelled carry can shrink straight back into it.
-            let window = current.restingWindow
+            // is placed, so a cancelled carry can shrink straight back into it. Every other window
+            // counts where it is drawn.
+            let window = current.activity.carry == nil ? turntableController.drawnWindow(current) : current.restingWindow
             let isBrowser = BrowserWindowRequest.isWindowKey(window.agentID)
             let size = rig.chatPanelStates[window.agentID]?.size ?? (isBrowser ? Self.browserWindowSize : Self.chatWindowSize)
             let extents = Self.chatPanelExtents(for: size)
@@ -628,15 +625,8 @@ struct ImmersiveWorkspaceView: View {
             )
             windows.append(PeripheralWindowInput(agentID: window.agentID, panel: panel))
         }
-        let targets = PeripheralIndicatorLayout.layout(
-            windows: windows,
-            agentList: agentList,
-            headTransform: head,
-            previous: rig.indicatorTargets
-        )
-        rig.indicatorTargets = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
         #if DEBUG
-        let leftHand = rig.uiTestGatherDrag.fist(head: head) ?? trackingCoordinator.latestLeftHand
+        let leftHand = rig.uiTestGatherDrag.fist(head: leveledHead) ?? trackingCoordinator.latestLeftHand
         #else
         let leftHand = trackingCoordinator.latestLeftHand
         #endif
@@ -650,15 +640,10 @@ struct ImmersiveWorkspaceView: View {
             keepsRing: turntableController.windows.contains { $0.activity.isMovedByPinch },
             timestamp: CACurrentMediaTime()
         )
-        func inHead(_ point: SIMD3<Float>) -> SIMD3<Float> {
-            let local = head.inverse * SIMD4(point, 1)
-            return SIMD3(local.x, local.y, local.z)
-        }
         #if DEBUG
-        let handInHead = fist.map { $0.hand.mapped(inHead) }
-            ?? rig.uiTestGatherArm.hand(deltaTime: deltaTime, head: head, on: rig.indicatorHead)
+        let gatheringHand = fist?.hand ?? uiTestGatherHand(deltaTime: deltaTime)
         #else
-        let handInHead = fist.map { $0.hand.mapped(inHead) }
+        let gatheringHand = fist?.hand
         #endif
         // The flags and tabs as drawn, so the circle round the fist never crosses one.
         let flags = rig.indicatorEntities.compactMapValues { indicator -> SIMD2<Float>? in
@@ -667,33 +652,27 @@ struct ImmersiveWorkspaceView: View {
             let half = SIMD2(Float(size.width), Float(size.height)) / 2 / Self.pointsPerMeter / PeripheralIndicatorLayout.distance
             return SIMD2(atan(half.x), atan(half.y))
         }
-        let up = simd_normalize(inHead(SIMD3(head.columns.3.x, head.columns.3.y + 1, head.columns.3.z)))
-        let ring = handInHead.map { PeripheralIndicatorRing.arrange(natural: targets, hand: $0, up: up, flags: flags) }
-        let shown = ring?.targets ?? targets
-        rig.indicatorAnimator.step(toward: shown, isGathered: ring != nil, deltaTime: deltaTime)
-        if let target = ring?.ring {
-            if rig.gatherLook.isGathering {
-                rig.gatherRingPlacement?.step(toward: target, deltaTime: deltaTime)
-            } else {
-                rig.gatherRingPlacement = target
-            }
-        }
-        // They ease after the hand, so a quick one would pass in front of them.
-        if let handInHead, var drawn = rig.gatherRingPlacement {
-            rig.indicatorAnimator.bringForward(to: PeripheralIndicatorRing.bringForward(
-                ring: &drawn, indicators: rig.indicatorAnimator.items, hand: handInHead, up: up, flags: flags
-            ))
-            rig.gatherRingPlacement = drawn
-        }
+        turntableController.indicators.step(
+            deltaTime: deltaTime,
+            head: leveledHead,
+            stiffness: ImmersiveFollowSpring.indicators.stiffness(),
+            windows: windows,
+            agentList: agentList,
+            flags: flags,
+            fist: gatheringHand
+        )
+        let indicators = turntableController.indicators
+        let head = indicators.follower.transform ?? leveledHead
+        rig.indicatorHead.transform = Transform(matrix: head)
         // A gather begins when the ring forms and ends when the fist lets it go.
-        rig.gatherLook.step(gathering: ring != nil, deltaTime: deltaTime)
+        rig.gatherLook.step(gathering: indicators.isGathering, deltaTime: deltaTime)
         rig.draggedWindowFades.step(
             shown: Set(turntableController.windows.filter { $0.activity == .dragging }.map(\.agentID)), deltaTime: deltaTime
         )
         applyGatherLook()
 
         var removed: [String] = []
-        let faded = rig.indicatorEntities.keys.filter { rig.indicatorAnimator.items[$0] == nil }
+        let faded = rig.indicatorEntities.keys.filter { indicators.items[$0] == nil }
         for agentID in turntableController.indicatorsToRemove(faded) {
             guard let indicator = rig.indicatorEntities[agentID] else { continue }
             rig.release(indicator.entity)
@@ -704,8 +683,8 @@ struct ImmersiveWorkspaceView: View {
             removed.append(agentID)
         }
         turntableController.indicatorsRemoved(removed)
-        updateIndicatorOpacityOverrides(targets: targets, deltaTime: deltaTime)
-        for (agentID, item) in rig.indicatorAnimator.items {
+        updateIndicatorOpacityOverrides(targets: Array(indicators.targets.values), deltaTime: deltaTime)
+        for (agentID, item) in indicators.items {
             let indicator = rig.indicatorEntities[agentID] ?? makeIndicatorEntity(for: agentID, side: item.side)
             if indicator.model.side != item.side { indicator.model.side = item.side }
             let position = HeadSpace.point(at: item.drawnAngles, distance: item.distance)
@@ -717,10 +696,7 @@ struct ImmersiveWorkspaceView: View {
             indicator.entity.components.set(OpacityComponent(opacity: item.opacity * hidden))
         }
         // Once the ring and the indicators are in their places for this frame.
-        let palm = handInHead.map { hand -> SIMD3<Float> in
-            let palm = head * SIMD4(hand.palmCenter, 1)
-            return SIMD3(palm.x, palm.y, palm.z)
-        }
+        let palm = gatheringHand?.palmCenter
         updateGatherBadges(palm: palm, deltaTime: deltaTime)
         updateGatherGrabSurfaces()
         #if DEBUG
@@ -747,11 +723,29 @@ struct ImmersiveWorkspaceView: View {
         // Each indicator in sight sounds from itself as it is pulled to the fist and as it goes back.
         rig.fistingSound.update(
             isGathered: rig.gatherLook.isGathering,
-            indicators: rig.indicatorAnimator.items.compactMap { agentID, item in
+            indicators: indicators.items.compactMap { agentID, item in
                 let shown = item.opacity * (rig.indicatorOpacityOverride[agentID] ?? 1)
                 return shown > FistingSound.audibleOpacity ? rig.indicatorEntities[agentID]?.entity : nil
             }
         )
+    }
+
+    private func dim(_ entity: Entity, to opacity: Float) {
+        if opacity < 1 {
+            entity.components.set(OpacityComponent(opacity: opacity))
+        } else if entity.components.has(OpacityComponent.self) {
+            entity.components.remove(OpacityComponent.self)
+        }
+    }
+
+    /// Every window's opacity: how far its pop-in has faded it in, dimmed with the scene during a
+    /// gather, except for a window being carried out of the ring or dragged.
+    private func applyWindowOpacity() {
+        for (key, entity) in rig.chatPanelEntities {
+            let scene = turntableController.carriedWindow?.agentID == key
+                ? 1 : simd_mix(rig.gatherLook.sceneOpacity, 1, rig.draggedWindowFades.amount(for: key))
+            dim(entity, to: turntableController.drawnOpacity(key) * scene)
+        }
     }
 
     /// While a fist gathers the indicators, everything else fades to a quarter: the chat and
@@ -760,21 +754,11 @@ struct ImmersiveWorkspaceView: View {
     /// the fade while it is. The circle under the indicators is drawn round the fist.
     private func applyGatherLook() {
         let opacity = rig.gatherLook.sceneOpacity
-        func dim(_ entity: Entity, to opacity: Float) {
-            if opacity < 1 {
-                entity.components.set(OpacityComponent(opacity: opacity))
-            } else if entity.components.has(OpacityComponent.self) {
-                entity.components.remove(OpacityComponent.self)
-            }
-        }
-        for (key, entity) in rig.chatPanelEntities {
-            dim(entity, to: turntableController.carriedWindow?.agentID == key
-                ? 1 : simd_mix(opacity, 1, rig.draggedWindowFades.amount(for: key)))
-        }
+        applyWindowOpacity()
         dim(rig.hudHead, to: opacity)
         dim(rig.palmPanel, to: opacity)
-        if let placement = rig.gatherRingPlacement {
-            rig.gatherRing.update(placement, amount: rig.gatherLook.amount)
+        if let ring = turntableController.indicators.ring {
+            rig.gatherRing.update(ring, amount: rig.gatherLook.amount)
         }
     }
 
@@ -901,6 +885,15 @@ struct ImmersiveWorkspaceView: View {
     }
 
     #if DEBUG
+    /// The stand-in arm of a UI test, in world space. It rides on the head the indicators ride on.
+    private func uiTestGatherHand(deltaTime: Float) -> HandJointSample? {
+        let head = rig.indicatorHead.transformMatrix(relativeTo: nil)
+        return rig.uiTestGatherArm.hand(deltaTime: deltaTime, head: head, on: rig.indicatorHead)?.mapped { point in
+            let point = head * SIMD4(point, 1)
+            return SIMD3(point.x, point.y, point.z)
+        }
+    }
+
     /// Tells a UI test how the badges, the ring and the indicators on it are drawn.
     private func reportGather(palm: SIMD3<Float>?, deltaTime: Float) {
         guard rig.gatherLook.isGathering else { return }
@@ -1041,18 +1034,11 @@ struct ImmersiveWorkspaceView: View {
         state.morph = 0
         rig.indicatorOpacityOverride[agentID] = 0
         model.recordWindowInteraction(for: agentID)
-        stepCarry(deltaTime: 0)
     }
 
-    /// Springs the carried window toward the hand (or back into its indicator), growing it out of
-    /// the flag as it goes, and puts it down once it settles.
-    private func stepCarry(deltaTime: Float) {
-        let outcomes = turntableController.stepCarries(
-            deltaTime: deltaTime,
-            headTransform: trackingCoordinator.headTransform,
-            indicatorCenter: { rig.indicatorEntities[$0]?.entity.position(relativeTo: nil) }
-        )
-        for outcome in outcomes {
+    /// Follows up on carried windows the layout model has put down or back this frame.
+    private func finishCarries() {
+        for outcome in turntableController.takeCarryOutcomes() {
             switch outcome {
             case .placed:
                 // Placed like any moved window; its indicator stays hidden until it fades from the
@@ -1065,24 +1051,11 @@ struct ImmersiveWorkspaceView: View {
         }
     }
 
-    /// Size, turn and controls of a window coming out of its indicator.
-    private func applyCarryLook(_ carry: SpatialWindowCarry, to entity: Entity, window: SpatialChatWindow) {
-        let progress = carry.morph.progress
-        rig.chatPanelStates[window.agentID]?.morph = progress
-        let size = rig.chatPanelStates[window.agentID]?.size ?? Self.chatWindowSize
-        let scale = IndicatorWindowMorph.scale(
-            progress,
-            flagWidth: Float(carry.flagSize.width),
-            windowWidth: Float(size.width)
-        )
-        entity.scale = SIMD3(repeating: scale)
-        if let indicator = rig.indicatorEntities[window.agentID]?.entity {
-            // Turning from the way the indicator faces to the way the window faces.
-            let windowTurn = simd_quatf(angle: turntableController.turntableYaw, axis: SIMD3(0, 1, 0))
-                * chatWindowOrientation(window)
-            entity.setOrientation(simd_slerp(indicator.orientation(relativeTo: nil), windowTurn, progress), relativeTo: nil)
-        }
-        setChromeOpacity(IndicatorWindowMorph.chromeOpacity(progress), in: entity, agentID: window.agentID)
+    /// Outline and controls of a window coming out of its indicator; the layout model has its
+    /// place, size and turn.
+    private func applyCarryLook(_ carry: SpatialWindowCarry, to entity: Entity, agentID: String) {
+        rig.chatPanelStates[agentID]?.morph = carry.morph.progress
+        setChromeOpacity(IndicatorWindowMorph.chromeOpacity(carry.morph.progress), in: entity, agentID: agentID)
     }
 
     /// The window's title and the controls under it.
@@ -1474,19 +1447,20 @@ struct ImmersiveWorkspaceView: View {
             applySceneTransforms()
 
         default:
-            guard let window = turntableController.window(for: agentID) else { return }
             var startGesturePoint = firstPoint
             if GatherGrabSurface.isSurface(entity) {
                 // Picked up where the hand has got to, so the window doesn't jump.
                 guard simd_distance(currentPoint, firstPoint) >= GatherGrabSurface.pickUpDistance else { return }
                 startGesturePoint = currentPoint
             }
+            // Taken from where it is drawn: a peeking window's drawn place becomes its own (V4).
+            turntableController.beginDrag(agentID: agentID)
+            guard let window = turntableController.window(for: agentID) else { return }
             rig.activeDrag = .chatWindow(
                 agentID: agentID,
                 startLocalPosition: window.localPosition,
                 startGesturePoint: startGesturePoint
             )
-            turntableController.beginDrag(agentID: agentID)
             trackingCoordinator.isDraggingIndividualWindow = true
             model.recordWindowInteraction(for: agentID)
 

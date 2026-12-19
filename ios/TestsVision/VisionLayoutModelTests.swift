@@ -1,0 +1,879 @@
+import simd
+import XCTest
+@testable import TightbeamTunerVision
+
+/// The one layout model: where every window is drawn, worked out in true 3D from the user's eye,
+/// on springs.
+@MainActor
+final class VisionLayoutModelTests: XCTestCase {
+    private let eyeHeight: Float = 1.4
+
+    private func head(_ position: SIMD3<Float> = SIMD3(0, 1.4, 0), yaw: Float = 0) -> simd_float4x4 {
+        var matrix = simd_float4x4(simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)))
+        matrix.columns.3 = SIMD4(position, 1)
+        return matrix
+    }
+
+    private func settle(_ controller: SpatialTurntableController, seconds: Float = 4, head: simd_float4x4) {
+        for _ in 0..<Int(seconds * 90) { controller.step(deltaTime: 1.0 / 90, headTransform: head) }
+    }
+
+    /// A controller with `ids` open since before the visit, the first straight ahead.
+    private func workspace(_ ids: [String], head: simd_float4x4) -> SpatialTurntableController {
+        let controller = SpatialTurntableController()
+        controller.arrangeAroundHead(agentIDs: ids, headTransform: head)
+        settle(controller, seconds: 1, head: head)
+        return controller
+    }
+
+    private func home(_ controller: SpatialTurntableController, _ id: String) throws -> SpatialChatWindow {
+        try XCTUnwrap(controller.window(for: id))
+    }
+
+    private func drawn(_ controller: SpatialTurntableController, _ id: String) throws -> SpatialChatWindow {
+        controller.drawnWindow(try home(controller, id))
+    }
+
+    /// Puts `id` where it is held by its bar, as a drag does.
+    private func drag(_ controller: SpatialTurntableController, _ id: String, to position: SIMD3<Float>, head: simd_float4x4) {
+        controller.beginDrag(agentID: id)
+        controller.moveWindow(agentID: id, toLocalPosition: position, headTransform: head)
+    }
+
+    private func eye(_ controller: SpatialTurntableController, _ head: simd_float4x4) -> SIMD3<Float> {
+        controller.localEyePoint(from: head)
+    }
+
+    // MARK: - True 3D Occlusion
+
+    func testWindowsOverlapOnlyFromWhereTheHeadIs() {
+        // Nearer and to the left; farther and straight ahead.
+        let near = WindowQuad(position: SIMD3(-0.25, 1.4, -1.0), orientation: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), size: CGSize(width: 400, height: 400))
+        let far = WindowQuad(position: SIMD3(0, 1.4, -2.5), orientation: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), size: CGSize(width: 1000, height: 800))
+        XCTAssertNotEqual(near.center.z, far.center.z, "different depths")
+        let here = SIMD3<Float>(0, 1.4, 0)
+        XCTAssertTrue(WindowOcclusion.covers(near, far, from: here), "from here the near one hides part of the far one")
+        XCTAssertFalse(WindowOcclusion.covers(far, near, from: here), "the far one hides nothing of the near one")
+        let toTheRight = SIMD3<Float>(0.6, 1.4, 0)
+        XCTAssertFalse(WindowOcclusion.covers(near, far, from: toTheRight), "from the right they are clear of each other")
+        XCTAssertFalse(WindowOcclusion.covers(far, near, from: toTheRight))
+    }
+
+    func testWindowsLinedUpInAngleThatDoNotActuallyOverlap() {
+        let eye = SIMD3<Float>(0, 1.4, 0)
+        func direction(_ degrees: Float) -> SIMD3<Float> {
+            SIMD3(sin(degrees * .pi / 180), 0, -cos(degrees * .pi / 180))
+        }
+        // A near panel facing the eye, 12° to the right.
+        let near = WindowQuad(position: eye + direction(12), orientation: simd_quatf(angle: -12 * .pi / 180, axis: SIMD3(0, 1, 0)), size: CGSize(width: 272, height: 272))
+        // A wide panel 30° to the right, 2 m off, turned almost edge on.
+        let slanted = WindowQuad(position: eye + 2 * direction(30), orientation: simd_quatf(angle: 50 * .pi / 180, axis: SIMD3(0, 1, 0)), size: CGSize(width: 1360, height: 272))
+
+        // By their center directions and half sizes over distance alone, they would overlap.
+        func span(_ quad: WindowQuad) -> ClosedRange<Float> {
+            let offset = quad.center - eye
+            let azimuth = atan2(offset.x, -offset.z)
+            let half = atan(quad.halfWidth / simd_length(offset))
+            return (azimuth - half)...(azimuth + half)
+        }
+        XCTAssertTrue(span(near).overlaps(span(slanted)), "the angular estimate says they overlap")
+        XCTAssertFalse(WindowOcclusion.covers(near, slanted, from: eye), "the real panels do not")
+        XCTAssertFalse(WindowOcclusion.covers(slanted, near, from: eye))
+    }
+
+    // MARK: - Peek
+
+    /// `a` is dragged in front of `b`, nearer and bigger, so all of `b` is hidden.
+    private func dragInFront(_ controller: SpatialTurntableController, of id: String, by dragged: String, head: simd_float4x4) throws {
+        let eye = self.eye(controller, head)
+        let target = try home(controller, id).localPosition
+        controller.setSize(CGSize(width: 1400, height: 1400), for: dragged)
+        drag(controller, dragged, to: eye + (target - eye) * 0.55, head: head)
+    }
+
+    func testDraggingAWindowOverAnotherMakesItPeekAndItSpringsHome() throws {
+        let head = self.head()
+        let controller = workspace(["a", "b"], head: head)
+        let homeBefore = try home(controller, "b")
+        try dragInFront(controller, of: "b", by: "a", head: head)
+        let held = try home(controller, "a").localPosition
+
+        controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        let peek = try XCTUnwrap(controller.peeks["b"], "b is all but hidden, so it peeks")
+        XCTAssertLessThan(simd_distance(try drawn(controller, "b").localPosition, homeBefore.localPosition),
+                          0.3 * peek.angle * simd_length(homeBefore.localPosition), "it springs, it does not jump")
+        settle(controller, head: head)
+        let peeking = try drawn(controller, "b")
+        let eye = self.eye(controller, head)
+        let quad = SpatialTurntableController.quad(of: peeking)
+        XCTAssertEqual(
+            WindowOcclusion.visibleArea(of: quad, past: [SpatialTurntableController.quad(of: try home(controller, "a"))], from: eye),
+            WindowOcclusion.peekArea(of: quad, from: eye), accuracy: 0.01 * WindowOcclusion.peekArea(of: quad, from: eye),
+            "a strip of it shows past the dragged window, and no more than that"
+        )
+        XCTAssertEqual(try home(controller, "b"), homeBefore, "where it really is has not changed")
+        XCTAssertEqual(try home(controller, "a").localPosition, held, "the dragged window goes only where the hand puts it")
+
+        // The drag moves off.
+        drag(controller, "a", to: SIMD3(-1.5, 1.4, -0.5), head: head)
+        settle(controller, head: head)
+        XCTAssertEqual(try drawn(controller, "b").localPosition, homeBefore.localPosition, "b is back exactly home")
+        XCTAssertNil(controller.peeks["b"])
+    }
+
+    func testAWindowInFrontOfTheDraggedOneMovesUntilItIsClear() throws {
+        let head = self.head()
+        let controller = workspace(["a", "b"], head: head)
+        let eye = self.eye(controller, head)
+        let front = try home(controller, "b").localPosition
+        // a is dragged behind b, seen partly past it.
+        drag(controller, "a", to: eye + (front - eye) * 1.6, head: head)
+        settle(controller, head: head)
+        let dragged = SpatialTurntableController.quad(of: try home(controller, "a"))
+        XCTAssertNotNil(controller.peeks["b"])
+        XCTAssertFalse(WindowOcclusion.covers(SpatialTurntableController.quad(of: try drawn(controller, "b")), dragged, from: eye),
+                       "the window in the hand is in full view")
+    }
+
+    func testAWindowHiddenAtRestPeeks() throws {
+        let head = self.head()
+        let controller = workspace(["a", "b"], head: head)
+        let eye = self.eye(controller, head)
+        // a, put down in front of b and bigger: b would be completely hidden.
+        controller.setSize(CGSize(width: 1400, height: 1400), for: "a")
+        controller.moveWindow(agentID: "a", toLocalPosition: eye + (try home(controller, "b").localPosition - eye) * 0.6, headTransform: head)
+        settle(controller, head: head)
+        XCTAssertNotNil(controller.peeks["b"])
+        assertNothingHidden(controller, head: head, "put down behind")
+    }
+
+    /// How much of each window shows past all the others, where they are drawn or, for `homes`,
+    /// where they really are: in peek strips, and as a share of the window.
+    private func showing(
+        _ controller: SpatialTurntableController, head: simd_float4x4, homes: Set<String> = []
+    ) -> [String: (strips: Float, share: Float)] {
+        let eye = self.eye(controller, head)
+        let quads = controller.windows.map { window in
+            SpatialTurntableController.quad(of: homes.contains(window.agentID) ? window : controller.drawnWindow(window))
+        }
+        var shown: [String: (strips: Float, share: Float)] = [:]
+        for (index, window) in controller.windows.enumerated() {
+            var others = quads
+            let quad = others.remove(at: index)
+            let area = WindowOcclusion.visibleArea(of: quad, past: others, from: eye)
+            shown[window.agentID] = (area / WindowOcclusion.peekArea(of: quad, from: eye), area / (4 * quad.halfWidth * quad.halfHeight))
+        }
+        return shown
+    }
+
+    /// No window, where it is drawn, is all but hidden by the others (V1).
+    private func assertNothingHidden(
+        _ controller: SpatialTurntableController, head: simd_float4x4, _ what: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        for (id, shown) in showing(controller, head: head) {
+            XCTAssertGreaterThan(shown.strips, 0.45, "\(id) is hidden: \(what)", file: file, line: line)
+        }
+    }
+
+    /// Puts `id` at `azimuth` degrees to the right of straight ahead, `elevation` degrees up.
+    private func place(
+        _ controller: SpatialTurntableController, _ id: String, _ size: CGSize = SpatialTurntableController.defaultWindowSize,
+        azimuth: Float = 0, elevation: Float = 0, distance: Float, head: simd_float4x4
+    ) {
+        let a = azimuth * .pi / 180, e = elevation * .pi / 180
+        controller.setSize(size, for: id)
+        controller.moveWindow(
+            agentID: id,
+            toLocalPosition: eye(controller, head) + distance * SIMD3(cos(e) * sin(a), sin(e), -cos(e) * cos(a)),
+            headTransform: head
+        )
+    }
+
+    /// Puts `ids` one behind the other in `direction` from the eye, the nearest biggest.
+    private func lineUp(_ controller: SpatialTurntableController, _ ids: [String], toward direction: SIMD3<Float>, head: simd_float4x4) {
+        let eye = self.eye(controller, head)
+        for (index, id) in ids.enumerated() {
+            let size = CGFloat(1000 - 200 * index)
+            controller.setSize(CGSize(width: size, height: size), for: id)
+            controller.moveWindow(agentID: id, toLocalPosition: eye + (1 + 0.6 * Float(index)) * simd_normalize(direction), headTransform: head)
+        }
+    }
+
+    func testNoWindowIsHiddenInAnyDirectionStraightAboveAndBelowIncluded() throws {
+        let head = self.head()
+        let ways: [(String, SIMD3<Float>)] = [
+            ("overhead", SIMD3(0, 1, 0)), ("just off overhead", SIMD3(0.01, 1, -0.02)), ("below", SIMD3(0, -1, 0)),
+            ("steeply up", SIMD3(0.1, 1, -0.3)), ("halfway up, behind", SIMD3(-0.5, 1, 1)), ("ahead", SIMD3(0, 0, -1))
+        ]
+        for (name, direction) in ways {
+            let controller = workspace(["a", "b", "c"], head: head)
+            lineUp(controller, ["a", "b", "c"], toward: direction, head: head)
+            let homes = try ["b", "c"].map { try home(controller, $0) }
+            settle(controller, head: head)
+            XCTAssertNotNil(controller.peeks["b"], "\(name): b was behind a")
+            assertNothingHidden(controller, head: head, name)
+            XCTAssertEqual(try ["b", "c"].map { try home(controller, $0) }, homes, "\(name): only drawn aside")
+            // Nothing in front any more: both go home.
+            let eye = self.eye(controller, head)
+            controller.moveWindow(agentID: "a", toLocalPosition: eye + SIMD3(1.5, 0, 0), headTransform: head)
+            controller.moveWindow(agentID: "b", toLocalPosition: eye + SIMD3(0, 0, 1.5), headTransform: head)
+            settle(controller, head: head)
+            XCTAssertEqual(try drawn(controller, "c"), homes[1], name)
+        }
+    }
+
+    func testNoWindowIsHiddenWhenAFistLiftRaisesThemSteeply() throws {
+        let head = self.head()
+        let controller = workspace(["a", "b"], head: head)
+        lineUp(controller, ["a", "b"], toward: SIMD3(0, 0, -1), head: head)
+        controller.beginTwoHandGrab(headTransform: head)
+        for frame in 1...360 {
+            controller.updateTwoHandGrab(rotation: 0, separationScale: 1, lift: 5 * Float(frame) / 360, headTransform: head)
+            controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        }
+        controller.endTwoHandGrab()
+        settle(controller, head: head)
+        for window in controller.windows { XCTAssertGreaterThan(window.localPosition.y, 4) }
+        assertNothingHidden(controller, head: head, "raised 5 m")
+        // Walking in under them lines them up overhead.
+        let under = self.head(SIMD3(0, 1.4, -1.3))
+        settle(controller, head: under)
+        assertNothingHidden(controller, head: under, "from underneath")
+    }
+
+    func testAWindowWalledInOnBothSidesPeeksUpOrDown() throws {
+        let head = self.head()
+        let wall = (0..<8).map { "wall\($0)" }
+        let controller = workspace(wall + ["behind"], head: head)
+        let eye = self.eye(controller, head)
+        for (index, id) in wall.enumerated() {
+            let azimuth = 2 * Float.pi * Float(index) / Float(wall.count)
+            controller.setSize(CGSize(width: 1200, height: 800), for: id)
+            controller.moveWindow(agentID: id, toLocalPosition: eye + 0.9 * SIMD3(sin(azimuth), 0, -cos(azimuth)), headTransform: head)
+        }
+        controller.setSize(CGSize(width: 400, height: 400), for: "behind")
+        controller.moveWindow(agentID: "behind", toLocalPosition: eye + SIMD3(0, 0, -2), headTransform: head)
+        settle(controller, head: head)
+        XCTAssertTrue([AsideWay.up, .down].contains(try XCTUnwrap(controller.peeks["behind"]).way))
+        assertNothingHidden(controller, head: head, "walled in")
+    }
+
+    func testAWindowInPlainViewStaysPutWhateverTouchesItsEdges() throws {
+        let head = self.head()
+        // A nearer chat just over each side edge.
+        let between = workspace(["left", "middle", "right"], head: head)
+        place(between, "middle", distance: 2, head: head)
+        place(between, "left", azimuth: -15, distance: 1.4, head: head)
+        place(between, "right", azimuth: 15, distance: 1.4, head: head)
+        // A wide window over only the bottom edge.
+        let below = workspace(["wide", "middle"], head: head)
+        place(below, "middle", distance: 2, head: head)
+        place(below, "wide", CGSize(width: 1800, height: 500), elevation: -15, distance: 1.4, head: head)
+        for (controller, name) in [(between, "a neighbour over each edge"), (below, "a window over the bottom edge")] {
+            settle(controller, head: head)
+            let shown = try XCTUnwrap(showing(controller, head: head)["middle"])
+            XCTAssertLessThan(shown.share, 0.999, "\(name): it is touched")
+            XCTAssertGreaterThan(shown.share, 0.5, name)
+            XCTAssertTrue(controller.peeks.isEmpty, name)
+        }
+    }
+
+    func testAWindowClearOfTheHeldOneIsNotLeftBehindAThird() throws {
+        let head = self.head()
+        let controller = workspace(["held", "near", "nearer"], head: head)
+        place(controller, "held", distance: 1.6, head: head)
+        place(controller, "near", azimuth: 2, distance: 1.5, head: head)
+        place(controller, "nearer", azimuth: 20, distance: 1.2, head: head)
+        controller.beginDrag(agentID: "held")
+        settle(controller, head: head)
+        let shown = showing(controller, head: head)
+        XCTAssertEqual(try XCTUnwrap(shown["held"]).share, 1, accuracy: 1e-3, "the window in the hand is in full view")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(shown["near"]).strips, 0.95)
+    }
+
+    /// The same random numbers every run.
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    /// The small unsteady motion of a head or a hand, `size` meters RMS to the sides and half that
+    /// up and down. It never repeats.
+    private struct Sway {
+        private var waves: [[SIMD3<Float>]] = []
+
+        init(_ size: Float, using rng: inout Seeded) {
+            for axis in 0..<3 {
+                waves.append((0..<4).map { _ in
+                    SIMD3((axis == 1 ? 0.5 : 1) * size / Float(2).squareRoot(),
+                          2 * .pi * .random(in: 0.15...1.75, using: &rng), .random(in: 0...(2 * .pi), using: &rng))
+                })
+            }
+        }
+
+        func at(_ time: Float) -> SIMD3<Float> {
+            let offsets = waves.map { $0.reduce(Float(0)) { $0 + $1.x * sin($1.y * time + $1.z) } }
+            return SIMD3(offsets[0], offsets[1], offsets[2])
+        }
+    }
+
+    /// How far the place a window is drawn at moved from one frame to the next, in radians to the
+    /// right and up, if that is over a degree and a half.
+    private func jump(to peek: WindowPeek?, from last: WindowPeek?) -> SIMD2<Float>? {
+        func offset(_ peek: WindowPeek?) -> SIMD2<Float> {
+            switch peek?.way {
+            case nil: .zero
+            case .right: SIMD2(peek!.angle, 0)
+            case .left: SIMD2(-peek!.angle, 0)
+            case .up: SIMD2(0, peek!.angle)
+            case .down: SIMD2(0, -peek!.angle)
+            }
+        }
+        let moved = offset(peek) - offset(last)
+        return simd_length(moved) > 0.03 ? moved : nil
+    }
+
+    /// Seven seconds of a head that sways and, with a window held, a hand that trembles. Windows
+    /// may move as that begins, and step farther out when the sway reaches farther than before; one
+    /// that goes back the way it came after three seconds is swinging to and fro.
+    private func assertNothingSwings(
+        _ controller: SpatialTurntableController, held: String?, sway: Float, using rng: inout Seeded, _ name: String, line: UInt = #line
+    ) throws {
+        let headSway = Sway(sway, using: &rng), handSway = Sway(0.003, using: &rng)
+        let hand = try held.map { try home(controller, $0).localPosition }
+        var last = controller.peeks
+        var lastJumps: [String: SIMD2<Float>] = [:]
+        var swinging: Set<String> = []
+        for frame in 0..<630 {
+            let time = Float(frame) / 90
+            let head = self.head(SIMD3(0, 1.4, 0) + headSway.at(time))
+            if let held, let hand { controller.moveWindow(agentID: held, toLocalPosition: hand + handSway.at(time), headTransform: head) }
+            controller.step(deltaTime: 1.0 / 90, headTransform: head)
+            for id in controller.windows.map(\.agentID) {
+                guard let jump = jump(to: controller.peeks[id], from: last[id]) else { continue }
+                if time >= 3, let before = lastJumps[id], simd_dot(jump, before) < 0 { swinging.insert(id) }
+                lastJumps[id] = jump
+            }
+            last = controller.peeks
+        }
+        XCTAssertEqual(swinging, [], "swinging, head swaying \(sway * 1000) mm: \(name)", line: line)
+    }
+
+    /// L2, V3: a window held at and around the edge of hiding another.
+    func testAPeekingWindowDoesNotSwingWhenHeadAndHandSway() throws {
+        var rng = Seeded(state: 41)
+        for stop in stride(from: Float(-14), through: 14, by: 4) {
+            let head = self.head()
+            let controller = workspace(["held", "behind"], head: head)
+            place(controller, "behind", CGSize(width: 500, height: 500), distance: 2, head: head)
+            controller.beginDrag(agentID: "held")
+            place(controller, "held", CGSize(width: 760, height: 760), azimuth: -20, distance: 1.2, head: head)
+            settle(controller, seconds: 1, head: head)
+            place(controller, "held", CGSize(width: 760, height: 760), azimuth: stop, distance: 1.2, head: head)
+            settle(controller, seconds: 2, head: head)
+            try assertNothingSwings(controller, held: "held", sway: 0.002, using: &rng, "held at \(stop) degrees")
+        }
+    }
+
+    /// L2, V3: one window held exactly in line with another, before it, behind it and level with it.
+    func testWindowsExactlyInLineDoNotSwingWhileOneIsHeld() throws {
+        var rng = Seeded(state: 42)
+        let sizes = [(CGSize(width: 500, height: 500), Float(0.002)), (CGSize(width: 760, height: 900), 0.008), (CGSize(width: 1200, height: 800), 0.002)]
+        for heldDistance in [Float(0.8), 1.4, 1.5, 1.6, 2.5] {
+            for (size, sway) in sizes {
+                let head = self.head()
+                let controller = workspace(["held", "other"], head: head)
+                place(controller, "other", distance: 1.5, head: head)
+                place(controller, "held", size, distance: heldDistance, head: head)
+                controller.beginDrag(agentID: "held")
+                settle(controller, seconds: 2, head: head)
+                try assertNothingSwings(controller, held: "held", sway: sway, using: &rng, "held \(heldDistance) m away, \(size)")
+            }
+        }
+    }
+
+    func testACancelledCarryPutsAPeekingWindowBackInItsOwnPlace() throws {
+        let head = self.head()
+        let controller = workspace(["a", "b"], head: head)
+        controller.setSize(CGSize(width: 1400, height: 1400), for: "a")
+        let homeBefore = try home(controller, "b")
+        controller.moveWindow(agentID: "a", toLocalPosition: eye(controller, head) + (homeBefore.localPosition - eye(controller, head)) * 0.6, headTransform: head)
+        settle(controller, head: head)
+        XCTAssertNotNil(controller.peeks["b"])
+        XCTAssertTrue(controller.beginCarry(
+            agentID: "b", flagSize: CGSize(width: 0.12, height: 0.03), pointsLeft: true, grabOffset: .zero, hand: SIMD3(0.3, 1.2, -0.5)
+        ))
+        settle(controller, seconds: 0.5, head: head)
+        controller.cancelCarry(agentID: "b")
+        settle(controller, head: head)
+        XCTAssertEqual(controller.takeCarryOutcomes(), [.returned(agentID: "b")])
+        XCTAssertEqual(try home(controller, "b").localPosition, homeBefore.localPosition)
+    }
+
+    func testRestingWindowsTurnToTheUserAsTheyWalkAndStayWhereTheyAre() throws {
+        let controller = workspace(["a", "b", "c"], head: head())
+        let before = controller.windows.map(\.localPosition)
+        let walked = head(SIMD3(0.6, 1.5, -0.4))
+        controller.step(deltaTime: 1.0 / 90, headTransform: walked)
+        let eye = self.eye(controller, walked)
+        func off(_ id: String) throws -> Float {
+            let window = try drawn(controller, id)
+            let facing = SpatialTurntableController.orientation(of: window).act(SIMD3(0, 0, 1))
+            return acos(min(simd_dot(facing, simd_normalize(eye - window.localPosition)), 1))
+        }
+        XCTAssertGreaterThan(try off("a"), 0.05, "on a spring")
+        settle(controller, head: walked)
+        for id in ["a", "b", "c"] { XCTAssertEqual(try off(id), 0, accuracy: 1e-3, id) }
+        XCTAssertEqual(controller.windows.map(\.localPosition), before)
+    }
+
+    func testTheRotateButtonsTurnOnTheTurntablesSpring() throws {
+        let head = self.head(SIMD3(0.5, 1.4, 0.3))
+        let controller = workspace(["a", "b"], head: head)
+        controller.applyManualTurntableDelta(0.5, headTransform: head)
+        XCTAssertEqual(controller.turntableYaw, 0)
+        controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        XCTAssertGreaterThan(controller.turntableYaw, 0)
+        XCTAssertLessThan(controller.turntableYaw, 0.05)
+        // Pressed again on the way: both turns arrive.
+        controller.applyManualTurntableDelta(0.5, headTransform: head)
+        settle(controller, head: head)
+        XCTAssertEqual(controller.turntableYaw, 1, accuracy: 1e-3)
+        XCTAssertFalse(controller.isTurntableManipulated)
+    }
+
+    /// The crowds tried here, of many tried outside these tests. The last two lists are crowds in
+    /// which a window swung, or stayed away from its place, before each remembered its scene.
+    private let anyCrowds = [0, 1, 2], stoppedCrowds = [2, 55], putBackCrowds = [37, 62]
+
+    /// Crowds of windows of all sizes, near and far, all round and up to straight overhead, some
+    /// with one held, and some all at the same distance: the invariants themselves.
+    func testInAnyCrowdNothingIsHiddenAndEverythingComesToRest() throws {
+        for crowd in anyCrowds {
+            var rng = Seeded(state: UInt64(crowd) << 32 | 104)
+            let still = self.head()
+            let ids = (0..<Int.random(in: 2...8, using: &rng)).map { "w\($0)" }
+            let controller = workspace(ids, head: still)
+            let distance: Float? = Bool.random(using: &rng) ? .random(in: 1...2, using: &rng) : nil
+            let spread = Float.random(in: 5...60, using: &rng), middle = Float.random(in: -90...90, using: &rng)
+            for id in ids {
+                place(controller, id, CGSize(width: .random(in: 400...1400, using: &rng), height: .random(in: 400...1000, using: &rng)),
+                      azimuth: .random(in: -spread...spread, using: &rng),
+                      elevation: min(max(middle + .random(in: -20...20, using: &rng), -90), 90),
+                      distance: distance ?? .random(in: 0.8...3, using: &rng), head: still)
+            }
+            let held = Bool.random(using: &rng) ? ids[0] : nil
+            if let held { controller.beginDrag(agentID: held) }
+            settle(controller, head: still)
+            let name = "crowd \(crowd), \(ids.count) windows about \(middle) degrees up, \(held == nil ? "none" : "one") held, \(distance == nil ? "near and far" : "all at one distance")"
+            let shown = showing(controller, head: still)
+            for id in ids where id != held {
+                XCTAssertGreaterThan(shown[id]!.strips, 0.45, "\(id) is hidden: \(name)")
+                // Where it peeks, at least as much of it shows as would at home, unless it made way for the held one.
+                guard controller.peeks[id] != nil else { continue }
+                let atHome = showing(controller, head: still, homes: [id])
+                let blocked = held.map { atHome[$0]!.share < shown[$0]!.share - 1e-3 } ?? false
+                if !blocked { XCTAssertGreaterThanOrEqual(shown[id]!.strips, min(atHome[id]!.strips, 1) - 0.05, "\(id) shows less: \(name)") }
+            }
+            if let held { XCTAssertEqual(shown[held]!.share, 1, accuracy: 2e-3, "the held window is covered: \(name)") }
+
+            try assertNothingSwings(controller, held: held, sway: crowd.isMultiple(of: 2) ? 0.002 : 0.008, using: &rng, name)
+        }
+    }
+
+    /// L2, V3: a window carried over others, held still just as one of them goes home.
+    func testNothingSwingsWhenTheHandStopsAsAWindowGoesHome() throws {
+        for crowd in stoppedCrowds {
+            var rng = Seeded(state: UInt64(crowd) << 32 | 105)
+            let ids = (0..<Int.random(in: 2...6, using: &rng)).map { "w\($0)" }
+            let head = self.head()
+            let controller = workspace(["held"] + ids, head: head)
+            let spread = Float.random(in: 10...45, using: &rng), carried = Float.random(in: 0.8...1.5, using: &rng)
+            for id in ids {
+                place(controller, id, azimuth: .random(in: -spread...spread, using: &rng), elevation: .random(in: -10...10, using: &rng),
+                      distance: .random(in: 1.2...2.1, using: &rng), head: head)
+            }
+            controller.beginDrag(agentID: "held")
+            place(controller, "held", azimuth: -90, distance: carried, head: head)
+            settle(controller, head: head)
+            var stopped = false
+            for step in 1...720 {
+                let last = controller.peeks
+                place(controller, "held", azimuth: -90 + Float(step) / 4, distance: carried, head: head)
+                controller.step(deltaTime: 1.0 / 90, headTransform: head)
+                guard last.contains(where: { $0.value.angle > 0.03 && controller.peeks[$0.key] == nil }) else { continue }
+                stopped = true
+                let sway: Float = crowd.isMultiple(of: 2) ? 0.002 : 0.008
+                try assertNothingSwings(controller, held: "held", sway: sway, using: &rng, "crowd \(crowd), stopped at step \(step)")
+                break
+            }
+            XCTAssertTrue(stopped, "no window went home in crowd \(crowd)")
+        }
+    }
+
+    /// V3: a window carried across the others and put back exactly where it was leaves each window
+    /// that was in its own place there.
+    func testADragThatEndsWhereItBeganSendsEveryWindowHome() throws {
+        for crowd in putBackCrowds {
+            var rng = Seeded(state: UInt64(crowd) << 32 | 106)
+            let ids = (0..<Int.random(in: 3...8, using: &rng)).map { "w\($0)" }
+            let head = self.head()
+            let controller = workspace(ids, head: head)
+            let spread = crowd.isMultiple(of: 2) ? Float.random(in: 50...90, using: &rng) : .random(in: 15...35, using: &rng)
+            for id in ids {
+                place(controller, id, azimuth: .random(in: -spread...spread, using: &rng), elevation: .random(in: -12...12, using: &rng),
+                      distance: .random(in: 1.1...2.3, using: &rng), head: head)
+            }
+            settle(controller, head: head)
+            let home = Set(ids).subtracting(controller.peeks.keys)
+            guard let dragged = ids.first(where: home.contains) else { continue }
+            let eye = self.eye(controller, head), start = try self.home(controller, dragged).localPosition
+            controller.beginDrag(agentID: dragged)
+            for frame in 0...450 {
+                let turn = simd_quatf(angle: 1.2 * sin(2 * .pi * Float(frame) / 450), axis: SIMD3(0, 1, 0))
+                controller.moveWindow(agentID: dragged, toLocalPosition: eye + turn.act(start - eye), headTransform: head)
+                controller.step(deltaTime: 1.0 / 90, headTransform: head)
+            }
+            controller.moveWindow(agentID: dragged, toLocalPosition: start, headTransform: head)
+            controller.endHandMoves()
+            settle(controller, head: head)
+            XCTAssertEqual(home.intersection(controller.peeks.keys), [], "not back home: crowd \(crowd), \(ids.count) windows within \(spread) degrees")
+        }
+    }
+
+    func testGrabbingAPeekingWindowMakesWhereItPeeksItsOwnPlace() throws {
+        let head = self.head()
+        let controller = workspace(["a", "b"], head: head)
+        try dragInFront(controller, of: "b", by: "a", head: head)
+        settle(controller, head: head)
+        controller.endHandMoves()
+        let peeked = try drawn(controller, "b").localPosition
+        XCTAssertNotEqual(peeked, try home(controller, "b").localPosition)
+        controller.beginDrag(agentID: "b")
+        XCTAssertEqual(simd_distance(try home(controller, "b").localPosition, peeked), 0, accuracy: 1e-5)
+        controller.endHandMoves()
+        // a is taken away: b stays where it was grabbed.
+        drag(controller, "a", to: SIMD3(1.5, 1.4, 0.5), head: head)
+        controller.endHandMoves()
+        settle(controller, head: head)
+        XCTAssertEqual(simd_distance(try drawn(controller, "b").localPosition, peeked), 0, accuracy: 1e-4)
+    }
+
+    // MARK: - A New Window
+
+    func testANewWindowPopsInAndOnlyTheWindowsItCoversMoveAside() throws {
+        let head = self.head()
+        let controller = workspace(["a", "b", "c"], head: head)
+        let eye = self.eye(controller, head)
+        for id in ["a", "b", "c"] {
+            XCTAssertEqual(controller.drawnOpacity(id), 1, "already open when the visit began: no pop")
+        }
+        let before = try ["a", "b", "c"].reduce(into: [String: SpatialChatWindow]()) { $0[$1] = try home(controller, $1) }
+        controller.syncOpenWindows(agentIDs: ["a", "b", "c", "new"], headTransform: head)
+        // It opens right in front, over the window straight ahead.
+        XCTAssertEqual(controller.drawnOpacity("new"), 0)
+        XCTAssertEqual(controller.drawnScale("new"), SpatialTurntableController.popInStartScale, accuracy: 1e-5)
+        controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        XCTAssertTrue(controller.takeLayoutChange(), "moved windows are saved")
+        settle(controller, head: head)
+        XCTAssertEqual(controller.drawnOpacity("new"), 1)
+        XCTAssertEqual(controller.drawnScale("new"), 1)
+
+        let new = SpatialTurntableController.quad(of: try home(controller, "new"))
+        // Windows moved aside, by the new window or by one it moved: nothing else moves.
+        let movedQuads = try ["a", "b", "c"].filter {
+            simd_distance(try home(controller, $0).localPosition, before[$0]!.localPosition) > 1e-4
+        }.reduce(into: [String: WindowQuad]()) { $0[$1] = SpatialTurntableController.quad(of: try home(controller, $1)) }
+        XCTAssertLessThan(movedQuads.count, 3, "a window out of the way stays put")
+        for id in ["a", "b", "c"] {
+            let now = try home(controller, id)
+            XCTAssertFalse(SpatialTurntableController.overlap(SpatialTurntableController.quad(of: now), new, from: eye), "\(id) is clear of the new window")
+            let old = SpatialTurntableController.quad(of: before[id]!)
+            let wasInTheWay = ([new] + movedQuads.filter { $0.key != id }.map(\.value)).contains {
+                SpatialTurntableController.overlap(old, $0, from: eye)
+            }
+            XCTAssertEqual(movedQuads[id] != nil, wasInTheWay, "\(id) moves only if it was in the way")
+            // Same distance and height around the user, still facing them.
+            XCTAssertEqual(simd_distance(now.localPosition, eye), simd_distance(before[id]!.localPosition, eye), accuracy: 1e-3)
+        }
+        // No new overlaps among the others.
+        for (x, y) in [("a", "b"), ("a", "c"), ("b", "c")] {
+            XCTAssertFalse(SpatialTurntableController.overlap(
+                SpatialTurntableController.quad(of: try home(controller, x)), SpatialTurntableController.quad(of: try home(controller, y)), from: eye
+            ), "\(x) and \(y)")
+        }
+    }
+
+    func testWithNoRoomAroundTheUserTheTurntableGrowsOutward() throws {
+        let head = self.head()
+        // Enough wide windows around the user that nothing can turn aside far enough.
+        let ids = (0..<9).map { "w\($0)" }
+        let controller = workspace(ids, head: head)
+        let eye = self.eye(controller, head)
+        for (index, id) in ids.enumerated() {
+            controller.setSize(CGSize(width: 1500, height: 760), for: id)
+            let azimuth = Float(index) * 2 * .pi / Float(ids.count)
+            controller.moveWindow(agentID: id, toLocalPosition: eye + 1.55 * SIMD3(sin(azimuth), 0, -cos(azimuth)), headTransform: head)
+        }
+        settle(controller, seconds: 1, head: head)
+        controller.syncOpenWindows(agentIDs: ids + ["new"], headTransform: head)
+        controller.setSize(CGSize(width: 1500, height: 760), for: "new")
+        settle(controller, head: head)
+        XCTAssertEqual(simd_distance(try home(controller, "new").localPosition, eye), SpatialTurntableController.defaultArcRadius, accuracy: 1e-4,
+                       "the new window stays where it opened")
+        for id in ids {
+            XCTAssertGreaterThan(simd_distance(try home(controller, id).localPosition, eye), 1.6, "\(id) moved out to make room")
+        }
+    }
+
+    // MARK: - Turntable About the Head
+
+    func testAFistTurnGoesWithTheHeadAndTurnsAboutIt() throws {
+        let start = self.head()
+        let controller = workspace(["a", "b", "c"], head: start)
+        controller.beginTwoHandGrab(headTransform: start)
+        let before = try ["a", "b", "c"].reduce(into: [String: SIMD3<Float>]()) { $0[$1] = controller.worldPosition(for: try home(controller, $1)) }
+
+        // Walking while the fists hold: everything comes along.
+        let walked = self.head(SIMD3(0.6, 1.4, -0.3))
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 1, headTransform: walked)
+        settle(controller, head: walked)
+        for id in ["a", "b", "c"] {
+            XCTAssertEqual(simd_distance(controller.worldPosition(for: try home(controller, id)), before[id]! + SIMD3(0.6, 0, -0.3)), 0, accuracy: 1e-3)
+        }
+
+        // Turning the fists now turns everything about where the head is now.
+        controller.updateTwoHandGrab(rotation: 0.7, separationScale: 1, headTransform: walked)
+        settle(controller, head: walked)
+        let pivot = SIMD3<Float>(0.6, 0, -0.3)
+        let turn = simd_quatf(angle: 0.7, axis: SIMD3(0, 1, 0))
+        for id in ["a", "b", "c"] {
+            let position = controller.worldPosition(for: try home(controller, id))
+            XCTAssertEqual(simd_distance(position, pivot + turn.act(before[id]! + SIMD3(0.6, 0, -0.3) - pivot)), 0, accuracy: 1e-3)
+            // Every window faces the user's eyes where they are now.
+            let window = try home(controller, id)
+            let facing = simd_quatf(angle: controller.turntableYaw, axis: SIMD3(0, 1, 0)) * SpatialTurntableController.orientation(of: window)
+            let toEye = simd_normalize(SpatialTurntableController.eyePoint(from: walked) - position)
+            XCTAssertGreaterThan(simd_dot(facing.act(SIMD3(0, 0, 1)), toEye), 0.999, "\(id) faces the user")
+        }
+        controller.endTwoHandGrab()
+    }
+
+    // MARK: - Momentum
+
+    /// Moves the fists for half a second at a steady pace and lets go: `pull` is the rate of the
+    /// spread's logarithm, `lift` meters, both per second.
+    private func flick(_ controller: SpatialTurntableController, pull: Float = 0, lift: Float = 0, head: simd_float4x4) {
+        controller.beginTwoHandGrab(headTransform: head)
+        for frame in 1...45 {
+            let time = Float(frame) / 90
+            controller.updateTwoHandGrab(rotation: 0, separationScale: exp(pull * time), lift: lift * time, headTransform: head)
+            controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        }
+        controller.endTwoHandGrab()
+    }
+
+    func testAFastReleaseKeepsScalingThenSettles() throws {
+        let head = self.head()
+        for pull: Float in [1.2, -1.2] {
+            let controller = workspace(["a", "b"], head: head)
+            let eye = self.eye(controller, head)
+            flick(controller, pull: pull, head: head)
+            let released = simd_distance(try home(controller, "a").localPosition, eye)
+            XCTAssertEqual(controller.coast.y, pull, accuracy: 0.1, "it goes on at the speed it was let go at")
+            var previous = released
+            for _ in 0..<20 {
+                controller.step(deltaTime: 1.0 / 90, headTransform: head)
+                let now = simd_distance(try home(controller, "a").localPosition, eye)
+                XCTAssertGreaterThan((now - previous) * pull, 0, "still scaling the same way")
+                previous = now
+            }
+            settle(controller, head: head)
+            XCTAssertEqual(controller.coast, .zero, "it comes to rest")
+            let rest = simd_distance(try home(controller, "a").localPosition, eye)
+            // About half a second's worth of its release speed, as a turn coasts.
+            XCTAssertEqual(log(rest / released), pull / SpatialTurntableController.coastDecelerationPerSecond, accuracy: 0.05)
+            settle(controller, seconds: 1, head: head)
+            XCTAssertEqual(simd_distance(try home(controller, "a").localPosition, eye), rest)
+            XCTAssertEqual(controller.turntableYaw, 0, accuracy: 1e-5, "it only scales")
+        }
+    }
+
+    func testAHardPullCoastsNoNearerThanTheHeadAllows() throws {
+        let head = self.head()
+        let controller = workspace(["a"], head: head)
+        flick(controller, pull: -6, head: head)
+        settle(controller, head: head)
+        XCTAssertEqual(simd_distance(try home(controller, "a").localPosition, eye(controller, head)),
+                       SpatialTurntableController.headClearance, accuracy: 1e-3)
+    }
+
+    func testRaisingTheFistsLiftsEverythingAndItCoastsOnRelease() throws {
+        let head = self.head()
+        let controller = workspace(["a", "b", "c"], head: head)
+        let before = try ["a", "b", "c"].map { try home(controller, $0).localPosition }
+
+        // Held: everything settles as far up as the fists went, and moves nowhere else.
+        controller.beginTwoHandGrab(headTransform: head)
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 1, lift: 0.3, headTransform: head)
+        controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        XCTAssertLessThan(try home(controller, "a").localPosition.y - before[0].y, 0.05, "on a spring")
+        settle(controller, head: head)
+        for (id, start) in zip(["a", "b", "c"], before) {
+            XCTAssertEqual(simd_distance(try home(controller, id).localPosition, start + SIMD3(0, 0.3, 0)), 0, accuracy: 1e-3)
+        }
+        controller.endTwoHandGrab()
+
+        // Let go while lowering: it goes on down, then rests.
+        flick(controller, lift: -0.8, head: head)
+        let released = try home(controller, "a").localPosition.y
+        XCTAssertEqual(controller.coast.z, -0.8, accuracy: 0.05)
+        settle(controller, head: head)
+        XCTAssertEqual(controller.coast, .zero)
+        XCTAssertEqual(try home(controller, "a").localPosition.y - released,
+                       -0.8 / SpatialTurntableController.coastDecelerationPerSecond, accuracy: 0.03)
+    }
+
+    func testTheGestureReportsHowFarBothFistsRose() {
+        func fist(_ at: SIMD3<Float>) -> HandJointSample {
+            let knuckle = at + SIMD3(0, 0, -0.05)
+            return HandJointSample(
+                wrist: at + SIMD3(0, 0, 0.05), palmCenter: at,
+                indexKnuckle: knuckle, indexTip: at, middleKnuckle: knuckle, middleTip: at,
+                ringKnuckle: knuckle, ringTip: at, littleKnuckle: knuckle, littleTip: at
+            )
+        }
+        var gesture = TwoHandTurntableGesture()
+        _ = gesture.update(TwoHandInput(leftHand: fist(SIMD3(-0.2, 1, -0.4)), rightHand: fist(SIMD3(0.2, 1, -0.4))))
+        let both = gesture.update(TwoHandInput(leftHand: fist(SIMD3(-0.2, 1.1, -0.4)), rightHand: fist(SIMD3(0.2, 1.1, -0.4))))
+        XCTAssertTrue(both.isEngaged)
+        XCTAssertEqual(both.lift, 0.1, accuracy: 1e-5)
+        XCTAssertEqual(both.rotation, 0, accuracy: 1e-5)
+        XCTAssertEqual(both.separationScale, 1, accuracy: 1e-5)
+    }
+
+    // MARK: - Off-Screen Flags Gathered to a Fist
+
+    /// A closed fist with its palm at `palm`, its forearm pointing ahead and up.
+    private func gatheringFist(at palm: SIMD3<Float>) -> HandJointSample {
+        let along = simd_normalize(SIMD3<Float>(0, 0.3, -1))
+        let wrist = palm - along * 0.05, knuckle = palm + along * 0.035
+        return HandJointSample(
+            wrist: wrist, palmCenter: palm, indexKnuckle: knuckle, indexTip: palm, middleKnuckle: knuckle, middleTip: palm,
+            ringKnuckle: knuckle, ringTip: palm, littleKnuckle: knuckle, littleTip: palm, forearm: wrist - along * 0.12
+        )
+    }
+
+    /// L2, G1: the flags and the circle round the fist are the model's own, on its springs.
+    func testFlagsAndTheCircleSpringRoundTheFistTogether() throws {
+        let windows = [("l", Float(-110)), ("r", Float(110))].map { id, degrees in
+            let azimuth = degrees * .pi / 180
+            var transform = simd_float4x4(simd_quatf(angle: -azimuth, axis: SIMD3(0, 1, 0)))
+            transform.columns.3 = SIMD4(1.5 * sin(azimuth), eyeHeight, -1.5 * cos(azimuth), 1)
+            return PeripheralWindowInput(
+                agentID: id, panel: SpatialPanel(transform: transform, lower: SIMD2(-0.3, -0.3), upper: SIMD2(0.3, 0.3))
+            )
+        }
+        let flags = ["l": SIMD2<Float>(1.6, 0.8) * (.pi / 180), "r": SIMD2<Float>(4.8, 0.8) * (.pi / 180)]
+        // Turned and somewhere in the room, so a hand taken in the wrong space would show.
+        let head = self.head(SIMD3(0.4, eyeHeight, -0.3), yaw: 0.6)
+        var model = ImmersiveIndicatorModel()
+        func step(_ frames: Int, palm: SIMD3<Float>?) {
+            for _ in 0..<frames {
+                model.step(
+                    deltaTime: 1.0 / 90, head: head, stiffness: ImmersiveFollowSpring.indicators.defaultStiffness,
+                    windows: windows, agentList: nil, flags: flags,
+                    fist: palm.map { palm in
+                        gatheringFist(at: palm).mapped { let point = head * SIMD4($0, 1); return SIMD3(point.x, point.y, point.z) }
+                    }
+                )
+            }
+        }
+        func check(palm: SIMD3<Float>, _ message: String) throws {
+            let wanted = PeripheralIndicatorRing.arrange(
+                natural: Array(model.targets.values), hand: gatheringFist(at: palm), up: SIMD3(0, 1, 0), flags: flags
+            )
+            let ring = try XCTUnwrap(model.ring)
+            XCTAssertLessThan(simd_distance(ring.center, wanted.ring.center), 1e-3, message)
+            XCTAssertEqual(ring.radius, wanted.ring.radius, accuracy: 1e-3, message)
+            XCTAssertGreaterThan(abs(simd_dot(ring.normal, wanted.ring.normal)), 0.9999, message)
+            for target in wanted.targets {
+                let item = try XCTUnwrap(model.items[target.agentID])
+                XCTAssertLessThan(simd_distance(item.angles, target.angles), 1e-3, "\(target.agentID): \(message)")
+                XCTAssertEqual(item.distance, target.distance, accuracy: 1e-3, "\(target.agentID): \(message)")
+            }
+        }
+        step(360, palm: nil)
+        XCTAssertFalse(model.isGathering)
+        XCTAssertNil(model.ring)
+        let palm = SIMD3<Float>(0.06, -0.12, -0.42), moved = palm + SIMD3(-0.1, 0.05, 0)
+        step(360, palm: palm)
+        XCTAssertTrue(model.isGathering)
+        try check(palm: palm, "round the fist")
+        let before = try XCTUnwrap(model.ring), flagBefore = try XCTUnwrap(model.items["r"])
+        step(1, palm: moved)
+        // It may come nearer at once, out from behind the arm, which the eye does not see.
+        let turned = simd_distance(simd_normalize(try XCTUnwrap(model.ring).center), simd_normalize(before.center))
+        XCTAssertGreaterThan(turned, 0)
+        XCTAssertLessThan(turned, 0.02, "the circle springs, as the eye sees it")
+        XCTAssertLessThan(simd_distance(try XCTUnwrap(model.items["r"]).angles, flagBefore.angles), 0.02, "the flags spring")
+        step(360, palm: moved)
+        try check(palm: moved, "after the fist")
+        step(1, palm: nil)
+        XCTAssertFalse(model.isGathering)
+        XCTAssertNotNil(model.ring, "it fades out where it was")
+    }
+
+    // MARK: - Room Among Windows That Already Overlap
+
+    func testOpeningAWindowLeavesWindowsThatAlreadyOverlapEachOtherAlone() throws {
+        let head = self.head()
+        let controller = workspace(["front", "p", "q"], head: head)
+        let eye = self.eye(controller, head)
+        // p and q overlap behind the user, on either side of straight behind.
+        for (id, azimuth) in [("p", Float.pi - 0.1), ("q", -.pi + 0.1)] {
+            controller.moveWindow(agentID: id, toLocalPosition: eye + 1.5 * SIMD3(sin(azimuth), 0, -cos(azimuth)), headTransform: head)
+        }
+        let before = try (home(controller, "p").localPosition, home(controller, "q").localPosition)
+        controller.syncOpenWindows(agentIDs: ["front", "p", "q", "new"], headTransform: head)
+        settle(controller, head: head)
+        XCTAssertEqual(try home(controller, "p").localPosition, before.0)
+        XCTAssertEqual(try home(controller, "q").localPosition, before.1)
+        XCTAssertFalse(SpatialTurntableController.overlap(
+            SpatialTurntableController.quad(of: try home(controller, "front")),
+            SpatialTurntableController.quad(of: try home(controller, "new")), from: eye
+        ))
+    }
+
+    func testRoomIsMadeForAWindowOpenedStraightOverhead() throws {
+        for tilt in [Float(75), 85, 89, 90, -90] {
+            let up = head() * simd_float4x4(simd_quatf(angle: tilt * .pi / 180, axis: SIMD3(1, 0, 0)))
+            let controller = workspace(["a"], head: head())
+            for id in ["one", "two", "three"] {
+                controller.syncOpenWindows(agentIDs: controller.windows.map(\.agentID) + [id], headTransform: up)
+                settle(controller, seconds: 2, head: up)
+                XCTAssertTrue(controller.peeks.isEmpty, "\(tilt) degrees: \(id) left a window hidden")
+                for shown in showing(controller, head: up) {
+                    XCTAssertEqual(shown.value.share, 1, accuracy: 1e-3, "\(tilt) degrees, \(id) opened: \(shown.key) is covered")
+                }
+            }
+        }
+    }
+
+    func testOpeningAWindowStraightOverheadWithOneAlreadyThereFinishes() throws {
+        let up = head() * simd_float4x4(simd_quatf(angle: .pi / 2, axis: SIMD3(1, 0, 0)))
+        let controller = workspace(["a"], head: head())
+        controller.syncOpenWindows(agentIDs: ["a", "over"], headTransform: up)
+        settle(controller, seconds: 1, head: up)
+        controller.syncOpenWindows(agentIDs: ["a", "over", "again"], headTransform: up)
+        settle(controller, seconds: 1, head: up)
+        for window in controller.windows { XCTAssertTrue(simd_length(window.localPosition).isFinite) }
+    }
+}

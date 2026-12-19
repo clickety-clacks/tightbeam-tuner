@@ -263,6 +263,7 @@ final class VisionSpatialTests: XCTestCase {
         let headPoint = SIMD3<Float>(0.3, 1.4, -0.2)
         controller.arrangeAroundHead(agentIDs: ["a", "b", "c"], headTransform: head)
         controller.applyManualTurntableDelta(0.7, headTransform: head)
+        settle(controller)
         let before = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, controller.worldPosition(for: $0)) })
 
         XCTAssertFalse(controller.isTurntableGrabbed)
@@ -476,10 +477,13 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertLessThan(seconds, 5)
         // A coast covers about half a second's worth of its release speed, in the turn's direction.
         XCTAssertEqual(controller.turntableYaw - yawAtRelease, 0.75, accuracy: 0.05)
-        // The push settled where the fists left it, and the windows kept moving together.
-        XCTAssertFalse(controller.isSettlingPushPull)
-        for (window, distance) in zip(controller.windows, startDistances) {
-            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), headPoint), distance * 1.4, accuracy: 1e-3)
+        // The push had all but caught up with the still spread, so it hardly coasts, and the
+        // windows kept moving together.
+        XCTAssertEqual(controller.coast, .zero)
+        let scales = zip(controller.windows, startDistances).map { simd_distance(controller.worldPosition(for: $0), headPoint) / $1 }
+        for scale in scales {
+            XCTAssertEqual(scale, 1.4, accuracy: 0.02)
+            XCTAssertEqual(scale, scales[0], accuracy: 1e-4)
         }
     }
 
@@ -572,7 +576,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testArcPlacementAlternatesRightAndLeftAndFacesCenter() {
         let controller = SpatialTurntableController()
-        controller.syncOpenWindows(agentIDs: ["a0", "a1", "a2", "a3", "a4"])
+        controller.arrangeAroundHead(agentIDs: ["a0", "a1", "a2", "a3", "a4"], headTransform: matrix_identity_float4x4)
 
         XCTAssertEqual(controller.windows.count, 5)
         let expectedDegrees: [Float] = [0, 36, -36, 72, -72]
@@ -598,7 +602,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testIndividualPlacementPreservedAcrossSyncAndMovesWithTurntableRotation() throws {
         let controller = SpatialTurntableController()
-        controller.syncOpenWindows(agentIDs: ["alpha", "beta"])
+        controller.arrangeAroundHead(agentIDs: ["alpha", "beta"], headTransform: matrix_identity_float4x4)
 
         let originalBeta = try XCTUnwrap(controller.window(for: "beta"))
         let customPos = SIMD3<Float>(1.20, 1.62, -0.95)
@@ -617,6 +621,7 @@ final class VisionSpatialTests: XCTestCase {
 
         // Rotating turntable by +90 deg swings alpha's world position rigidly around Y.
         controller.applyManualTurntableDelta(.pi / 2.0)
+        settle(controller)
         let rotatedWorld = controller.worldPosition(for: alpha)
         // R_y(+pi/2) maps (x, y, z) -> (z, y, -x).
         XCTAssertEqual(rotatedWorld.x, customPos.z, accuracy: 0.002)
@@ -627,7 +632,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testFocusWindowUsesShortestPathWraparoundAndCentersInFrontOfGaze() throws {
         let controller = SpatialTurntableController()
-        controller.syncOpenWindows(agentIDs: ["target"])
+        controller.arrangeAroundHead(agentIDs: ["target"], headTransform: matrix_identity_float4x4)
 
         // Place target at -170 degrees local azimuth while turntable is currently at +170 degrees.
         let targetAzimuth: Float = -170.0 * .pi / 180.0
@@ -670,7 +675,7 @@ final class VisionSpatialTests: XCTestCase {
     func testPanelsGoWhereverTheyAreDraggedExceptOntoTheHead() throws {
         let controller = SpatialTurntableController()
         let head = makeHeadTransform(position: SIMD3<Float>(0, 1.35, 0))
-        controller.syncOpenWindows(agentIDs: ["a"])
+        controller.arrangeAroundHead(agentIDs: ["a"], headTransform: matrix_identity_float4x4)
 
         for far in [SIMD3<Float>(7, 4, -9), SIMD3<Float>(-0.4, -1, 0.6)] {
             controller.moveWindow(agentID: "a", toLocalPosition: far, headTransform: head)
@@ -722,6 +727,7 @@ final class VisionSpatialTests: XCTestCase {
         // The two-fist grab also turns the windows around where the user is now.
         let distances = controller.windows.map { simd_distance(controller.worldPosition(for: $0), SIMD3(2, 0, 1)) }
         controller.applyManualTurntableDelta(0.8, headTransform: makeHeadTransform(position: SIMD3(2, 0, 1)))
+        settle(controller)
         for (window, distance) in zip(controller.windows, distances) {
             XCTAssertEqual(simd_distance(controller.worldPosition(for: window), SIMD3(2, 0, 1)), distance, accuracy: 1e-3)
         }
@@ -809,22 +815,20 @@ final class VisionSpatialTests: XCTestCase {
     }
 
     @MainActor
-    func testNewWindowsOpenAroundTheHeadFacingItAfterTheUserMoves() throws {
+    func testANewWindowAppearsAFixedDistanceStraightWhereTheHeadPoints() throws {
         let (controller, head) = turntableLeftBesideTheUser(agentIDs: ["a"])
-        // Take "a" out of the way of the slots ahead.
-        let behind = eye(of: head) - forward(of: head) * 1.5
-        let local = controller.turntableWorldTransform.inverse * SIMD4(behind, 1)
-        controller.moveWindow(agentID: "a", toLocalPosition: SIMD3(local.x, local.y, local.z), headTransform: head)
-
-        controller.syncOpenWindows(agentIDs: ["a", "new", "next"], headTransform: head)
-        for (agentID, expected) in [("new", Float(0)), ("next", 36)] {
-            let window = try XCTUnwrap(controller.window(for: agentID))
-            let inHead = head.inverse * SIMD4(controller.worldPosition(for: window), 1)
-            let angles = HeadSpace.angles(of: SIMD3(inHead.x, inHead.y, inHead.z))
-            XCTAssertEqual(angles.x * 180 / .pi, expected, accuracy: 0.1)
-            XCTAssertEqual(simd_length(SIMD2(inHead.x, inHead.z)), SpatialTurntableController.defaultArcRadius, accuracy: 1e-3)
-            try assertFaces(controller, agentID, eye: eye(of: head))
-        }
+        // Looking somewhat down, too, from well off the turntable's center.
+        let tilted = head * simd_float4x4(simd_quatf(angle: -0.35, axis: SIMD3(1, 0, 0)))
+        controller.syncOpenWindows(agentIDs: ["a", "new"], headTransform: tilted)
+        // Asking for it in front as it opens, as opening does, does not move it or the turntable.
+        let yaw = controller.turntableYaw
+        controller.focusWindow(agentID: "new", headTransform: tilted)
+        settle(controller)
+        XCTAssertEqual(controller.turntableYaw, yaw)
+        let window = try XCTUnwrap(controller.window(for: "new"))
+        let inHead = tilted.inverse * SIMD4(controller.worldPosition(for: window), 1)
+        XCTAssertEqual(simd_distance(SIMD3(inHead.x, inHead.y, inHead.z), SIMD3(0, 0, -SpatialTurntableController.defaultArcRadius)), 0, accuracy: 1e-3)
+        try assertFaces(controller, "new", eye: eye(of: tilted))
     }
 
     @MainActor
@@ -855,7 +859,7 @@ final class VisionSpatialTests: XCTestCase {
     @MainActor
     func testRestoredWindowsFaceTheHeadWhereverTheUserNowIs() throws {
         let (controller, head) = turntableLeftBesideTheUser(agentIDs: ["a", "b"])
-        // A window closed and opened again goes back where it was dragged to, facing the user.
+        // A window dragged somewhere, closed, and opened again appears in front like any new one.
         let spot = eye(of: head) + forward(of: head) * 1.2 + SIMD3(0.4, -0.2, 0)
         let local = controller.turntableWorldTransform.inverse * SIMD4(spot, 1)
         controller.moveWindow(agentID: "b", toLocalPosition: SIMD3(local.x, local.y, local.z), headTransform: head)
@@ -863,7 +867,7 @@ final class VisionSpatialTests: XCTestCase {
         let movedHead = makeHeadTransform(position: SIMD3(0.1, 1.45, 0.5), yawRadians: 0.2)
         controller.syncOpenWindows(agentIDs: ["a", "b"], headTransform: movedHead)
         let restored = try XCTUnwrap(controller.window(for: "b"))
-        XCTAssertEqual(simd_distance(controller.worldPosition(for: restored), spot), 0, accuracy: 1e-4)
+        XCTAssertEqual(simd_distance(controller.worldPosition(for: restored), eye(of: movedHead) + forward(of: movedHead) * SpatialTurntableController.defaultArcRadius), 0, accuracy: 1e-4)
         try assertFaces(controller, "b", eye: eye(of: movedHead))
 
         // A window left on an earlier visit goes back to its saved place in the space, facing the
@@ -1277,35 +1281,39 @@ final class VisionSpatialTests: XCTestCase {
 
     /// Everything drawn eases after the hand. Swept across the view faster than that, the arm still
     /// covers none of it and the line still passes beneath every indicator, faded ones too.
-    func testFastSweepsOfTheArmNeverPassInFrontOfTheRingOrIndicators() {
+    func testFastSweepsOfTheArmNeverPassInFrontOfTheRingOrIndicators() throws {
         // One on each side is faded, its window partly in view.
-        let natural = [
-            naturalTarget("l0", .left, elevation: -5), naturalTarget("l1", .left, elevation: 0, opacity: 0.3),
-            naturalTarget("l2", .left, elevation: 5),
-            naturalTarget("r0", .right, elevation: -8), naturalTarget("r1", .right, elevation: -3, opacity: 0.6),
-            naturalTarget("r2", .right, elevation: 2), naturalTarget("r3", .right, elevation: 7),
-        ]
-        let flags = Dictionary(uniqueKeysWithValues: natural.enumerated().map { ($1.agentID, SIMD2(2.7 + Float($0 % 3), 0.9) * .pi / 180) })
-        let up = SIMD3<Float>(0, 1, 0), frame: Float = 1 / 90
+        let left: [(azimuth: Float, elevation: Float)] = [(-110, -5), (-49, 0), (-110, 5)]
+        let right: [(azimuth: Float, elevation: Float)] = [(110, -8), (51, -3), (110, 2), (110, 7)]
+        let windows = left.enumerated().map { window("l\($0)", at: $1.azimuth, elevation: $1.elevation) }
+            + right.enumerated().map { window("r\($0)", at: $1.azimuth, elevation: $1.elevation) }
+        let flags = Dictionary(uniqueKeysWithValues: windows.enumerated().map { ($1.agentID, SIMD2(2.7 + Float($0 % 3), 0.9) * .pi / 180) })
+        let frame: Float = 1 / 90
+        func step(_ model: inout ImmersiveIndicatorModel, _ deltaTime: Float, hand: HandJointSample) {
+            model.step(
+                deltaTime: deltaTime, head: matrix_identity_float4x4, stiffness: ImmersiveFollowSpring.indicators.defaultStiffness,
+                windows: windows, agentList: nil, flags: flags, fist: hand
+            )
+        }
         for forearm in [SIMD3<Float>(0, 0, -1), SIMD3(0, 1, -1), SIMD3(-1, 0, -0.3), SIMD3(-0.05, 0.17, 0.38), SIMD3(-1, 1, -0.2), SIMD3(0, 1, 0)] {
+            func hand(_ across: Float) -> HandJointSample {
+                fist(at: HeadSpace.point(at: SIMD2((across * 50 - 25) * .pi / 180, -0.35), distance: 0.45), forearm: forearm)
+            }
+            // Gathered for a while before it sets off.
+            var gathered = ImmersiveIndicatorModel()
+            for _ in 0..<30 { step(&gathered, 0.1, hand: hand(0)) }
+            XCTAssertEqual(gathered.items.count, windows.count)
+            XCTAssertEqual(Set(gathered.items.filter { 0.05..<0.95 ~= $0.value.opacity }.keys), ["l1", "r1"])
             for seconds in [0.35, 0.7, 1.5] as [Float] {
-                var animator = PeripheralIndicatorAnimator()
-                var drawn: GatherRing?
-                for step in 0...Int((seconds + 0.3) / frame) {
-                    let across = (min(Float(step) * frame / seconds, 1) * 50 - 25) * .pi / 180
-                    let hand = fist(at: HeadSpace.point(at: SIMD2(across, -0.35), distance: 0.45), forearm: forearm)
-                    let (targets, ring) = PeripheralIndicatorRing.arrange(natural: natural, hand: hand, up: up, flags: flags)
-                    // Gathered for a while before it sets off.
-                    for _ in 0..<(step == 0 ? 180 : 1) { animator.step(toward: targets, isGathered: true, deltaTime: frame) }
-                    var moved = drawn ?? ring
-                    if drawn != nil { moved.step(toward: ring, deltaTime: frame) }
-                    animator.bringForward(to: PeripheralIndicatorRing.bringForward(
-                        ring: &moved, indicators: animator.items, hand: hand, up: up, flags: flags
-                    ))
-                    drawn = moved
+                var model = gathered
+                for index in 0...Int((seconds + 0.3) / frame) {
+                    let hand = hand(min(Float(index) * frame / seconds, 1))
+                    step(&model, frame, hand: hand)
+                    // At its fastest the arm moves under two degrees a frame, so what it covers stays covered for several.
+                    guard index % 3 == 0 else { continue }
                     checkInFront(
-                        moved, animator.items.map { ($0.key, $0.value.drawnAngles, $0.value.distance) }, flags: flags,
-                        hand: hand, head: matrix_identity_float4x4, "forearm \(forearm) swept in \(seconds) s, frame \(step)"
+                        try XCTUnwrap(model.ring), model.items.map { ($0.key, $0.value.drawnAngles, $0.value.distance) }, flags: flags,
+                        hand: hand, head: matrix_identity_float4x4, "forearm \(forearm) swept in \(seconds) s, frame \(index)"
                     )
                 }
             }
@@ -1354,16 +1362,24 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertGreaterThan(ring(10).radius / simd_length(ring(10).center), 1.3 * ring(1).radius / simd_length(ring(1).center))
         XCTAssertGreaterThan(ring(0).radius, 0)
 
-        // It moves the same part of the way each frame as an indicator does.
-        var drawn = ring(1)
+        // It moves on the same spring as an indicator does, frame by frame.
+        var drawn = ring(1), motion = GatherRing.Motion()
         let from = drawn
         var target = from
         target.center.x += 0.1
         target.normal = -target.normal
-        drawn.step(toward: target, deltaTime: 1 / 90)
-        XCTAssertEqual(drawn.center.x - from.center.x, 0.1 * PeripheralIndicatorAnimator.blend(deltaTime: 1 / 90), accuracy: 1e-6)
-        // The same plane, whichever way it is said to face.
-        XCTAssertGreaterThan(simd_dot(drawn.normal, from.normal), 0.9999)
+        var animator = PeripheralIndicatorAnimator()
+        let flag = naturalTarget("r", .right, elevation: 0)
+        for _ in 0..<600 { animator.step(toward: [flag], deltaTime: 1.0 / 90) }
+        let start = flag.angles.y
+        let moved = PeripheralIndicatorTarget(agentID: "r", side: .right, angles: flag.angles + SIMD2(0, 0.1), opacity: flag.opacity)
+        for frame in 0..<90 {
+            drawn.step(toward: target, motion: &motion, stiffness: animator.stiffness, deltaTime: 1.0 / 90)
+            animator.step(toward: [moved], deltaTime: 1.0 / 90)
+            XCTAssertEqual(drawn.center.x - from.center.x, animator.items["r"]!.angles.y - start, accuracy: 1e-4, "\(frame)")
+            // The same plane, whichever way it is said to face.
+            XCTAssertGreaterThan(simd_dot(drawn.normal, from.normal), 0.9999)
+        }
     }
 
     func testGatherBadgesShowOnWindowsInViewAsTheHeadTurns() {

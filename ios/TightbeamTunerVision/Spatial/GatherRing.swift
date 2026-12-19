@@ -20,13 +20,22 @@ struct GatherRing: Equatable, Sendable {
         }
     }
 
-    /// Moves toward `target` at the pace the indicators move at, so they stay together.
-    mutating func step(toward target: GatherRing, deltaTime: Float) {
-        let blend = PeripheralIndicatorAnimator.blend(deltaTime: deltaTime)
-        center += (target.center - center) * blend
-        radius += (target.radius - radius) * blend
+    /// How fast the circle is changing: its center and radius, and its normal.
+    struct Motion: Equatable, Sendable {
+        var place: SIMD4<Float> = .zero
+        var normal: SIMD3<Float> = .zero
+    }
+
+    /// Moves toward `target` on the spring the indicators move on (`LayoutSpring`), so they stay
+    /// together.
+    mutating func step(toward target: GatherRing, motion: inout Motion, stiffness: Float, deltaTime: Float) {
+        var place = SIMD4(center, radius)
+        LayoutSpring.step(&place, &motion.place, toward: SIMD4(target.center, target.radius), omega: stiffness, deltaTime: deltaTime)
+        center = SIMD3(place.x, place.y, place.z)
+        radius = place.w
         let facing = simd_dot(target.normal, normal) < 0 ? -target.normal : target.normal
-        let turned = normal + (facing - normal) * blend
+        var turned = normal
+        LayoutSpring.step(&turned, &motion.normal, toward: facing, omega: stiffness, deltaTime: deltaTime)
         normal = simd_length(turned) > 1e-4 ? simd_normalize(turned) : facing
     }
 
