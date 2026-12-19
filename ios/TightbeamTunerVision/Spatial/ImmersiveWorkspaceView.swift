@@ -107,9 +107,11 @@ private final class ImmersiveSceneRig {
     var uiTestScript = UITestLayoutScript()
     var uiTestReport = UITestWindowReport()
     var uiTestArmList = UITestArmList()
+    let uiTestControls = UITestControls()
     #endif
     /// Kept after a window closes, so a chat reopened in the same visit keeps its size.
     var chatPanelStates: [String: ImmersiveChatPanelState] = [:]
+    let keyboardBeforeSettings = KeyboardHolder()
     var indicatorEntities: [String: IndicatorEntity] = [:]
     var fisting = FistingGesture()
     /// The hand whose fist held the ring last, and when.
@@ -217,6 +219,8 @@ struct ImmersiveWorkspaceView: View {
     private static let chatWindowSize = CGSize(width: 680, height: 760)
     /// A browser window opens at this size.
     private static let browserWindowSize = CGSize(width: 1040, height: 780)
+    /// Settings opens at this size.
+    private static let settingsWindowSize = CGSize(width: 720, height: 820)
     /// Smallest a chat window can be resized to, still wide enough for the message field.
     private static let minimumChatWindowSize = CGSize(width: 360, height: 420)
     private static let chatHaloWidth: CGFloat = 76
@@ -286,6 +290,9 @@ struct ImmersiveWorkspaceView: View {
         .onChange(of: model.pendingFocusAgentID) { _, _ in
             consumePendingFocusIfNeeded()
         }
+        .onChange(of: model.isSettingsFloating) { _, isOpen in
+            if isOpen { rig.keyboardBeforeSettings.remember() } else { rig.keyboardBeforeSettings.giveBack() }
+        }
         // A window catching fire whumps from where it is in the room.
         .onChange(of: model.openChatFlameStates) { old, new in
             FlameWhoosh.soundIgnitions(from: old, to: new, windows: rig.chatPanelEntities)
@@ -346,6 +353,7 @@ struct ImmersiveWorkspaceView: View {
                         handleSpotlightSelect(agent)
                     },
                     onExitImmersive: onExitImmersive,
+                    onOpenSettings: { [model] in model.openSettings() },
                     onRotateTurntableStep: { rotateTurntable(by: $0) },
                     onItemMotion: { [weak spotlightPanel] motion in
                         guard let spotlightPanel else { return }
@@ -393,6 +401,13 @@ struct ImmersiveWorkspaceView: View {
                     let size = rig.chatPanelStates[window.agentID]?.size ?? .zero
                     return (window.agentID, [Double(place.x), Double(place.y), Double(place.z), size.width, size.height])
                 })
+            }
+            rig.uiTestControls.step(deltaTime: deltaTime) {
+                let head = HeadSpace.leveled(trackingCoordinator.headTransform).inverse
+                return rig.chatPanelEntities.mapValues { window in
+                    let place = head * window.transformMatrix(relativeTo: nil)
+                    return [place.columns.3, place.columns.2].flatMap { [$0.x, $0.y, $0.z] }
+                }
             }
         }
         #endif
@@ -588,7 +603,8 @@ struct ImmersiveWorkspaceView: View {
                 )
                 rig.browserLayout[request.url.absoluteString] = placement
                 rig.browserLayout[request.windowKey] = placement
-            } else {
+            } else if window.agentID != VisionAppModel.settingsWindowKey {
+                // Settings always opens in front, like a new window.
                 rig.chatLayout[window.agentID] = ImmersiveChatLayoutStore.Placement(
                     position: turntableController.worldPosition(for: window),
                     size: rig.chatPanelStates[window.agentID]?.size ?? Self.chatWindowSize
@@ -1131,12 +1147,15 @@ struct ImmersiveWorkspaceView: View {
 
         let container = Entity()
         container.name = "chat-panel-\(window.agentID)"
-        let defaultSize = browser == nil ? Self.chatWindowSize : Self.browserWindowSize
+        let isSettings = window.agentID == VisionAppModel.settingsWindowKey
+        let defaultSize = isSettings ? Self.settingsWindowSize : browser == nil ? Self.chatWindowSize : Self.browserWindowSize
         let state = rig.chatPanelStates[window.agentID]
             ?? ImmersiveChatPanelState(size: saved?.size ?? defaultSize)
         rig.chatPanelStates[window.agentID] = state
         if let browser {
             addBrowserPanel(to: container, request: browser, state: state)
+        } else if isSettings {
+            addSettingsPanel(to: container, state: state)
         } else {
             addChatPanel(to: container, agentID: window.agentID, state: state)
         }
@@ -1224,6 +1243,34 @@ struct ImmersiveWorkspaceView: View {
             container.addChild(makeResizeHandleEntity(agentID: agentID, corner: corner))
         }
         layOutChatWindowControls(in: container, agentID: agentID, size: state.size)
+    }
+
+    /// Settings, with a chat window's controls but for reload, which it has no use for.
+    private func addSettingsPanel(to container: Entity, state: ImmersiveChatPanelState) {
+        let key = VisionAppModel.settingsWindowKey
+        func add(_ name: String, _ view: some View) {
+            let entity = Entity()
+            entity.name = name + key
+            entity.components.set(ViewAttachmentComponent(rootView: view))
+            container.addChild(entity)
+        }
+        // The sounds a volume slider plays come from here. Not from the container, which holds the
+        // view: the two would keep each other for good.
+        let soundSource = Entity()
+        container.addChild(soundSource)
+        add("chat-attachment-", ImmersiveSettingsPanel(model: model, state: state, cornerRadius: Self.chatCornerRadius)
+            .environment(\.soundPreviewSource, soundSource))
+        add("chat-title-", ImmersiveSettingsTitle(model: model, state: state, inset: Self.chatCornerRadius))
+        container.addChild(makeGrabHandleEntity(
+            name: "chat-grab-handle-\(key)", width: ChatWindowControlLayout.barWidth, role: .chatWindow(agentID: key)
+        ))
+        add("chat-close-", ChatWindowControlButton(systemImage: "xmark", accessibilityLabel: "Close Settings") { [model] in
+            model.closeFloatingSettings()
+        })
+        for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
+            container.addChild(makeResizeHandleEntity(agentID: key, corner: corner))
+        }
+        layOutChatWindowControls(in: container, agentID: key, size: state.size)
     }
 
     /// Where this browser window was left, or one opened with the same address, unless another
@@ -1731,6 +1778,53 @@ private struct ImmersiveBrowserTitleAttachment: View {
     }
 }
 
+/// Settings, mounted on its 3D window entity in `turntableRoot`: the same Settings as outside.
+private struct ImmersiveSettingsPanel: View {
+    let model: VisionAppModel
+    let state: ImmersiveChatPanelState
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        IndicatorMorphFrame(
+            progress: state.morph,
+            flagSize: state.morphFlagSize,
+            windowSize: state.size,
+            pointsLeft: state.morphPointsLeft,
+            name: model.displayName(for: VisionAppModel.settingsWindowKey),
+            accent: PeripheralIndicatorBubble.accentColor(for: .none),
+            cornerRadius: cornerRadius,
+            isMorphing: state.morph < 1
+        ) {
+            SettingsView(store: model.store, showing: Binding(
+                get: { model.isSettingsFloating },
+                set: { if !$0 { model.closeFloatingSettings() } }
+            ))
+            .frame(width: state.size.width, height: state.size.height)
+            .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
+            .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius, style: .continuous))
+        }
+    }
+}
+
+/// The title floating above Settings, like a chat window's.
+private struct ImmersiveSettingsTitle: View {
+    let model: VisionAppModel
+    let state: ImmersiveChatPanelState
+    let inset: CGFloat
+
+    var body: some View {
+        Text(model.displayName(for: VisionAppModel.settingsWindowKey))
+            .font(ChatWindowTitle.nameFont)
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.45), radius: 3)
+            .frame(
+                width: max(0, state.size.width - 2 * inset),
+                height: ChatWindowControlLayout.titleHeight,
+                alignment: .bottomLeading
+            )
+    }
+}
+
 /// A popover drawn in front of the chat window, above the button it belongs to, as a presented
 /// popover would be. Looking and tapping anywhere else in the window closes it.
 private struct ImmersiveChatPopoverCard: View {
@@ -1813,6 +1907,7 @@ private struct ChatWindowControlButton: View {
         // target; the dot's own effects show the gaze.
         .buttonStyle(DotButtonStyle())
         .accessibilityLabel(accessibilityLabel)
+        .pressedInUITests(as: accessibilityLabel, action)
     }
 
     private struct DotButtonStyle: ButtonStyle {

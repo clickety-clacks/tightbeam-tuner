@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
-/// the field outlined in white and a button beside it that leaves Immersive. While something is
+/// the field outlined in white and a button beside it with a menu: leave Immersive, or open
+/// Settings. While something is
 /// typed, up to ten matching agents float above it in white text, the best match nearest the
 /// field, and a few past web pages matching it above them. Each match rises out of
 /// the field to its row as it arrives and sinks back into the field as it goes. Recent agents are
@@ -15,6 +16,7 @@ struct ImmersiveSpotlightHUD: View {
     let trackingCoordinator: SpatialTrackingCoordinator
     let onOpenAgent: (Agent) -> Void
     let onExitImmersive: () -> Void
+    let onOpenSettings: () -> Void
     let onRotateTurntableStep: (Float) -> Void
     /// Called as each match starts to rise out of the field or sink back into it.
     var onItemMotion: (ListItemMotionPoints) -> Void = { _ in }
@@ -22,13 +24,14 @@ struct ImmersiveSpotlightHUD: View {
     var onListReach: (CGFloat) -> Void = { _ in }
 
     @State private var query = ""
+    @State private var isMenuShown = false
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
 
-    /// The field, its matches and the exit button are drawn at three quarters of their first size.
+    /// The field, its matches and the menu button are drawn at three quarters of their first size.
     static let scale: CGFloat = 0.75
     static let fieldHeight: CGFloat = 44 * scale
-    /// The field and the exit button beside it. The field is wider than at first, even at the
+    /// The field and the menu button beside it. The field is wider than at first, even at the
     /// smaller scale.
     static let width: CGFloat = 440
     /// Room under the field for the grab handle, before the rotate buttons.
@@ -140,6 +143,7 @@ struct ImmersiveSpotlightHUD: View {
             .frame(height: Self.listHeight, alignment: .top)
         }
         .frame(width: Self.size.width, height: Self.size.height)
+        .overlay(alignment: .bottomTrailing) { menu }
         .foregroundStyle(.white)
         .onChange(of: scenePhase) { oldPhase, newPhase in
             if oldPhase != .active && newPhase == .active {
@@ -239,10 +243,18 @@ struct ImmersiveSpotlightHUD: View {
     private var fieldRow: some View {
         HStack(spacing: Self.spacing) {
             searchField
-            HUDIconButton(systemImage: "arrow.down.right.and.arrow.up.left", label: "Exit Immersive") {
-                onExitImmersive()
+            HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
+                isMenuShown = true
             }
         }
+    }
+
+    /// The menu above its button, until something is chosen or anything else here is tapped.
+    private var menu: some View {
+        ImmersiveHUDMenu(isShown: $isMenuShown, items: [
+            .init(title: "Exit Immersive", systemImage: "arrow.down.right.and.arrow.up.left", action: onExitImmersive),
+            .init(title: "Settings…", systemImage: "gearshape", action: onOpenSettings),
+        ])
     }
 
     private var searchField: some View {
@@ -341,6 +353,7 @@ private struct HUDIconButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .pressedInUITests(as: label, action)
     }
 }
 

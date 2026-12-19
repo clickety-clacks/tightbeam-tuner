@@ -1,0 +1,49 @@
+{
+  "version": "1.0",
+  "build": 118,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "slider.horizontal.3",
+      "title": "A volume for every sound",
+      "detail": "Settings has a slider for each sound effect, the flame too, and one for all of them together. Move a slider and you hear that sound at the volume you are setting.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "gearshape",
+      "title": "Settings with Command-comma",
+      "detail": "Press Command-comma to open Settings, in Immersive or outside it. In Immersive it opens as a window in front of you. The sound volumes are there with everything Settings had before.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "line.3.horizontal",
+      "title": "A menu beside the search field",
+      "detail": "In Immersive, the button that used to leave is now a menu with Exit Immersive and Settings….",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open Settings with Command-comma and from the menu. Move each sound's slider and listen; set the ones you want louder or quieter. Close Settings in Immersive and go on typing in the chat. Quit and open Tuner again: are the volumes as you left them?",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam: none verified. This build was not verified against Tightbeam CLI 0.1.18 or Chat v0.1.153; it changes only Settings, a menu and sound volumes on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
