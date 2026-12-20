@@ -15,8 +15,8 @@ struct WindowPair: Hashable, Sendable {
 ///
 /// Angles are about the middle of the level rows rest at, where the user last arranged the windows from.
 /// They do not follow every movement of the head, so a user who leans does not make windows jostle.
-struct RowCircle: Sendable {
-    struct Window: Sendable {
+struct RowCircle: Equatable, Sendable {
+    struct Window: Equatable, Sendable {
         let agentID: String
         /// From the middle of the level.
         var offset: SIMD3<Float>
@@ -71,12 +71,12 @@ struct RowCircle: Sendable {
     }
 
     /// How far each window reaches to either side with the row `multiplier` times as far away, drawn at
-    /// `scales` times its size.
-    func reaches(times multiplier: Float, nearest: Float, scales: [Float]) -> [(left: Double, right: Double)] {
-        zip(windows, scales).map { window, scale in
+    /// the given size and distance factors.
+    func reaches(times multiplier: Float, nearest: Float, effects: [SIMD2<Float>]) -> [(left: Double, right: Double)] {
+        zip(windows, effects).map { window, view in
             let place = Self.place(window.offset, times: window.isFixed ? 1 : multiplier, nearest: nearest)
-            let reach = Self.reach(window.half * scale, leadingWidth: window.leadingWidth * scale,
-                                   distance: hypot(place.x, place.z), rise: place.y - eyeHeight)
+            let reach = Self.reach(window.half * view.x, leadingWidth: window.leadingWidth * view.x,
+                                   distance: hypot(place.x, place.z) * view.y, rise: (place.y - eyeHeight) * view.y)
             return (Double(reach.left), Double(reach.right))
         }
     }
@@ -110,20 +110,18 @@ struct RowCircle: Sendable {
     /// The least multiple of its distance, from `least` up, at which the whole row fits round the user
     /// wherever they face: `seen` gives each window's size with the head toward one direction.
     func leastMultiplier(
-        from least: Float, nearest: Float, drawnScales: [Float], seen: (SIMD3<Float>) -> [Float]
+        from least: Float, nearest: Float, drawnEffects: [SIMD2<Float>], seen: (SIMD3<Float>) -> [SIMD2<Float>]
     ) -> Float {
         guard windows.count > 1 else { return least }
-        let full = [Float](repeating: 1, count: windows.count)
-        if needed(reaches(times: least, nearest: nearest, scales: full)) <= 2 * .pi { return least }
         // The windows take the most room with the head toward one of them, or between two.
         let directions = windows.map { simd_normalize($0.offset - SIMD3(0, eyeHeight, 0)) }
         let facings = directions + zip(directions, directions.dropFirst() + directions.prefix(1)).compactMap { a, b in
             let middle = a + b
             return simd_length(middle) > 0.01 ? simd_normalize(middle) : nil
         }
-        let sizes = [drawnScales] + facings.map(seen)
+        let views = [drawnEffects] + facings.map(seen)
         func fits(_ multiplier: Float) -> Bool {
-            sizes.allSatisfy { needed(reaches(times: multiplier, nearest: nearest, scales: $0)) <= 2 * .pi }
+            views.allSatisfy { needed(reaches(times: multiplier, nearest: nearest, effects: $0)) <= 2 * .pi }
         }
         return Self.leastFittingMultiplier(from: least, fits: fits) ?? max(least, 1)
     }
