@@ -680,7 +680,7 @@ final class SpatialTurntableController {
         // The fists have hold of everything.
         guard !isTurntableGrabbed else { return nil }
         let eye = localEyePoint(from: headTransform)
-        guard let row = rows(around: eye).first(where: { $0.agentIDs.contains(agentID) }) else { return nil }
+        guard let row = rows().first(where: { $0.agentIDs.contains(agentID) }) else { return nil }
 
         // The turntable ends centred under the head, so the window's direction from the turntable's
         // center is then its direction from the head. Turning by +yaw takes yaw off an azimuth.
@@ -791,7 +791,7 @@ final class SpatialTurntableController {
     func setRowLevel(_ level: Float) {
         guard level != rowLevel, level.isFinite else { return }
         let eye = localEyePoint(from: latestHeadTransform), rise = level - rowLevel
-        let rows = rows(around: eye), current = currentRow(eye: eye)
+        let rows = rows(), current = currentRow(eye: eye)
         rowLevel = level
         guard !isTurntableGrabbed else { return }
         if paging != nil {
@@ -881,7 +881,7 @@ final class SpatialTurntableController {
             grabStart?.turning = row?.agentIDs.min()
             return row
         }
-        return rows(around: localEyePoint(from: latestHeadTransform)).first { $0.agentIDs.contains(turning) }
+        return rows().first { $0.agentIDs.contains(turning) }
     }
 
     /// Lets go of the turntable. The row the fists turned keeps turning, and everything pushing, at the speed the
@@ -900,7 +900,7 @@ final class SpatialTurntableController {
         // The rows as they will be once the push has coasted out, so that it is one of those that ends
         // at the level: pushed far enough out, a loose row parts into two.
         let pushed = max(exp(pushCoast / Self.coastDecelerationPerSecond), nearestPull())
-        let ending = Self.rows(of: windows.filter { $0.activity == .resting }.map { Self.scaled($0, by: pushed, about: level) }, around: eye)
+        let ending = rows(of: windows.filter { $0.activity == .resting }.map { Self.scaled($0, by: pushed, about: level) })
         paging = RowPaging(rows: ending.map { ($0.height - level.y) / pushed }, velocity: speed.z, pull: rowPull)
     }
 
@@ -995,10 +995,9 @@ final class SpatialTurntableController {
         settlePutDown()
         makeRoomForOpenedWindows()
         stepHold(deltaTime: clampedDt)
-        let rows = standingRows()
-        stepEdgeScales(deltaTime: clampedDt, rows: rows)
+        stepEdgeScales(deltaTime: clampedDt)
         followHand()
-        updateTemporaryPlaces(rows: rows)
+        updateTemporaryPlaces(rows: standingRows())
         stepWindowSprings(deltaTime: clampedDt)
     }
 

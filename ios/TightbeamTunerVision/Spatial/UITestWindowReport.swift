@@ -57,7 +57,7 @@ struct UITestWindowReport {
         var items = values.compactMapValues { try? JSONEncoder().encode($0) }.map {
             URLQueryItem(name: $0.key, value: String(decoding: $0.value, as: UTF8.self))
         }
-        let rows = turntable.rows(around: turntable.localEyePoint(from: head)).map { $0.agentIDs.sorted().joined(separator: " ") }
+        let rows = turntable.rows().map { $0.agentIDs.sorted().joined(separator: " ") }
         items += [
             URLQueryItem(name: "rows", value: rows.joined(separator: ",")),
             URLQueryItem(name: "moving", value: "\(turntable.isTurntableManipulated)"),

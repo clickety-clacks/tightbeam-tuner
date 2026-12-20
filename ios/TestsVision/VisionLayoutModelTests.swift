@@ -901,7 +901,7 @@ final class VisionLayoutModelTests: XCTestCase {
         put("a", 0, 0, 1); put("b", 2, 0, 1); put("up", -0.9, 0.6, 2.5); put("upToo", 2.6, 0.65, 2.5)
         controller.setSize(CGSize(width: 900, height: 1300), for: "a")
         settle(controller, seconds: 1, head: head)
-        XCTAssertEqual(controller.rows(around: eye).map(\.agentIDs), [["a", "b"], ["up", "upToo"]])
+        XCTAssertEqual(controller.rows().map(\.agentIDs), [["a", "b"], ["up", "upToo"]])
         let before = Dictionary(uniqueKeysWithValues: ids.map { ($0, controller.bearing($0, from: head)) })
         func turned(_ id: String) -> Float { SpatialTurntableController.shortestAngleDelta(from: controller.bearing(id, from: head), to: before[id]!) }
 
@@ -941,7 +941,7 @@ final class VisionLayoutModelTests: XCTestCase {
         settle(controller, seconds: 5, head: head)
         XCTAssertLessThan(turned("a"), coasting - 0.2, "the rest of the row coasts on")
         XCTAssertEqual(try home(controller, "b").localPosition, place)
-        XCTAssertEqual(controller.rows(around: eye).map(\.agentIDs), [["a"], ["b", "up", "upToo"]])
+        XCTAssertEqual(controller.rows().map(\.agentIDs), [["a"], ["b", "up", "upToo"]])
 
         // An indicator of the other row: that row comes to the level, and only it turns.
         let a = controller.bearing("a", from: head)

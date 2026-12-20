@@ -90,6 +90,21 @@ final class VisionPullInTests: XCTestCase {
     }()
     private let row = (0..<6).map { "a\($0)" }, other = ["b0", "b1"]
 
+    func testLeaningDoesNotChangeWhichWindowsStandInARow() throws {
+        let ids: Set<String> = ["a", "b", "c", "d"]
+        let controller = workspace([
+            "a": place(-12, 0.18), "b": place(-4, -0.18),
+            "c": place(4, 0.18), "d": place(12, -0.18),
+        ])
+        let leaned = head(at: eye + SIMD3(0, 0, -0.4))
+        controller.step(deltaTime: 1.0 / 90, headTransform: leaned)
+
+        XCTAssertEqual(controller.rows().map(\.agentIDs), [ids])
+        XCTAssertEqual(controller.rowLookedAt(from: leaned)?.agentIDs, ids)
+        XCTAssertEqual(controller.currentRow(eye: controller.localEyePoint(from: leaned))?.agentIDs, ids)
+        XCTAssertEqual(controller.standingRows().map { Set($0.circle.windows.map(\.agentID)) }, [ids])
+    }
+
     /// Six in a row and two in another, all the way in and back out, with and without windows shrinking
     /// to the side.
     func testARowGoesRoundTheUserAsItIsPulledInAndBack() {

@@ -236,13 +236,10 @@ extension SpatialTurntableController {
     /// Moves every window's scale a frame along its spring toward what it is from where the head is now
     /// and the window's own place, or where it is held. Where it peeks or makes room for another does not
     /// count: that goes by these sizes.
-    func stepEdgeScales(deltaTime: Float, rows: [StandingRow]) {
-        let standing = rows.reduce(into: [String: SIMD3<Float>]()) { places, row in
-            for window in row.circle.windows where window.pinned == nil { places[window.agentID] = levelMiddle + row.place(of: window) }
-        }
+    func stepEdgeScales(deltaTime: Float) {
         for window in windows {
             var state = drawn[window.agentID] ?? DrawnWindow(window)
-            let target = edgeScale(at: standing[window.agentID] ?? window.localPosition)
+            let target = edgeScale(at: window.localPosition)
             var scale = state.edgeScale ?? target
             LayoutSpring.step(&scale, &state.edgeScaleVelocity, toward: target, omega: EdgeScaling.stiffness, deltaTime: deltaTime)
             if abs(scale - target) < 1e-5, abs(state.edgeScaleVelocity) < 1e-4 { (scale, state.edgeScaleVelocity) = (target, 0) }
@@ -322,11 +319,11 @@ extension SpatialTurntableController {
                 agentID: $0.agentID, offset: $0.localPosition - levelMiddle,
                 half: SIMD2(Float($0.size.width), Float($0.size.height)) / WindowOcclusion.pointsPerMeter / 2
             )
-        }) { overlaps[$0] }
+        }, eyeHeight: -rowLevel) { overlaps[$0] }
     }
 
     private func circles(_ windows: [SpatialChatWindow]) -> [RowCircle] {
-        Self.rows(of: windows, around: layoutEye).map { row in circle(windows.filter { row.agentIDs.contains($0.agentID) }) }
+        rows(of: windows).map { row in circle(windows.filter { row.agentIDs.contains($0.agentID) }) }
     }
 
     /// The least multiple of its distance, from `least` up, at which all of a row fits round the user, at
@@ -334,7 +331,7 @@ extension SpatialTurntableController {
     func leastMultiplier(_ circle: RowCircle, from least: Float = 1) -> Float {
         let eye = SIMD3<Float>(0, -rowLevel, 0)
         return circle.leastMultiplier(from: least, nearest: Self.headClearance) { direction in
-            circle.windows.map { edgeScaling.scale(ofWindowAt: $0.offset, from: eye, facing: direction - eye) }
+            circle.windows.map { edgeScaling.scale(ofWindowAt: $0.offset, from: eye, facing: direction) }
         }
     }
 
@@ -406,15 +403,15 @@ extension SpatialTurntableController {
     private func rows(_ rows: [StandingRow], of resting: [SpatialChatWindow], making space: OpenSpace) -> (rows: [StandingRow], scale: Float)? {
         guard var held = window(for: space.agentID) else { return nil }
         held.localPosition = space.place
-        let shown = spread(rows), places = resting.map { shown[$0.agentID] ?? $0 }
-        guard let joined = Self.rows(of: places + [held], around: layoutEye).first(where: { $0.agentIDs.contains(held.agentID) }),
+        let shown = spread(rows)
+        guard let joined = self.rows(of: resting + [held]).first(where: { $0.agentIDs.contains(held.agentID) }),
               joined.agentIDs.count > 1 else { return nil }
         let others = circle(resting.filter { joined.agentIDs.contains($0.agentID) })
         var item = circle([held]).windows[0]
         item.pinned = Self.horizontalAzimuth(of: item.offset)
         item.offset = own(item.offset, among: others, shown: shown)
         item.isFixed = true
-        var circle = RowCircle(others.windows + [item]) { $0.contains(held.agentID) ? nil : overlaps[$0] }
+        var circle = RowCircle(others.windows + [item], eyeHeight: -rowLevel) { $0.contains(held.agentID) ? nil : overlaps[$0] }
 
         let before = max(leastMultiplier(others), 1), full = leastMultiplier(circle, from: before), scale = full / before
         let least = max(full, scale)
@@ -533,11 +530,10 @@ extension SpatialTurntableController {
         guard !put.isEmpty else { return }
         overlaps = overlaps.filter { pair, _ in !put.contains(pair.first) && !put.contains(pair.second) }
         let shown = spread(standingRows(resting.filter { !put.contains($0.agentID) }))
-        if !isTurntableGrabbed, !isAnimatingFocus { layoutEye = localEyePoint(from: latestHeadTransform) }
         placesJump = true
 
         let places = resting.map { shown[$0.agentID] ?? $0 }
-        for row in Self.rows(of: places, around: layoutEye) where !row.agentIDs.isDisjoint(with: put) {
+        for row in rows(of: resting) where !row.agentIDs.isDisjoint(with: put) {
             let standing = places.filter { row.agentIDs.contains($0.agentID) }
             recordOverlaps(of: put, among: standing)
             let others = circle(resting.filter { row.agentIDs.contains($0.agentID) && !put.contains($0.agentID) })
@@ -547,7 +543,7 @@ extension SpatialTurntableController {
                 window.isFixed = true
                 return window
             }
-            let multiplier = leastMultiplier(RowCircle(others.windows + own) { overlaps[$0] })
+            let multiplier = leastMultiplier(RowCircle(others.windows + own, eyeHeight: -rowLevel) { overlaps[$0] })
             for window in own {
                 guard let index = index(of: window.agentID) else { continue }
                 let place = levelMiddle + window.offset / multiplier
@@ -562,26 +558,19 @@ extension SpatialTurntableController {
     /// Remembers how far each of `put` is over the others of its row, as they stand. One that is not keeps
     /// its distance, if that is less than the smallest gap, until one of the two grows.
     private func recordOverlaps(of put: Set<String>, among standing: [SpatialChatWindow]) {
-        let row = circle(standing), full = [Float](repeating: 1, count: row.windows.count)
-        let now = row.reaches(times: 1, nearest: 0, scales: row.windows.map { edgeScale($0.agentID) })
-        let own = row.reaches(times: 1, nearest: 0, scales: full)
-        func record(all: Bool) {
-            for i in row.windows.indices {
-                for j in row.windows.indices where j > i {
-                    let pair = WindowPair(row.windows[i].agentID, row.windows[j].agentID)
-                    guard put.contains(pair.first) || put.contains(pair.second) else { continue }
-                    let apart = Double(abs(Self.shortestAngleDelta(
-                        from: Self.horizontalAzimuth(of: row.windows[i].offset), to: Self.horizontalAzimuth(of: row.windows[j].offset)
-                    )))
-                    let isOver = now[i] + now[j] > apart + RowCircle.gap / 2
-                    let over = (all || isOver ? own[i] + own[j] : now[i] + now[j]) + RowCircle.gap - apart
-                    overlaps[pair] = over > 1e-4 ? Float(over) : nil
-                }
+        let row = circle(standing)
+        let reaches = row.reaches(times: 1, nearest: 0, scales: row.windows.map { edgeScale($0.agentID) })
+        for i in row.windows.indices {
+            for j in row.windows.indices where j > i {
+                let pair = WindowPair(row.windows[i].agentID, row.windows[j].agentID)
+                guard put.contains(pair.first) || put.contains(pair.second) else { continue }
+                let apart = Double(abs(Self.shortestAngleDelta(
+                    from: Self.horizontalAzimuth(of: row.windows[i].offset), to: Self.horizontalAzimuth(of: row.windows[j].offset)
+                )))
+                let overlap = max(0, reaches[i] + reaches[j] + RowCircle.gap - apart)
+                overlaps[pair] = overlap > 0 ? Float(overlap) : nil
             }
         }
-        record(all: false)
-        // As full as that, they would have to move out as they grow: they stay where they were put.
-        if leastMultiplier(circle(standing)) > 1 { record(all: true) }
     }
 
     /// How far round each window is over another by the user's own hand, by window, to be remembered
@@ -1009,8 +998,12 @@ extension SpatialTurntableController {
 
     /// The rows of the windows on the turntable now, lowest first. One held by hand is in none until
     /// it is put down.
-    func rows(around eye: SIMD3<Float>) -> [SpatialRow] {
-        Self.rows(of: windows.filter { $0.activity == .resting }, around: eye)
+    func rows() -> [SpatialRow] {
+        rows(of: windows.filter { $0.activity == .resting })
+    }
+
+    func rows(of candidates: [SpatialChatWindow]) -> [SpatialRow] {
+        Self.rows(of: candidates, around: layoutEye)
     }
 
     /// The middle of the level rows rest at, around a user at `eye`. Pushing out and pulling in are
@@ -1020,7 +1013,7 @@ extension SpatialTurntableController {
     /// The current row: the one at the level, or nearest to it.
     func currentRow(eye: SIMD3<Float>) -> SpatialRow? {
         let level = levelPoint(around: eye).y
-        return rows(around: eye).min { abs($0.height - level) < abs($1.height - level) }
+        return rows().min { abs($0.height - level) < abs($1.height - level) }
     }
 
     /// The row the user looks at, as near as the head can tell, since visionOS gives apps no eye
@@ -1034,7 +1027,7 @@ extension SpatialTurntableController {
                 .map { hypot($0.localPosition.x - eye.x, $0.localPosition.z - eye.z) }
             return abs(atan2(row.height - eye.y, Self.median(distances)) - tilt)
         }
-        return rows(around: eye).min { off($0) < off($1) }
+        return rows().min { off($0) < off($1) }
     }
 
     // MARK: - Tile Row

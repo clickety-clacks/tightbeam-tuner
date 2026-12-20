@@ -35,16 +35,18 @@ struct RowCircle: Sendable {
     /// Round to the right from straight behind.
     let windows: [Window]
     private let azimuths: [Double]
+    private let eyeHeight: Float
     /// How much nearer to each other each two may be than their sizes need, because the user put one
     /// over the other: in radians, by their places in `windows`.
     private let overlaps: [[Double]]
     /// The room to either side of a pinned window.
     var pinnedGap = RowCircle.gap
 
-    init(_ windows: [Window], overlap: (WindowPair) -> Float?) {
+    init(_ windows: [Window], eyeHeight: Float, overlap: (WindowPair) -> Float?) {
         let sorted = windows.map { (window: $0, azimuth: Double(SpatialTurntableController.horizontalAzimuth(of: $0.offset))) }
             .sorted { ($0.azimuth, $0.window.agentID) < ($1.azimuth, $1.window.agentID) }
         self.windows = sorted.map(\.window)
+        self.eyeHeight = eyeHeight
         azimuths = sorted.map(\.azimuth)
         overlaps = sorted.map { a in
             sorted.map { b in a.window.agentID == b.window.agentID ? 0 : Double(overlap(WindowPair(a.window.agentID, b.window.agentID)) ?? 0) }
@@ -71,7 +73,7 @@ struct RowCircle: Sendable {
     func reaches(times multiplier: Float, nearest: Float, scales: [Float]) -> [Double] {
         zip(windows, scales).map { window, scale in
             let place = Self.place(window.offset, times: window.isFixed ? 1 : multiplier, nearest: nearest)
-            return Double(Self.reach(window.half * scale, distance: hypot(place.x, place.z), rise: place.y))
+            return Double(Self.reach(window.half * scale, distance: hypot(place.x, place.z), rise: place.y - eyeHeight))
         }
     }
 
@@ -104,7 +106,7 @@ struct RowCircle: Sendable {
         let full = [Float](repeating: 1, count: windows.count)
         if needed(reaches(times: least, nearest: nearest, scales: full)) <= 2 * .pi { return least }
         // The windows take the most room with the head toward one of them, or between two.
-        let directions = windows.map { simd_normalize($0.offset) }
+        let directions = windows.map { simd_normalize($0.offset - SIMD3(0, eyeHeight, 0)) }
         let facings = directions + zip(directions, directions.dropFirst() + directions.prefix(1)).compactMap { a, b in
             let middle = a + b
             return simd_length(middle) > 0.01 ? simd_normalize(middle) : nil
