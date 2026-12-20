@@ -35,6 +35,7 @@ class ImmersiveControlsTestCase: XCTestCase {
         struct Drag: Codable {
             var scene: String
             var thing: String
+            var movesRoom: Bool? = nil
             var by: [Float]
             var seconds: Float
         }
@@ -49,6 +50,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             /// What the list in front reads out.
             var list: [String]
             var scenes: [String: String]
+            var sceneRoomPoses: [String: [Float]]
         }
 
         private let lock = NSLock()

@@ -6,7 +6,7 @@ A scene is one React Three Fiber JSX file. Publish it at an HTTP or HTTPS addres
 [Bezier](tuner://scene?url=https://example.com/bezier.jsx)
 ```
 
-Everything after `url=` is the file's address, including any query string. Tuner uses that address to identify the scene. A finished reply in an open Immersive chat can show the scene. Tap an older link to show it, or open the same URL from another app. The Immersive menu lets you show, hide, and remove scenes. A scene keeps its room placement and the changes made by hand across launches.
+Everything after `url=` is the file's address, including any query string. Tuner uses that address to identify the scene. A finished reply in an open Immersive chat can show the scene. Tap an older link to show it, or open the same URL from another app. The Immersive menu lets you show, hide, and remove scenes. Pinch and drag the white bar below a scene to move the whole scene in the room. You can still pinch and move any handles inside the scene. Tuner remembers both its room placement and the changes you make inside it across launches.
 
 ## Write a scene
 
