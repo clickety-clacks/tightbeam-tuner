@@ -219,6 +219,17 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             screenshot.name = setting
             screenshot.lifetime = .keepAlways
             add(screenshot)
+
+            if setting == "sidewaysCurve" {
+                let top = handle.frame.minY
+                let offHandle = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    .withOffset(CGVector(dx: -64, dy: 0))
+                offHandle.press(forDuration: 0.1, thenDragTo: offHandle.withOffset(CGVector(dx: 0, dy: -100)))
+                XCTAssertTrue(!handle.exists || handle.frame.minY < top - 20, "A drag outside the handle should scroll the form")
+                if handle.exists {
+                    XCTAssertEqual(handle.value as? String, current, "Scrolling beside the handle should not edit the curve")
+                }
+            }
         }
 
         openScalingSettings(depth: 0.2)

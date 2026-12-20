@@ -1,5 +1,5 @@
 import SwiftUI
-
+import UIKit
 import simd
 
 struct VisionEdgeScalingSection: View {
@@ -178,16 +178,14 @@ private struct WindowResponseEditor: View {
                 tick("\(Int(angle))°")
                     .position(x: x(angle), y: frame.maxY + 13)
             }
-            Circle()
-                .fill(Color.accentColor)
-                .frame(width: 15, height: 15)
-                .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+            CurveHandlePan(angle: angle, degreesPerPoint: response.endAngle / Float(frame.width), move: moveHandle)
                 .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(response.shape.id)).onChanged { drag in
-                    let angle = Float((drag.location.x - frame.minX) / frame.width) * response.endAngle
-                    moveHandle(to: angle)
-                })
+                .background {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 15, height: 15)
+                        .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                }
                 .accessibilityElement()
                 .accessibilityLabel(response.shape.title)
                 .accessibilityValue(Text("Half effect at \(angle, specifier: "%.1f") degrees"))
@@ -205,7 +203,6 @@ private struct WindowResponseEditor: View {
                 .pressedInUITests(as: "Earlier \(response.shape.title)") { moveHandle(to: angle - 12) }
                 .position(point(angle))
         }
-        .coordinateSpace(name: response.shape.id)
     }
 
     private func tick(_ title: String) -> some View {
@@ -214,6 +211,52 @@ private struct WindowResponseEditor: View {
             .foregroundStyle(.secondary)
             .fixedSize()
             .accessibilityHidden(true)
+    }
+}
+
+/// Recognize the pan on the handle's own view, inside the Settings form's scroll view.
+private struct CurveHandlePan: UIViewRepresentable {
+    let angle: Float
+    let degreesPerPoint: Float
+    let move: (Float) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:)))
+        pan.delegate = context.coordinator
+        view.addGestureRecognizer(pan)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.handle = self
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(handle: self) }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var handle: CurveHandlePan
+        private var startAngle: Float = 0
+
+        init(handle: CurveHandlePan) { self.handle = handle }
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: nil)
+            return abs(velocity.x) > abs(velocity.y)
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other.view is UIScrollView
+        }
+
+        @objc func pan(_ gesture: UIPanGestureRecognizer) {
+            if gesture.state == .began { startAngle = handle.angle }
+            guard gesture.state == .began || gesture.state == .changed || gesture.state == .ended else { return }
+            let movement = Float(gesture.translation(in: nil).x) * handle.degreesPerPoint
+            handle.move(startAngle + movement)
+        }
     }
 }
 
