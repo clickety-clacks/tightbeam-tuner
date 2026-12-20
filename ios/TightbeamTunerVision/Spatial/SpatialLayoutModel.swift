@@ -624,7 +624,8 @@ extension SpatialTurntableController {
     func rowLookedAt(from headTransform: simd_float4x4) -> SpatialRow? {
         let eye = localEyePoint(from: headTransform), ahead = -headTransform.columns.2
         let direction = SIMD3(ahead.x, ahead.y, ahead.z)
-        let rows = rows(around: eye)
+        // A window the fists are putting down as they close belongs to its row already.
+        let rows = Self.rows(of: windows.filter { $0.activity == .resting || $0.activity.carry?.phase == .placing }, around: eye)
         let hit = windows.compactMap { window -> (agentID: String, depth: Float)? in
             guard window.activity == .resting else { return nil }
             let quad = Self.quad(of: drawnWindow(window))
