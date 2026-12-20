@@ -33,11 +33,30 @@ export const Billboard = React.forwardRef(function Billboard({ children, follow 
   return <group ref={ref} {...props} {...(follow && mark('billboard', {}))}>{children}</group>
 })
 const textOf = c => React.Children.toArray(c).filter(x => typeof x === 'string' || typeof x === 'number').join('')
-export const Text = React.forwardRef(function Text({ children, text, color = 'white', fontSize = .1, fillOpacity, anchorX = 'center', anchorY = 'middle', font, maxWidth, outlineWidth, outlineColor, letterSpacing, lineHeight, textAlign, fontWeight, characters, ...p }, ref) {
-  return <group ref={ref} {...p} {...mark('text', { text: text ?? textOf(children), color, size: fontSize })} /> })
-export const Icon = React.forwardRef(function Icon({ name, color = 'white', size = .02, opacity = 1, ...p }, ref) { return <group ref={ref} {...p} {...mark('icon', { icon: name, color, size })} /> })
-export const TextAlongCurve = React.forwardRef(function TextAlongCurve({ curve, children, text, color = 'white', fontSize = .1, offset, ...p }, ref) {
-  return <group ref={ref} {...p} {...mark('curveText', { text: text ?? textOf(children), points: curve.getPoints(60), color, size: fontSize })} /> })
+export const Text = React.forwardRef(function Text({
+  children, text, color = 'white', fontSize = .1, fillOpacity = 1, anchorX = 'center', anchorY = 'middle', ...props
+}, ref) {
+  checkProps('Text', props)
+  return <group ref={ref} {...props} {...mark('text', {
+    text: text ?? textOf(children), color, size: fontSize, opacity: fillOpacity,
+    anchorX: typeof anchorX === 'string' ? anchorX : undefined,
+    anchorY: typeof anchorY === 'string' ? anchorY : undefined,
+    anchorXOffset: typeof anchorX === 'number' ? anchorX : undefined,
+    anchorYOffset: typeof anchorY === 'number' ? anchorY : undefined,
+  })} />
+})
+export const Icon = React.forwardRef(function Icon({ name, color = 'white', size = .02, opacity = 1, ...props }, ref) {
+  checkProps('Icon', props)
+  return <group ref={ref} {...props} {...mark('icon', { icon: name, color, size, opacity })} />
+})
+export const TextAlongCurve = React.forwardRef(function TextAlongCurve({
+  curve, children, text, color = 'white', fontSize = .1, opacity = 1, offset = 0, ...props
+}, ref) {
+  checkProps('TextAlongCurve', props)
+  return <group ref={ref} {...props} {...mark('curveText', {
+    text: text ?? textOf(children), points: curve.getPoints(60).map(v), color, size: fontSize, opacity, offset,
+  })} />
+})
 // Same callbacks and matrices as Drei's, with the hand's 3D movement in place of the mouse on a plane.
 export const DragControls = React.forwardRef(function DragControls({ autoTransform = true, matrix, axisLock, dragLimits, onHover, onDragStart, onDrag, onDragEnd, dragConfig, children, name, ...rest }, fRef) {
   checkProps('DragControls', { ...rest, ...(onHover ? { onHover } : {}), ...(dragConfig ? { dragConfig } : {}) })

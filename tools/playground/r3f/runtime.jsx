@@ -7,7 +7,7 @@ import { transform } from 'sucrase'
 Fiber.extend(THREE)
 const named = (mod, name) => new Proxy(mod, { get(t, k) { if (k in t || typeof k === 'symbol' || k === '__esModule' || k === 'default') return k === 'default' ? (t.default ?? t) : t[k]
   throw new Error(`${name} has no "${String(k)}" here. It has: ${Object.keys(t).join(', ')}`) } })
-const mods = { react: React, three: THREE, '@react-three/fiber': named({ get useFrame() { throw new Error('useFrame is not available') }, useThree: Fiber.useThree, extend: Fiber.extend }, '@react-three/fiber'), '@react-three/drei': named(Drei, '@react-three/drei'), 'react/jsx-runtime': jsxRuntime }
+const mods = { react: React, three: THREE, '@react-three/fiber': named({ useFrame: Fiber.useFrame, useThree: Fiber.useThree, extend: Fiber.extend }, '@react-three/fiber'), '@react-three/drei': named(Drei, '@react-three/drei'), 'react/jsx-runtime': jsxRuntime }
 const req = n => { if (n in mods) return mods[n]; throw new Error(`cannot import "${n}". Scenes can import: ${Object.keys(mods).slice(0, 4).join(', ')}`) }
 const gl = { render() {}, setPixelRatio() {}, setSize() {}, dispose() {}, shadowMap: {}, xr: { addEventListener() {}, removeEventListener() {} }, domElement: {} }
 export async function load(source) {
@@ -22,7 +22,7 @@ export async function load(source) {
   class Catch extends React.Component { state = {}; static getDerivedStateFromError(e) { return { e } } componentDidCatch(e) { error = e } render() { return this.state.e ? null : this.props.children } }
   let store
   Fiber.flushSync(() => { store = root.render(React.createElement(Catch, null, React.createElement(Scene))) })
-  const s = { get error() { return error }, get scene() { return store.getState().scene }, flush(f) { Fiber.flushSync(f) }, frame(t) { Fiber.advance(t) } }
+  const s = { get error() { return error }, get scene() { return store.getState().scene }, get hasFrames() { return store.getState().internal.subscribers.length > 0 }, reset: m.exports.reset === true, flush(f) { Fiber.flushSync(f) }, frame(t) { Fiber.advance(t) } }
   return s
 }
 export { THREE }

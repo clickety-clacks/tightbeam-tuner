@@ -4,9 +4,10 @@ import { load } from './runtime.jsx'
 const marker = object => object.userData.tuner
 const matrixPosition = object => new THREE.Vector3().setFromMatrixPosition(object.matrix)
 
-export async function openScene(source, moves) {
+export async function openScene(source, moves, honorReset = false) {
   const runtime = await load(source)
   const { scene, flush } = runtime
+  const resetsMoves = honorReset && runtime.reset
   const active = new Map()
 
   function check() {
@@ -92,25 +93,28 @@ export async function openScene(source, moves) {
         parts.push({ id: key, kind: 'billboard', billboard: parentBillboard, matrix: object.matrixWorld.toArray() })
         break
       case 'line': {
-        if (mark.softness) throw new Error('Line softness is not available')
-        if (mark.glow) throw new Error('Line glow is not available')
         part = { kind: 'line', points: mark.points.map(p => p.toArray()), width: mark.width,
-          worldUnits: mark.worldUnits, opacity: mark.opacity, color: mark.color }
+          worldUnits: mark.worldUnits, opacity: mark.opacity, color: mark.color, softness: mark.softness, glow: mark.glow }
         break
       }
-      case 'text': case 'curveText': case 'icon':
-        throw new Error(`${{ text: 'Text', curveText: 'TextAlongCurve', icon: 'Icon' }[mark.kind]} is not available`)
+      case 'text': case 'icon':
+        part = { ...mark }
+        break
+      case 'curveText':
+        part = { ...mark, points: mark.points.map(point => point.toArray()) }
+        break
       default:
         if (object.isMesh) {
           const geometry = object.geometry
           const material = object.material
-          if (!['SphereGeometry', 'CircleGeometry'].includes(geometry.type)) {
+          if (!['SphereGeometry', 'CircleGeometry', 'PlaneGeometry'].includes(geometry.type)) {
             throw new Error(`${geometry.type} is not available`)
           }
           if (!material.color || material.map || material.alphaMap) {
             throw new Error(`${material.type} with this material configuration is not available`)
           }
           part = { kind: geometry.type, radius: geometry.parameters.radius,
+            width: geometry.parameters.width, height: geometry.parameters.height,
             opacity: material.opacity, color: material.color }
         } else if (!object.isScene && !object.isGroup && !object.isLight && object.type !== 'Object3D') {
           throw new Error(`${object.type} is not available`)
@@ -125,8 +129,10 @@ export async function openScene(source, moves) {
           if (object.isMesh) {
             if (!object.geometry.boundingBox) object.geometry.computeBoundingBox()
             box.union(object.geometry.boundingBox.clone().applyMatrix4(object.matrixWorld))
-          } else {
+          } else if (mark.points) {
             for (const point of mark.points) box.expandByPoint(point.clone().applyMatrix4(object.matrixWorld))
+          } else {
+            box.expandByPoint(object.getWorldPosition(new THREE.Vector3()))
           }
           bounds.set(handle, box)
         }
@@ -135,11 +141,15 @@ export async function openScene(source, moves) {
     }
     visit(scene, '', undefined, undefined)
     for (const [handle, box] of bounds) positions[handle] = box.getCenter(new THREE.Vector3()).toArray()
-    return { parts, positions }
+    return { parts, positions, hasFrames: runtime.hasFrames, resetsMoves }
   }
 
-  replay(moves)
+  if (!resetsMoves) replay(moves)
   // Validate drawing before this scene can replace the current one.
   snapshot()
-  return { input, replay, snapshot }
+  function advance(seconds) {
+    if (seconds !== null && runtime.hasFrames) flush(() => runtime.frame(seconds))
+    return snapshot()
+  }
+  return { input, replay, snapshot, advance }
 }

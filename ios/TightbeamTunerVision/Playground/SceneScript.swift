@@ -35,11 +35,24 @@ final class SceneScript: @unchecked Sendable {
         let worldUnits: Bool?
         let radius: Float?
         let opacity: Float?
+        let softness: Float?
+        let glow: Float?
+        let height: Float?
+        let text: String?
+        let icon: String?
+        let size: Float?
+        let offset: Float?
+        let anchorX: String?
+        let anchorY: String?
+        let anchorXOffset: Float?
+        let anchorYOffset: Float?
     }
 
     struct Frame: Decodable, Sendable {
         let parts: [Part]
         let positions: [String: [Double]]
+        let hasFrames: Bool
+        let resetsMoves: Bool
     }
 
     struct Failure: Error, Sendable {
@@ -51,6 +64,13 @@ final class SceneScript: @unchecked Sendable {
     private static let bundleSource: String? = Bundle.main.url(forResource: "scene-runtime", withExtension: "js")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 
+    private let onTimer: @MainActor @Sendable (SceneScript) -> Void
+    private var loadedAt: UInt64 = 0
+
+    init(onTimer: @escaping @MainActor @Sendable (SceneScript) -> Void) {
+        self.onTimer = onTimer
+    }
+
     private let queue = DispatchQueue(label: "Playground scene", qos: .userInitiated)
     // Accessed only on queue.
     private var context: JSContext?
@@ -59,7 +79,7 @@ final class SceneScript: @unchecked Sendable {
     private var timers: [Int: JSValue] = [:]
     private var nextTimer = 0
 
-    func load(_ text: String, moves: [Move], reply: @escaping Reply<Frame>) {
+    func load(_ text: String, moves: [Move], honorReset: Bool = false, reply: @escaping Reply<Frame>) {
         queue.async { [self] in
             guard let source = Self.bundleSource,
                   let context = JSContext(virtualMachine: JSVirtualMachine()) else {
@@ -74,7 +94,7 @@ final class SceneScript: @unchecked Sendable {
             context.evaluateScript(Self.globals)
             context.evaluateScript(source)
             let promise = context.objectForKeyedSubscript("Tuner")?.invokeMethod("openScene", withArguments: [
-                text, moves.map(\.arguments),
+                text, moves.map(\.arguments), honorReset,
             ])
             if let error {
                 deliver(reply, .failure(error))
@@ -83,6 +103,7 @@ final class SceneScript: @unchecked Sendable {
             let loaded: @convention(block) (JSValue) -> Void = { [weak self] value in
                 guard let self else { return }
                 self.session = value
+                self.loadedAt = DispatchTime.now().uptimeNanoseconds
                 self.deliver(reply, self.snapshot())
             }
             let failed: @convention(block) (JSValue) -> Void = { [weak self] value in
@@ -116,9 +137,21 @@ final class SceneScript: @unchecked Sendable {
         }
     }
 
+    func refresh(animate: Bool, reply: @escaping Reply<Frame>) {
+        queue.async { [self] in
+            error = nil
+            let elapsed = Double(DispatchTime.now().uptimeNanoseconds - loadedAt) / 1_000_000_000
+            let value = session?.invokeMethod("advance", withArguments: [animate ? elapsed as Any : NSNull()])
+            deliver(reply, decodeFrame(value))
+        }
+    }
+
     private func snapshot() -> Result<Frame, Failure> {
         if let error { return .failure(error) }
-        let value = session?.invokeMethod("snapshot", withArguments: [])
+        return decodeFrame(session?.invokeMethod("snapshot", withArguments: []))
+    }
+
+    private func decodeFrame(_ value: JSValue?) -> Result<Frame, Failure> {
         if let error { return .failure(error) }
         guard let value, value.isObject,
               let json = context?.objectForKeyedSubscript("JSON")?.invokeMethod("stringify", withArguments: [value])?.toString() else {
@@ -142,7 +175,13 @@ final class SceneScript: @unchecked Sendable {
             let id = self.nextTimer
             self.timers[id] = callback
             self.queue.asyncAfter(deadline: .now() + max(milliseconds, 0) / 1000) { [weak self] in
-                self?.timers.removeValue(forKey: id)?.call(withArguments: [])
+                guard let self, let callback = timers.removeValue(forKey: id) else { return }
+                callback.call(withArguments: [])
+                if session != nil {
+                    DispatchQueue.main.async { [weak self] in
+                        if let self { onTimer(self) }
+                    }
+                }
             }
             return id
         }

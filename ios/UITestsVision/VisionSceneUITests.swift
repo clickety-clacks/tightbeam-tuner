@@ -154,7 +154,16 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         XCTAssertNil(state.error)
         XCTAssertEqual(try send("ok").lowercased(), "ok")
 
-        chat.edit(source.replacingOccurrences(of: "-0.24", with: "-0.28"))
+        let labeled = source
+            .replacingOccurrences(of: "-0.24", with: "-0.28")
+            .replacingOccurrences(of: "{ DragControls, Line }", with: "{ DragControls, Line, Billboard, Text, TextAlongCurve, Icon }")
+            .replacingOccurrences(of: "return <>", with: """
+                return <>
+                    <Billboard position={[0, 0.20, 0]}><Text fontSize={0.02} color="white">Three tangents</Text></Billboard>
+                    <TextAlongCurve curve={curve} fontSize={0.014} color="white">Bézier</TextAlongCurve>
+                    <Icon name="star.fill" size={0.022} position={[0.08, 0.20, 0]} color="gold" />
+                """)
+        chat.edit(labeled)
         wait("the new file without dropping the moved point") { report in
             guard let json = report.scenes["Bezier"],
                   let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8)) else { return false }
@@ -182,6 +191,12 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         try press("Menu")
         try press("Bezier")
         wait("scene shown again") { $0.scenes["Bezier"]?.contains("0.22") == true }
+        chat.edit(labeled + "\nexport const reset = true")
+        wait("scene reset") { report in
+            guard let json = report.scenes["Bezier"],
+                  let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8)) else { return false }
+            return state.positions["tangent 2 in"] == [-0.06, 0.07, 0.04]
+        }
         try press("Menu")
         try press("Remove Bezier")
         wait("scene removed") { $0.scenes["Bezier"] == nil }
