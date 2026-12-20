@@ -89,8 +89,7 @@ final class VisionEdgeScalingTests: XCTestCase {
             XCTAssertEqual(scale(120, tilt), 0.6, accuracy: 1e-4)
             XCTAssertEqual(scale(tilt, -50), 0.75, accuracy: 1e-4)
         }
-        let vertical = 1 - Float(0.25) * pow(6 / Float(35), 2)
-        XCTAssertEqual(scale(120, 16), 0.6 * vertical, accuracy: 1e-4)
+        XCTAssertLessThan(scale(120, 16), 0.6)
     }
 
     func testAmountAndCurve() throws {

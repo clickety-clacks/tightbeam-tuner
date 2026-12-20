@@ -47,15 +47,16 @@ struct EdgeScaling: Equatable, Sendable {
         let angle = atan2(hypot(ray.x, ray.y), -ray.z)
         let deadAngle = deadZone * .pi / 180
         let beyond = max(angle - deadAngle, 0)
-        // Leave the cone together, then recover each axis's own falloff as the other axis
-        // approaches its far edge. A far sideways window should not amplify a small elevation.
+        // Leave the cone together. Far along one axis, recover the other axis's own falloff
+        // for small offsets, tapering the correction as that offset grows beyond the dead angle.
         let fraction = angle > 0 ? beyond / angle : 0
         let angles = HeadSpace.angles(of: ray)
         let azimuth = abs(angles.x), elevation = abs(angles.y)
         func outward(_ axis: Float, across crossFraction: Float) -> Float {
             let radial = axis * fraction
             let axial = max(axis - deadAngle, 0)
-            return radial + (axial - radial) * min(crossFraction, 1)
+            let minor = axis > deadAngle ? deadAngle / axis : 1
+            return radial + (axial - radial) * min(crossFraction, 1) * minor * minor
         }
         // Bearing is undefined at the poles. Fade sideways shrinkage out as the projection vanishes.
         let projection = min(max(cos(elevation) / cos(upDown.edge), 0), 1)
