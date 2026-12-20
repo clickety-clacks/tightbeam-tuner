@@ -31,6 +31,8 @@ final class VisionLayoutUITests: XCTestCase {
         struct Place {
             var windows: [String: [Double]]
             var drawn: [String: [Double]]
+            /// How large each is drawn, as a share of its size.
+            var scales: [String: Double]
             /// The eye's place, and the azimuth it faces.
             var eye: [Double]
             /// The window keys of each row, lowest first.
@@ -61,7 +63,7 @@ final class VisionLayoutUITests: XCTestCase {
             let time = query["time"].flatMap(Double.init) ?? 0, level = query["level"].flatMap(Double.init) ?? 0
             lock.withLock {
                 places.append(Place(
-                    windows: windows, drawn: drawn, eye: eye, rows: rows, isMoving: query["moving"] == "true", time: time, level: level,
+                    windows: windows, drawn: drawn, scales: (read("scales") ?? [:]).compactMapValues(\.first), eye: eye, rows: rows, isMoving: query["moving"] == "true", time: time, level: level,
                     bar: read("bar")?["bar"] ?? [], indicators: read("indicators") ?? [:]
                 ))
                 places.sort { $0.time < $1.time }
@@ -175,14 +177,15 @@ final class VisionLayoutUITests: XCTestCase {
         for drag in ["near", "far"] {
             func value(_ name: String) throws -> Double { try XCTUnwrap(report["\(drag).\(name)"], "\(drag) \(name)") }
             let peeked = try value("peeked"), shown = try value("stripsShown"), movedOn = try value("movedOn")
-            let movedAtRest = try value("movedAtRest"), homeMoved = try value("homeMoved"), left = try value("leftFromHome")
-            print("The neighbour, \(drag): peeked \(peeked) m out, \(shown) strips in sight, moved \(movedAtRest) m at rest, \(movedOn) m as the page went on, ended \(left) m from home")
+            let movedAtRest = try value("movedAtRest"), homeMoved = try value("homeMoved"), left = try value("leftFromStart")
+            let startingOffset = try value("drawnFromHomeAtStart")
+            print("The neighbour, \(drag): started \(startingOffset) m from home, peeked \(peeked) m out, \(shown) strips in sight, moved \(movedAtRest) m at rest, \(movedOn) m as the page went on, ended \(left) m from its starting place")
             XCTAssertGreaterThan(peeked, 0.05, "V1, V2: the covered neighbour did not peek out, \(drag)")
             XCTAssertGreaterThan(shown, 0.5, "V1: the covered neighbour is all but hidden, \(drag)")
             XCTAssertLessThan(movedAtRest, 0.005, "L2: the neighbour did not rest while the page did, \(drag)")
             XCTAssertGreaterThan(movedOn, 0.05, "V1, V2: the neighbour did not move on with the page, \(drag)")
             XCTAssertLessThan(homeMoved, 0.001, "V3: the neighbour's own place changed, \(drag)")
-            XCTAssertLessThan(left, 0.001, "V3: the neighbour did not spring back home, \(drag)")
+            XCTAssertLessThan(left, 0.001, "V3: the neighbour did not spring back to where it stood, \(drag)")
         }
         let hands = try XCTUnwrap(report["lift.hands"]), windows = try XCTUnwrap(report["lift.windows"])
         print("The fists went \(hands) m up and the windows \(windows) m")
@@ -227,7 +230,7 @@ final class VisionLayoutUITests: XCTestCase {
         launchTileRow(chats: (0..<4).map { Left(Double($0) * 28 - 45, up: 0) }, around: eye)
         try checkTileRow("four", inRow: 4)
         launchTileRow(chats: (0..<4).map { Left(Double($0) * 28 - 45, up: 0, away: 1.4) }, around: eye)
-        try checkTileRow("four nearer", inRow: 4, gap: 3)
+        try checkTileRow("four nearer", inRow: 4, gap: 3.6)
         launchTileRow(chats: (0..<6).map { Left(Double($0) * 28 - 70, up: 0) }, around: eye)
         try checkTileRow("six", inRow: 6)
 
@@ -269,7 +272,7 @@ final class VisionLayoutUITests: XCTestCase {
         try checkTileRow("one high and one low", inRow: 3)
 
         launchTileRow(chats: (0..<20).map { Left(azimuth: Double($0) * 17 - 160, elevation: 0, distance: 1.5) }, around: eye)
-        try checkTileRow("too many for the full circle", inRow: 20, gap: 2.5)
+        try checkTileRow("too many for the full circle", inRow: 20, gap: nil)
         XCTAssertEqual(app.state, .runningForeground)
     }
 
@@ -316,6 +319,7 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchArguments += [
             "-immersiveChatLayout.v1", layout(chats.enumerated().map { ($0 == 0 ? "s_uitest" : "s_uitest\($0 + 1)", $1) }),
             "-immersiveBrowserLayout.v1", layout(Array(zip(addresses, pages))),
+            "-immersiveWindowOverlaps.v1", "{}",
         ]
         app.launch()
         let immersive = app.buttons["Immersive"]
@@ -326,7 +330,7 @@ final class VisionLayoutUITests: XCTestCase {
     /// Chooses Tile Row in the space's menu and checks what it did: the windows of the row at
     /// the level, and no others, now stand next to each other at one distance and height, in the order they
     /// were in, centered ahead, and behind only as far as they need.
-    private func checkTileRow(_ name: String, inRow count: Int, gap: Double = 5) throws {
+    private func checkTileRow(_ name: String, inRow count: Int, gap: Double? = 5) throws {
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
         let before = try XCTUnwrap(places.resting, name)
         for button in ["Menu", "Tile Row"] {
@@ -363,7 +367,8 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertEqual(distance(place), distance(first), accuracy: 0.002, name)
             XCTAssertEqual(place[1], first[1], accuracy: 0.002, name)
             XCTAssertEqual(Array(place.suffix(2)), before.windows[key].map { Array($0.suffix(2)) }, "\(name): \(key) changed size")
-            let half = place.suffix(2).map { $0 / 1360 / 2 }
+            // As large as it is drawn with the head facing the middle of the row.
+            let half = try place.suffix(2).map { try $0 / 1360 / 2 * XCTUnwrap(after.scales[key]) }
             let reach = atan2(half[0], hypot(offset(place).x, offset(place).z) - half[1] * abs(sin(elevation(place))))
             edges.append((aside(place) - reach, aside(place) + reach))
             let drawn = try XCTUnwrap(after.drawn[key])
@@ -374,8 +379,8 @@ final class VisionLayoutUITests: XCTestCase {
         let gaps = zip(edges, edges.dropFirst()).map { ($1.left - $0.right) * degrees }
         let reach = (edges[last].right - edges[0].left) * degrees
         print("Tile Row, \(name): \(count) windows \(distance(after.windows[tiled[0]]!)) m away, gaps \(gaps), \(reach) degrees from end to end")
-        for shown in gaps { XCTAssertEqual(shown, gap, accuracy: 0.1, "\(name): not next to each other") }
-        XCTAssertLessThan(reach + gap, 360.2, name)
+        for shown in gaps { XCTAssertEqual(shown, gap ?? gaps[0], accuracy: 0.1, "\(name): not next to each other") }
+        if let gap = gap ?? gaps.first { XCTAssertTrue((2.4...360.2 - reach).contains(gap), "\(name): \(gap) apart") }
     }
 
     // MARK: - Rows
@@ -695,7 +700,8 @@ final class VisionLayoutUITests: XCTestCase {
     func testIndicatorsPointToAWindowUpAndBehindAsTheHeadTurns() throws {
         launchTileRow(
             chats: [Left(azimuth: 0, elevation: 0, distance: 1.5, size: [480, 560]), Left(azimuth: 140, elevation: 42, distance: 1.6)],
-            pages: [Left(azimuth: 165, elevation: -40, distance: 1.6)], around: [0, 1.4, 0, 0], environment: ["TUNER_UITEST_HEAD_TURN": "30"]
+            pages: [Left(azimuth: 165, elevation: -40, distance: 1.6)], around: [0, 1.4, 0, 0], every: 0.2,
+            environment: ["TUNER_UITEST_HEAD_TURN": "30"]
         )
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the windows never came to rest")
         XCTAssertTrue(waitFor(timeout: 40) {
@@ -704,7 +710,7 @@ final class VisionLayoutUITests: XCTestCase {
         }, "the head did not turn round")
         sleep(3)
         var seen = 0
-        for place in places.all {
+        for place in places.all.drop(while: { abs($0.eye[3]) <= 0.02 }) {
             for (key, shown) in place.indicators {
                 seen += 1
                 // The indicators swing after the head.

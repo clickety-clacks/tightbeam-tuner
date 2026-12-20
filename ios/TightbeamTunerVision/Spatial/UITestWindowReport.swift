@@ -6,7 +6,8 @@ import simd
 /// Tells a UI test what is open in the Immersive Space, which the simulator does not expose to UI
 /// tests. Launched with `TUNER_UITEST_WINDOW_REPORT` set to an address, the space requests that
 /// address once a second, or as often as `TUNER_UITEST_WINDOW_REPORT_EVERY` says, with every open
-/// window's center and size, by window key; where the windows are drawn; the rows they are in, lowest
+/// window's center and size, by window key; where the windows are drawn, and how large as a share of
+/// their size; the rows they are in, lowest
 /// first; whether the turntable moves; the eye and which way it faces (its azimuth); the height of the
 /// level rows rest at; where the agent bar's field is; and for each off-screen indicator its center,
 /// where its point grows from, the point's tip, the lower left and upper right corners of its body,
@@ -67,6 +68,7 @@ struct UITestWindowReport {
             "settings": settingsCorners,
             "windows": report { turntable.worldPosition(for: $0) },
             "drawn": report { turntable.worldPosition(for: turntable.drawnWindow($0)) },
+            "scales": Dictionary(uniqueKeysWithValues: turntable.windows.map { ($0.agentID, [Double(turntable.drawnScale($0.agentID))]) }),
             "indicators": indicatorPlaces,
             "bar": ["bar": [Double(field.x), Double(field.y), Double(field.z)]],
             "eye": ["eye": [Double(eye.x), Double(eye.y), Double(eye.z), Double(facing)]],
@@ -74,7 +76,7 @@ struct UITestWindowReport {
         var items = values.compactMapValues { try? JSONEncoder().encode($0) }.map {
             URLQueryItem(name: $0.key, value: String(decoding: $0.value, as: UTF8.self))
         }
-        let rows = turntable.rows(around: turntable.localEyePoint(from: head)).map { $0.agentIDs.sorted().joined(separator: " ") }
+        let rows = turntable.rows().map { $0.agentIDs.sorted().joined(separator: " ") }
         items += [
             URLQueryItem(name: "rows", value: rows.joined(separator: ",")),
             URLQueryItem(name: "moving", value: "\(turntable.isTurntableManipulated)"),

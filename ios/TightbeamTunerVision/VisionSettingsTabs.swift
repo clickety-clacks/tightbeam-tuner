@@ -9,6 +9,7 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
     case gestures
     case safeArea
     case following
+    case windowScaling
 
     /// Where the tab last used is kept, so Settings opens on it again.
     static let defaultsKey = "settingsTab"
@@ -23,6 +24,7 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
         case .gestures: "Gestures"
         case .safeArea: "Safe Area"
         case .following: "Following"
+        case .windowScaling: "Window Scaling"
         }
     }
 
@@ -34,6 +36,7 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
         case .gestures: "hand.draw"
         case .safeArea: "viewfinder"
         case .following: "figure.walk.motion"
+        case .windowScaling: "arrow.down.right.and.arrow.up.left"
         }
     }
 }

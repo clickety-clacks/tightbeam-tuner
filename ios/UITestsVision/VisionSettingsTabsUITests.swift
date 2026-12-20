@@ -24,6 +24,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
         ("Safe Area", ["Top", "Bottom", "Sides"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
+        ("Window Scaling", ["Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve"]),
     ]
     private static let fields = ["Chat server URL", "Gateway URL", "Tightbeam user"]
 
@@ -36,6 +37,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             var others: [String: [Double]]
             var eye: [Double]
             var isMoving: Bool
+            var drawnScale: Double
 
             var scale: Double { simd_distance(window[0], window[2]) }
         }
@@ -53,9 +55,13 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
                 values.map { values in stride(from: 0, to: values.count, by: 3).map { SIMD3(values[$0], values[$0 + 1], values[$0 + 2]) } }
             }
             let settings = read("settings")
-            guard let window = corners(settings["window"]), let tabs = corners(settings["tabs"]), let eye = read("eye")["eye"] else { return }
+            guard let window = corners(settings["window"]), let tabs = corners(settings["tabs"]), let eye = read("eye")["eye"],
+                  let drawnScale = read("scales")["settings"]?.first else { return }
             let others = read("drawn").filter { $0.key != "settings" }
-            lock.withLock { places.append(Place(window: window, tabs: tabs, others: others, eye: eye, isMoving: query["moving"] == "true")) }
+            lock.withLock {
+                places.append(Place(window: window, tabs: tabs, others: others, eye: eye,
+                                    isMoving: query["moving"] == "true", drawnScale: drawnScale))
+            }
         }
     }
 
@@ -123,10 +129,10 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
 
         // On the tab last used, also after quitting.
         openSettingsOutside()
-        XCTAssertTrue(element("Arm list").waitForExistence(timeout: 10), "Settings did not open on the tab last used")
+        XCTAssertTrue(element("Sideways amount").waitForExistence(timeout: 10), "Settings did not open on the tab last used")
         launch()
         openSettingsOutside()
-        XCTAssertTrue(element("Arm list").waitForExistence(timeout: 10), "Settings did not open on the tab last used after quitting")
+        XCTAssertTrue(element("Sideways amount").waitForExistence(timeout: 10), "Settings did not open on the tab last used after quitting")
 
         // What is typed stays while another tab is open, and a connection that fails says so, whichever
         // tab it was saved from.
@@ -166,14 +172,14 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         try press("Close Settings")
         wait("Settings to close") { $0.windowsOpen["settings"] == nil && !$0.buttons.contains("Following tab") }
         try openSettingsInImmersive()
-        wait("the tab last used") { $0.list.contains { $0.contains("Arm list") } }
+        wait("the tab last used") { $0.list.contains { $0.contains("Sideways amount") } }
 
         // The same outside.
         try press("Menu")
         wait("the menu") { $0.buttons.contains("Exit Immersive") }
         _ = controls.next(press: "Exit Immersive")
         openSettingsOutside()
-        XCTAssertTrue(element("Arm list").waitForExistence(timeout: 10), "Settings did not open on the tab last used in Immersive")
+        XCTAssertTrue(element("Sideways amount").waitForExistence(timeout: 10), "Settings did not open on the tab last used in Immersive")
 
         // For a picture of the names, which show on a look.
         launch(floating: true, showingNames: true)
@@ -195,7 +201,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         let smallest = try XCTUnwrap(popIn.map(\.scale).min())
         print("Settings popped in from \(smallest / open.scale) of its size over \(popIn.count) reports")
         XCTAssertLessThan(smallest, 0.97 * open.scale, "No report of Settings popping in")
-        for place in popIn { checkStrip(place, "popping in", like: open) }
+        for place in popIn { checkStrip(place, "popping in") }
 
         // The windows beside Settings made room for the strip too.
         let edge = azimuth(open.tabs[0], from: open.eye)
@@ -218,7 +224,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
                 if all.count > last + 5, let a = all.last, !a.isMoving, simd_distance(a.window[0], all[all.count - 6].window[0]) < 0.0005 { break }
                 last = all.count
             }
-            for place in places.all { checkStrip(place, name, like: nil) }
+            for place in places.all { checkStrip(place, name) }
             shot("strip \(name)")
             return try XCTUnwrap(places.all.last)
         }
@@ -235,11 +241,11 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
 
     /// The strip is in the window's own plane, or just in front of it, upright with it, half way up its
     /// leading edge and as far off it as it is wide, at any scale.
-    private func checkStrip(_ place: Places.Place, _ name: String, like open: Places.Place?) {
+    private func checkStrip(_ place: Places.Place, _ name: String) {
         let right = across(place.window), up = simd_normalize(place.window[2] - place.window[0]), front = simd_cross(right, up)
         XCTAssertEqual(simd_dot(across(place.tabs), right), 1, accuracy: 1e-4, "\(name): the strip is turned")
         XCTAssertEqual(simd_dot(simd_normalize(place.tabs[2] - place.tabs[0]), up), 1, accuracy: 1e-4, "\(name): the strip is tilted")
-        let scale = open.map { place.scale / $0.scale } ?? 1, width = simd_distance(place.tabs[0], place.tabs[1])
+        let scale = place.drawnScale, width = simd_distance(place.tabs[0], place.tabs[1])
         XCTAssertEqual(width, scale * 68 / 1360, accuracy: 2e-4, "\(name): the strip's size")
         let gap = simd_dot(place.window[0] - place.tabs[1], right), ahead = simd_dot(place.tabs[0] - place.window[0], front)
         XCTAssertEqual(gap, scale * 16 / 1360, accuracy: 2e-4, "\(name): the strip is not just off the window's edge")

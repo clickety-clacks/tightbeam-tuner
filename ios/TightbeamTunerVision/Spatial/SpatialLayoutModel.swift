@@ -46,6 +46,10 @@ struct DrawnWindow: Equatable, Sendable {
     /// Scale and opacity: a window popping in starts small and clear and springs to 1 and 1.
     var appearance: SIMD2<Float> = .one
     var appearanceVelocity: SIMD2<Float> = .zero
+    /// How much smaller it is drawn away from the head's direction (`EdgeScaling`), on its own spring.
+    /// Nil until the first frame, which takes it as it is.
+    var edgeScale: Float?
+    var edgeScaleVelocity: Float = 0
 
     init(_ window: SpatialChatWindow, poppingIn: Bool = false) {
         position = window.localPosition
@@ -62,6 +66,15 @@ struct DrawnWindow: Equatable, Sendable {
     }
 
     var isPoseAtRest: Bool { velocity == .zero && angularVelocity == .zero }
+}
+
+/// Where a resting window stands for now, beside its own place, which this never changes: worked out
+/// from all the windows' own places and sizes every frame (`updateTemporaryPlaces`).
+struct TemporaryPlace: Equatable, Sendable {
+    /// How far it peeks from there, if it would be out of sight.
+    var peek: WindowPeek?
+    /// Where that puts it.
+    var position: SIMD3<Float>
 }
 
 /// Windows at about the same height, all the way round the user.
@@ -195,14 +208,42 @@ extension SpatialTurntableController {
     }
 
     /// How big the window is drawn: springing up as it pops in, or growing out of its indicator's
-    /// flag as it is carried.
+    /// flag as it is carried, and smaller the further it is from the head's direction. One coming out
+    /// of its flag is as large as that at first, wherever it is.
     func drawnScale(_ agentID: String) -> Float {
+        let edge = edgeScale(agentID)
         if let window = window(for: agentID), let carry = window.activity.carry {
-            return IndicatorWindowMorph.scale(
-                carry.morph.progress, flagWidth: Float(carry.flagSize.width), windowWidth: Float(window.size.width)
+            return edge * IndicatorWindowMorph.scale(
+                carry.morph.progress, flagWidth: Float(carry.flagSize.width), windowWidth: Float(window.size.width) * edge
             )
         }
-        return max(drawn[agentID]?.appearance.x ?? 1, 0)
+        return edge * max(drawn[agentID]?.appearance.x ?? 1, 0)
+    }
+
+    /// How much smaller the window is drawn than it is, for being away from the head's direction.
+    func edgeScale(_ agentID: String) -> Float {
+        if let scale = drawn[agentID]?.edgeScale { return scale }
+        return window(for: agentID).map { edgeScale(at: $0.localPosition) } ?? 1
+    }
+
+    /// The same for a window that rests with its middle at `position`.
+    func edgeScale(at position: SIMD3<Float>) -> Float {
+        edgeScaling.scale(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform), head: latestHeadTransform)
+    }
+
+    /// Moves every window's scale a frame along its spring toward what it is from where the head is now
+    /// and the window's own place, or where it is held. Where it peeks or makes room for another does not
+    /// count: that goes by these sizes.
+    func stepEdgeScales(deltaTime: Float) {
+        for window in windows {
+            var state = drawn[window.agentID] ?? DrawnWindow(window)
+            let target = edgeScale(at: window.localPosition)
+            var scale = state.edgeScale ?? target
+            LayoutSpring.step(&scale, &state.edgeScaleVelocity, toward: target, omega: EdgeScaling.stiffness, deltaTime: deltaTime)
+            if abs(scale - target) < 1e-5, abs(state.edgeScaleVelocity) < 1e-4 { (scale, state.edgeScaleVelocity) = (target, 0) }
+            state.edgeScale = scale
+            drawn[window.agentID] = state
+        }
     }
 
     /// Which way the window is drawn facing, in turntable space. One coming out of its indicator
@@ -257,22 +298,499 @@ extension SpatialTurntableController {
         a.quads.contains { first in b.quads.contains { overlap(first, $0, from: eye) } }
     }
 
-    nonisolated static func footprint(of window: SpatialChatWindow) -> WindowFootprint {
-        WindowFootprint(window: window, orientation: orientation(of: window))
+    nonisolated static func footprint(of window: SpatialChatWindow, scale: Float = 1) -> WindowFootprint {
+        WindowFootprint(window: window, orientation: orientation(of: window), scale: scale)
     }
 
-    // MARK: - Peek
+    // MARK: - Rows Round the User
 
-    /// Works out this frame's peeks, in true 3D from the eye, by one rule: what a resting window
-    /// must satisfy where it is drawn, and the smallest move around the eye that satisfies it.
+    /// The middle of the level rows rest at, around where the user last arranged the windows from.
+    var levelMiddle: SIMD3<Float> { levelPoint(around: layoutEye) }
+
+    /// Coordinates for spreading a row about the opening direction. A newly opened panel can be
+    /// straight overhead, where rotating it about the room's vertical axis would not move it.
+    struct OpeningPlane {
+        let eye: SIMD3<Float>
+        let orientation: simd_quatf
+
+        func offset(of position: SIMD3<Float>) -> SIMD3<Float> {
+            orientation.inverse.act(position - eye)
+        }
+
+        func position(of offset: SIMD3<Float>) -> SIMD3<Float> {
+            eye + orientation.act(offset)
+        }
+    }
+
+    /// One row, as near as it stands now.
+    struct StandingRow {
+        let circle: RowCircle
+        /// How many times as far away as their own places its windows stand: one, or more for a row that
+        /// is full and comes no nearer.
+        let multiplier: Float
+        let nearest: Float
+        var openingPlane: OpeningPlane?
+
+        /// Where a window of the row stands, from the middle of the level, before it makes room for others.
+        func place(of window: RowCircle.Window) -> SIMD3<Float> {
+            RowCircle.place(window.offset, times: multiplier, nearest: nearest)
+        }
+    }
+
+    private func rowWindow(_ window: SpatialChatWindow, openingPlane: OpeningPlane? = nil) -> RowCircle.Window {
+        let leadingWidth = window.hasSettingsTabs
+            ? Float(VisionSettingsTabStrip.gap + VisionSettingsTabStrip.width) / WindowOcclusion.pointsPerMeter : 0
+        return RowCircle.Window(
+            agentID: window.agentID, offset: openingPlane?.offset(of: window.localPosition) ?? window.localPosition - levelMiddle,
+            half: SIMD2(Float(window.size.width), Float(window.size.height)) / WindowOcclusion.pointsPerMeter / 2,
+            leadingWidth: leadingWidth
+        )
+    }
+
+    private func circle(_ windows: [SpatialChatWindow]) -> RowCircle {
+        RowCircle(windows.map { rowWindow($0) }, eyeHeight: -rowLevel) { overlaps[$0] }
+    }
+
+    private func circles(_ windows: [SpatialChatWindow]) -> [RowCircle] {
+        rows(of: windows).map { row in circle(windows.filter { row.agentIDs.contains($0.agentID) }) }
+    }
+
+    /// The least multiple of its distance, from `least` up, at which all of a row fits round the user, at
+    /// the sizes it is drawn wherever they face.
+    func leastMultiplier(
+        _ circle: RowCircle, from least: Float = 1, nearest: Float = SpatialTurntableController.headClearance,
+        openingPlane: OpeningPlane? = nil
+    ) -> Float {
+        let eye = openingPlane?.eye ?? layoutEye
+        let scales = circle.windows.map { edgeScale($0.agentID) }
+        return circle.leastMultiplier(from: least, nearest: nearest, drawnScales: scales) { direction in
+            let facing = openingPlane?.orientation.act(direction) ?? direction
+            return circle.windows.map {
+                let position = openingPlane?.position(of: $0.offset) ?? levelMiddle + $0.offset
+                return edgeScaling.scale(ofWindowAt: position, from: eye, facing: facing)
+            }
+        }
+    }
+
+    /// The rows `windows` stand in. A row that would be too full to fit round the user stands farther out
+    /// than its windows' own places, just until it fits. Past where nothing can come nearer, everything
+    /// gives a little with the pull.
+    func standingRows(_ windows: [SpatialChatWindow]) -> [StandingRow] {
+        let nearest = Self.headClearance / exp(pullGive)
+        return circles(windows).map { circle in
+            StandingRow(circle: circle, multiplier: leastMultiplier(circle, nearest: nearest), nearest: nearest)
+        }
+    }
+
+    func standingRows() -> [StandingRow] {
+        standingRows(windows.filter { $0.activity == .resting })
+    }
+
+    // MARK: - Making Room
+
+    struct DragHold {
+        let agentID: String
+        var hand: SIMD3<Float>
+        var elapsed: Float = 0
+        var openedAt: SIMD3<Float>?
+    }
+
+    /// How far the hand can stray, in meters, before it begins a new hold.
+    nonisolated static let holdStillDistance: Float = 0.1
+
+    private var movingHand: (agentID: String, hand: SIMD3<Float>)? {
+        for window in windows {
+            if window.activity == .dragging {
+                let hand = handHold.flatMap { $0.agentID == window.agentID ? $0.hand : nil }
+                return (window.agentID, hand ?? turntableOrigin + window.localPosition)
+            }
+            if let carry = window.activity.carry, carry.phase == .carrying, carry.morph.isSettled {
+                return (window.agentID, carry.hand)
+            }
+        }
+        return nil
+    }
+
+    func stepHold(deltaTime: Float) {
+        if let hold, hold.openedAt != nil, window(for: hold.agentID)?.activity.carry?.phase == .placing { return }
+        guard !isTurntableGrabbed, let (agentID, hand) = movingHand else {
+            hold = nil
+            return
+        }
+        guard var still = hold, still.agentID == agentID, simd_distance(still.hand, hand) <= Self.holdStillDistance else {
+            hold = DragHold(agentID: agentID, hand: hand)
+            return
+        }
+        guard still.openedAt == nil else { return }
+        still.elapsed += deltaTime
+        if still.elapsed >= holdTime {
+            still.hand = hand
+            still.openedAt = window(for: agentID)?.localPosition
+        }
+        hold = still
+    }
+
+    private struct RoomPlacement {
+        let positions: [String: SIMD3<Float>]
+        let expansion: Float
+    }
+
+    /// A held or newly opened window stays pinned while neighbours make room. A new window may
+    /// cover more than one row. The tightest row sets any outward push for the whole turntable.
+    private func room(
+        for pinned: SpatialChatWindow, among resting: [SpatialChatWindow], rows: [StandingRow],
+        gap: Float, acrossRows: Bool, fartherAside: Float = 0
+    ) -> RoomPlacement? {
+        let joined = self.rows(of: resting + [pinned]).first { $0.agentIDs.contains(pinned.agentID) }
+        let members = joined?.agentIDs.subtracting([pinned.agentID]) ?? []
+        // Grouping the window with the resting positions determines where a drop would join.
+        // A preview preserves the existing rows, even if the new member can reach two of them.
+        let joinedRow = rows.enumerated().compactMap { index, row -> (Int, Int)? in
+            let shared = row.circle.windows.filter { members.contains($0.agentID) }.count
+            return shared == 0 ? nil : (index, shared)
+        }.max { a, b in a.1 < b.1 }?.0
+        if joinedRow == nil, !acrossRows { return nil }
+        let shown = spread(rows)
+        let eye = localEyePoint(from: latestHeadTransform)
+        let pinnedFootprint = layoutFootprint(pinned)
+        let openingPlane = acrossRows && abs(pinned.localPitch) > edgeScaling.upDown.edge
+            ? OpeningPlane(eye: eye, orientation: Self.orientation(of: pinned)) : nil
+        var expansion: Float = 1
+        var adjusted: [(StandingRow, Float)] = []
+        var roomMembers: Set<String> = []
+        var pinnedOffset = pinned.localPosition - levelMiddle
+        var pinnedMultiplier: Float = 1
+        for (index, row) in rows.enumerated() {
+            let coversRow = acrossRows && row.circle.windows.contains { member in
+                shown[member.agentID].map { Self.overlap(layoutFootprint($0), pinnedFootprint, from: eye) } ?? false
+            }
+            // When Settings opens, use the body and strip to select the affected rows.
+            let joins = index == joinedRow && (!acrossRows || !pinned.hasSettingsTabs)
+            guard joins || coversRow else { continue }
+            let ids = row.circle.windows.map(\.agentID)
+            roomMembers.formUnion(ids)
+            let neighboursAtRest = row.circle.windows.compactMap { shown[$0.agentID] }
+            let participants = openingPlane == nil
+                ? row.circle.windows
+                : neighboursAtRest.map { rowWindow($0, openingPlane: openingPlane) }
+            let start = openingPlane == nil ? row.multiplier : 1
+            var item = rowWindow(pinned, openingPlane: openingPlane)
+            item.pinned = Self.horizontalAzimuth(of: item.offset)
+            if openingPlane == nil { item.offset = own(item.offset, among: row.circle, shown: shown) }
+            if index == joinedRow {
+                if openingPlane == nil { pinnedOffset = item.offset }
+                pinnedMultiplier = row.multiplier
+            }
+            item.isFixed = true
+            var neighbours = RowCircle(participants + [item], eyeHeight: openingPlane == nil ? -rowLevel : 0) {
+                $0.contains(pinned.agentID) ? nil : overlaps[$0]
+            }
+            neighbours.pinnedGap = min(Double(gap), RowCircle.gap)
+            let fits = leastMultiplier(neighbours, from: start, nearest: row.nearest, openingPlane: openingPlane)
+            expansion = max(expansion, fits / start)
+            let reaches = neighbours.reaches(times: fits, nearest: row.nearest, scales: neighbours.windows.map { edgeScale($0.agentID) })
+            let spare = (2 * .pi - neighbours.needed(reaches)) / 2
+            neighbours.pinnedGap = min(Double(gap), neighbours.pinnedGap + max(spare, 0))
+            adjusted.append((StandingRow(circle: neighbours, multiplier: fits, nearest: row.nearest, openingPlane: openingPlane), start))
+        }
+        guard !adjusted.isEmpty else { return nil }
+        let arranged = spread(adjusted.map { row, start in
+            StandingRow(circle: row.circle, multiplier: start * expansion, nearest: row.nearest, openingPlane: row.openingPlane)
+        })
+        let pivot = openingPlane?.eye ?? levelMiddle
+        let axis = openingPlane?.orientation.act(SIMD3(0, 1, 0)) ?? SIMD3(0, 1, 0)
+        func azimuth(_ position: SIMD3<Float>) -> Float {
+            Self.horizontalAzimuth(of: openingPlane?.offset(of: position) ?? position - levelMiddle)
+        }
+
+        // Only the common outward push and the extra angular shift belong to the real layout.
+        var positions: [String: SIMD3<Float>] = [pinned.agentID: levelMiddle + pinnedOffset / pinnedMultiplier]
+        for window in resting {
+            let id = window.agentID
+            var position = window.localPosition
+            if roomMembers.contains(id), let before = shown[id], let after = arranged[id] {
+                let original = azimuth(before.localPosition), destination = azimuth(after.localPosition)
+                var shift = Self.shortestAngleDelta(from: original, to: destination)
+                if abs(shift) > 1e-4 || Self.overlap(layoutFootprint(after), pinnedFootprint, from: eye) {
+                    let side = Self.shortestAngleDelta(from: azimuth(pinned.localPosition), to: destination)
+                    shift += side < 0 ? -fartherAside : fartherAside
+                }
+                if abs(shift) > 1e-4 { position = Self.turned(position, by: -shift, about: pivot, axis: axis) }
+            }
+            if expansion != 1 { position = Self.pushed(position, by: expansion, about: levelMiddle) }
+            if position != window.localPosition { positions[id] = position }
+        }
+        return RoomPlacement(positions: positions, expansion: expansion)
+    }
+
+    private func layoutFootprint(_ window: SpatialChatWindow) -> WindowFootprint {
+        Self.footprint(of: window, scale: edgeScale(window.agentID))
+    }
+
+    /// Keeps the room when the hand lets go inside it. The held window then uses the ordinary drop path.
+    func takeOpenSpace(_ agentID: String) {
+        guard let hold, hold.agentID == agentID else { return }
+        self.hold = nil
+        guard let position = hold.openedAt, let index = index(of: agentID) else { return }
+        if let hand = windows[index].activity.carry?.hand ?? movingHand?.hand,
+           simd_distance(hand, hold.hand) > Self.holdStillDistance { return }
+        var pinned = windows[index]
+        pinned.localPosition = position
+        let resting = windows.filter { $0.activity == .resting && $0.agentID != agentID }
+        guard let placement = room(for: pinned, among: resting, rows: standingRows(resting), gap: Self.tileRowGap, acrossRows: false) else { return }
+        makePermanent(placement.positions)
+        overlaps = overlaps.filter { !$0.key.contains(agentID) }
+        putDown[agentID] = .resolved
+    }
+
+    private func makePermanent(_ positions: [String: SIMD3<Float>]) {
+        guard !positions.isEmpty else { return }
+        for (id, position) in positions {
+            guard let index = index(of: id) else { continue }
+            windows[index].hasCustomPlacement = true
+            setPlace(index, to: position)
+        }
+        rebaseGrab(positions.keys)
+        layoutChangedByModel = true
+    }
+
+    /// Each new window makes permanent room where it opens, using the same pinned layout as a hold.
+    func makeRoomForOpenedWindows() {
+        guard !newlyOpenedAgentIDs.isEmpty else { return }
+        let opened = newlyOpenedAgentIDs
+        newlyOpenedAgentIDs = []
+        finishMoves(staying: opened)
+        for agentID in windows.map(\.agentID) where opened.contains(agentID) {
+            guard let pinned = window(for: agentID), pinned.activity == .resting else { continue }
+            let resting = windows.filter { $0.activity == .resting && $0.agentID != agentID }
+            makePermanent(openingRoom(for: pinned, among: resting, gap: Self.tileRowGap))
+            putDown[agentID] = .resolved
+            settlePutDown()
+        }
+    }
+
+    /// A window can open between levels. In that case the affected rows need enough room
+    /// to stay clear after the pin goes away and their ordinary layout takes over.
+    private func openingRoom(
+        for pinned: SpatialChatWindow, among resting: [SpatialChatWindow], gap: Float
+    ) -> [String: SIMD3<Float>] {
+        let eye = localEyePoint(from: latestHeadTransform)
+        let middle = levelMiddle
+        let key = pinned.agentID
+
+        func propose(
+            expansion: Float, fartherAside: Float = 0
+        ) -> (positions: [String: SIMD3<Float>], cleared: Bool, needsExpansion: Bool) {
+            let expanded = resting.map { window in
+                var window = window
+                window.localPosition = Self.pushed(window.localPosition, by: expansion, about: middle)
+                return window
+            }
+            let placement = room(
+                for: pinned, among: expanded, rows: standingRows(expanded), gap: gap, acrossRows: true, fartherAside: fartherAside
+            )
+            let positions = placement?.positions ?? [:]
+            let forecast = (expanded + [pinned]).map { window in
+                var window = window
+                window.localPosition = positions[window.agentID] ?? window.localPosition
+                return window
+            }
+            let homes = Dictionary(uniqueKeysWithValues: forecast.map { ($0.agentID, $0) })
+            let rows = standingRows(forecast)
+            let ownRow = rows.first { $0.circle.windows.contains { $0.agentID == key } }
+            let rowIDs = Set(ownRow?.circle.windows.map(\.agentID) ?? [])
+            let shown = spread(rows, proposed: homes)
+            let target = layoutFootprint(shown[key] ?? pinned)
+            let cleared = shown.allSatisfy { id, window in
+                rowIDs.contains(id) || !Self.overlap(layoutFootprint(window), target, from: eye)
+            }
+            let real = (expansion == 1) ? positions : homes.mapValues(\.localPosition)
+            return (real, cleared, (placement?.expansion ?? 1) > 1)
+        }
+
+        let initial = propose(expansion: 1)
+        guard !initial.cleared else { return initial.positions }
+        var clear = initial.positions
+        // Finish the angular move first when the original row has room for one more.
+        if !initial.needsExpansion, WindowOcclusion.smallestAngle(upTo: .pi, { angle in
+            guard angle > 0 else { return false }
+            let candidate = propose(expansion: 1, fartherAside: angle)
+            if candidate.cleared { clear = candidate.positions }
+            return candidate.cleared
+        }) != nil {
+            return clear
+        }
+        let scale = RowCircle.leastFittingMultiplier(from: 1) { scale in
+            guard scale > 1 else { return false }
+            let candidate = propose(expansion: scale)
+            if candidate.cleared { clear = candidate.positions }
+            return candidate.cleared
+        }
+        return scale == nil ? initial.positions : clear
+    }
+
+    /// Which way round a window's own place is if it stands at `offset` from the middle among `others`, which
+    /// stand as `shown`: where they stand wide of their own places, so does it.
+    private func own(_ offset: SIMD3<Float>, among others: RowCircle, shown: [String: SpatialChatWindow]) -> SIMD3<Float> {
+        let moved = others.windows.map { window in
+            Double(Self.shortestAngleDelta(
+                from: Self.horizontalAzimuth(of: window.offset),
+                to: Self.horizontalAzimuth(of: shown[window.agentID]!.localPosition - levelMiddle)
+            ))
+        }
+        let azimuth = Self.horizontalAzimuth(of: offset), turn = others.own(azimuth, among: moved) - azimuth
+        return turn == 0 ? offset : simd_quatf(angle: -turn, axis: SIMD3(0, 1, 0)).act(offset)
+    }
+
+    /// The least multiple of every window's distance at which any row could still come nearer: at one, the
+    /// turntable is pulled in as far as it goes. A row comes no nearer once it is full round the user, or
+    /// its farthest window is as near the head as windows go.
+    func nearestPull() -> Float {
+        circles(windows.filter { $0.activity == .resting }).map { circle in
+            let farthest = circle.windows.map { simd_length($0.offset) }.max() ?? 0
+            return max(leastMultiplier(circle, from: 0), Self.headClearance / max(farthest, 1e-3))
+        }.min() ?? 0
+    }
+
+    /// Where each window of `rows` stands, with room for the ones beside it: in its own place, or as far
+    /// round as it must go, at the sizes the windows are drawn.
+    func spread(_ rows: [StandingRow], proposed: [String: SpatialChatWindow] = [:]) -> [String: SpatialChatWindow] {
+        let eye = localEyePoint(from: latestHeadTransform)
+        var places: [String: SpatialChatWindow] = [:]
+        for row in rows {
+            let reaches = row.circle.reaches(times: row.multiplier, nearest: row.nearest, scales: row.circle.windows.map { edgeScale($0.agentID) })
+            for (item, moved) in zip(row.circle.windows, row.circle.spread(reaches)) where item.pinned == nil {
+                guard var window = proposed[item.agentID] ?? window(for: item.agentID) else { continue }
+                let place = row.place(of: item)
+                if row.openingPlane != nil || place != item.offset || abs(moved) > 1e-6 {
+                    let offset = simd_quatf(angle: -Float(moved), axis: SIMD3(0, 1, 0)).act(place)
+                    window.localPosition = row.openingPlane?.position(of: offset) ?? levelMiddle + offset
+                    Self.aim(&window, at: eye)
+                }
+                places[item.agentID] = window
+            }
+        }
+        return places
+    }
+
+    /// Where a window stands now, around the center the turntable will swing to.
+    func standingAzimuth(of target: SpatialChatWindow) -> Float {
+        let position = spread(standingRows())[target.agentID]?.localPosition ?? target.localPosition
+        return Self.horizontalAzimuth(of: position - levelMiddle)
+    }
+
+    /// Takes in the windows put down since the last frame, where they are: each keeps to the row and the
+    /// two windows it was put between. What one overlaps of another there, the user made so, and the two
+    /// stay like that: room is made only for what pulling in or growing adds.
+    func settlePutDown() {
+        let resting = windows.filter { $0.activity == .resting && !newlyOpenedAgentIDs.contains($0.agentID) }
+        let placements = putDown
+        putDown = [:]
+        let put = Set(resting.map(\.agentID).filter { placements[$0] != nil })
+        guard !put.isEmpty else { return }
+        let unresolved = put.filter { placements[$0] == .released }
+        guard !unresolved.isEmpty else {
+            layoutChangedByModel = true
+            return
+        }
+        overlaps = overlaps.filter { pair, _ in !unresolved.contains(pair.first) && !unresolved.contains(pair.second) }
+        let shown = spread(standingRows(resting.filter { !unresolved.contains($0.agentID) }))
+
+        let places = resting.map { shown[$0.agentID] ?? $0 }
+        for row in rows(of: resting) where !row.agentIDs.isDisjoint(with: unresolved) {
+            let standing = places.filter { row.agentIDs.contains($0.agentID) }
+            recordOverlaps(of: unresolved, among: standing)
+            let others = circle(resting.filter { row.agentIDs.contains($0.agentID) && !unresolved.contains($0.agentID) })
+            let own = circle(standing.filter { unresolved.contains($0.agentID) }).windows.map { window in
+                var window = window
+                if others.windows.contains(where: { overlaps[WindowPair(window.agentID, $0.agentID)] != nil }) {
+                    window.offset = self.own(window.offset, among: others, shown: shown)
+                }
+                window.isFixed = true
+                return window
+            }
+            let multiplier = leastMultiplier(RowCircle(others.windows + own, eyeHeight: -rowLevel) { overlaps[$0] })
+            for window in own {
+                guard let index = index(of: window.agentID) else { continue }
+                let place = levelMiddle + window.offset / multiplier
+                guard simd_distance(place, windows[index].localPosition) > 1e-5 else { continue }
+                setPlace(index, to: place)
+                rebaseGrab([window.agentID])
+            }
+        }
+        layoutChangedByModel = true
+    }
+
+    /// Remembers how far each of `put` is over the others of its row, as they stand. One that is not keeps
+    /// its distance, if that is less than the smallest gap, until one of the two grows.
+    private func recordOverlaps(of put: Set<String>, among standing: [SpatialChatWindow]) {
+        let row = circle(standing)
+        let reaches = row.reaches(times: 1, nearest: 0, scales: row.windows.map { edgeScale($0.agentID) })
+        for i in row.windows.indices {
+            for j in row.windows.indices where j > i {
+                let pair = WindowPair(row.windows[i].agentID, row.windows[j].agentID)
+                guard put.contains(pair.first) || put.contains(pair.second) else { continue }
+                let turn = Double(Self.shortestAngleDelta(
+                    from: Self.horizontalAzimuth(of: row.windows[i].offset), to: Self.horizontalAzimuth(of: row.windows[j].offset)
+                ))
+                let widths = turn >= 0 ? reaches[i].right + reaches[j].left : reaches[i].left + reaches[j].right
+                let overlap = max(0, widths + RowCircle.gap - abs(turn))
+                overlaps[pair] = overlap > 0 ? Float(overlap) : nil
+            }
+        }
+    }
+
+    /// How far round each window is over another by the user's own hand, by window, to be remembered
+    /// with their places.
+    var savedOverlaps: [String: [String: Float]] {
+        windows.reduce(into: [:]) { saved, window in
+            saved[window.agentID] = overlaps.reduce(into: [:]) { others, pair in
+                if pair.key.first == window.agentID { others[pair.key.second] = pair.value }
+                if pair.key.second == window.agentID { others[pair.key.first] = pair.value }
+            }
+        }
+    }
+
+    /// Puts back what `savedOverlaps` gave, as a visit begins. Windows it knows nothing of count as put
+    /// down where they are.
+    func restoreOverlaps(_ saved: [String: [String: Float]]) {
+        for window in windows {
+            guard let others = saved[window.agentID] else { continue }
+            putDown.removeValue(forKey: window.agentID)
+            for (other, overlap) in others where saved[other] != nil { overlaps[WindowPair(window.agentID, other)] = overlap }
+        }
+        settlePutDown()
+        stepEdgeScales(deltaTime: 0)
+        updateTemporaryPlaces()
+        let eye = localEyePoint(from: latestHeadTransform)
+        for var window in windows {
+            guard let target = temporaryPlaces[window.agentID] else { continue }
+            window.localPosition = target.position
+            Self.aim(&window, at: eye)
+            drawn[window.agentID]?.snapPose(to: window)
+        }
+    }
+
+    // MARK: - Temporary Places
+
+    /// How far each peeking window peeks now.
+    var peeks: [String: WindowPeek] { temporaryPlaces.compactMapValues(\.peek) }
+
+    /// Works out where every resting window stands this frame, in one pass from the windows' own places
+    /// and the sizes they are drawn at: in its row with room beside it (`spread`), and from there as far
+    /// aside as it must peek. This is the one place that moves a window from its own place, and nothing it
+    /// does changes that place or the window's size.
+    ///
+    /// Peeks are worked out in true 3D from the eye, by one rule: what a resting window must satisfy
+    /// where it is drawn, and the smallest move around the eye that satisfies it.
     ///
     /// It must:
     /// 1. hide nothing of a window held by hand, which never moves for another;
     /// 2. be in sight: not all but hidden behind the windows before it, all together;
-    /// 3. not leave another resting window all but hidden that its own place does not.
+    /// 3. not leave another resting window all but hidden that its own place in its row does not.
     ///
     /// Windows are placed nearest the eye first, after the held ones, so a window moves for those
-    /// in front of it. One whose own place (home) satisfies all three is drawn there.
+    /// in front of it. One whose place in its row (home, here) satisfies all three is drawn there.
     ///
     /// Every choice this makes holds until it is clearly wrong, so a head that sways and a hand that
     /// trembles cannot make a window swing to and fro:
@@ -284,32 +802,64 @@ extension SpatialTurntableController {
     ///   things are still about where they were then, it only goes to a place that would have been
     ///   right there too, home included. Once no such scene is left, home is as good as before.
     /// - Two windows change places in the order only once one is clearly the nearer.
-    func updatePeeks(eye: SIMD3<Float>) {
-        let byID = Dictionary(uniqueKeysWithValues: windows.map { ($0.agentID, $0) })
+    func updateTemporaryPlaces() {
+        let eye = localEyePoint(from: latestHeadTransform)
+        let restingWindows = windows.filter { $0.activity == .resting }
+        var rows = standingRows(restingWindows)
+        var proposed: [String: SpatialChatWindow] = [:]
+        if let hold, let position = hold.openedAt, var held = window(for: hold.agentID) {
+            held.localPosition = position
+            if let placement = room(for: held, among: restingWindows, rows: rows, gap: Self.tileRowGap, acrossRows: false) {
+                // Preview the same real places a drop would save. The held panel itself still
+                // follows the hand, and every scale still comes from the current real layout.
+                let forecast = (restingWindows + [held]).map { window in
+                    var window = window
+                    window.localPosition = placement.positions[window.agentID] ?? window.localPosition
+                    return window
+                }
+                proposed = Dictionary(uniqueKeysWithValues: forecast.map { ($0.agentID, $0) })
+                rows = standingRows(forecast)
+            }
+        }
+        let inRow = spread(rows, proposed: proposed), last = temporaryPlaces
+        let byID = Dictionary(uniqueKeysWithValues: windows.map { window in
+            (window.agentID, window.activity == .resting ? inRow[window.agentID] ?? window : window)
+        })
+        let scales = Dictionary(uniqueKeysWithValues: windows.map { window in
+            (window.agentID, window.activity == .resting ? edgeScale(window.agentID) : drawnScale(window.agentID))
+        })
         updatePeekOrder(byID, eye: eye)
         let held = windows.filter { $0.activity != .resting }.map(heldFootprint)
         let places = byID.mapValues { window in
             PeekScene.Place(
                 position: window.localPosition, isHeld: window.activity != .resting,
-                size: SIMD2(Float(window.size.width), Float(window.size.height)) / WindowOcclusion.pointsPerMeter
+                size: SIMD2(Float(window.size.width), Float(window.size.height)) * scales[window.agentID]! / WindowOcclusion.pointsPerMeter
             )
         }
         let resting = peekOrder.compactMap { byID[$0] }
-        let homes = resting.map(Self.footprint(of:))
+        let homes = resting.map { Self.footprint(of: $0, scale: scales[$0.agentID]!) }
+
+        let rowMates = rows.reduce(into: [String: [String]]()) { peers, row in
+            let ids = row.circle.windows.map(\.agentID)
+            for id in ids { peers[id] = ids.filter { $0 != id } }
+        }
+        let homeFootprints = Dictionary(uniqueKeysWithValues: zip(resting.map(\.agentID), homes))
+        var placedByID: [String: WindowFootprint] = [:]
 
         var placed: [WindowFootprint] = []
-        var found: [String: WindowPeek] = [:]
+        var found: [String: TemporaryPlace] = [:]
         for (index, window) in resting.enumerated() {
             let agentID = window.agentID
             let now = PeekScene(
-                eye: eye, places: places, held: held, before: placed, after: Array(homes[(index + 1)...]), window: window
+                eye: eye, places: places, held: held, before: placed, after: Array(homes[(index + 1)...]), window: window,
+                scale: scales[agentID]!, rowMates: (rowMates[agentID] ?? []).compactMap { placedByID[$0] ?? homeFootprints[$0] }
             )
             peekScenes[agentID]?.removeAll { !$0.isAbout(now) }
-            let home = WindowPeek(way: .right, angle: 0), last = peeks[agentID]
-            let lastHolds = now.allowsStaying(at: last ?? home)
+            let home = WindowPeek(way: .right, angle: 0), lastPeek = last[agentID]?.peek
+            let lastHolds = now.allowsStaying(at: lastPeek ?? home)
             if !lastHolds { peekScenes[agentID, default: []].append(now) }
             let isHome: Bool
-            if last == nil {
+            if lastPeek == nil {
                 isHome = lastHolds
             } else if peekScenes[agentID, default: []].isEmpty {
                 // What sent it away is gone: home is as good as it was before.
@@ -317,18 +867,20 @@ extension SpatialTurntableController {
             } else {
                 isHome = canMove(to: home, in: now)
             }
-            var quad = homes[index]
+            var place = TemporaryPlace(position: window.localPosition)
             if !isHome, let peek = smallestPeek(in: now) {
-                found[agentID] = peek
                 peekMemory[agentID] = peek
-                quad = now.footprint(at: peek)
+                place.peek = peek
+                place.position = Self.aside(window, peek.way, by: peek.angle, around: eye).localPosition
             }
-            placed.append(quad)
+            let footprint = place.peek.map(now.footprint(at:)) ?? homes[index]
+            placed.append(footprint)
+            placedByID[agentID] = footprint
+            found[agentID] = place
         }
-        peeks = found
-        peekEye = eye
+        temporaryPlaces = found
         // A window back home and no longer in the way may choose its way afresh next time.
-        for agentID in peekMemory.keys where found[agentID] == nil {
+        for agentID in peekMemory.keys where found[agentID]?.peek == nil {
             let window = byID[agentID]
             if window == nil || window?.activity != .resting || drawn[agentID]?.isPoseAtRest != false {
                 peekMemory[agentID] = nil
@@ -370,10 +922,11 @@ extension SpatialTurntableController {
     private func smallestPeek(in now: PeekScene) -> WindowPeek? {
         let window = now.window, agentID = window.agentID
         let kept = peekMemory[agentID]
-        if let kept, now.allowsStaying(at: kept) {
+        if let kept, now.allowsStaying(at: kept), now.preservesRowClearance(at: kept) {
             guard canMove(to: kept, in: now) else { return kept }
             return WindowPeek(way: kept.way, angle: WindowOcclusion.lowestAngle(below: kept.angle) {
-                canMove(to: WindowPeek(way: kept.way, angle: $0), in: now)
+                let candidate = WindowPeek(way: kept.way, angle: $0)
+                return now.preservesRowClearance(at: candidate) && canMove(to: candidate, in: now)
             })
         }
 
@@ -403,133 +956,17 @@ extension SpatialTurntableController {
             return best
         }
         // Where there is no room for a whole strip, half of one is still in sight.
-        return smallest { canMove(to: $0, in: now) } ?? smallest(now.allowsStaying(at:))
+        return smallest { now.preservesRowClearance(at: $0) && canMove(to: $0, in: now) }
+            ?? smallest { now.preservesRowClearance(at: $0) && now.allowsMoving(to: $0) }
+            ?? smallest { canMove(to: $0, in: now) }
+            ?? smallest(now.allowsMoving(to:))
+            ?? smallest(now.allowsStaying(at:))
+
     }
 
-    /// The panel of a window held by hand, as it is drawn: still growing, if it is coming out of
-    /// its indicator.
+    /// The body and tabs of a window held by hand, at the scale actually drawn.
     private func heldFootprint(_ window: SpatialChatWindow) -> WindowFootprint {
         WindowFootprint(window: window, orientation: drawnOrientation(window), scale: drawnScale(window.agentID))
-    }
-
-    // MARK: - Room for a New Window
-
-    /// Makes room for each window opened since the last frame: every resting window it overlaps,
-    /// seen from the eye, turns aside around the eye toward its own side just until it is clear,
-    /// pushing on any neighbour it then overlaps; windows not in the way stay put. If the two sides
-    /// meet behind the user, the turntable grows: every resting window but the new one, which stays
-    /// where it opened, moves out from the eye in proportion, just enough for the sweep to fit.
-    /// These are real moves: homes change and are saved.
-    /// Anything still on its way somewhere is taken to be there already, and springs on there.
-    func makeRoomForOpenedWindows() {
-        guard !newlyOpenedAgentIDs.isEmpty else { return }
-        let opened = newlyOpenedAgentIDs
-        newlyOpenedAgentIDs = []
-        finishMoves(staying: opened)
-        let eye = localEyePoint(from: latestHeadTransform)
-        for agentID in windows.map(\.agentID) where opened.contains(agentID) {
-            makeRoom(for: agentID, eye: eye)
-        }
-        layoutChangedByModel = true
-    }
-
-    private func makeRoom(for agentID: String, eye: SIMD3<Float>) {
-        guard let opened = window(for: agentID), opened.activity == .resting else { return }
-        let openedFootprint = Self.footprint(of: opened)
-        let movable = windows.filter { $0.activity == .resting && $0.agentID != agentID }
-        guard movable.contains(where: { Self.overlap(Self.footprint(of: $0), openedFootprint, from: eye) }) else { return }
-
-        var scale: Float = 1
-        var turns = sweep(around: agentID, eye: eye, scale: scale)
-        if turns == nil {
-            // No room around the user: find the least outward push that leaves room.
-            var low: Float = 1
-            var high: Float = 2
-            while sweep(around: agentID, eye: eye, scale: high) == nil {
-                low = high
-                high *= 2
-                // Tiny by now and still in the way: leave the windows where they are, to peek.
-                guard high < 1024 else { return }
-            }
-            for _ in 0..<24 {
-                let middle = (low + high) / 2
-                if sweep(around: agentID, eye: eye, scale: middle) == nil { low = middle } else { high = middle }
-            }
-            scale = high
-            turns = sweep(around: agentID, eye: eye, scale: scale)
-        }
-        guard let turns else { return }
-        for index in windows.indices where windows[index].activity == .resting && windows[index].agentID != agentID {
-            let id = windows[index].agentID
-            guard turns[id] != nil || scale != 1 else { continue }
-            var moved = Self.scaled(windows[index], by: scale, about: eye)
-            if let turn = turns[id] { moved = Self.aside(moved, turn.way, by: turn.angle, around: eye) }
-            windows[index].localPosition = moved.localPosition
-            windows[index].localYaw = moved.localYaw
-            windows[index].localPitch = moved.localPitch
-            windows[index].hasCustomPlacement = true
-            savedCustomPlacements[id] = moved.localPosition
-        }
-        rebaseGrab(windows.map(\.agentID))
-    }
-
-    /// A window moved out from (or in toward) the eye in proportion, still facing the same way.
-    nonisolated static func scaled(_ window: SpatialChatWindow, by scale: Float, about eye: SIMD3<Float>) -> SpatialChatWindow {
-        guard scale != 1 else { return window }
-        var scaled = window
-        scaled.localPosition = eye + (window.localPosition - eye) * scale
-        return scaled
-    }
-
-    /// The turns that clear the opened window when the other resting windows are `scale` times as
-    /// far away, sweeping outward on each side. Only a window the opened one, or one already
-    /// pushed, overlaps is moved; windows that overlapped each other before are left to it. Nil if
-    /// the two sides meet behind the user.
-    private func sweep(around agentID: String, eye: SIMD3<Float>, scale: Float) -> [String: WindowPeek]? {
-        guard let opened = window(for: agentID) else { return nil }
-        let openedFootprint = Self.footprint(of: opened)
-        // How far round to the right of the opened window, as the eye sees it, each window is.
-        let ahead = simd_normalize(opened.localPosition - eye), right = Self.direction(.right, of: opened)
-        let others = windows.filter { $0.activity == .resting && $0.agentID != agentID }.map {
-            (window: Self.scaled($0, by: scale, about: eye),
-             aside: atan2(simd_dot($0.localPosition - eye, right), simd_dot($0.localPosition - eye, ahead)))
-        }
-        func overlapsAny(_ quad: WindowFootprint, _ quads: [WindowFootprint]) -> Bool {
-            quads.contains { Self.overlap(quad, $0, from: eye) }
-        }
-        var turns: [String: WindowPeek] = [:]
-        var sides: [(all: [WindowFootprint], pushed: [WindowFootprint])] = []
-        for side: Float in [1, -1] {
-            let list = others.filter { side > 0 ? $0.aside >= 0 : $0.aside < 0 }
-                .sorted { (abs($0.aside), $0.window.agentID) < (abs($1.aside), $1.window.agentID) }
-            var settled = [openedFootprint]
-            var pushed: [WindowFootprint] = []
-            for item in list {
-                let quad = Self.footprint(of: item.window)
-                guard overlapsAny(quad, [openedFootprint] + pushed) else {
-                    settled.append(quad)
-                    continue
-                }
-                // Its own way round that goes on to this side: near straight up, its right may be
-                // the opened window's left.
-                let onward = simd_cross(simd_cross(ahead, right), item.window.localPosition - eye)
-                let way: AsideWay = simd_dot(Self.direction(.right, of: item.window), onward) * side >= 0 ? .right : .left
-                func moved(by angle: Float) -> WindowFootprint {
-                    Self.footprint(of: Self.aside(item.window, way, by: angle, around: eye))
-                }
-                guard let angle = WindowOcclusion.smallestAngle(upTo: .pi - abs(item.aside), {
-                    !overlapsAny(moved(by: $0), settled)
-                }) else { return nil }
-                turns[item.window.agentID] = WindowPeek(way: way, angle: angle)
-                settled.append(moved(by: angle))
-                pushed.append(moved(by: angle))
-            }
-            sides.append((Array(settled.dropFirst()), pushed))
-        }
-        // A window pushed round into the other side: the two sides met.
-        if sides[0].pushed.contains(where: { overlapsAny($0, sides[1].all) })
-            || sides[1].pushed.contains(where: { overlapsAny($0, sides[0].all) }) { return nil }
-        return turns
     }
 
     // MARK: - Rows
@@ -611,8 +1048,12 @@ extension SpatialTurntableController {
 
     /// The rows of the windows on the turntable now, lowest first. One held by hand is in none until
     /// it is put down.
-    func rows(around eye: SIMD3<Float>) -> [SpatialRow] {
-        Self.rows(of: windows.filter { $0.activity == .resting }, around: eye)
+    func rows() -> [SpatialRow] {
+        rows(of: windows.filter { $0.activity == .resting })
+    }
+
+    func rows(of candidates: [SpatialChatWindow]) -> [SpatialRow] {
+        Self.rows(of: candidates, around: layoutEye)
     }
 
     /// The middle of the level rows rest at, around a user at `eye`. Pushing out and pulling in are
@@ -622,7 +1063,7 @@ extension SpatialTurntableController {
     /// The current row: the one at the level, or nearest to it.
     func currentRow(eye: SIMD3<Float>) -> SpatialRow? {
         let level = levelPoint(around: eye).y
-        return rows(around: eye).min { abs($0.height - level) < abs($1.height - level) }
+        return rows().min { abs($0.height - level) < abs($1.height - level) }
     }
 
     /// The row of the first drawn window along the head's forward ray. When the ray misses, pick
@@ -631,7 +1072,7 @@ extension SpatialTurntableController {
         let eye = localEyePoint(from: headTransform), ahead = -headTransform.columns.2
         let direction = SIMD3(ahead.x, ahead.y, ahead.z)
         // A window the fists are putting down as they close belongs to its row already.
-        let rows = Self.rows(of: windows.filter { $0.activity == .resting || $0.activity.carry?.phase == .placing }, around: eye)
+        let rows = self.rows(of: windows.filter { $0.activity == .resting || $0.activity.carry?.phase == .placing })
         let hit = windows.compactMap { window -> (agentID: String, depth: Float)? in
             guard window.activity == .resting else { return nil }
             let footprint = WindowFootprint(
@@ -693,62 +1134,171 @@ extension SpatialTurntableController {
     /// they face, keeping them in order from left to right; one behind goes to the end of the row it
     /// is nearer. One alone is straight ahead and two are side by side about the middle. More windows
     /// carry on as far round either side, and behind when those are full; if even the full circle has
-    /// no room the row moves out just until it has. The row stays at its height, at the level or not, and its windows
-    /// share that and the middle one of their distances. These are real moves: homes change and are
+    /// no room the row moves out just until it has. They are as far apart as the sizes they are drawn at
+    /// with the head facing the middle of the row need. The row stays at its height, at the level or not, and
+    /// its windows share that and the middle one of their distances. These are real moves: homes change and are
     /// saved, and the windows spring there. The gap between them shrinks first, if that keeps more of them
     /// in front or saves moving out (`tileRowGap(between:)`).
     func tileRow(headTransform: simd_float4x4) {
         finishMoves()
+        latestHeadTransform = headTransform
+        settlePutDown()
         let eye = localEyePoint(from: headTransform), ahead = Self.headForwardAzimuth(from: headTransform)
         guard let current = currentRow(eye: eye) else { return }
         stopTurning(current.agentIDs)
 
+        // From where they stand, which is not in their own places while the turntable is pulled in.
+        let shown = spread(standingRows())
         let row = windows.indices.filter { current.agentIDs.contains(windows[$0].agentID) }.map { index in
-            let offset = windows[index].localPosition - eye
+            let offset = (shown[windows[index].agentID] ?? windows[index]).localPosition - eye
             return (index: index, aside: Self.shortestAngleDelta(from: ahead, to: Self.horizontalAzimuth(of: offset)),
                     distance: hypot(offset.x, offset.z))
         }.sorted { ($0.aside, $0.index) < ($1.aside, $1.index) }
 
-        let rise = current.height - eye.y
+        let height = SpatialRow(row.map { shown[windows[$0.index].agentID] ?? windows[$0.index] }).height, rise = height - eye.y
+        let items = row.map { rowWindow(windows[$0.index]) }
+        func place(_ aside: Float, at distance: Float) -> SIMD3<Float> { Self.arcPosition(azimuth: ahead + aside, radius: distance, height: rise) }
+        /// How far round to the right of ahead each window's middle is in a row `distance` away over the
+        /// floor, and how much of the circle they need: a window's size goes by its place, and the places by
+        /// the sizes, so from full sizes on until they agree.
+        func tiled(at distance: Float) -> (asides: [Float], needed: Float) {
+            var asides: [Float] = [], needed: Float = 0, scales = [Float](repeating: 1, count: row.count)
+            for _ in 0..<60 {
+                let reaches = zip(items, scales).map { item, scale in
+                    RowCircle.reach(item.half * scale, leadingWidth: item.leadingWidth * scale, distance: distance, rise: rise)
+                }
+                let gap = Self.tileRowGap(between: reaches)
+                let width = reaches.reduce(0) { $0 + $1.left + $1.right }
+                var edge = -(width + gap * Float(row.count - 1)) / 2
+                asides = reaches.map { reach in
+                    defer { edge += reach.left + reach.right + gap }
+                    return edge + reach.left
+                }
+                needed = width + Float(row.count) * Self.tileRowSmallestGap
+                let next = asides.map {
+                    edgeScaling.scale(ofWindowAt: place(min(max($0, -.pi), .pi), at: distance), from: .zero, facing: place(0, at: distance))
+                }
+                let change = zip(next, scales).map { abs($0 - $1) }.max() ?? 0
+                scales = zip(scales, next).map { ($0 + $1) / 2 }
+                if change < 1e-5 { break }
+            }
+            return (asides, needed)
+        }
         var distance = Self.median(row.map(\.distance))
-        /// How far round to the left and the right each window reaches at its widest, `distance` from the
-        /// eye over the floor: at the corners that tilt toward the user.
-        func reaches(at distance: Float) -> [(left: Float, right: Float)] {
-            row.map { item in
-                let window = windows[item.index]
-                let half = SIMD2(Float(window.size.width), Float(window.size.height)) / WindowOcclusion.pointsPerMeter / 2
-                let beside = window.hasSettingsTabs
-                    ? Float(VisionSettingsTabStrip.gap + VisionSettingsTabStrip.width) / WindowOcclusion.pointsPerMeter : 0
-                let near = distance - half.y * abs(sin(atan2(rise, distance)))
-                return (atan2(half.x + beside, near), atan2(half.x, near))
+        if !isTurntableGrabbed { layoutEye = eye }
+        // Next to each other, none is over another any more.
+        overlaps = overlaps.filter { !current.agentIDs.contains($0.key.first) || !current.agentIDs.contains($0.key.second) }
+        for _ in 0..<12 {
+            let tile = tiled(at: distance)
+            // Preserve the order in the provisional circle until there is room to fit the whole row.
+            let fraction = min(1, 2 * .pi / tile.needed)
+            for (item, aside) in zip(row, tile.asides) {
+                windows[item.index].localPosition = eye + place(aside * fraction, at: distance)
             }
+            // Far enough that they also fit as they grow and shrink with the head turned elsewhere.
+            let more = leastMultiplier(circle(row.map { windows[$0.index] }))
+            if more < 1.0001 { break }
+            distance *= more
         }
-        func needed(at distance: Float) -> Float {
-            reaches(at: distance).reduce(0) { $0 + $1.left + $1.right + Self.tileRowSmallestGap }
-        }
-        if needed(at: distance) > 2 * .pi {
-            var near = distance, far = max(2 * distance, Self.defaultArcRadius)
-            while needed(at: far) > 2 * .pi, far < 1024 { (near, far) = (far, 2 * far) }
-            for _ in 0..<24 {
-                let middle = (near + far) / 2
-                if needed(at: middle) > 2 * .pi { near = middle } else { far = middle }
-            }
-            distance = far
-        }
-
-        let reaches = reaches(at: distance), gap = Self.tileRowGap(between: reaches)
-        let width = reaches.reduce(0) { $0 + $1.left + $1.right }
-        var edge = ahead - (width + gap * Float(row.count - 1)) / 2
-        for (item, reach) in zip(row, reaches) {
-            let position = SIMD3(eye.x, 0, eye.z) + Self.arcPosition(azimuth: edge + reach.left, radius: distance, height: current.height)
-            edge += reach.left + reach.right + gap
-            windows[item.index].localPosition = position
+        for item in row {
             Self.aim(&windows[item.index], at: eye)
             windows[item.index].hasCustomPlacement = true
-            savedCustomPlacements[windows[item.index].agentID] = position
+            savedCustomPlacements[windows[item.index].agentID] = windows[item.index].localPosition
         }
         rebaseGrab(row.map { windows[$0.index].agentID })
         layoutChangedByModel = true
+    }
+
+    // MARK: - In the Hand
+
+    /// What a hand has hold of: one spot of a window, which stays under the hand as the window moves,
+    /// turns to face the user and is drawn smaller or larger.
+    struct HandHold: Equatable, Sendable {
+        let agentID: String
+        /// The spot, in the window's own space at its full size, in meters from its middle.
+        let spot: SIMD3<Float>
+        /// Where the hand is in the room.
+        var hand: SIMD3<Float>
+        /// The corner it resizes the window by, and the size that had, in points.
+        var resizing: Resizing?
+
+        struct Resizing: Equatable, Sendable {
+            let corner: ChatResizeCorner
+            let startSize: CGSize
+        }
+    }
+
+    /// The hand takes a window by its bar, or another spot of it, at `hand` on the turntable.
+    @discardableResult
+    func beginDrag(agentID: String, at hand: SIMD3<Float>) -> Bool {
+        guard beginDrag(agentID: agentID) else { return false }
+        hold(agentID, at: hand)
+        return true
+    }
+
+    /// The hand takes a window by a bottom corner, at `hand` on the turntable, to resize it.
+    @discardableResult
+    func beginResize(agentID: String, corner: ChatResizeCorner, at hand: SIMD3<Float>) -> Bool {
+        guard beginResize(agentID: agentID), let window = window(for: agentID) else { return false }
+        hold(agentID, at: hand, resizing: .init(corner: corner, startSize: window.size))
+        return true
+    }
+
+    private func hold(_ agentID: String, at hand: SIMD3<Float>, resizing: HandHold.Resizing? = nil) {
+        guard let window = window(for: agentID) else { return }
+        handHold = HandHold(
+            agentID: agentID, spot: spot(of: window, at: hand), hand: turntableOrigin + hand, resizing: resizing
+        )
+    }
+
+    /// The hand that has hold of a window has moved to `hand` on the turntable.
+    func moveHand(to hand: SIMD3<Float>) {
+        guard hand.x.isFinite, hand.y.isFinite, hand.z.isFinite else { return }
+        handHold?.hand = turntableOrigin + hand
+        followHand()
+    }
+
+    /// Which spot of a window, as it is drawn, is at `point` on the turntable.
+    func spot(of window: SpatialChatWindow, at point: SIMD3<Float>) -> SIMD3<Float> {
+        let shown = drawnWindow(window)
+        return drawnOrientation(window).inverse.act(point - shown.localPosition) / max(drawnScale(window.agentID), 1e-3)
+    }
+
+    /// Puts a window the hand drags where its spot is under the hand, at the size it is drawn now.
+    func followHand() {
+        guard let held = handHold, held.resizing == nil, window(for: held.agentID)?.activity == .dragging else { return }
+        let middle = Self.middle(
+            holding: held.spot * drawnScale(held.agentID), at: held.hand - turntableOrigin, facing: localEyePoint(from: latestHeadTransform)
+        )
+        moveWindow(agentID: held.agentID, toLocalPosition: middle, headTransform: latestHeadTransform)
+    }
+
+    /// Where the middle of a window that faces `eye` is when its `spot`, in its own space as it is
+    /// drawn, is at `hand`. A hand nearer the eye than the spot is to the middle has the window at the eye.
+    nonisolated static func middle(holding spot: SIMD3<Float>, at hand: SIMD3<Float>, facing eye: SIMD3<Float>) -> SIMD3<Float> {
+        let toHand = hand - eye
+        // The spot as seen from the eye by a window straight ahead: no farther away than the hand is.
+        let ahead = max(simd_length_squared(toHand) - spot.x * spot.x - spot.y * spot.y, 0).squareRoot()
+        // Tilted until it is as high as the hand, then turned until it is the same way round.
+        let reach = hypot(spot.y, ahead)
+        guard reach > 1e-6 else { return eye }
+        let pitch = asin(min(max(toHand.y / reach, -1), 1)) - atan2(spot.y, ahead)
+        let tilted = simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0)).act(SIMD3(spot.x, spot.y, -ahead))
+        let yaw = atan2(toHand.x, toHand.z) - atan2(tilted.x, tilted.z)
+        let facing = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
+        return eye - facing.act(SIMD3(0, 0, spot.z + ahead))
+    }
+
+    /// The real size, in points, of the window the hand resizes: as large as it must be, about its
+    /// middle, for the corner to be under the hand at the size it is drawn now.
+    var sizeInHand: (agentID: String, size: CGSize)? {
+        guard let held = handHold, let resizing = held.resizing, let window = window(for: held.agentID),
+              window.activity == .resizing else { return nil }
+        let moved = (spot(of: window, at: held.hand - turntableOrigin) - held.spot) * WindowOcclusion.pointsPerMeter
+        return (held.agentID, CGSize(
+            width: resizing.startSize.width + CGFloat(2 * resizing.corner.outward * moved.x),
+            height: resizing.startSize.height - CGFloat(2 * moved.y)
+        ))
     }
 
     // MARK: - Springs
@@ -772,7 +1322,7 @@ extension SpatialTurntableController {
     }
 
     /// Moves every window's drawn pose a frame along its spring toward its target: where the hand
-    /// has it if held, else its home or where it peeks. Scale and opacity spring to 1, which is a
+    /// has it if held, else its temporary place. Scale and opacity spring to 1, which is a
     /// new window's pop-in.
     func stepWindowSprings(deltaTime: Float) {
         let omega = Self.windowSpringStiffness
@@ -782,8 +1332,13 @@ extension SpatialTurntableController {
             if window.activity != .resting {
                 state.snapPose(to: window)
             } else {
-                let place = peeks[window.agentID].map { Self.aside(window, $0.way, by: $0.angle, around: peekEye) } ?? window
-                let target = Self.onTheWay(to: place, from: state.position, around: peekEye)
+                let eye = localEyePoint(from: latestHeadTransform)
+                var place = window
+                if let temporary = temporaryPlaces[window.agentID], temporary.position != window.localPosition {
+                    place.localPosition = temporary.position
+                    Self.aim(&place, at: eye)
+                }
+                let target = Self.onTheWay(to: place, from: state.position, around: eye)
                 let targetAngles = SIMD2(
                     state.angles.x + Self.shortestAngleDelta(from: state.angles.x, to: target.localYaw),
                     target.localPitch
@@ -808,7 +1363,7 @@ extension SpatialTurntableController {
     /// WK27: taking hold of a window takes it from where it is drawn, which becomes where it is.
     func commitDrawnPose(at index: Int) {
         let agentID = windows[index].agentID
-        peeks[agentID] = nil
+        temporaryPlaces[agentID] = nil
         peekMemory[agentID] = nil
         guard windows[index].activity == .resting, var state = drawn[agentID] else { return }
         let moved = simd_distance(state.position, windows[index].localPosition) > 1e-6

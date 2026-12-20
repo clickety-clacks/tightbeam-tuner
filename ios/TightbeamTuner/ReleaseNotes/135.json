@@ -1,0 +1,49 @@
+{
+  "version": "1.0",
+  "build": 135,
+  "date": "December 20, 2026",
+  "items": [
+    {
+      "symbol": "arrow.down.right.and.arrow.up.left",
+      "title": "Windows shrink toward the edge of view",
+      "detail": "In Immersive, windows get smaller as they move to your side or up and down: to start with 60% at 90° to the side and 75% at 45° up or down. Settings → Window Scaling sets the amount and curve for each.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "rectangle.split.3x1",
+      "title": "Pulling in keeps windows apart",
+      "detail": "Pull the windows closer and a row makes room along itself, round your sides and behind you, instead of piling up. A row that is full all the way round comes no nearer.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "hand.draw",
+      "title": "Hold to make room",
+      "detail": "Drag a window over a row and hold it still, and the others part to open a space for it. Settings → Gestures → Hold to make room sets how long.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Turn your head along a full row and watch the sizes. Pull windows in and push them out again. Hold a window over a row, then over a full one, where the windows move farther out.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only the Immersive window layout and its Settings on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

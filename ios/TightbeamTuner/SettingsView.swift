@@ -65,6 +65,8 @@ struct SettingsView: View {
             SafeAreaSettingsSection()
         case .following:
             VisionFollowSettingsSection()
+        case .windowScaling:
+            VisionEdgeScalingSection()
         }
     }
 #else
@@ -82,11 +84,7 @@ struct SettingsView: View {
     /// A list of settings, with the buttons that close Settings.
     private func page(_ title: String, @ViewBuilder sections: () -> some View) -> some View {
         NavigationStack {
-            Form {
-                Group { sections() }
-                    .listRowBackground(Color.nordicSurface)
-            }
-            .nordicListStyle()
+            settingsForm(sections())
             .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -120,6 +118,32 @@ struct SettingsView: View {
             .onAppear(perform: startDraft)
 #endif
         }
+    }
+
+    @ViewBuilder
+    private func settingsForm<Sections: View>(_ sections: Sections) -> some View {
+#if DEBUG && os(visionOS)
+        if let slider = ProcessInfo.processInfo.environment["TUNER_UITEST_SETTINGS_SLIDER"] {
+            ScrollViewReader { proxy in
+                form(sections).task {
+                    await Task.yield()
+                    proxy.scrollTo(slider, anchor: .top)
+                }
+            }
+        } else {
+            form(sections)
+        }
+#else
+        form(sections)
+#endif
+    }
+
+    private func form<Sections: View>(_ sections: Sections) -> some View {
+        Form {
+            Group { sections }
+                .listRowBackground(Color.nordicSurface)
+        }
+        .nordicListStyle()
     }
 
     private func startDraft() {

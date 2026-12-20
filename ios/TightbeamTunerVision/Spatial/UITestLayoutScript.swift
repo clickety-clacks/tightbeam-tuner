@@ -103,6 +103,7 @@ struct UITestLayoutScript {
         let pageAt: SIMD3<Float>
         let neighbour: String
         let home: SIMD3<Float>
+        let drawnBefore: SIMD3<Float>
         /// Where it was drawn while the page rested over it.
         var peekedAt: SIMD3<Float>?
         /// How much of it showed there, in peek strips.
@@ -110,9 +111,9 @@ struct UITestLayoutScript {
         var movedAtRest: Float = 0
         /// How far it moved from there as the page went on.
         var movedOn: Float = 0
-        /// How far its own place, and where it is drawn, were from `home` once the page had gone.
+        /// How far its own and drawn places changed once the page had gone.
         var homeMoved: Float = 0
-        var leftFromHome: Float = 0
+        var leftFromStart: Float = 0
     }
 
     private var time: Float = 0
@@ -126,7 +127,12 @@ struct UITestLayoutScript {
 
     @MainActor
     private func quad(_ id: String, in turntable: SpatialTurntableController) -> WindowQuad? {
-        turntable.window(for: id).map { SpatialTurntableController.quad(of: turntable.drawnWindow($0)) }
+        turntable.window(for: id).map { window in
+            var drawn = turntable.drawnWindow(window)
+            let scale = CGFloat(turntable.drawnScale(id))
+            drawn.size = CGSize(width: drawn.size.width * scale, height: drawn.size.height * scale)
+            return SpatialTurntableController.quad(of: drawn)
+        }
     }
 
     /// Notes what the neighbour does while the page is over it.
@@ -152,7 +158,7 @@ struct UITestLayoutScript {
     private mutating func endPass(turntable: SpatialTurntableController) {
         guard var ended = pass, let window = turntable.window(for: ended.neighbour) else { return }
         ended.homeMoved = simd_distance(window.localPosition, ended.home)
-        ended.leftFromHome = simd_distance(turntable.drawnWindow(window).localPosition, ended.home)
+        ended.leftFromStart = simd_distance(turntable.drawnWindow(window).localPosition, ended.drawnBefore)
         passes.append(ended)
         pass = nil
     }
@@ -162,9 +168,10 @@ struct UITestLayoutScript {
         address?.path = Self.report
         address?.queryItems = zip(["near", "far"], passes).flatMap { name, pass in
             [
-                "peeked": simd_distance(pass.peekedAt ?? pass.home, pass.home), "stripsShown": pass.stripsShown,
+                "peeked": simd_distance(pass.peekedAt ?? pass.drawnBefore, pass.drawnBefore), "stripsShown": pass.stripsShown,
                 "movedAtRest": pass.movedAtRest, "movedOn": pass.movedOn,
-                "homeMoved": pass.homeMoved, "leftFromHome": pass.leftFromHome,
+                "homeMoved": pass.homeMoved, "leftFromStart": pass.leftFromStart,
+                "drawnFromHomeAtStart": simd_distance(pass.drawnBefore, pass.home),
             ].map { URLQueryItem(name: "\(name).\($0.key)", value: "\($0.value)") }
         }
         address?.queryItems?.append(URLQueryItem(name: "lift.hands", value: "\(Self.highLift)"))
@@ -194,13 +201,14 @@ struct UITestLayoutScript {
                 guard let nearest = turntable.windows.filter({ $0.agentID != opened }).min(by: {
                     simd_distance($0.localPosition, window.localPosition) < simd_distance($1.localPosition, window.localPosition)
                 }) else { return }
-                pass = Pass(pageAt: window.localPosition, neighbour: nearest.agentID, home: nearest.localPosition)
+                pass = Pass(pageAt: window.localPosition, neighbour: nearest.agentID, home: nearest.localPosition,
+                            drawnBefore: turntable.drawnWindow(nearest).localPosition)
                 turntable.beginDrag(agentID: opened)
             }
             guard let pass else { return }
             let eye = turntable.localEyePoint(from: head)
             watchNeighbour(isResting: isResting, turntable: turntable, eye: eye)
-            let from = pass.pageAt - eye, to = pass.home - eye
+            let from = pass.pageAt - eye, to = pass.drawnBefore - eye
             let over = simd_quatf(from: simd_normalize(from), to: simd_normalize(to))
             let turn = simd_quatf(angle: over.angle * share, axis: over.axis)
             // Nearer than the neighbour, the window hides all of it.

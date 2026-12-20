@@ -27,6 +27,18 @@ struct PeekScene: Sendable {
     var after: [WindowFootprint]
     /// The window itself, in its own place.
     var window: SpatialChatWindow
+    var scale: Float = 1
+    var rowMates: [WindowFootprint] = []
+
+    /// A peek should preserve any clearance its standing place had within its row.
+    func preservesRowClearance(at peek: WindowPeek) -> Bool {
+        let home = SpatialTurntableController.footprint(of: window, scale: scale)
+        let moved = footprint(at: peek)
+        return rowMates.allSatisfy {
+            SpatialTurntableController.overlap(home, $0, from: eye)
+                || !SpatialTurntableController.overlap(moved, $0, from: eye)
+        }
+    }
 
     /// Whether everything is about where it is in `other`, and the same windows are held.
     func isAbout(_ other: PeekScene) -> Bool {
@@ -41,7 +53,7 @@ struct PeekScene: Sendable {
     /// The window's footprint, drawn at `peek`.
     func footprint(at peek: WindowPeek) -> WindowFootprint {
         SpatialTurntableController.footprint(
-            of: SpatialTurntableController.aside(window, peek.way, by: peek.angle, around: eye)
+            of: SpatialTurntableController.aside(window, peek.way, by: peek.angle, around: eye), scale: scale
         )
     }
 
@@ -76,7 +88,7 @@ struct PeekScene: Sendable {
             if hides(window.panel, past: rest.flatMap(\.quads)) { return false }
         }
         // One after this in order still makes its own move if this window's own place hides it.
-        let home = SpatialTurntableController.footprint(of: window)
+        let home = SpatialTurntableController.footprint(of: window, scale: scale)
         return !after.contains { hides($0.panel, past: others.flatMap(\.quads), without: home.quads) }
     }
 
