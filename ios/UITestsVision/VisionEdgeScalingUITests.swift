@@ -168,7 +168,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
     /// Opens Immersive with chats left at these angles, right and up, in degrees, from an eye at `height`.
     private func launch(
         _ chats: [SIMD2<Double>], height: Double, distance: Double = 1.55,
-        sidewaysAmount: String = "0.4", sidewaysCurve: String = "0.5", environment: [String: String]
+        sidewaysAmount: String = "0.4", sidewaysCurve: String = "0.5", editingCurves: Bool = false,
+        environment: [String: String]
     ) {
         app?.terminate()
         space.reset()
@@ -187,10 +188,11 @@ final class VisionEdgeScalingUITests: XCTestCase {
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: chats.indices.dropFirst().map { "Edge Agent \($0 + 1)" })
         app.launchArguments += ["-immersiveChatLayout.v1", layout, "-immersiveBrowserLayout.v1", "{}", "-immersiveWindowOverlaps.v1", "{}"]
         // Set the same falloff for each run, independent of what another test left in Settings.
-        for (setting, value) in [
-            ("sidewaysAmount", sidewaysAmount), ("sidewaysCurve", sidewaysCurve), ("upDownAmount", "0.25"), ("upDownCurve", "0.5"),
-            ("depth", "0"), ("deadZone", "10"),
-        ] {
+        let strengths = [("sidewaysAmount", sidewaysAmount), ("upDownAmount", "0.25"),
+                         ("depth", editingCurves ? "0.25" : "0"), ("deadZone", "10")]
+        // The editor test must be able to write the curve values through AppStorage.
+        let curves = editingCurves ? [] : [("sidewaysCurve", sidewaysCurve), ("upDownCurve", "0.5"), ("depthCurve", "0.5")]
+        for (setting, value) in strengths + curves {
             app.launchArguments += ["-immersiveEdgeScaling.\(setting)", value]
         }
         app.launchArguments += ["-immersiveRows.hold", "4"]
@@ -207,6 +209,51 @@ final class VisionEdgeScalingUITests: XCTestCase {
         launch([.zero], height: 1.4, environment: [:])
         wait("a window", for: 60) { !self.space.seen.isEmpty }
         return try XCTUnwrap(space.seen.last).eye.y
+    }
+
+    func testCurveEditsChangeTheOpenImmersiveWindows() throws {
+        launch([[55, 0], [-8, 28]], height: try eyeHeight(), editingCurves: true, environment: [:])
+        func press(_ label: String) {
+            wait(label, for: 20) { self.space.shows(label) }
+            space.press(label)
+            wait("\(label) to be pressed", for: 20) { self.space.isPressed }
+        }
+        press("Menu")
+        press("Settings…")
+        press("Window Scaling tab")
+        // Opening Settings can move panels it covers. Measure the real positions after it opens.
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+
+        let side = key(0), up = key(1)
+        func radius(_ scene: Seen, _ key: String) -> Double {
+            scene.windows[key].map { simd_distance($0.drawnAt, scene.eye) } ?? 0
+        }
+        let original = try XCTUnwrap(space.seen.last)
+        let sideScale = try XCTUnwrap(original.windows[side]).scale
+        let upScale = try XCTUnwrap(original.windows[up]).scale
+
+        press("Earlier Sideways curve")
+        wait("the sideways panel to shrink", for: 10) {
+            self.space.seen.last?.windows[side].map { $0.scale < sideScale - 0.02 } ?? false
+        }
+        press("Earlier Up and down curve")
+        wait("the upper panel to shrink", for: 10) {
+            self.space.seen.last?.windows[up].map { $0.scale < upScale - 0.01 } ?? false
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        let resized = try XCTUnwrap(space.seen.last)
+        XCTAssertEqual(radius(resized, side), radius(original, side), accuracy: 0.01)
+
+        press("Earlier Depth curve")
+        wait("the sideways panel to move farther out", for: 10) {
+            self.space.seen.last.map { radius($0, side) > radius(resized, side) + 0.025 } ?? false
+        }
+        let moved = try XCTUnwrap(space.seen.last)
+        for id in [side, up] {
+            XCTAssertEqual(moved.windows[id]?.place, original.windows[id]?.place)
+            XCTAssertEqual(moved.windows[id]?.size, Self.ownSize)
+            XCTAssertEqual(try XCTUnwrap(moved.windows[id]).scale, try XCTUnwrap(resized.windows[id]).scale, accuracy: 0.002)
+        }
     }
 
     func testWindowsScaleAsTheHeadTurnsPastThem() throws {
