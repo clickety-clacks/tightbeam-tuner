@@ -60,7 +60,7 @@ struct UITestLayoutScript {
     /// How far the fists raise the turntable, in meters, and when they start up and have held
     /// still at the top for long enough that the turntable's spring is at rest there.
     private static let highLift: Float = 0.25
-    private static let liftTimes = (start: Float(25.5), top: Float(27.1))
+    private static let liftTimes = (start: Float(23.5), top: Float(25.1))
 
     static func act(at time: Float) -> Act {
         func ramp(_ from: Float, _ to: Float, _ time: Float) -> Float { PeripheralIndicatorLayout.smoothstep((time - from) / (to - from)) }
@@ -79,11 +79,11 @@ struct UITestLayoutScript {
         case ..<11: return fists(turn: 0.5 * ramp(8.5, 10, time), lift: 0, spread: 1)
         case ..<12.5: return .nothing
         case ..<21: return dragging(time - 12.5)
-        case ..<25: return .letGo
-        case ..<29: return fists(turn: 0, lift: highLift * ramp(25.5, 26.5, time) - 0.2 * ramp(27.2, 28.2, time), spread: exp(1.2 * max(time - 28.5, 0)))
-        case ..<32.5: return .nothing
-        case ..<41: return dragging(time - 32.5)
-        case ..<45: return .letGo
+        case ..<23: return .letGo
+        case ..<27: return fists(turn: 0, lift: highLift * ramp(23.5, 24.5, time) - 0.2 * ramp(25.2, 26.2, time), spread: exp(1.2 * max(time - 26.5, 0)))
+        case ..<30.5: return .nothing
+        case ..<39: return dragging(time - 30.5)
+        case ..<41: return .letGo
         default: return .report
         }
     }
@@ -103,6 +103,7 @@ struct UITestLayoutScript {
         let pageAt: SIMD3<Float>
         let neighbour: String
         let home: SIMD3<Float>
+        let drawnBefore: SIMD3<Float>
         /// Where it was drawn while the page rested over it.
         var peekedAt: SIMD3<Float>?
         /// How much of it showed there, in peek strips.
@@ -110,9 +111,9 @@ struct UITestLayoutScript {
         var movedAtRest: Float = 0
         /// How far it moved from there as the page went on.
         var movedOn: Float = 0
-        /// How far its own place, and where it is drawn, were from `home` once the page had gone.
+        /// How far its own and drawn places changed once the page had gone.
         var homeMoved: Float = 0
-        var leftFromHome: Float = 0
+        var leftFromStart: Float = 0
     }
 
     private var time: Float = 0
@@ -157,7 +158,7 @@ struct UITestLayoutScript {
     private mutating func endPass(turntable: SpatialTurntableController) {
         guard var ended = pass, let window = turntable.window(for: ended.neighbour) else { return }
         ended.homeMoved = simd_distance(window.localPosition, ended.home)
-        ended.leftFromHome = simd_distance(turntable.drawnWindow(window).localPosition, ended.home)
+        ended.leftFromStart = simd_distance(turntable.drawnWindow(window).localPosition, ended.drawnBefore)
         passes.append(ended)
         pass = nil
     }
@@ -167,9 +168,10 @@ struct UITestLayoutScript {
         address?.path = Self.report
         address?.queryItems = zip(["near", "far"], passes).flatMap { name, pass in
             [
-                "peeked": simd_distance(pass.peekedAt ?? pass.home, pass.home), "stripsShown": pass.stripsShown,
+                "peeked": simd_distance(pass.peekedAt ?? pass.drawnBefore, pass.drawnBefore), "stripsShown": pass.stripsShown,
                 "movedAtRest": pass.movedAtRest, "movedOn": pass.movedOn,
-                "homeMoved": pass.homeMoved, "leftFromHome": pass.leftFromHome,
+                "homeMoved": pass.homeMoved, "leftFromStart": pass.leftFromStart,
+                "drawnFromHomeAtStart": simd_distance(pass.drawnBefore, pass.home),
             ].map { URLQueryItem(name: "\(name).\($0.key)", value: "\($0.value)") }
         }
         address?.queryItems?.append(URLQueryItem(name: "lift.hands", value: "\(Self.highLift)"))
@@ -199,13 +201,14 @@ struct UITestLayoutScript {
                 guard let nearest = turntable.windows.filter({ $0.agentID != opened }).min(by: {
                     simd_distance($0.localPosition, window.localPosition) < simd_distance($1.localPosition, window.localPosition)
                 }) else { return }
-                pass = Pass(pageAt: window.localPosition, neighbour: nearest.agentID, home: nearest.localPosition)
+                pass = Pass(pageAt: window.localPosition, neighbour: nearest.agentID, home: nearest.localPosition,
+                            drawnBefore: turntable.drawnWindow(nearest).localPosition)
                 turntable.beginDrag(agentID: opened)
             }
             guard let pass else { return }
             let eye = turntable.localEyePoint(from: head)
             watchNeighbour(isResting: isResting, turntable: turntable, eye: eye)
-            let from = pass.pageAt - eye, to = pass.home - eye
+            let from = pass.pageAt - eye, to = pass.drawnBefore - eye
             let over = simd_quatf(from: simd_normalize(from), to: simd_normalize(to))
             let turn = simd_quatf(angle: over.angle * share, axis: over.axis)
             // Nearer than the neighbour, the window hides all of it.
@@ -220,7 +223,7 @@ struct UITestLayoutScript {
         case .fists(let left, let right):
             Self.close(left, right, tracking: tracking)
             guard let opened, let height = turntable.window(for: opened)?.localPosition.y else { return }
-            if time > 25, time < Self.liftTimes.start { heightBeforeLift = height }
+            if time > 23, time < Self.liftTimes.start { heightBeforeLift = height }
             if time >= Self.liftTimes.top, rise == nil, let heightBeforeLift { rise = height - heightBeforeLift }
         }
     }

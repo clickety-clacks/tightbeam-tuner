@@ -169,19 +169,20 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
         immersive.tap()
 
-        // The script takes 45 seconds.
+        // The script takes 41 seconds.
         await fulfillment(of: [reported], timeout: 120)
         for drag in ["near", "far"] {
             func value(_ name: String) throws -> Double { try XCTUnwrap(report["\(drag).\(name)"], "\(drag) \(name)") }
             let peeked = try value("peeked"), shown = try value("stripsShown"), movedOn = try value("movedOn")
-            let movedAtRest = try value("movedAtRest"), homeMoved = try value("homeMoved"), left = try value("leftFromHome")
-            print("The neighbour, \(drag): peeked \(peeked) m out, \(shown) strips in sight, moved \(movedAtRest) m at rest, \(movedOn) m as the page went on, ended \(left) m from home")
+            let movedAtRest = try value("movedAtRest"), homeMoved = try value("homeMoved"), left = try value("leftFromStart")
+            let startingOffset = try value("drawnFromHomeAtStart")
+            print("The neighbour, \(drag): started \(startingOffset) m from home, peeked \(peeked) m out, \(shown) strips in sight, moved \(movedAtRest) m at rest, \(movedOn) m as the page went on, ended \(left) m from its starting place")
             XCTAssertGreaterThan(peeked, 0.05, "V1, V2: the covered neighbour did not peek out, \(drag)")
             XCTAssertGreaterThan(shown, 0.5, "V1: the covered neighbour is all but hidden, \(drag)")
             XCTAssertLessThan(movedAtRest, 0.005, "L2: the neighbour did not rest while the page did, \(drag)")
             XCTAssertGreaterThan(movedOn, 0.05, "V1, V2: the neighbour did not move on with the page, \(drag)")
             XCTAssertLessThan(homeMoved, 0.001, "V3: the neighbour's own place changed, \(drag)")
-            XCTAssertLessThan(left, 0.001, "V3: the neighbour did not spring back home, \(drag)")
+            XCTAssertLessThan(left, 0.001, "V3: the neighbour did not spring back to where it stood, \(drag)")
         }
         let hands = try XCTUnwrap(report["lift.hands"]), windows = try XCTUnwrap(report["lift.windows"])
         print("The fists went \(hands) m up and the windows \(windows) m")
