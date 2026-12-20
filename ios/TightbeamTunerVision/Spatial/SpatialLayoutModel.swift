@@ -210,9 +210,11 @@ extension SpatialTurntableController {
     }
 
     private func atDrawnDepth(_ window: SpatialChatWindow) -> SpatialChatWindow {
-        let factor = viewEffects(window.agentID).y
-        guard factor != 1 else { return window }
+        let depth = viewEffects(window.agentID).y
+        guard depth != 1 else { return window }
         let eye = localEyePoint(from: latestHeadTransform)
+        // The carry begins and ends at the indicator's pose.
+        let factor = 1 + (depth - 1) * (window.activity.carry?.morph.progress ?? 1)
         var shown = window
         shown.localPosition = Self.pushed(window.localPosition, by: factor, about: eye)
         return shown
@@ -1339,12 +1341,14 @@ extension SpatialTurntableController {
         return eye - facing.act(SIMD3(0, 0, spot.z + ahead))
     }
 
-    /// The real size, in points, of the window the hand resizes: as large as it must be, about its
-    /// middle, for the corner to be under the hand at the size it is drawn now.
+    /// The real size, in points, from the hand's travel in the panel plane at its drawn scale.
+    /// Depth after pickup changes the display, so it does not count as hand travel.
     var sizeInHand: (agentID: String, size: CGSize)? {
         guard let held = handHold, let resizing = held.resizing, let window = window(for: held.agentID),
               window.activity == .resizing else { return nil }
-        let moved = (spot(of: window, at: held.hand - turntableOrigin) - held.spot) * WindowOcclusion.pointsPerMeter
+        let hand = held.hand - turntableOrigin - held.depthAtPickup
+        let point = Self.orientation(of: window).inverse.act(hand - window.localPosition) / max(drawnScale(window.agentID), 1e-3)
+        let moved = (point - held.spot) * WindowOcclusion.pointsPerMeter
         return (held.agentID, CGSize(
             width: resizing.startSize.width + CGFloat(2 * resizing.corner.outward * moved.x),
             height: resizing.startSize.height - CGFloat(2 * moved.y)

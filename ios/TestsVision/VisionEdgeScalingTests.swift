@@ -216,6 +216,7 @@ final class VisionEdgeScalingTests: XCTestCase {
         controller.endHandMoves()
         settle(controller, head: head())
 
+        (controller.edgeScaling.sideways.amount, controller.edgeScaling.upDown.amount) = (0, 0)
         controller.edgeScaling.depth = 0.25
         settle(controller, head: head())
         let corner = try drawn(SIMD3(Float(real.size.width), -Float(real.size.height), 0) / 2 / WindowOcclusion.pointsPerMeter,
@@ -223,7 +224,7 @@ final class VisionEdgeScalingTests: XCTestCase {
         let beforeResize = try XCTUnwrap(controller.window(for: "front"))
         XCTAssertTrue(controller.beginResize(agentID: "front", corner: .bottomTrailing, at: corner))
         controller.edgeScaling.depth = 0
-        settle(controller, head: head())
+        settle(controller, head: head(at: eye + SIMD3(0.1, -0.09, 0.07)))
         let size = try XCTUnwrap(controller.sizeInHand).size
         XCTAssertEqual(size.width, real.size.width, accuracy: 0.01)
         XCTAssertEqual(size.height, real.size.height, accuracy: 0.01)
