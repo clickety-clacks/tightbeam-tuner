@@ -27,7 +27,7 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
         case .general: "gearshape"
         case .sounds: "speaker.wave.2"
         case .gestures: "hand.draw"
-        case .following: "head.profile.arrow.forward.and.visionpro"
+        case .following: "figure.walk.motion"
         }
     }
 }
@@ -53,12 +53,20 @@ struct VisionSettingsTabStrip: View {
         return count * iconSize + (count - 1) * spacing + padding * 2
     }()
     private static let iconSize: CGFloat = 44
-    private static let spacing: CGFloat = 8
+    private static let spacing: CGFloat = 12
     private static let padding: CGFloat = 12
     /// How long a look lasts before the names show, as with the system's tab bar, and how long they
     /// stay after it.
     private static let openDelay = 0.25
     private static let closeDelay = 0.2
+    /// Shows the names all the time, for a picture of them from the simulator, where nobody looks.
+    private static let staysOpen: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["TUNER_UITEST_SETTINGS_TAB_NAMES"] != nil
+        #else
+        false
+        #endif
+    }()
 
     var body: some View {
         VStack(spacing: Self.spacing) {
@@ -71,10 +79,11 @@ struct VisionSettingsTabStrip: View {
             effect.animation(Self.animation(isActive)) {
                 $0.clipShape(
                     RoundedRectangle(cornerRadius: Self.width / 2, style: .continuous)
-                        .size(width: isActive ? Self.openWidth : Self.width, height: Self.height)
+                        .size(width: isActive || Self.staysOpen ? Self.openWidth : Self.width, height: Self.height)
                 )
             }
         }
+        .contentShape([.interaction, .hoverEffect], LeadingArea(width: Self.width))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Settings tabs")
     }
@@ -84,13 +93,14 @@ struct VisionSettingsTabStrip: View {
         return Button { selection = tab } label: {
             HStack(spacing: 8) {
                 Image(systemName: tab.systemImage)
-                    .font(.system(size: 19, weight: .medium))
+                    .symbolVariant(.fill)
+                    .font(.system(size: 21, weight: .medium))
                     .frame(width: Self.iconSize, height: Self.iconSize)
                 Text(tab.title)
                     .font(.system(size: 17, weight: .medium))
                     .lineLimit(1)
                     .hoverEffect(in: HoverEffectGroup(look)) { effect, isActive, _ in
-                        effect.animation(Self.animation(isActive)) { $0.opacity(isActive ? 1 : 0) }
+                        effect.animation(Self.animation(isActive)) { $0.opacity(isActive || Self.staysOpen ? 1 : 0) }
                     }
                 Spacer(minLength: 0)
             }
@@ -105,11 +115,11 @@ struct VisionSettingsTabStrip: View {
                 }
                 .hoverEffect(in: HoverEffectGroup(look)) { effect, isActive, _ in
                     effect.animation(Self.animation(isActive)) {
-                        $0.clipShape(Capsule().size(width: isActive ? openWidth : Self.iconSize, height: Self.iconSize))
+                        $0.clipShape(Capsule().size(width: isActive || Self.staysOpen ? openWidth : Self.iconSize, height: Self.iconSize))
                     }
                 }
             }
-            .contentShape([.interaction, .hoverEffect], IconArea(width: Self.iconSize))
+            .contentShape([.interaction, .hoverEffect], LeadingArea(width: Self.iconSize))
         }
         .buttonStyle(StillButtonStyle())
         .accessibilityLabel(tab.title)
@@ -121,8 +131,8 @@ struct VisionSettingsTabStrip: View {
         .easeOut(duration: 0.2).delay(isActive ? openDelay : closeDelay)
     }
 
-    /// A button's icon, at its leading end.
-    private struct IconArea: Shape {
+    /// The part that can be looked at and pinched, where the icons are.
+    private struct LeadingArea: Shape {
         let width: CGFloat
         func path(in rect: CGRect) -> Path { Path(CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height)) }
     }

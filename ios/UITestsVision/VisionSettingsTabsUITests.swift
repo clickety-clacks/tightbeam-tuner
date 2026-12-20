@@ -18,7 +18,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
 
     /// Every tab, with what reads out in it.
     private static let tabs: [(name: String, holds: [String])] = [
-        ("General", ["Theme", "Version", "Release Notes"]),
+        ("General", ["System", "Version", "Release Notes"]),
         ("Sounds", ["Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out"]),
         ("Gestures", ["Turntable, following the fists"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
@@ -74,13 +74,14 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         server?.stop()
     }
 
-    private func launch(agents: [String] = [], floating: Bool = false) {
+    private func launch(agents: [String] = [], floating: Bool = false, showingNames: Bool = false) {
         app?.terminate()
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchEnvironment["TUNER_UITEST_WINDOW_REPORT"] = server.url("/windows").absoluteString
         app.launchEnvironment["TUNER_UITEST_WINDOW_REPORT_EVERY"] = "0.03"
+        if showingNames { app.launchEnvironment["TUNER_UITEST_SETTINGS_TAB_NAMES"] = "1" }
         if floating { app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1" }
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: agents)
         app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
@@ -157,6 +158,13 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         _ = controls.next(press: "Exit Immersive")
         openSettingsOutside()
         XCTAssertTrue(element("Arm list").waitForExistence(timeout: 10), "Settings did not open on the tab last used in Immersive")
+
+        // For a picture of the names, which show on a look.
+        launch(floating: true, showingNames: true)
+        enterImmersive()
+        try openSettingsInImmersive()
+        try press("Sounds tab")
+        shot("immersive names")
     }
 
     func testTheStripStaysWithTheWindow() throws {
@@ -252,7 +260,8 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 30))
         settings.tap()
-        XCTAssertTrue(tab("General").waitForExistence(timeout: 10), "Settings has no tabs")
+        if !tab("General").waitForExistence(timeout: 10) { print(app.debugDescription) }
+        XCTAssertTrue(tab("General").exists, "Settings has no tabs")
     }
 
     private func tab(_ name: String) -> XCUIElement { settingsTab(name, in: app) }
