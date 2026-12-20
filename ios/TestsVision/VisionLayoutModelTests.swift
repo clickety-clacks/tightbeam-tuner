@@ -1016,8 +1016,9 @@ final class VisionLayoutModelTests: XCTestCase {
     func testTileRowPutsTheWindowsAtEyeLevelNextToEachOtherInFront() throws {
         var generator = Seeded(state: 7)
         func random(_ range: ClosedRange<Float>) -> Float { Float.random(in: range, using: &generator) }
-        for count in [1, 2, 3, 6, 11, 18] {
-            let name = "\(count) windows"
+        var squeezed = 0
+        for (count, radii) in [1, 2, 3, 4, 5, 6, 7, 8, 11, 18].flatMap({ [($0, Float(1.2)...1.8), ($0, 2...4)] }) {
+            let name = "\(count) windows \(radii) m away"
             let ids = (0..<count).map { "w\($0)" } + ["high", "low"]
             let controller = workspace(ids, head: self.head())
             let head = self.head(SIMD3(random(-1...1), random(1.1...1.7), random(-1...1)), yaw: random(-3...3))
@@ -1032,7 +1033,7 @@ final class VisionLayoutModelTests: XCTestCase {
                 controller.setSize(CGSize(width: CGFloat(random(400...1400)), height: CGFloat(random(400...1000))), for: id)
                 controller.moveWindow(
                     agentID: id,
-                    toLocalPosition: eye + SpatialTurntableController.arcPosition(azimuth: random(-3.1...3.1), radius: random(1.2...3), height: rise),
+                    toLocalPosition: eye + SpatialTurntableController.arcPosition(azimuth: random(-3.1...3.1), radius: random(radii), height: rise),
                     headTransform: head
                 )
             }
@@ -1072,24 +1073,56 @@ final class VisionLayoutModelTests: XCTestCase {
                 XCTAssertEqual(window.localPosition.y, height, accuracy: 0.001, name)
                 XCTAssertGreaterThan(simd_dot(quad.normal, simd_normalize(eye - quad.center)), 0.9999, "\(name): L5")
             }
+            let smallest = SpatialTurntableController.tileRowSmallestGap, full = SpatialTurntableController.tileRowGap
+            let width = edges.reduce(0) { $0 + $1.right - $1.left }
+            let gap = count > 1 ? edges[1].left - edges[0].right : full
             for (window, next) in zip(edges, edges.dropFirst()) {
-                XCTAssertEqual(next.left - window.right, SpatialTurntableController.tileRowGap, accuracy: 0.001, name)
+                XCTAssertEqual(next.left - window.right, gap, accuracy: 0.001, name)
             }
             XCTAssertEqual(edges[0].left, -edges[count - 1].right, accuracy: 0.001, "\(name): not centered ahead")
-            let span = edges[count - 1].right - edges[0].left + SpatialTurntableController.tileRowGap
-            XCTAssertLessThan(span, 2 * .pi + 0.001, name)
             let middleDistance = (distances.sorted()[(count - 1) / 2] + distances.sorted()[count / 2]) / 2
-            if span < 2 * .pi - 0.01 {
-                XCTAssertEqual(distance, middleDistance, accuracy: 0.001, name)
+            if distance > middleDistance + 0.001 {
+                XCTAssertEqual(width + gap * Float(count), 2 * .pi, accuracy: 0.001, "\(name): moved out with room left")
+                XCTAssertEqual(gap, smallest, accuracy: 0.001, "\(name): moved out before the gap shrank")
             } else {
-                XCTAssertGreaterThan(distance, middleDistance, name)
+                XCTAssertEqual(distance, middleDistance, accuracy: 0.001, name)
             }
+            // The widest gap that has the most in front, of every one it could be.
+            func inFront(_ gap: Float, slack: Float) -> Int {
+                var edge = -(width + gap * Float(count - 1)) / 2
+                return edges.count { window in
+                    defer { edge += window.right - window.left + gap }
+                    return edge > -SpatialTurntableController.tileRowFront - slack
+                        && edge + window.right - window.left < SpatialTurntableController.tileRowFront + slack
+                }
+            }
+            let possible = stride(from: smallest, through: full, by: 0.0005).filter { width + $0 * Float(count) <= 2 * .pi }
+            XCTAssertGreaterThanOrEqual(inFront(gap, slack: 0.001), possible.map { inFront($0, slack: 0) }.max() ?? 0, "\(name): more fit in front")
+            for wider in possible where wider > gap + 0.002 {
+                XCTAssertLessThan(inFront(wider, slack: -0.001), inFront(gap, slack: 0.001), "\(name): squeezed for nothing")
+            }
+            squeezed += gap > smallest + 0.002 && gap < full - 0.002 ? 1 : 0
 
             // Once more changes nothing.
             controller.tileRow(headTransform: head)
             for window in tiled {
                 XCTAssertLessThan(simd_distance(try home(controller, window.agentID).localPosition, window.localPosition), 0.001, name)
             }
+        }
+        XCTAssertGreaterThan(squeezed, 2, "Too few rows were squeezed part of the way")
+    }
+
+    /// The gap in rows of like windows: full, squeezed as far as brings two more in front, full where no
+    /// squeezing would, and what the full circle leaves.
+    func testTileRowSqueezesOnlyToKeepMoreWindowsInFront() {
+        func gap(_ count: Int, _ width: Float) -> Float {
+            SpatialTurntableController.tileRowGap(between: Array(repeating: width / 2 * .pi / 180, count: count)) * 180 / .pi
+        }
+        for (count, width, expected) in [
+            (1, 120, 5), (2, 30, 5), (3, 20, 5), (4, 18, 5), (4, 20, 10.0 / 3), (6, 20, 10.0 / 3), (4, 21, 5), (5, 20, 5),
+            (5, 15.5, 3.125), (15, 20, 4), (17, 20, 2.5), (20, 20, 2.5),
+        ] as [(Int, Float, Float)] {
+            XCTAssertEqual(gap(count, width), expected, accuracy: 0.001, "\(count) windows \(width)° wide")
         }
     }
 }
