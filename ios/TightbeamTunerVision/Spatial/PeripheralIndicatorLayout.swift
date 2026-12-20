@@ -49,8 +49,9 @@ struct CoveringPanel: Equatable, Sendable {
 /// One open window, chat or browser, by its key, as the indicator layout needs to see it.
 struct PeripheralWindowInput: Equatable, Sendable {
     let agentID: String
+    /// The panel's own size and drawn place, used for the indicator's visibility and heading.
     let panel: SpatialPanel
-    /// What can cover a flag when the visible flame extends beyond the window's layout bounds.
+    /// The drawn surface that can cover a flag, including the flame where it extends beyond the window.
     var coveringPanel: SpatialPanel? = nil
     /// The separate Settings tab strip when it can cover a flag.
     var tabStrip: SpatialPanel? = nil
@@ -625,7 +626,7 @@ struct ImmersiveIndicatorModel: Sendable {
     /// where its window really is from where it stands itself, at the edge of view or round a fist.
     func pointDirection(of agentID: String) -> SIMD2<Float>? {
         guard let item = items[agentID], let head = follower.transform else { return nil }
-        let place = HeadSpace.point(at: item.drawnAngles, distance: 1)
+        let place = HeadSpace.point(at: item.angles, distance: 1)
         let seen = HeadSpace.levelOrientationFacingHead(from: place, in: head).inverse.act(item.heading)
         let direction = SIMD2(seen.x, seen.y)
         return simd_length(direction) > 1e-4 ? simd_normalize(direction) : nil

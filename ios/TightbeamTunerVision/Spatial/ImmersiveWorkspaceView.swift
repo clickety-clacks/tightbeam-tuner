@@ -723,13 +723,13 @@ struct ImmersiveWorkspaceView: View {
             let tabBounds = window.hasSettingsTabs ? VisionSettingsTabStrip.spatialBounds(windowWidth: size.width) : nil
             let restingOrientation = chatWindowOrientation(window)
             let restingScale = current.activity.carry == nil
-                ? turntableController.edgeScale(window.agentID) : turntableController.edgeScale(at: window.localPosition)
+                ? turntableController.drawnScale(window.agentID) : turntableController.edgeScale(at: window.localPosition)
             windows.append(PeripheralWindowInput(
                 agentID: window.agentID,
-                panel: panel(at: window.localPosition, restingOrientation, lower: extents.lower, upper: extents.upper, scale: restingScale),
-                coveringPanel: isChat ? panel(
+                panel: panel(at: window.localPosition, restingOrientation, lower: extents.lower, upper: extents.upper),
+                coveringPanel: panel(
                     at: window.localPosition, restingOrientation, lower: covering.lower, upper: covering.upper, scale: restingScale
-                ) : nil,
+                ),
                 tabStrip: tabBounds.map {
                     panel(at: window.localPosition, restingOrientation, lower: $0.lower, upper: $0.upper,
                           scale: restingScale, front: ChatWindowControlLayout.frontOffset)
