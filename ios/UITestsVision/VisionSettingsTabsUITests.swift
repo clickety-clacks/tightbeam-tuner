@@ -121,7 +121,9 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
                 scrollTo(element(label), named: label)
             }
             if name == "General" {
-                for label in ["Thickness", "Glow", "Softness"] { scrollTo(element(label), named: label) }
+                for label in ["Immersive curve", "Thickness", "Glow", "Softness"] {
+                    XCTAssertFalse(element(label).exists, "Unexpected demo setting: \(label)")
+                }
             }
         }
         app.buttons["Cancel"].tap()
