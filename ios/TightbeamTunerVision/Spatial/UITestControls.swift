@@ -69,6 +69,7 @@ final class UITestControls {
         var list: [String] = []
         /// The state of each scene in sight, by name, as its agent would get it.
         var scenes: [String: String] = [:]
+        var sceneRoomHandles: [String] = []
         var sceneRoomPoses: [String: [Float]] = [:]
         var sceneScales: [String: [Float]] = [:]
     }
@@ -99,9 +100,11 @@ final class UITestControls {
         report.scenes = Dictionary(
             (Self.playground?.scenes ?? []).filter(\.isShown).map { ($0.name, $0.state.json) }, uniquingKeysWith: { $1 }
         )
+        report.sceneRoomHandles = (Self.playground?.scenes ?? [])
+            .filter { $0.root.isEnabled && $0.roomHandle.isEnabled }.map(\.name)
         report.sceneRoomPoses = Dictionary(
             (Self.playground?.scenes ?? []).compactMap { scene in
-                guard scene.root.isEnabled, scene.roomHandle.isEnabled else { return nil }
+                guard scene.root.isEnabled else { return nil }
                 let position = scene.root.position
                 let rotation = scene.root.orientation.vector
                 return (scene.name, [position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w])

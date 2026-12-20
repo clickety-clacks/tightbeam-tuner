@@ -22,7 +22,7 @@ export async function load(source) {
   class Catch extends React.Component { state = {}; static getDerivedStateFromError(e) { return { e } } componentDidCatch(e) { error = e } render() { return this.state.e ? null : this.props.children } }
   let store
   Fiber.flushSync(() => { store = root.render(React.createElement(Catch, null, React.createElement(Scene))) })
-  const s = { get error() { return error }, get scene() { return store.getState().scene }, get hasFrames() { return store.getState().internal.subscribers.length > 0 }, reset: m.exports.reset === true, flush(f) { Fiber.flushSync(f) }, frame(t) { Fiber.advance(t) } }
+  const s = { get error() { return error }, get scene() { return store.getState().scene }, get hasFrames() { return store.getState().internal.subscribers.length > 0 }, reset: m.exports.reset === true, draggable: m.exports.draggable === true, flush(f) { Fiber.flushSync(f) }, frame(t) { Fiber.advance(t) } }
   return s
 }
 export { THREE }
