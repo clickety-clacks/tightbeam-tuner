@@ -79,8 +79,9 @@ private enum WindowResponse: Equatable {
     /// The handle marks where the curve reaches half of the effect. For Depth that is
     /// halfway between the closest distance and neutral, on the front half of the plot.
     func handleAngle(for shape: Float, deadZone: Float) -> Float {
-        let half = WindowResponsePower.halfEffectInput(curve: self == .depth ? 0.5 - shape : shape)
-        let fraction = self == .depth ? acos(half) / (.pi / 2) : half
+        let fraction = self == .depth
+            ? acos(WindowDepthResponse.halfEffectInput(curve: shape)) / (.pi / 2)
+            : WindowResponsePower.halfEffectInput(curve: shape)
         return deadZone + (handleEndAngle - deadZone) * fraction
     }
 
@@ -88,9 +89,9 @@ private enum WindowResponse: Equatable {
         let first = handleAngle(for: shape.range.lowerBound, deadZone: deadZone)
         let last = handleAngle(for: shape.range.upperBound, deadZone: deadZone)
         let fraction = (min(max(angle, first), last) - deadZone) / (handleEndAngle - deadZone)
-        let input = self == .depth ? cos(fraction * .pi / 2) : fraction
-        let curve = WindowResponsePower.curve(halfEffectInput: input)
-        let value = self == .depth ? 0.5 - curve : curve
+        let value = self == .depth
+            ? WindowDepthResponse.curve(halfEffectInput: cos(fraction * .pi / 2))
+            : WindowResponsePower.curve(halfEffectInput: fraction)
         return Double(min(max(value, shape.range.lowerBound), shape.range.upperBound))
     }
 
