@@ -1161,6 +1161,11 @@ extension SpatialTurntableController {
 
     // MARK: - Gap Closers
 
+    struct GapMove: Equatable {
+        let agentID: String
+        let padding: Float
+    }
+
     struct GapCloser: Equatable {
         let pair: WindowPair
         let gap: RowCircle.Gap
@@ -1170,7 +1175,7 @@ extension SpatialTurntableController {
         let typical: Float
         /// Windows following the gap, through the near edge of the open sector.
         /// An empty list leaves a marker visible without committing a full-row redistribution.
-        let moving: [String]
+        let moving: [GapMove]
     }
 
     func gapClosers() -> [GapCloser] {
@@ -1195,9 +1200,12 @@ extension SpatialTurntableController {
                 let gap = gaps[index]
                 guard index != padding.openSector, gap.width > padding.typical + RowCircle.gapMarkerMargin else { return nil }
                 let next = (index + 1) % gaps.count
-                let moving: [String] = padding.openSector.map { open in
+                let moving: [GapMove] = padding.openSector.map { open in
                     let count = (open - index + gaps.count) % gaps.count
-                    return (0..<count).map { order.windows[(next + $0) % gaps.count].agentID }
+                    return (0..<count).map { offset in
+                        GapMove(agentID: order.windows[(next + offset) % gaps.count].agentID,
+                                padding: offset == 0 ? padding.typical : gaps[(index + offset) % gaps.count].width)
+                    }
                 } ?? []
                 return GapCloser(
                     pair: WindowPair(order.windows[index].agentID, order.windows[next].agentID),
@@ -1213,17 +1221,45 @@ extension SpatialTurntableController {
     func closeGap(_ pair: WindowPair) -> Bool {
         guard !isTurntableManipulated, let closer = gapClosers().first(where: { $0.pair == pair }),
               !closer.moving.isEmpty else { return false }
-        let removed = closer.gap.width - closer.typical
-        // Rotate the saved anchors, not the drawn (scaled, sprung or peeking) centers. An equal
-        // turn preserves interior spacing of the moved run and puts the difference in the sector.
         let center = levelMiddle
-        let positions = closer.moving.compactMap { id -> (String, SIMD3<Float>)? in
-            guard let window = window(for: id) else { return nil }
-            let offset = window.localPosition - center
-            return (id, center + Self.arcPosition(azimuth: Self.horizontalAzimuth(of: offset) - removed,
-                                                  radius: hypot(offset.x, offset.z), height: offset.y))
+        let eye = localEyePoint(from: latestHeadTransform)
+        func edges(_ footprint: WindowFootprint) -> (left: Float, right: Float) {
+            let middle = Self.horizontalAzimuth(of: footprint.panel.center - center)
+            let turns = footprint.quads.flatMap(\.corners).map {
+                Self.shortestAngleDelta(from: middle, to: Self.horizontalAzimuth(of: $0 - center))
+            }
+            return (middle + turns.min()!, middle + turns.max()!)
         }
-        makePermanent(Dictionary(uniqueKeysWithValues: positions))
+        func preview(_ window: SpatialChatWindow, at position: SIMD3<Float>) -> (left: Float, right: Float) {
+            let view = effects(at: position)
+            var shown = window
+            shown.localPosition = Self.pushed(position, by: view.y, about: eye)
+            Self.aim(&shown, at: eye)
+            return edges(Self.footprint(of: shown, scale: view.x))
+        }
+        var previousEdge = closer.gap.start
+        var positions: [String: SIMD3<Float>] = [:]
+        for move in closer.moving {
+            guard let window = window(for: move.agentID) else { continue }
+            let offset = window.localPosition - center
+            let radius = hypot(offset.x, offset.z)
+            var angle = Self.horizontalAzimuth(of: offset)
+            func position() -> SIMD3<Float> { center + Self.arcPosition(azimuth: angle, radius: radius, height: offset.y) }
+            let shown = edges(heldFootprint(window)), own = preview(window, at: window.localPosition)
+            // Keep any temporary offset out of the saved anchor. Use the displayed edge as the
+            // starting point, then follow how the existing size and depth effects change as it turns.
+            let left = Self.shortestAngleDelta(from: own.left, to: shown.left)
+            let right = Self.shortestAngleDelta(from: own.right, to: shown.right)
+            let target = previousEdge + move.padding
+            for _ in 0..<12 {
+                let error = Self.shortestAngleDelta(from: preview(window, at: position()).left + left, to: target)
+                angle += error
+                if abs(error) < 1e-4 { break }
+            }
+            positions[move.agentID] = position()
+            previousEdge = preview(window, at: position()).right + right
+        }
+        makePermanent(positions)
         return true
     }
 
