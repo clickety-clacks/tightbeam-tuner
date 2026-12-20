@@ -414,10 +414,14 @@ extension SpatialTurntableController {
         return fit.multiplier
     }
 
-    func standingRows(_ windows: [SpatialChatWindow]) -> [StandingRow] {
+    func standingRows(_ windows: [SpatialChatWindow], carrying priorRows: [StandingRow] = []) -> [StandingRow] {
         let nearest = Self.headClearance / exp(pullGive)
+        let carried = Dictionary(uniqueKeysWithValues: priorRows.map {
+            (Set($0.circle.windows.map(\.agentID)), $0.multiplier)
+        })
         return circles(windows).map { circle in
-            let multiplier = standingFit(circle, nearest: nearest) ?? leastMultiplier(circle, nearest: nearest)
+            let multiplier = carried[Set(circle.windows.map(\.agentID))]
+                ?? standingFit(circle, nearest: nearest) ?? leastMultiplier(circle, nearest: nearest)
             return StandingRow(circle: circle, multiplier: multiplier, nearest: nearest)
         }
     }
@@ -1433,8 +1437,8 @@ extension SpatialTurntableController {
                 if distance > 0 { state.position = eye + offset * (radius / distance) }
                 // The position spring follows the direction. Its radial component would
                 // otherwise keep pushing on a chord we are already correcting above.
-                if targetRadius > 0 {
-                    let direction = (target.localPosition - eye) / targetRadius
+                if distance > 0 {
+                    let direction = offset / distance
                     state.velocity -= direction * simd_dot(state.velocity, direction)
                 }
                 LayoutSpring.step(&state.angles, &state.angularVelocity, toward: targetAngles, omega: omega, deltaTime: deltaTime)

@@ -865,7 +865,7 @@ final class SpatialTurntableController {
         let limit = nearestPull()
         guard limit > 1 + 1e-5 else { return }
         let middle = levelMiddle
-        moveContents { middle + ($0.localPosition - middle) * limit }
+        moveContents(carryingRowFits: false) { middle + ($0.localPosition - middle) * limit }
     }
 
     /// The row the fists turn, the same one until they let go. If everything was still being put down
@@ -915,6 +915,7 @@ final class SpatialTurntableController {
         // Turn about the vertical line through the head, and carry the whole turntable along
         // with the head as it moves: the turntable is about the user, wherever they go.
         let turnBefore = grabSpring.motion.x
+        let pullBefore = grabSpring.motion.y
         grabSpring.targetHeadOffset = Self.floorPoint(below: latestHeadTransform) - SIMD3(start.head.x, 0, start.head.z)
         grabSpring.step(deltaTime: deltaTime, stiffness: max(grabSpringStiffness, 0))
         turntableOrigin = start.origin + grabSpring.headOffset
@@ -926,7 +927,7 @@ final class SpatialTurntableController {
         // Measured from the grab, so pulling the windows in to the user and pushing them out again
         // restores their proportions.
         let center = start.center
-        moveContents { window in
+        moveContents(carryingRowFits: grabSpring.motion.y == pullBefore) { window in
             start.windowPositions[window.agentID].map {
                 let turned = Self.turned($0, by: start.turned[window.agentID] ?? 0, about: center)
                 return Self.pushed(turned, by: exp(grabSpring.motion.y), about: center) + SIMD3(0, grabSpring.motion.z, 0)
@@ -950,16 +951,19 @@ final class SpatialTurntableController {
 
     /// Carries the rendered pose with an already-smooth turntable movement, keeping any
     /// displacement and velocity of the window's own spring.
-    private func moveContents(_ place: (SpatialChatWindow) -> SIMD3<Float>?) {
+    private func moveContents(carryingRowFits: Bool = true, _ place: (SpatialChatWindow) -> SIMD3<Float>?) {
         let moves = windows.indices.compactMap { index -> (Int, SIMD3<Float>)? in
             let window = windows[index]
             guard movesWithTurntable(window), let position = place(window), position != window.localPosition else { return nil }
             return (index, position)
         }
         guard !moves.isEmpty else { return }
-        let before = spread(standingRows(windows.filter { $0.activity == .resting }))
+        let priorRows = standingRows()
+        let before = spread(priorRows)
         for (index, position) in moves { setPlace(index, to: position) }
-        let after = spread(standingRows(windows.filter { $0.activity == .resting }))
+        let nextRows = standingRows(windows.filter { $0.activity == .resting }, carrying: carryingRowFits ? priorRows : [])
+        rememberStandingFits(nextRows)
+        let after = spread(nextRows)
         for (agentID, target) in after where !takenByHand.contains(agentID) {
             guard let start = before[agentID], var state = drawn[agentID],
                   start.localPosition != target.localPosition else { continue }
@@ -1137,7 +1141,7 @@ final class SpatialTurntableController {
         }
         paging?.scale(by: exp(pulled))
         let middle = levelMiddle
-        moveContents { middle + ($0.localPosition - middle) * exp(pulled) }
+        moveContents(carryingRowFits: false) { middle + ($0.localPosition - middle) * exp(pulled) }
         if pushCoast < 0, pullGive == 0, measurePullGive() > 1 { pushCoast *= Self.overpullGive }
     }
 
