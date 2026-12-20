@@ -237,6 +237,7 @@ final class VisionEdgeScalingTests: XCTestCase {
         func moved(_ amount: Float) throws -> Float {
             let controller = SpatialTurntableController()
             controller.edgeScaling.sideways.amount = amount
+            controller.edgeScaling.sideways.curve = 0
             controller.arrangeAroundHead(agentIDs: ["a"], headTransform: head())
             controller.moveWindow(agentID: "a", toLocalPosition: place(17, -5), headTransform: head())
             controller.setSize(CGSize(width: 1000, height: 760), for: "a")
@@ -299,7 +300,8 @@ final class VisionEdgeScalingTests: XCTestCase {
             let controller = workspace(["held": start, "other": place(130)], head: head())
             let taken = try drawn(spot, of: "held", in: controller), size = try XCTUnwrap(controller.window(for: "held")).size
             XCTAssertTrue(controller.beginDrag(agentID: "held", at: taken))
-            var smallest: Float = 1, farthest: Float = 0
+            let startScale = controller.drawnScale("held")
+            var smallest = startScale, farthest: Float = 0
             let ways = [taken, place(85, distance: 1.3), place(70, 40), place(60, -35), place(0, 0, distance: 0.8), place(-100, 10)]
             var heads = head()
             func check(_ hand: SIMD3<Float>) throws {
@@ -318,7 +320,7 @@ final class VisionEdgeScalingTests: XCTestCase {
                     try check(hand)
                 }
             }
-            XCTAssertLessThan(smallest, 0.65, "It did not shrink as it was dragged aside")
+            XCTAssertLessThan(smallest, startScale - 0.15, "It did not shrink as it was dragged aside")
             for frame in 1...180 {
                 heads = head(turned: Float(frame), at: eye + SIMD3(0.1, 0.05, 0.1) * Float(frame) / 180)
                 controller.step(deltaTime: 1.0 / 90, headTransform: heads)

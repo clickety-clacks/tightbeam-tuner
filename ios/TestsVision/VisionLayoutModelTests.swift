@@ -263,6 +263,8 @@ final class VisionLayoutModelTests: XCTestCase {
         let head = self.head()
         let wall = (0..<8).map { "wall\($0)" }
         let controller = workspace(wall + ["behind"], head: head)
+        controller.edgeScaling.sideways.amount = 0
+        controller.edgeScaling.upDown.amount = 0
         let eye = self.eye(controller, head)
         for (index, id) in wall.enumerated() {
             let azimuth = 2 * Float.pi * Float(index) / Float(wall.count)
@@ -635,6 +637,8 @@ final class VisionLayoutModelTests: XCTestCase {
         // Enough wide windows around the user that nothing can turn aside far enough.
         let ids = (0..<9).map { "w\($0)" }
         let controller = workspace(ids, head: head)
+        controller.edgeScaling.sideways.amount = 0
+        controller.edgeScaling.upDown.amount = 0
         let eye = self.eye(controller, head)
         for (index, id) in ids.enumerated() {
             controller.setSize(CGSize(width: 1500, height: 760), for: id)

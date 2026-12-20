@@ -71,8 +71,6 @@ struct DrawnWindow: Equatable, Sendable {
 /// Where a resting window stands for now, beside its own place, which this never changes: worked out
 /// from all the windows' own places and sizes every frame (`updateTemporaryPlaces`).
 struct TemporaryPlace: Equatable, Sendable {
-    /// Where it stands in its row, with room for the windows beside it.
-    var inRow: SIMD3<Float>
     /// How far it peeks from there, if it would be out of sight.
     var peek: WindowPeek?
     /// Where that puts it.
@@ -431,11 +429,12 @@ extension SpatialTurntableController {
             var neighbours = RowCircle(row.circle.windows + [item], eyeHeight: -rowLevel) {
                 $0.contains(pinned.agentID) ? nil : overlaps[$0]
             }
-            let fits = leastMultiplier(neighbours, from: row.multiplier)
+            neighbours.pinnedGap = min(Double(gap), RowCircle.gap)
+            let fits = leastMultiplier(neighbours, from: row.multiplier, nearest: row.nearest)
             expansion = max(expansion, fits / row.multiplier)
             let reaches = neighbours.reaches(times: fits, nearest: row.nearest, scales: neighbours.windows.map { edgeScale($0.agentID) })
             let spare = (2 * .pi - neighbours.needed(reaches)) / 2
-            neighbours.pinnedGap = min(Double(gap), RowCircle.gap + max(spare, 0))
+            neighbours.pinnedGap = min(Double(gap), neighbours.pinnedGap + max(spare, 0))
             adjusted.append(StandingRow(circle: neighbours, multiplier: fits, nearest: row.nearest))
         }
         guard !adjusted.isEmpty else { return nil }
@@ -489,7 +488,6 @@ extension SpatialTurntableController {
             setPlace(index, to: middle + offset)
             moved.append(agentID)
         }
-        placesJump = true
         rebaseGrab(moved)
         layoutChangedByModel = true
     }
@@ -570,7 +568,6 @@ extension SpatialTurntableController {
         guard !put.isEmpty else { return }
         overlaps = overlaps.filter { pair, _ in !put.contains(pair.first) && !put.contains(pair.second) }
         let shown = spread(standingRows(resting.filter { !put.contains($0.agentID) }))
-        placesJump = true
 
         let places = resting.map { shown[$0.agentID] ?? $0 }
         for row in rows(of: resting) where !row.agentIDs.isDisjoint(with: put) {
@@ -631,6 +628,16 @@ extension SpatialTurntableController {
             guard let others = saved[window.agentID] else { continue }
             putDown.remove(window.agentID)
             for (other, overlap) in others where saved[other] != nil { overlaps[WindowPair(window.agentID, other)] = overlap }
+        }
+        settlePutDown()
+        stepEdgeScales(deltaTime: 0)
+        updateTemporaryPlaces(rows: standingRows())
+        let eye = localEyePoint(from: latestHeadTransform)
+        for var window in windows {
+            guard let target = temporaryPlaces[window.agentID] else { continue }
+            window.localPosition = target.position
+            Self.aim(&window, at: eye)
+            drawn[window.agentID]?.snapPose(to: window)
         }
     }
 
@@ -707,7 +714,7 @@ extension SpatialTurntableController {
             } else {
                 isHome = canMove(to: home, in: now)
             }
-            var place = TemporaryPlace(inRow: window.localPosition, position: window.localPosition)
+            var place = TemporaryPlace(position: window.localPosition)
             if !isHome, let peek = smallestPeek(in: now) {
                 peekMemory[agentID] = peek
                 place.peek = peek
@@ -717,43 +724,12 @@ extension SpatialTurntableController {
             found[agentID] = place
         }
         temporaryPlaces = found
-        carryDrawn(with: rows, from: last)
         // A window back home and no longer in the way may choose its way afresh next time.
         for agentID in peekMemory.keys where found[agentID]?.peek == nil {
             let window = byID[agentID]
             if window == nil || window?.activity != .resting || drawn[agentID]?.isPoseAtRest != false {
                 peekMemory[agentID] = nil
             }
-        }
-    }
-
-    /// Takes each window's drawn place along as its place in its row moves: the turntable, the growing
-    /// windows beside it and a pull already move smoothly. Only a place that is suddenly elsewhere is left
-    /// for the window's own spring to bring it to.
-    private func carryDrawn(with rows: [StandingRow], from last: [String: TemporaryPlace]) {
-        let order = Set(rows.map { row -> [String] in
-            // In order round the user, from the same window wherever the row has turned to.
-            let agentIDs = row.circle.windows.map(\.agentID), first = agentIDs.indices.min { agentIDs[$0] < agentIDs[$1] } ?? 0
-            return Array(agentIDs[first...] + agentIDs[..<first])
-        })
-        defer { (rowOrder, placesJump, isArriving) = (order, false, false) }
-        let middle = levelMiddle
-        for (agentID, place) in temporaryPlaces {
-            guard var state = drawn[agentID] else { continue }
-            if isArriving, var window = window(for: agentID) {
-                window.localPosition = place.position
-                Self.aim(&window, at: localEyePoint(from: latestHeadTransform))
-                state.snapPose(to: window)
-            } else if !placesJump, order == rowOrder, let was = last[agentID]?.inRow, was != place.inRow {
-                let round = Self.shortestAngleDelta(
-                    from: Self.horizontalAzimuth(of: was - middle), to: Self.horizontalAzimuth(of: place.inRow - middle)
-                )
-                let turn = simd_quatf(angle: -round, axis: SIMD3(0, 1, 0))
-                state.position = place.inRow + turn.act(state.position - was)
-                state.velocity = turn.act(state.velocity)
-                state.angles.x -= round
-            }
-            drawn[agentID] = state
         }
     }
 
@@ -1020,22 +996,15 @@ extension SpatialTurntableController {
             return (asides, needed)
         }
         var distance = Self.median(row.map(\.distance))
-        if tiled(at: distance).needed > 2 * .pi {
-            var near = distance, far = max(2 * distance, Self.defaultArcRadius)
-            while tiled(at: far).needed > 2 * .pi, far < 1024 { (near, far) = (far, 2 * far) }
-            for _ in 0..<24 {
-                let middle = (near + far) / 2
-                if tiled(at: middle).needed > 2 * .pi { near = middle } else { far = middle }
-            }
-            distance = far
-        }
-
         if !isTurntableGrabbed { layoutEye = eye }
         // Next to each other, none is over another any more.
         overlaps = overlaps.filter { !current.agentIDs.contains($0.key.first) || !current.agentIDs.contains($0.key.second) }
         for _ in 0..<12 {
-            for (item, aside) in zip(row, tiled(at: distance).asides) {
-                windows[item.index].localPosition = eye + place(aside, at: distance)
+            let tile = tiled(at: distance)
+            // Preserve the order in the provisional circle until there is room to fit the whole row.
+            let fraction = min(1, 2 * .pi / tile.needed)
+            for (item, aside) in zip(row, tile.asides) {
+                windows[item.index].localPosition = eye + place(aside * fraction, at: distance)
             }
             // Far enough that they also fit as they grow and shrink with the head turned elsewhere.
             let more = leastMultiplier(circle(row.map { windows[$0.index] }))
@@ -1047,7 +1016,6 @@ extension SpatialTurntableController {
             windows[item.index].hasCustomPlacement = true
             savedCustomPlacements[windows[item.index].agentID] = windows[item.index].localPosition
         }
-        placesJump = true
         rebaseGrab(row.map { windows[$0.index].agentID })
         layoutChangedByModel = true
     }
