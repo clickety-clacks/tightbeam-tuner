@@ -1,3 +1,4 @@
+import RealityKit
 import SwiftUI
 
 extension View {
@@ -139,6 +140,7 @@ final class UITestControls {
             if let drag = step.drag {
                 let scene = Self.playground?.scenes.first { $0.name == drag.scene }
                 if drag.movesRoom == true, let scene, scene.root.isEnabled, scene.roomHandle.isEnabled,
+                   !scene.roomHandle.components.has(GestureComponent.self),
                    let playground = Self.playground {
                     let handle = scene.roomHandle
                     let originalPosition = scene.root.position

@@ -91,8 +91,8 @@ final class PlaygroundScene {
         // Use the installed drawing's bounds so the bar does not chase animation or authored drags.
         let bounds = drawing.root.visualBounds(relativeTo: root)
         let clearance = 2 * RoomGrab.smallestReach
-        roomHandle.position = SIMD3(bounds.center.x, bounds.min.y - clearance,
-                                    bounds.max.z + ChatWindowControlLayout.frontOffset)
+        let edge = bounds.isEmpty ? .zero : SIMD3(bounds.center.x, bounds.min.y, bounds.max.z)
+        roomHandle.position = edge + SIMD3(0, -clearance, ChatWindowControlLayout.frontOffset)
         roomHandle.isEnabled = true
     }
 
@@ -464,7 +464,9 @@ final class PlaygroundScene {
 
     #if DEBUG
     func uiTestDrag(_ name: String, by distance: SIMD3<Float>, seconds: Float) async -> Bool {
-        guard let handle = drawing.handles[name], root.isEnabled else { return false }
+        guard let handle = drawing.handles[name], root.isEnabled,
+              handle.components.has(GestureComponent.self),
+              !handle.components.has(SpatialDragTargetComponent.self) else { return false }
         await RoomGrab.shared.uiTestDrag(handle, by: distance, seconds: seconds) { [weak self] in self?.grab(name, $0) }
         return true
     }

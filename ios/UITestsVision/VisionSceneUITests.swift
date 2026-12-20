@@ -238,12 +238,12 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         chat.offer(server.url("/orrery.jsx"), source: try String(contentsOf: fixture, encoding: .utf8), name: "Orrery")
         wait("the orrery and its room handle") { $0.sceneRoomPoses["Orrery"] != nil }
         XCTAssertTrue(try places("Orrery").isEmpty)
-        try perform(controls.next(drag: .init(scene: "Orrery", thing: "", movesRoom: true, by: [-0.40, 0.15, 0.10], seconds: 0)),
+        try perform(controls.next(drag: .init(scene: "Orrery", thing: "", movesRoom: true, by: [-0.13, 0.15, 0.04], seconds: 0)),
                     "the orrery could not be dragged")
-        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        screenshot.name = "Orrery and its room handle"
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
+        // Leave the settled scene in view for a simulator capture.
+        XCTContext.runActivity(named: "Orrery ready for simulator capture") { _ in
+            RunLoop.current.run(until: Date().addingTimeInterval(4))
+        }
     }
 
     private struct TestSceneState: Decodable {
