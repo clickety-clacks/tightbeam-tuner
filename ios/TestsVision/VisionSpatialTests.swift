@@ -1073,6 +1073,33 @@ final class VisionSpatialTests: XCTestCase {
         assertNoIndicatorsOverlap(targets)
     }
 
+    @MainActor
+    func testIndicatorsKeepClearOfTheExtendedFlameOnANearerWindow() throws {
+        let size = CGSize(width: 680, height: 560)
+        var transform = head
+        transform.columns.3 = SIMD4(-0.36, -0.35, -0.78, 1)
+        let layoutBounds = ImmersiveWorkspaceView.chatPanelExtents(for: size)
+        let flameBounds = ImmersiveWorkspaceView.chatPanelExtents(
+            for: size, haloWidth: CGFloat(FlameSetting.distance.range.upperBound)
+        )
+        let layoutPanel = SpatialPanel(transform: transform, lower: layoutBounds.lower, upper: layoutBounds.upper)
+        let flamePanel = SpatialPanel(transform: transform, lower: flameBounds.lower, upper: flameBounds.upper)
+        let offscreen = window("off-left", at: -90)
+        let original = PeripheralWindowInput(agentID: "front", panel: layoutPanel)
+        let burning = PeripheralWindowInput(agentID: "front", panel: layoutPanel, coveringPanel: flamePanel)
+
+        let before = PeripheralIndicatorLayout.layout(windows: [original, offscreen], agentList: nil, headTransform: head)
+        let after = PeripheralIndicatorLayout.layout(windows: [burning, offscreen], agentList: nil, headTransform: head)
+        XCTAssertEqual(before.map(\.agentID), ["off-left"])
+        XCTAssertEqual(after.map(\.agentID), before.map(\.agentID))
+        let oldTarget = try XCTUnwrap(before.first)
+        let newTarget = try XCTUnwrap(after.first)
+        let flameRect = try XCTUnwrap(AngularRect(panel: flamePanel, headTransform: head))
+        XCTAssertGreaterThan(indicatorRect(oldTarget).overlapArea(with: flameRect), 0)
+        XCTAssertEqual(indicatorRect(newTarget).overlapArea(with: flameRect), 0, accuracy: 1e-6)
+        XCTAssertEqual(newTarget.opacity, oldTarget.opacity)
+    }
+
     func testIndicatorsStackUpAndDownTheirSideWithoutOverlapping() {
         // Six windows off to the left and four to the right, all level with the eyes.
         let windows = (0..<6).map { window("l\($0)", at: -70 - Float($0) * 15) }

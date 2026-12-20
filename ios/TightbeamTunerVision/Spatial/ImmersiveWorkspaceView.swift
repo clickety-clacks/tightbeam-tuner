@@ -227,7 +227,7 @@ struct ImmersiveWorkspaceView: View {
     private static let settingsWindowSize = CGSize(width: 720, height: 820)
     /// Smallest a chat window can be resized to, still wide enough for the message field.
     private static let minimumChatWindowSize = CGSize(width: 360, height: 420)
-    /// The room round a chat window that counts as covered by it, however far its flame reaches.
+    /// The room round a chat window used to decide whether it counts as off-screen.
     private static let chatHaloWidth: CGFloat = 76
     private static let chatCornerRadius: CGFloat = 28
     /// Attachment points in a meter.
@@ -238,9 +238,11 @@ struct ImmersiveWorkspaceView: View {
     ) / ImmersiveSpotlightHUD.pointsPerMeter
     /// What a chat window of `size` covers around its center in meters, with its halo and the
     /// window bar under it.
-    private static func chatPanelExtents(for size: CGSize) -> (lower: SIMD2<Float>, upper: SIMD2<Float>) {
+    static func chatPanelExtents(
+        for size: CGSize, haloWidth: CGFloat = chatHaloWidth
+    ) -> (lower: SIMD2<Float>, upper: SIMD2<Float>) {
         let half = SIMD2(Float(size.width), Float(size.height)) / 2 / pointsPerMeter
-        let halo = Float(chatHaloWidth) / pointsPerMeter
+        let halo = Float(haloWidth) / pointsPerMeter
         return (SIMD2(-half.x - halo, -half.y - halo - 0.025), SIMD2(half.x + halo, half.y + halo))
     }
     /// The HUD covers its field and exit button.
@@ -657,6 +659,8 @@ struct ImmersiveWorkspaceView: View {
         var windows: [PeripheralWindowInput] = []
         // What could cover a gathered indicator, where it is drawn.
         var drawn = [CoveringPanel(panel: agentList)]
+        let flameReach = CGFloat(UserDefaults.standard.object(forKey: FlameSetting.distance.key) as? Double
+            ?? FlameSetting.distance.defaultValue)
         for current in turntableController.windows {
             // A window being carried out of its indicator keeps its indicator where it was until it
             // is placed, so a cancelled carry can shrink straight back into it. Every other window
@@ -665,21 +669,34 @@ struct ImmersiveWorkspaceView: View {
             let isBrowser = BrowserWindowRequest.isWindowKey(window.agentID)
             let size = rig.chatPanelStates[window.agentID]?.size ?? (isBrowser ? Self.browserWindowSize : Self.chatWindowSize)
             let extents = Self.chatPanelExtents(for: size)
-            func panel(at position: SIMD3<Float>, _ rotation: simd_quatf, upper: SIMD2<Float>, scale: Float = 1) -> SpatialPanel {
+            let isChat = !isBrowser && window.agentID != VisionAppModel.settingsWindowKey
+            // Keep the configured band clear even as a flame catches or fades.
+            let covering = isChat ? Self.chatPanelExtents(for: size, haloWidth: flameReach) : extents
+            func panel(
+                at position: SIMD3<Float>, _ rotation: simd_quatf,
+                lower: SIMD2<Float>, upper: SIMD2<Float>, scale: Float = 1
+            ) -> SpatialPanel {
                 SpatialPanel(
                     transform: turntableController.turntableWorldTransform * Transform(rotation: rotation, translation: position).matrix,
-                    lower: extents.lower * scale,
+                    lower: lower * scale,
                     upper: upper * scale
                 )
             }
+            let restingOrientation = chatWindowOrientation(window)
             windows.append(PeripheralWindowInput(
-                agentID: window.agentID, panel: panel(at: window.localPosition, chatWindowOrientation(window), upper: extents.upper)
+                agentID: window.agentID,
+                panel: panel(at: window.localPosition, restingOrientation, lower: extents.lower, upper: extents.upper),
+                coveringPanel: isChat ? panel(
+                    at: window.localPosition, restingOrientation, lower: covering.lower, upper: covering.upper
+                ) : nil
             ))
             let titleTop = Float(size.height) / 2 / Self.pointsPerMeter + ChatWindowControlLayout.titleTop
             drawn.append(CoveringPanel(
                 panel: panel(
                     at: turntableController.drawnWindow(current).localPosition, turntableController.drawnOrientation(current),
-                    upper: SIMD2(extents.upper.x, titleTop), scale: turntableController.drawnScale(current.agentID)
+                    lower: covering.lower,
+                    upper: SIMD2(covering.upper.x, isChat ? max(covering.upper.y, titleTop) : titleTop),
+                    scale: turntableController.drawnScale(current.agentID)
                 ),
                 carriedFrom: current.activity.carry == nil ? nil : current.agentID
             ))

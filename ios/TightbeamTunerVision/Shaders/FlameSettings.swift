@@ -4,8 +4,8 @@ import SwiftUI
 /// How the flames look, each set on its own slider in Settings. All but the distance start as the
 /// flames were designed. The colors say what the agent is doing, so they are not among them.
 enum FlameSetting: String, CaseIterable, Identifiable {
-    /// How far a window's flame reaches from its edge, in points. Only the picture: nothing is
-    /// placed, covered or pinched by it. An indicator's flame keeps its own small band.
+    /// How far a window's flame reaches from its edge, in points. Indicators keep clear of this
+    /// band and their own flames keep their small band.
     case distance
     /// How fast the flames rise and drift.
     case speed

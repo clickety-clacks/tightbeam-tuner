@@ -50,6 +50,8 @@ struct CoveringPanel: Equatable, Sendable {
 struct PeripheralWindowInput: Equatable, Sendable {
     let agentID: String
     let panel: SpatialPanel
+    /// What can cover a flag when the visible flame extends beyond the window's layout bounds.
+    var coveringPanel: SpatialPanel? = nil
 }
 
 enum PeripheralEdgeSide: String, Equatable, Hashable, Sendable {
@@ -258,7 +260,7 @@ enum PeripheralIndicatorLayout {
         // Windows behind the indicators are drawn over; only what is in front hides them, worked
         // out in true 3D from the eye: each panel's shadow on the indicator (see `WindowOcclusion`).
         // A panel no nearer than the indicators anywhere can hide none of them.
-        let panels = (isGathered ? [] : windows).map(\.panel)
+        let panels = (isGathered ? [] : windows).map { $0.coveringPanel ?? $0.panel }
             .filter { $0.nearestDistance(from: headTransform) < distance }
             .map { WindowQuad($0, inHead: headTransform) }
         // The agent list is kept clear of whichever is in front.
