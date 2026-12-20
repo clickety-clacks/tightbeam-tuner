@@ -50,6 +50,7 @@ private struct RowSettingSlider: View {
                 Text(high).font(.caption).fixedSize()
             }
             .accessibilityValue(Text(String(format: "%.0f%%", position.wrappedValue * 100)))
+            .accessibilityIdentifier(setting.defaultsKey)
         }
         .pressedInUITests(as: "\(setting.title) 0%") { position.wrappedValue = 0 }
         .pressedInUITests(as: "\(setting.title) 50%") { position.wrappedValue = 0.5 }

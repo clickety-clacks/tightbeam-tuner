@@ -30,14 +30,14 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
     /// The sliders for the rows in Immersive, set from outside it.
     func testTheRowSlidersMoveAndAreRemembered() throws {
-        try checkSliders(["Row height", "Force to switch rows"], shortScrolls: true)
+        try checkSliders(["immersiveRows.height", "immersiveRows.force"])
     }
 
-    private func checkSliders(_ titles: [String], shortScrolls: Bool = false) throws {
+    private func checkSliders(_ titles: [String]) throws {
         try openSettings()
         var left: [String: String] = [:]
         for (index, title) in titles.enumerated() {
-            let slider = try slider(title, shortScrolls: shortScrolls)
+            let slider = try slider(title)
             drag(slider, to: 0.9)
             let high = try XCTUnwrap(slider.value as? String)
             // Each is left somewhere different, low on its track.
@@ -51,7 +51,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
         try openSettings()
         for title in titles {
-            XCTAssertEqual(try slider(title, shortScrolls: shortScrolls).value as? String, left[title], "\(title) was not remembered")
+            XCTAssertEqual(try slider(title).value as? String, left[title], "\(title) was not remembered")
         }
     }
 
@@ -66,25 +66,15 @@ final class VisionSoundVolumeUITests: XCTestCase {
         XCTAssertTrue(app.sliders["Master"].waitForExistence(timeout: 10), "Settings has no sound volumes")
     }
 
-    private func slider(_ title: String, shortScrolls: Bool) throws -> XCUIElement {
+    private func slider(_ title: String) throws -> XCUIElement {
         let slider = app.sliders[title]
-        for _ in 0..<(shortScrolls ? 24 : 12) {
+        for _ in 0..<12 {
             if slider.exists && slider.isHittable { return slider }
             let list = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
                 .allElementsBoundByIndex.last
-            let form = try XCTUnwrap(list, "No Settings form")
-            if shortScrolls {
-                // A full swipe can skip the Rows section. Start inside the form's content.
-                form.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.72)).press(
-                    forDuration: 0.05,
-                    thenDragTo: form.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.42)),
-                    withVelocity: .slow, thenHoldForDuration: 0.3
-                )
-            } else {
-                form.swipeUp(velocity: .slow)
-            }
+            try XCTUnwrap(list, "No Settings form").swipeUp(velocity: .slow)
         }
-        XCTAssertTrue(slider.exists && slider.isHittable, "No visible slider for \(title)")
+        XCTAssertTrue(slider.exists && slider.isHittable, "No visible slider for \(title). Settings: \(app.sliders.debugDescription)")
         return slider
     }
 
