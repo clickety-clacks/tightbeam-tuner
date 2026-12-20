@@ -82,7 +82,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         server?.stop()
     }
 
-    private func launch(agents: [String] = [], floating: Bool = false, showingNames: Bool = false) {
+    private func launch(agents: [String] = [], floating: Bool = false, showingNames: Bool = false, depth: Double? = nil) {
         app?.terminate()
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
@@ -93,6 +93,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         if floating { app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1" }
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: agents)
         app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
+        if let depth { app.launchArguments += ["-immersiveEdgeScaling.depth", String(depth)] }
         app.launch()
     }
 
@@ -202,7 +203,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             return handle
         }
 
-        openScalingSettings()
+        openScalingSettings(depth: 0.2)
         var edited: [String: String] = [:]
         for setting in settings {
             let handle = try handle(setting)
@@ -219,14 +220,14 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             add(screenshot)
         }
 
-        openScalingSettings()
+        openScalingSettings(depth: 0.2)
         for setting in settings {
             XCTAssertEqual(try handle(setting).value as? String, edited[setting], "\(setting) was not remembered")
         }
     }
 
-    private func openScalingSettings() {
-        launch()
+    private func openScalingSettings(depth: Double? = nil) {
+        launch(depth: depth)
         openSettingsOutside()
         tab("Window Scaling").tap()
     }
