@@ -551,6 +551,18 @@ final class VisionPullInTests: XCTestCase {
             let above = simd_distance(home(controller, "b1"), level) / simd_distance(before["b1"]!, level)
             XCTAssertEqual(near, above, accuracy: 0.001, "\(id) saved its temporary distance")
         }
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 2)
+        settle(controller)
+        let upperRatio = simd_distance(home(controller, "b1"), level) / simd_distance(before["b1"]!, level)
+        for id in row {
+            let ratio = simd_distance(home(controller, id), level) / simd_distance(before[id]!, level)
+            XCTAssertEqual(ratio, upperRatio, accuracy: 0.002, "\(id) pushed farther out than the other row")
+        }
+        pull(controller, from: 2, to: 1)
+        settle(controller)
+        controller.endTwoHandGrab()
+        settle(controller)
         // The other row has room yet, so the pull goes on for it alone.
         let full = away(controller, "a2"), other = away(controller, "b1")
         controller.beginTwoHandGrab(headTransform: head())
