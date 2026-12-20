@@ -63,6 +63,9 @@ final class VisionEdgeScalingTests: XCTestCase {
         for far: Float in [45, 70, -45, -80] { XCTAssertEqual(scale(0, far), 0.75, accuracy: 1e-4, "\(far) up") }
         XCTAssertEqual(scale(90, 45), 0.6 * 0.75, accuracy: 1e-4)
         XCTAssertEqual(scale(40, 30), scale(40) * scale(0, 30), accuracy: 1e-5)
+        for elevation: Float in [-89.9, 89.9] {
+            XCTAssertEqual(scale(179, elevation), scale(0, elevation), accuracy: 0.001)
+        }
         let out = stride(from: Float(10), through: 90, by: 2).map { scale($0) }
         XCTAssertTrue(zip(out, out.dropFirst()).allSatisfy { $0 > $1 }, "It does not shrink all the way out: \(out)")
     }

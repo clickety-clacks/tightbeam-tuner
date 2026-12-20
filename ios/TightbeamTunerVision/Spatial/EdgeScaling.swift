@@ -45,7 +45,11 @@ struct EdgeScaling: Equatable, Sendable {
         turned.columns.3 = SIMD4(0, 0, 0, 1)
         let seen = turned.inverse * SIMD4(middle - eye, 0)
         let angles = HeadSpace.angles(of: SIMD3(seen.x, seen.y, seen.z))
-        return sideways.scale(at: angles.x) * upDown.scale(at: angles.y)
+        // Bearing is undefined at the vertical poles. Outside the vertical falloff, blend
+        // sideways shrinkage with the length of the horizontal projection.
+        let projection = min(max(cos(angles.y) / cos(upDown.edge), 0), 1)
+        let horizontal = 1 - (1 - sideways.scale(at: angles.x)) * projection
+        return horizontal * upDown.scale(at: angles.y)
     }
 
     /// The same for a head pointing in `direction`.

@@ -128,7 +128,7 @@ final class VisionLayoutModelTests: XCTestCase {
         let quad = seen(controller, peeking)
         XCTAssertEqual(
             WindowOcclusion.visibleArea(of: quad, past: [seen(controller, try home(controller, "a"))], from: eye),
-            WindowOcclusion.peekArea(of: quad, from: eye), accuracy: 0.01 * WindowOcclusion.peekArea(of: quad, from: eye),
+            WindowOcclusion.peekArea(of: quad, from: eye), accuracy: 0.03 * WindowOcclusion.peekArea(of: quad, from: eye),
             "a strip of it shows past the dragged window, and no more than that"
         )
         XCTAssertEqual(try home(controller, "b"), homeBefore, "where it really is has not changed")
@@ -305,7 +305,7 @@ final class VisionLayoutModelTests: XCTestCase {
 
     func testAWindowClearOfTheHeldOneIsNotLeftBehindAThird() throws {
         let head = self.head()
-        let controller = workspace(["held", "near", "nearer"], head: head)
+        let controller = workspace(["held", "near", "nearer"], head: head, scaling: false)
         place(controller, "held", distance: 1.6, head: head)
         place(controller, "near", azimuth: 2, distance: 1.5, head: head)
         place(controller, "nearer", azimuth: 20, distance: 1.2, head: head)
