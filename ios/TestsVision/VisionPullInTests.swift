@@ -353,10 +353,10 @@ final class VisionPullInTests: XCTestCase {
         let controller = workspace(three), before = homes(controller, but: "held"), between = place(0, distance: 1.5), row = ["a", "held", "b", "c"]
         controller.holdTime = 4
         drag(controller, "held", to: between, hold: 3.8)
-        XCTAssertNil(controller.openSpace, "The room opened too soon")
+        XCTAssertNil(controller.hold?.openedAt, "The room opened too soon")
         XCTAssertFalse(covering(controller, row).isEmpty)
         drag(controller, "held", to: between, hold: 1.5)
-        XCTAssertNotNil(controller.openSpace, "A tremor kept the room from opening")
+        XCTAssertNotNil(controller.hold?.openedAt, "A tremor kept the room from opening")
         XCTAssertEqual(covering(controller, row), [], "There is not room for it")
         XCTAssertEqual(order(controller, row), row)
         XCTAssertEqual(homes(controller, but: "held"), before, "Own places changed before it was let go")
@@ -365,13 +365,13 @@ final class VisionPullInTests: XCTestCase {
 
         // On to somewhere else: the room closes and everything goes back.
         drag(controller, "held", to: place(0, 0.5, distance: 1.5), hold: 2)
-        XCTAssertNil(controller.openSpace)
+        XCTAssertNil(controller.hold?.openedAt)
         for (id, home) in before { XCTAssertLessThan(simd_distance(drawn(controller, id), home), 1e-3, "\(id) did not go back") }
 
         // Again, and let go a little off.
         drag(controller, "held", to: between, hold: 5.5)
-        XCTAssertNotNil(controller.openSpace)
-        let place = controller.openSpace!.place
+        XCTAssertNotNil(controller.hold?.openedAt)
+        let place = controller.hold!.openedAt!
         _ = controller.takeLayoutChange()
         drag(controller, "held", to: between + SIMD3(0.05, 0.02, 0), hold: 0)
         controller.endHandMoves()
@@ -391,7 +391,7 @@ final class VisionPullInTests: XCTestCase {
         let controller = workspace(three), before = homes(controller, but: "held")
         for target in [place(75), place(0, -1)] {
             drag(controller, "held", to: target, hold: 5.5)
-            XCTAssertNotNil(controller.openSpace)
+            XCTAssertNotNil(controller.hold?.openedAt)
             for (id, home) in before { XCTAssertLessThan(simd_distance(drawn(controller, id), home), 1e-4, "\(id) moved") }
         }
         controller.endHandMoves()
@@ -404,24 +404,24 @@ final class VisionPullInTests: XCTestCase {
     func testWhatEndsTheRoom() {
         let controller = workspace(three), before = homes(controller, but: "held"), between = place(0, distance: 1.5)
         drag(controller, "held", to: between, hold: 5, head: { self.head(turned: 25 * sin($0)) })
-        XCTAssertNotNil(controller.openSpace, "The head turning started the wait again")
+        XCTAssertNotNil(controller.hold?.openedAt, "The head turning started the wait again")
         controller.moveHand(to: between + SIMD3(0, 0.14, 0))
         controller.endHandMoves()
         settle(controller)
-        XCTAssertNil(controller.openSpace)
+        XCTAssertNil(controller.hold?.openedAt)
         XCTAssertEqual(homes(controller, but: "held"), before)
 
         controller.beginResize(agentID: "held", corner: .bottomTrailing, at: drawn(controller, "held"))
         settle(controller, seconds: 6)
-        XCTAssertNil(controller.openSpace, "Resizing opened room")
+        XCTAssertNil(controller.hold?.openedAt, "Resizing opened room")
         controller.endHandMoves()
 
         // Two fists close the room, and the turntable is theirs.
         drag(controller, "held", to: between, hold: 5)
-        XCTAssertNotNil(controller.openSpace)
+        XCTAssertNotNil(controller.hold?.openedAt)
         controller.beginTwoHandGrab(headTransform: head())
         controller.step(deltaTime: 1.0 / 90, headTransform: head())
-        XCTAssertNil(controller.openSpace)
+        XCTAssertNil(controller.hold?.openedAt)
         controller.endHandMoves()
         controller.endTwoHandGrab()
         settle(controller)
@@ -449,7 +449,7 @@ final class VisionPullInTests: XCTestCase {
         }
         let joined = ["a0", "a1", "a2", "b0", "a3", "a4", "a5"]
         drag(controller, "b0", to: between, hold: 6, watch)
-        XCTAssertNotNil(controller.openSpace)
+        XCTAssertNotNil(controller.hold?.openedAt)
         let scale = away(controller, "a2") / were["a2"]!
         print("The turntable went out to \(scale) times its size")
         XCTAssertGreaterThan(scale, 1.05)

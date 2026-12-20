@@ -210,9 +210,7 @@ final class SpatialTurntableController {
     /// What a hand has hold of, while it drags or resizes a window.
     var handHold: HandHold?
     /// The window a hand holds still, where the hand was when it began to, and for how long it has.
-    var holdStill: (agentID: String, hand: SIMD3<Float>, time: Float)?
-    /// Room opened for it.
-    var openSpace: OpenSpace?
+    var hold: DragHold?
     /// How long a window is held still before room opens for it, in seconds, read from Settings every frame.
     var holdTime: Float = ImmersiveRowSetting.hold.defaultValue
     /// True after the model itself moved homes (room for a new window), until the workspace
@@ -306,6 +304,8 @@ final class SpatialTurntableController {
 
     /// A window swinging to the front: what is left to move, and how fast that is changing.
     private struct Swing {
+        let targetID: String
+        let targetAzimuth: Float
         /// The windows of its row, which turn with it.
         var agentIDs: Set<String>
         /// The row's turn (radians about +Y) and everything's rise (meters).
@@ -463,6 +463,7 @@ final class SpatialTurntableController {
         peekOrder = []
         newlyOpenedAgentIDs = []
         handHold = nil
+        hold = nil
         setOpenWindows(agentIDs: agentIDs, headTransform: headTransform, duringVisit: false)
         putDown = Set(agentIDs)
     }
@@ -551,7 +552,8 @@ final class SpatialTurntableController {
     func endHandMoves() {
         for index in windows.indices where windows[index].activity.isHeldByHand {
             let agentID = windows[index].agentID
-            if !takeOpenSpace(agentID) { putDown.insert(agentID) }
+            takeOpenSpace(agentID)
+            putDown.insert(agentID)
             windows[index].activity = .resting
         }
         handHold = nil
@@ -649,7 +651,8 @@ final class SpatialTurntableController {
             case .carrying:
                 break
             case .placing:
-                if !takeOpenSpace(agentID) { putDown.insert(agentID) }
+                takeOpenSpace(agentID)
+                putDown.insert(agentID)
                 windows[index].activity = .resting
                 carryOutcomes.append(.placed(agentID: agentID))
             case .returning:
@@ -687,13 +690,13 @@ final class SpatialTurntableController {
         settlePull()
         layoutEye = SIMD3(0, eye.y, 0)
         placesJump = true
-        let turn = Self.shortestAngleDelta(
-            from: Self.headForwardAzimuth(from: headTransform), to: azimuthOnceFaced(target)
-        )
+        let targetAzimuth = Self.headForwardAzimuth(from: headTransform)
+        let turn = Self.shortestAngleDelta(from: targetAzimuth, to: standingAzimuth(of: target))
         // Rows already on their way somewhere else go on to this one.
         let isRising = paging != nil || (swing?.left.y ?? 0) != 0
         let rise = row == currentRow(eye: eye) && !isRising ? 0 : levelPoint(around: eye).y - row.height
         var next = Swing(
+            targetID: agentID, targetAzimuth: targetAzimuth,
             agentIDs: row.agentIDs, left: SIMD2(turn, rise),
             leftVelocity: SIMD2(0, swing?.leftVelocity.y ?? -(paging?.velocity ?? 0)),
             origin: Self.floorPoint(below: headTransform), originVelocity: swing?.originVelocity ?? .zero
@@ -900,7 +903,11 @@ final class SpatialTurntableController {
         // The rows as they will be once the push has coasted out, so that it is one of those that ends
         // at the level: pushed far enough out, a loose row parts into two.
         let pushed = max(exp(pushCoast / Self.coastDecelerationPerSecond), nearestPull())
-        let ending = rows(of: windows.filter { $0.activity == .resting }.map { Self.scaled($0, by: pushed, about: level) })
+        let ending = rows(of: windows.filter { $0.activity == .resting }.map { window in
+            var window = window
+            window.localPosition = Self.pushed(window.localPosition, by: pushed, about: level)
+            return window
+        })
         paging = RowPaging(rows: ending.map { ($0.height - level.y) / pushed }, velocity: speed.z, pull: rowPull)
     }
 
@@ -993,10 +1000,10 @@ final class SpatialTurntableController {
         faceLiveEye()
         stepCarries(deltaTime: clampedDt)
         settlePutDown()
-        makeRoomForOpenedWindows()
-        stepHold(deltaTime: clampedDt)
         stepEdgeScales(deltaTime: clampedDt)
         followHand()
+        makeRoomForOpenedWindows()
+        stepHold(deltaTime: clampedDt)
         updateTemporaryPlaces(rows: standingRows())
         stepWindowSprings(deltaTime: clampedDt)
     }
@@ -1021,6 +1028,9 @@ final class SpatialTurntableController {
     /// Springs a swing to the front on toward its end.
     private func stepSwing(deltaTime: Float) {
         guard var swing else { return }
+        if let target = window(for: swing.targetID) {
+            swing.left.x = Self.shortestAngleDelta(from: swing.targetAzimuth, to: standingAzimuth(of: target))
+        }
         let before = swing.left
         LayoutSpring.step(&swing.left, &swing.leftVelocity, toward: .zero, omega: Self.focusSpringStiffness, deltaTime: deltaTime)
         LayoutSpring.step(&turntableOrigin, &swing.originVelocity, toward: swing.origin, omega: Self.focusSpringStiffness, deltaTime: deltaTime)
