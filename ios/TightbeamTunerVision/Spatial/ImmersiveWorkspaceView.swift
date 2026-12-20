@@ -1629,9 +1629,10 @@ struct ImmersiveWorkspaceView: View {
     @discardableResult
     private func resizeChatWindow(_ agentID: String, to size: CGSize) -> Bool {
         guard let container = rig.chatPanelEntities[agentID], let state = rig.chatPanelStates[agentID] else { return false }
-        state.size = CGSize(
-            width: max(Self.minimumChatWindowSize.width, size.width), height: max(Self.minimumChatWindowSize.height, size.height)
-        )
+        var minimum = Self.minimumChatWindowSize
+        // The strip of tabs stays clear of the handles at the corners, however many tabs there are.
+        if agentID == VisionAppModel.settingsWindowKey { minimum.height = max(minimum.height, VisionSettingsTabStrip.height + 88) }
+        state.size = CGSize(width: max(minimum.width, size.width), height: max(minimum.height, size.height))
         layOutChatWindowControls(in: container, agentID: agentID, size: state.size)
         return true
     }
