@@ -50,6 +50,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             /// What the list in front reads out.
             var list: [String]
             var scenes: [String: String]
+            var sceneRoomHandles: [String]
             var sceneRoomPoses: [String: [Float]]
         }
 
