@@ -76,6 +76,7 @@ final class SceneScript: @unchecked Sendable {
     private var context: JSContext?
     private var session: JSValue?
     private var error: Failure?
+    private var pendingTimerError: Failure?
     private var timers: [Int: JSValue] = [:]
     private var nextTimer = 0
 
@@ -139,6 +140,11 @@ final class SceneScript: @unchecked Sendable {
 
     func refresh(animate: Bool, reply: @escaping Reply<Frame>) {
         queue.async { [self] in
+            if let pendingTimerError {
+                self.pendingTimerError = nil
+                deliver(reply, .failure(pendingTimerError))
+                return
+            }
             error = nil
             let elapsed = Double(DispatchTime.now().uptimeNanoseconds - loadedAt) / 1_000_000_000
             let value = session?.invokeMethod("advance", withArguments: [animate ? elapsed as Any : NSNull()])
@@ -176,7 +182,11 @@ final class SceneScript: @unchecked Sendable {
             self.timers[id] = callback
             self.queue.asyncAfter(deadline: .now() + max(milliseconds, 0) / 1000) { [weak self] in
                 guard let self, let callback = timers.removeValue(forKey: id) else { return }
+                let previous = error
+                error = nil
                 callback.call(withArguments: [])
+                if let error { pendingTimerError = error }
+                error = previous
                 if session != nil {
                     DispatchQueue.main.async { [weak self] in
                         if let self { onTimer(self) }

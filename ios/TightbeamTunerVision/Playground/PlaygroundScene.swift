@@ -12,6 +12,7 @@ final class PlaygroundScene {
         var moves: [SceneScript.Move] = []
         var changed = false
         var error: String?
+        var positions: [String: SIMD3<Double>]?
     }
 
     @ObservationIgnored private(set) var record: Record
@@ -19,7 +20,6 @@ final class PlaygroundScene {
     private(set) var error: String?
 
     @ObservationIgnored private let drawing = SceneDrawing()
-    @ObservationIgnored private var positions: [String: SIMD3<Double>] = [:]
     @ObservationIgnored private var script: SceneScript?
     @ObservationIgnored private var candidate: SceneScript?
     @ObservationIgnored private var restoring: SceneScript?
@@ -99,10 +99,8 @@ final class PlaygroundScene {
             poll = nil
             return
         }
-        if script == nil, restoring == nil, let text = record.block.content {
-            if lastText == nil { lastText = text }
-            restore(text)
-        }
+        if lastText == nil { lastText = record.block.content }
+        restoreIfNeeded()
         guard poll == nil else { return }
         poll = Task { [weak self] in
             while !Task.isCancelled {
@@ -114,7 +112,8 @@ final class PlaygroundScene {
 
     /// A saved working file can fill the room independently of a fresh fetch.
     /// A broken first response after relaunch must leave that cached picture intact.
-    private func restore(_ text: String) {
+    private func restoreIfNeeded() {
+        guard script == nil, restoring == nil, let text = record.block.content else { return }
         let cached = makeScript()
         restoring = cached
         cached.load(text, moves: record.moves) { [weak self, weak cached] result in
@@ -231,6 +230,7 @@ final class PlaygroundScene {
             case .failure(let failure):
                 candidate = nil
                 setError(failure.message)
+                restoreIfNeeded()
             case .success(let frame):
                 ready = (next, frame, base, text, preserveError)
                 swapWhenIdle()
@@ -269,6 +269,7 @@ final class PlaygroundScene {
                 case .failure(let failure):
                     candidate = nil
                     setError(failure.message)
+                    restoreIfNeeded()
                 }
             }
         }
@@ -285,7 +286,7 @@ final class PlaygroundScene {
 
     private func apply(_ frame: SceneScript.Frame) {
         usesFrames = frame.hasFrames
-        positions = frame.positions.compactMapValues { values in
+        record.positions = frame.positions.compactMapValues { values in
             guard values.count == 3 else { return nil }
             return SIMD3(values[0], values[1], values[2])
         }
@@ -333,8 +334,8 @@ final class PlaygroundScene {
                     record.changed = true
                 }
                 apply(frame)
-                if move != nil { onChange() }
                 if holds.isEmpty, waiting.isEmpty {
+                    if !gestureMoves.isEmpty { onChange() }
                     beforeGestures.removeAll()
                     gestureMoves.removeAll()
                 }
@@ -381,7 +382,11 @@ final class PlaygroundScene {
         needsRefresh = false
         setError(failure.message)
         onChange()
-        if let text = record.block.content { load(text, preserveError: true) }
+        if candidate == nil {
+            restoreIfNeeded()
+        } else {
+            swapWhenIdle()
+        }
     }
 
     private func append(_ move: SceneScript.Move) {
@@ -401,7 +406,7 @@ final class PlaygroundScene {
     @ObservationIgnored private var reportedLoading = false
 
     var state: SceneState {
-        SceneState(url: record.block.url, positions: positions,
+        SceneState(url: record.block.url, positions: record.positions ?? [:],
                    error: fetchError ?? error ?? (candidate != nil && ready == nil ? "The scene is still loading" : nil))
     }
 

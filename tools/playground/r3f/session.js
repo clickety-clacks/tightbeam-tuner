@@ -110,6 +110,14 @@ export async function openScene(source, moves, honorReset = false) {
           if (!['SphereGeometry', 'CircleGeometry', 'PlaneGeometry'].includes(geometry.type)) {
             throw new Error(`${geometry.type} is not available`)
           }
+          const parameters = geometry.parameters
+          if (geometry.type === 'CircleGeometry' && parameters.thetaLength < 2 * Math.PI) {
+            throw new Error('Partial CircleGeometry is not available')
+          }
+          if (geometry.type === 'SphereGeometry' &&
+              (parameters.phiLength < 2 * Math.PI || parameters.thetaStart !== 0 || parameters.thetaLength < Math.PI)) {
+            throw new Error('Partial SphereGeometry is not available')
+          }
           if (!material.color || material.map || material.alphaMap) {
             throw new Error(`${material.type} with this material configuration is not available`)
           }

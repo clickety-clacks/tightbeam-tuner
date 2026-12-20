@@ -157,9 +157,20 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let labeled = source
             .replacingOccurrences(of: "-0.24", with: "-0.28")
             .replacingOccurrences(of: "{ DragControls, Line }", with: "{ DragControls, Line, Billboard, Text, TextAlongCurve, Icon }")
+            .replacingOccurrences(of: "import { useState }", with: "import { useEffect, useState }")
+            .replacingOccurrences(of: "export default function Scene()", with: """
+                function Caption() {
+                    const [height, setHeight] = useState(0.17)
+                    useEffect(() => { setHeight(0.20) }, [])
+                    return <DragControls name="caption"><Billboard position={[0, height, 0]}>
+                        <Text fontSize={0.02} color="white">Three tangents</Text>
+                    </Billboard></DragControls>
+                }
+                export default function Scene()
+                """)
             .replacingOccurrences(of: "return <>", with: """
                 return <>
-                    <Billboard position={[0, 0.20, 0]}><Text fontSize={0.02} color="white">Three tangents</Text></Billboard>
+                    <Caption />
                     <TextAlongCurve curve={curve} fontSize={0.014} color="white">Bézier</TextAlongCurve>
                     <Icon name="star.fill" size={0.022} position={[0.08, 0.20, 0]} color="gold" />
                 """)
@@ -169,6 +180,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
                   let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8)) else { return false }
             return state.positions["tangent 1 in"]?.first == -0.28
                 && state.positions["tangent 2 in"] == [-0.06, 0.19, 0.14]
+                && state.positions["caption"] == [0, 0.20, 0]
         }
 
         chat.edit("export default function Scene() { throw new Error('broken edit') }")
