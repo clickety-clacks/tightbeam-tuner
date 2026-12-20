@@ -249,6 +249,8 @@ final class SpatialTurntableController {
         /// during the grab: the middle of the level rows rest at.
         let center: SIMD3<Float>
         var windowPositions: [String: SIMD3<Float>]
+        /// A window of the row the fists turn: the row the user looked at as they closed.
+        var turning: String?
         /// How far each window has turned since, with its row, in radians about +Y.
         var turned: [String: Float] = [:]
     }
@@ -770,12 +772,13 @@ final class SpatialTurntableController {
             origin: turntableOrigin,
             head: SIMD3(head.x, head.y, head.z),
             center: levelPoint(around: localEyePoint(from: headTransform)),
-            windowPositions: Dictionary(uniqueKeysWithValues: windows.map { ($0.agentID, $0.localPosition) })
+            windowPositions: Dictionary(uniqueKeysWithValues: windows.map { ($0.agentID, $0.localPosition) }),
+            turning: rowLookedAt(from: headTransform)?.agentIDs.min()
         )
     }
 
-    /// Where the fists now put the turntable, all since the grab began: the row at the level turned by
-    /// `rotation` (radians about +Y) about the user, each window's distance from the middle of that level
+    /// Where the fists now put the turntable, all since the grab began: the row the user looked at as
+    /// the fists closed turned by `rotation` (radians about +Y) about the user, each window's distance from the middle of that level
     /// scaled by `separationScale`, and everything on it raised by `lift` meters. The turntable chases that
     /// on its spring as `step` runs.
     func updateTwoHandGrab(rotation: Float, separationScale: Float, lift: Float = 0, headTransform: simd_float4x4) {
@@ -784,16 +787,29 @@ final class SpatialTurntableController {
         latestHeadTransform = headTransform
     }
 
-    /// Lets go of the turntable. The current row keeps turning, and everything pushing, at the speed the
+    /// The row the fists turn, the same one until they let go. If everything was still being put down
+    /// when they closed, it is the one the user looks at once something is.
+    private func rowTurnedByFists() -> SpatialRow? {
+        guard let start = grabStart else { return nil }
+        guard let turning = start.turning else {
+            let row = rowLookedAt(from: latestHeadTransform)
+            grabStart?.turning = row?.agentIDs.min()
+            return row
+        }
+        return rows(around: localEyePoint(from: latestHeadTransform)).first { $0.agentIDs.contains(turning) }
+    }
+
+    /// Lets go of the turntable. The row the fists turned keeps turning, and everything pushing, at the speed the
     /// spring was moving, coasting and slowing to a stop, and the rows go on by at the speed they were
     /// until one rests at the level, so it all carries on from where it was without a jump.
     func endTwoHandGrab() {
         guard isTurntableGrabbed else { return }
+        let turning = rowTurnedByFists()
         isTurntableGrabbed = false
         grabStart = nil
         let eye = localEyePoint(from: latestHeadTransform), level = levelPoint(around: eye), speed = grabSpring.velocity
         pushCoast = Self.stillMoving(speed.y)
-        if let row = currentRow(eye: eye), Self.stillMoving(speed.x) != 0 {
+        if let row = turning, Self.stillMoving(speed.x) != 0 {
             rowTurns.append(RowTurn(agentIDs: row.agentIDs, velocity: speed.x))
         }
         // The rows as they will be once the push has coasted out, so that it is one of those that ends
@@ -810,6 +826,8 @@ final class SpatialTurntableController {
 
     /// Advances the two-fist turntable's spring by `deltaTime` and puts the windows where it is.
     private func stepGrabSpring(deltaTime: Float) {
+        // The fists turn one row; the others stay as they are.
+        let turning = rowTurnedByFists()?.agentIDs ?? []
         guard var start = grabStart else { return }
         // Turn about the vertical line through the head, and carry the whole turntable along
         // with the head as it moves: the turntable is about the user, wherever they go.
@@ -818,9 +836,7 @@ final class SpatialTurntableController {
         grabSpring.step(deltaTime: deltaTime, stiffness: max(grabSpringStiffness, 0))
         turntableOrigin = start.origin + grabSpring.headOffset
 
-        // The fists turn whichever row is at the level at the moment; the others stay as they are.
         let turn = grabSpring.motion.x - turnBefore
-        let turning = currentRow(eye: localEyePoint(from: latestHeadTransform))?.agentIDs ?? []
         for agentID in turning { start.turned[agentID, default: 0] += turn }
         grabStart = start
 
