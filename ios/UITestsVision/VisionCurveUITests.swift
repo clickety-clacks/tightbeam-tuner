@@ -58,9 +58,9 @@ final class VisionCurveUITests: ImmersiveControlsTestCase {
         }
         // Two hands at once.
         let first = try tangent(0), last = try tangent(2)
-        try drag([(0, "b", [0, 0.06, 0]), (2, "a", [0, -0.04, 0.05])]) {
+        try drag([(0, "b", [0, 0.06, 0]), (2, "b", [0, -0.04, 0.05])]) {
             XCTAssertLessThan(simd_distance(try self.tangent(0).b, first.b + [0, 0.06, 0]), 0.002)
-            XCTAssertLessThan(simd_distance(try self.tangent(2).a, last.a + [0, -0.04, 0.05]), 0.002)
+            XCTAssertLessThan(simd_distance(try self.tangent(2).b, last.b + [0, -0.04, 0.05]), 0.002)
         }
 
         try press("Add Tangent")

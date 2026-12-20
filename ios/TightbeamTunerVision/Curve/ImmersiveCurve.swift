@@ -79,13 +79,14 @@ final class ImmersiveCurve {
         #endif
     }
 
-    /// Beside the first chat window, a little below eye level.
+    /// Beside the first chat window, facing the viewer.
     private static func place(head: simd_float4x4) -> Transform {
         let yaw = atan2(head.columns.2.x, head.columns.2.z)
         let facing = simd_quatf(angle: yaw, axis: [0, 1, 0])
-        let tilt = simd_quatf(angle: -10 * .pi / 180, axis: [1, 0, 0])
         let eye = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
-        return Transform(rotation: facing * tilt, translation: eye + facing.act([0.34, -0.15, -0.72]))
+        let offset = SIMD3<Float>(0.34, -0.06, -0.90)
+        let orientation = HeadSpace.levelOrientationFacingHead(from: offset, in: matrix_identity_float4x4)
+        return Transform(rotation: facing * orientation, translation: eye + facing.act(offset))
     }
 
     // MARK: - Dragging
