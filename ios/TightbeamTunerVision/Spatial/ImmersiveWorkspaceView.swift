@@ -5,9 +5,9 @@ import simd
 
 /// Active drag baseline captured at the start of a 3D drag gesture.
 private enum ActiveSpatialDrag {
-    case chatWindow(agentID: String, startLocalPosition: SIMD3<Float>, startGesturePoint: SIMD3<Float>)
-    /// The start point is in the window's own space, which stays put while the window resizes.
-    case chatResize(agentID: String, startSize: CGSize, startGesturePoint: SIMD3<Float>)
+    /// Where the hand has the window, and how large, is the layout model's (`HandHold`).
+    case chatWindow(agentID: String)
+    case chatResize(agentID: String)
     case spotlightHUD(startOffset: SIMD3<Float>, startGesturePoint: SIMD3<Float>)
 }
 
@@ -445,12 +445,14 @@ struct ImmersiveWorkspaceView: View {
         followHead(deltaTime: deltaTime)
         updatePalmPanel(deltaTime: deltaTime)
         turntableController.grabSpringStiffness = ImmersiveFollowSpring.turntable.stiffness()
+        turntableController.edgeScaling = .current()
         for window in turntableController.windows {
             if let size = rig.chatPanelStates[window.agentID]?.size { turntableController.setSize(size, for: window.agentID) }
         }
         updateIndicatorPinches()
         turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform)
         if turntableController.takeLayoutChange() { saveChatLayout() }
+        resizeToHand()
         finishCarries()
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
@@ -674,7 +676,12 @@ struct ImmersiveWorkspaceView: View {
                 )
             }
             windows.append(PeripheralWindowInput(
-                agentID: window.agentID, panel: panel(at: window.localPosition, chatWindowOrientation(window), upper: extents.upper)
+                agentID: window.agentID,
+                panel: panel(
+                    at: window.localPosition, chatWindowOrientation(window), upper: extents.upper,
+                    scale: current.activity.carry == nil
+                        ? turntableController.edgeScale(window.agentID) : turntableController.edgeScale(at: window.localPosition)
+                )
             ))
             let titleTop = Float(size.height) / 2 / Self.pointsPerMeter + ChatWindowControlLayout.titleTop
             drawn.append(CoveringPanel(
@@ -764,11 +771,13 @@ struct ImmersiveWorkspaceView: View {
         updateGatherGrabSurfaces()
         #if DEBUG
         switch rig.uiTestGatherDrag.pinch(deltaTime: deltaTime, head: head, windows: rig.chatPanelEntities) {
-        case .moved(let entity, let agentID, let start, let current):
-            dragChatWindow(
-                agentID: agentID, pinched: entity,
-                from: rig.turntableRoot.convert(position: start, from: nil), to: rig.turntableRoot.convert(position: current, from: nil)
-            )
+        case .moved(let entity, let role, let start, let current):
+            let start = rig.turntableRoot.convert(position: start, from: nil), current = rig.turntableRoot.convert(position: current, from: nil)
+            switch role {
+            case .chatWindow(let agentID): dragChatWindow(agentID: agentID, pinched: entity, from: start, to: current)
+            case .chatResize(let agentID, let corner): resizeChatWindow(agentID: agentID, corner: corner, from: start, to: current)
+            case .spotlightHUD: break
+            }
         case .ended: finishSpatialDrag()
         case nil: break
         }
@@ -885,10 +894,7 @@ struct ImmersiveWorkspaceView: View {
             places[key] = GatherBadgeClearance.Badge(
                 key: key,
                 quad: GatherBadgeClearance.Quad(position: position, orientation: orientation, size: size),
-                window: GatherBadgeClearance.Quad(
-                    position: center, orientation: window.orientation(relativeTo: nil),
-                    size: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize
-                )
+                window: GatherBadgeClearance.Quad(window, size: rig.chatPanelStates[key]?.size ?? Self.chatWindowSize)
             )
         }
         #if DEBUG
@@ -1527,7 +1533,11 @@ struct ImmersiveWorkspaceView: View {
                         to: value.convert(value.location3D, from: .local, to: rig.turntableRoot)
                     )
                 case .chatResize(let agentID, let corner):
-                    handleChatResize(agentID: agentID, corner: corner, value: value)
+                    resizeChatWindow(
+                        agentID: agentID, corner: corner,
+                        from: value.convert(value.startLocation3D, from: .local, to: rig.turntableRoot),
+                        to: value.convert(value.location3D, from: .local, to: rig.turntableRoot)
+                    )
                 case .spotlightHUD:
                     handleSpotlightHUDDrag(value: value)
                 }
@@ -1553,66 +1563,55 @@ struct ImmersiveWorkspaceView: View {
     private func dragChatWindow(
         agentID: String, pinched entity: Entity, from firstPoint: SIMD3<Float>, to currentPoint: SIMD3<Float>
     ) {
-        switch rig.activeDrag {
-        case .chatWindow(let activeID, let startPos, let startGesturePoint) where activeID == agentID:
-            // Still this drag's: nothing else moves the window while the hand has it.
-            turntableController.beginDrag(agentID: agentID)
-            let delta = currentPoint - startGesturePoint
-            turntableController.moveWindow(agentID: agentID, toLocalPosition: startPos + delta, headTransform: trackingCoordinator.headTransform)
-            applySceneTransforms()
-
-        default:
-            var startGesturePoint = firstPoint
-            if GatherGrabSurface.isSurface(entity) {
+        var isUnderWay = false
+        if case .chatWindow(agentID) = rig.activeDrag { isUnderWay = true }
+        // Nothing else moves the window while the hand has it. If it was let go meanwhile, the hand takes
+        // it again from where it has got to.
+        if !isUnderWay || turntableController.window(for: agentID)?.activity != .dragging {
+            var taken = isUnderWay ? currentPoint : firstPoint
+            if !isUnderWay, GatherGrabSurface.isSurface(entity) {
                 // Picked up where the hand has got to, so the window doesn't jump.
                 guard simd_distance(currentPoint, firstPoint) >= GatherGrabSurface.pickUpDistance else { return }
-                startGesturePoint = currentPoint
+                taken = currentPoint
             }
             // Taken from where it is drawn: a peeking window's drawn place becomes its own (V4).
-            turntableController.beginDrag(agentID: agentID)
-            guard let window = turntableController.window(for: agentID) else { return }
-            rig.activeDrag = .chatWindow(
-                agentID: agentID,
-                startLocalPosition: window.localPosition,
-                startGesturePoint: startGesturePoint
-            )
+            guard turntableController.beginDrag(agentID: agentID, at: taken) else { return }
+            rig.activeDrag = .chatWindow(agentID: agentID)
             trackingCoordinator.isDraggingIndividualWindow = true
             model.recordWindowInteraction(for: agentID)
-
-            let delta = currentPoint - startGesturePoint
-            turntableController.moveWindow(agentID: agentID, toLocalPosition: window.localPosition + delta, headTransform: trackingCoordinator.headTransform)
-            applySceneTransforms()
         }
+        turntableController.moveHand(to: currentPoint)
+        applySceneTransforms()
     }
 
     /// Resizes a window about its center, so the grabbed corner follows the hand and the chat
-    /// lays itself out again at the new size.
-    private func handleChatResize(
-        agentID: String,
-        corner: ChatResizeCorner,
-        value: EntityTargetValue<DragGesture.Value>
+    /// lays itself out again at the new size. The points are in the turntable's space.
+    private func resizeChatWindow(
+        agentID: String, corner: ChatResizeCorner, from firstPoint: SIMD3<Float>, to currentPoint: SIMD3<Float>
     ) {
-        guard let container = rig.chatPanelEntities[agentID],
-              let state = rig.chatPanelStates[agentID] else { return }
-        let currentPoint = value.convert(value.location3D, from: .local, to: container)
-
-        if case .chatResize(let activeID, _, _) = rig.activeDrag, activeID == agentID {} else {
-            rig.activeDrag = .chatResize(
-                agentID: agentID,
-                startSize: state.size,
-                startGesturePoint: value.convert(value.startLocation3D, from: .local, to: container)
-            )
-            turntableController.beginResize(agentID: agentID)
+        var isUnderWay = false
+        if case .chatResize(agentID) = rig.activeDrag { isUnderWay = true }
+        if !isUnderWay || turntableController.window(for: agentID)?.activity != .resizing {
+            guard turntableController.beginResize(agentID: agentID, corner: corner, at: isUnderWay ? currentPoint : firstPoint) else { return }
+            rig.activeDrag = .chatResize(agentID: agentID)
             trackingCoordinator.isDraggingIndividualWindow = true
             model.recordWindowInteraction(for: agentID)
         }
-        guard case .chatResize(_, let startSize, let startGesturePoint) = rig.activeDrag else { return }
-        let delta = (currentPoint - startGesturePoint) * Self.pointsPerMeter
-        state.size = CGSize(
-            width: max(Self.minimumChatWindowSize.width, startSize.width + CGFloat(2 * corner.outward * delta.x)),
-            height: max(Self.minimumChatWindowSize.height, startSize.height - CGFloat(2 * delta.y))
+        turntableController.moveHand(to: currentPoint)
+        resizeToHand()
+    }
+
+    /// Gives the window a hand resizes the size that has its corner under the hand, also while only
+    /// the head moves.
+    private func resizeToHand() {
+        guard let (agentID, size) = turntableController.sizeInHand,
+              let container = rig.chatPanelEntities[agentID], let state = rig.chatPanelStates[agentID] else { return }
+        let held = CGSize(
+            width: max(Self.minimumChatWindowSize.width, size.width), height: max(Self.minimumChatWindowSize.height, size.height)
         )
-        layOutChatWindowControls(in: container, agentID: agentID, size: state.size)
+        guard state.size != held else { return }
+        state.size = held
+        layOutChatWindowControls(in: container, agentID: agentID, size: held)
     }
 
     private func handleSpotlightHUDDrag(value: EntityTargetValue<DragGesture.Value>) {

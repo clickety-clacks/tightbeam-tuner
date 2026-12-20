@@ -188,6 +188,10 @@ final class SpatialTurntableController {
     var peekOrder: [String] = []
     /// The eye point, in turntable space, that this frame's peeks go around.
     var peekEye = SIMD3<Float>(0, SpatialTurntableController.defaultEyeHeight, 0)
+    /// How windows are drawn smaller away from the head's direction, read from Settings every frame.
+    var edgeScaling = EdgeScaling()
+    /// What a hand has hold of, while it drags or resizes a window.
+    var handHold: HandHold?
     /// True after the model itself moved homes (room for a new window), until the workspace
     /// saves the layout.
     var layoutChangedByModel = false
@@ -422,6 +426,7 @@ final class SpatialTurntableController {
         peekScenes = [:]
         peekOrder = []
         newlyOpenedAgentIDs = []
+        handHold = nil
         setOpenWindows(agentIDs: agentIDs, headTransform: headTransform, duringVisit: false)
     }
 
@@ -504,6 +509,7 @@ final class SpatialTurntableController {
     /// The hand lets go: every window held by its bar or a corner rests on the turntable again,
     /// including one whose own drag ended without telling us.
     func endHandMoves() {
+        handHold = nil
         for index in windows.indices where windows[index].activity.isHeldByHand {
             windows[index].activity = .resting
         }
@@ -885,8 +891,8 @@ final class SpatialTurntableController {
     }
 
     /// One frame of the layout model, in order: the turntable, the windows' real places, windows
-    /// carried by hand, room for windows just opened, peeks, and every window's spring toward where
-    /// those put it. Each stage reads only what the ones before it wrote; rendering reads
+    /// carried by hand, room for windows just opened, how big each window is drawn, the window in the
+    /// hand, peeks, and every window's spring toward where those put it. Each stage reads only what the ones before it wrote; rendering reads
     /// `drawnWindow`, `drawnOrientation`, `drawnScale` and the turntable.
     func step(deltaTime: Float, headTransform: simd_float4x4) {
         latestHeadTransform = headTransform
@@ -896,6 +902,8 @@ final class SpatialTurntableController {
         faceLiveEye()
         stepCarries(deltaTime: clampedDt)
         makeRoomForOpenedWindows()
+        stepEdgeScales(deltaTime: clampedDt)
+        followHand()
         updatePeeks(eye: localEyePoint(from: latestHeadTransform))
         stepWindowSprings(deltaTime: clampedDt)
     }

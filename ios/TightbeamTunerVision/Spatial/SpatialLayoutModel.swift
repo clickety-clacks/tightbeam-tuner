@@ -46,6 +46,10 @@ struct DrawnWindow: Equatable, Sendable {
     /// Scale and opacity: a window popping in starts small and clear and springs to 1 and 1.
     var appearance: SIMD2<Float> = .one
     var appearanceVelocity: SIMD2<Float> = .zero
+    /// How much smaller it is drawn away from the head's direction (`EdgeScaling`), on its own spring.
+    /// Nil until the first frame, which takes it as it is.
+    var edgeScale: Float?
+    var edgeScaleVelocity: Float = 0
 
     init(_ window: SpatialChatWindow, poppingIn: Bool = false) {
         position = window.localPosition
@@ -195,14 +199,43 @@ extension SpatialTurntableController {
     }
 
     /// How big the window is drawn: springing up as it pops in, or growing out of its indicator's
-    /// flag as it is carried.
-    func drawnScale(_ agentID: String) -> Float {
+    /// flag as it is carried, and smaller the further it is from the head's direction.
+    func drawnScale(_ agentID: String) -> Float { scale(of: agentID, atEdge: edgeScale(agentID)) }
+
+    /// How big the window is drawn where it would be `edge` times its size away from the head's
+    /// direction. One coming out of its flag is as large as that at first, wherever it is.
+    private func scale(of agentID: String, atEdge edge: Float) -> Float {
         if let window = window(for: agentID), let carry = window.activity.carry {
-            return IndicatorWindowMorph.scale(
-                carry.morph.progress, flagWidth: Float(carry.flagSize.width), windowWidth: Float(window.size.width)
+            return edge * IndicatorWindowMorph.scale(
+                carry.morph.progress, flagWidth: Float(carry.flagSize.width), windowWidth: Float(window.size.width) * edge
             )
         }
-        return max(drawn[agentID]?.appearance.x ?? 1, 0)
+        return edge * max(drawn[agentID]?.appearance.x ?? 1, 0)
+    }
+
+    /// How much smaller the window is drawn than it is, for being away from the head's direction.
+    func edgeScale(_ agentID: String) -> Float {
+        if let scale = drawn[agentID]?.edgeScale { return scale }
+        return window(for: agentID).map { edgeScale(at: drawnWindow($0).localPosition) } ?? 1
+    }
+
+    /// The same for a window that rests with its middle at `position`.
+    func edgeScale(at position: SIMD3<Float>) -> Float {
+        edgeScaling.scale(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform), head: latestHeadTransform)
+    }
+
+    /// Moves every window's scale a frame along its spring toward what it is from where the head is now
+    /// and where the window is drawn, or held.
+    func stepEdgeScales(deltaTime: Float) {
+        for window in windows {
+            var state = drawn[window.agentID] ?? DrawnWindow(window)
+            let target = edgeScale(at: drawnWindow(window).localPosition)
+            var scale = state.edgeScale ?? target
+            LayoutSpring.step(&scale, &state.edgeScaleVelocity, toward: target, omega: EdgeScaling.stiffness, deltaTime: deltaTime)
+            if abs(scale - target) < 1e-5, abs(state.edgeScaleVelocity) < 1e-4 { (scale, state.edgeScaleVelocity) = (target, 0) }
+            state.edgeScale = scale
+            drawn[window.agentID] = state
+        }
     }
 
     /// Which way the window is drawn facing, in turntable space. One coming out of its indicator
@@ -254,7 +287,8 @@ extension SpatialTurntableController {
     // MARK: - Peek
 
     /// Works out this frame's peeks, in true 3D from the eye, by one rule: what a resting window
-    /// must satisfy where it is drawn, and the smallest move around the eye that satisfies it.
+    /// must satisfy where it is drawn, and the smallest move around the eye that satisfies it. Every
+    /// window counts at its full size, so that none slides about as the head turns (`EdgeScaling`).
     ///
     /// It must:
     /// 1. hide nothing of a window held by hand, which never moves for another;
@@ -396,10 +430,10 @@ extension SpatialTurntableController {
         return smallest { canMove(to: $0, in: now) } ?? smallest(now.allowsStaying(at:))
     }
 
-    /// The panel of a window held by hand, as it is drawn: still growing, if it is coming out of
+    /// The panel of a window held by hand, at its full size: still growing, if it is coming out of
     /// its indicator.
     private func heldQuad(_ window: SpatialChatWindow) -> WindowQuad {
-        let scale = CGFloat(drawnScale(window.agentID))
+        let scale = CGFloat(scale(of: window.agentID, atEdge: 1))
         return WindowQuad(
             position: window.localPosition, orientation: drawnOrientation(window),
             size: CGSize(width: window.size.width * scale, height: window.size.height * scale)
@@ -679,6 +713,98 @@ extension SpatialTurntableController {
         }
         rebaseGrab(row.map { windows[$0.index].agentID })
         layoutChangedByModel = true
+    }
+
+    // MARK: - In the Hand
+
+    /// What a hand has hold of: one spot of a window, which stays under the hand as the window moves,
+    /// turns to face the user and is drawn smaller or larger.
+    struct HandHold: Equatable, Sendable {
+        let agentID: String
+        /// The spot, in the window's own space at its full size, in meters from its middle.
+        let spot: SIMD3<Float>
+        /// Where the hand is in the room.
+        var hand: SIMD3<Float>
+        /// The corner it resizes the window by, and the size that had, in points.
+        var resizing: Resizing?
+
+        struct Resizing: Equatable, Sendable {
+            let corner: ChatResizeCorner
+            let startSize: CGSize
+        }
+    }
+
+    /// The hand takes a window by its bar, or another spot of it, at `hand` on the turntable.
+    @discardableResult
+    func beginDrag(agentID: String, at hand: SIMD3<Float>) -> Bool {
+        guard beginDrag(agentID: agentID) else { return false }
+        hold(agentID, at: hand)
+        return true
+    }
+
+    /// The hand takes a window by a bottom corner, at `hand` on the turntable, to resize it.
+    @discardableResult
+    func beginResize(agentID: String, corner: ChatResizeCorner, at hand: SIMD3<Float>) -> Bool {
+        guard beginResize(agentID: agentID), let window = window(for: agentID) else { return false }
+        hold(agentID, at: hand, resizing: .init(corner: corner, startSize: window.size))
+        return true
+    }
+
+    private func hold(_ agentID: String, at hand: SIMD3<Float>, resizing: HandHold.Resizing? = nil) {
+        guard let window = window(for: agentID) else { return }
+        handHold = HandHold(
+            agentID: agentID, spot: spot(of: window, at: hand), hand: turntableOrigin + hand, resizing: resizing
+        )
+    }
+
+    /// The hand that has hold of a window has moved to `hand` on the turntable.
+    func moveHand(to hand: SIMD3<Float>) {
+        guard hand.x.isFinite, hand.y.isFinite, hand.z.isFinite else { return }
+        handHold?.hand = turntableOrigin + hand
+        followHand()
+    }
+
+    /// Which spot of a window, as it is drawn, is at `point` on the turntable.
+    func spot(of window: SpatialChatWindow, at point: SIMD3<Float>) -> SIMD3<Float> {
+        let shown = drawnWindow(window)
+        return drawnOrientation(window).inverse.act(point - shown.localPosition) / max(drawnScale(window.agentID), 1e-3)
+    }
+
+    /// Puts a window the hand drags where its spot is under the hand, at the size it is drawn now.
+    func followHand() {
+        guard let held = handHold, held.resizing == nil, window(for: held.agentID)?.activity == .dragging else { return }
+        let middle = Self.middle(
+            holding: held.spot * drawnScale(held.agentID), at: held.hand - turntableOrigin, facing: localEyePoint(from: latestHeadTransform)
+        )
+        moveWindow(agentID: held.agentID, toLocalPosition: middle, headTransform: latestHeadTransform)
+    }
+
+    /// Where the middle of a window that faces `eye` is when its `spot`, in its own space as it is
+    /// drawn, is at `hand`. A hand nearer the eye than the spot is to the middle has the window at the eye.
+    nonisolated static func middle(holding spot: SIMD3<Float>, at hand: SIMD3<Float>, facing eye: SIMD3<Float>) -> SIMD3<Float> {
+        let toHand = hand - eye
+        // The spot as seen from the eye by a window straight ahead: no farther away than the hand is.
+        let ahead = max(simd_length_squared(toHand) - spot.x * spot.x - spot.y * spot.y, 0).squareRoot()
+        // Tilted until it is as high as the hand, then turned until it is the same way round.
+        let reach = hypot(spot.y, ahead)
+        guard reach > 1e-6 else { return eye }
+        let pitch = asin(min(max(toHand.y / reach, -1), 1)) - atan2(spot.y, ahead)
+        let tilted = simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0)).act(SIMD3(spot.x, spot.y, -ahead))
+        let yaw = atan2(toHand.x, toHand.z) - atan2(tilted.x, tilted.z)
+        let facing = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
+        return eye - facing.act(SIMD3(0, 0, spot.z + ahead))
+    }
+
+    /// The real size, in points, of the window the hand resizes: as large as it must be, about its
+    /// middle, for the corner to be under the hand at the size it is drawn now.
+    var sizeInHand: (agentID: String, size: CGSize)? {
+        guard let held = handHold, let resizing = held.resizing, let window = window(for: held.agentID),
+              window.activity == .resizing else { return nil }
+        let moved = (spot(of: window, at: held.hand - turntableOrigin) - held.spot) * WindowOcclusion.pointsPerMeter
+        return (held.agentID, CGSize(
+            width: resizing.startSize.width + CGFloat(2 * resizing.corner.outward * moved.x),
+            height: resizing.startSize.height - CGFloat(2 * moved.y)
+        ))
     }
 
     // MARK: - Springs

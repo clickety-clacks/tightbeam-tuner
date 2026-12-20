@@ -3,8 +3,8 @@ import Foundation
 import RealityKit
 import simd
 
-/// Stands in for the hands in a UI test that drags windows during a gather, since the simulator
-/// tracks none and a UI test's own taps do not reach the Immersive Space, and tells the test where
+/// Stands in for the hands in a UI test that drags or resizes windows, by their bars and corners or
+/// from anywhere on them during a gather, since the simulator tracks none and a UI test's own taps do not reach the Immersive Space, and tells the test where
 /// things are, since the space's panels are not exposed to it. With `TUNER_UITEST_GATHER_DRAG` set
 /// to an address, the app asks for it five times a second with a `Report` in the query's `state`,
 /// and the answer is the `Hands` to hold.
@@ -55,6 +55,9 @@ final class UITestGatherDrag {
             var opacity: Float
             /// Whether a pinch on its content lands on something in front of it.
             var isCovered: Bool
+            /// How large it is drawn, as a share of its real size, and that size in points.
+            var scale: Float
+            var size: [Float]
         }
 
         struct Flag: Codable {
@@ -74,11 +77,14 @@ final class UITestGatherDrag {
         var flags: [Flag]
         /// What the pinch landed on, while it lasts.
         var pinched: String?
+        /// The farthest the spot the pinch took was drawn from the hand in any frame since the last
+        /// report, in meters.
+        var offHand: Float
     }
 
     enum PinchEvent {
         /// Where the pinch began and is now, in the space.
-        case moved(entity: Entity, agentID: String, start: SIMD3<Float>, current: SIMD3<Float>)
+        case moved(entity: Entity, role: SpatialDragTargetComponent.Role, start: SIMD3<Float>, current: SIMD3<Float>)
         case ended
     }
 
@@ -90,7 +96,9 @@ final class UITestGatherDrag {
     private var hands = Hands()
     private var untilReport: Float = 0
     private var isPinching = false
-    private var landed: (entity: Entity, agentID: String, point: SIMD3<Float>)?
+    /// What the pinch landed on, where in the space, and which spot of it that was.
+    private var landed: (entity: Entity, role: SpatialDragTargetComponent.Role, point: SIMD3<Float>, spot: SIMD3<Float>)?
+    private var offHand: Float = 0
     private var moved: SIMD3<Float> = .zero
     /// Where the pinch on an indicator began, while it lasts.
     private var carryStart: SIMD3<Float>?
@@ -127,8 +135,8 @@ final class UITestGatherDrag {
             if let window = windows[pinch.window] {
                 let aim = window.convert(position: SIMD3(pinch.at[0], pinch.at[1], 0), to: nil)
                 if let hit = Self.targets(from: Self.eye(head), through: aim, in: window.scene).first,
-                   case .chatWindow(let agentID) = hit.entity.components[SpatialDragTargetComponent.self]?.role {
-                    landed = (hit.entity, agentID, hit.position)
+                   let role = hit.entity.components[SpatialDragTargetComponent.self]?.role, role != .spotlightHUD {
+                    landed = (hit.entity, role, hit.position, hit.entity.convert(position: hit.position, from: nil))
                 }
             }
         }
@@ -137,7 +145,7 @@ final class UITestGatherDrag {
         let left = SIMD3(pinch.moved[0], pinch.moved[1], pinch.moved[2]) - moved
         let step = Self.handSpeed * deltaTime
         moved += simd_length(left) > step ? simd_normalize(left) * step : left
-        return .moved(entity: landed.entity, agentID: landed.agentID, start: landed.point, current: landed.point + moved)
+        return .moved(entity: landed.entity, role: landed.role, start: landed.point, current: landed.point + moved)
     }
 
     /// What the pinch on an indicator does this frame, as its own gesture tells it: where the hand is
@@ -170,6 +178,9 @@ final class UITestGatherDrag {
         turntable: SpatialTurntableController, windows: [String: Entity], indicators: [String: Entity]
     ) {
         guard let address = Self.address else { return }
+        if let landed {
+            offHand = max(offHand, simd_distance(landed.entity.convert(position: landed.spot, to: nil), landed.point + moved))
+        }
         for (key, entity) in windows {
             nearest[key] = min(nearest[key] ?? .infinity, simd_distance(Self.eye(head), entity.position(relativeTo: nil)))
         }
@@ -187,7 +198,8 @@ final class UITestGatherDrag {
                     key: window.agentID, position: array(position), isDragged: window.activity == .dragging,
                     isCarried: window.activity.carry != nil, nearest: nearest[window.agentID] ?? .infinity,
                     opacity: entity.components[OpacityComponent.self]?.opacity ?? 1,
-                    isCovered: !Self.targets(from: eye, through: position, in: entity.scene).isEmpty
+                    isCovered: !Self.targets(from: eye, through: position, in: entity.scene).isEmpty,
+                    scale: entity.scale.x, size: [Float(window.size.width), Float(window.size.height)]
                 )
             },
             flags: indicators.map { name, entity in
@@ -197,9 +209,10 @@ final class UITestGatherDrag {
                     nextDistance: Self.targets(from: eye, through: position, in: entity.scene).first?.distance
                 )
             },
-            pinched: landed?.entity.name
+            pinched: landed?.entity.name, offHand: offHand
         )
         nearest = [:]
+        offHand = 0
         guard let state = try? JSONEncoder().encode(report), var components = URLComponents(string: address) else { return }
         components.queryItems = [URLQueryItem(name: "state", value: String(decoding: state, as: UTF8.self))]
         guard let url = components.url else { return }
