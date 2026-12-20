@@ -276,8 +276,7 @@ struct ImmersiveWorkspaceView: View {
         .upperLimbVisibility(hidesHands ? .hidden : .automatic)
         .gesture(spatialDragGesture)
         .onChange(of: isSpatialDragging) { _, dragging in
-            // Cancelled by the system: the window is let go where it is, as if the hand opened.
-            if !dragging { finishSpatialDrag() }
+            if !dragging { finishSpatialDrag(committingSpace: false) }
         }
         .onAppear {
             model.isImmersiveActive = true
@@ -1561,14 +1560,14 @@ struct ImmersiveWorkspaceView: View {
     }
 
     /// Lets go of whatever the drag held, when the hand opens or the system cancels the drag.
-    private func finishSpatialDrag() {
+    private func finishSpatialDrag(committingSpace: Bool = true) {
+        // Every held window is released, including an earlier drag whose end never came.
+        turntableController.endHandMoves(committingSpace: committingSpace)
         switch rig.activeDrag {
         case .chatWindow, .chatResize: saveChatLayout()
         case .spotlightHUD: turntableController.saveSpotlightHUDOffset()
         case nil: break
         }
-        // Every held window, not only this drag's: an earlier drag whose end never came is let go too.
-        turntableController.endHandMoves()
         rig.activeDrag = nil
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand
     }

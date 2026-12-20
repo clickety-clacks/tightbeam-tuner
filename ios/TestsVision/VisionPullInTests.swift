@@ -420,6 +420,13 @@ final class VisionPullInTests: XCTestCase {
         XCTAssertNil(controller.hold?.openedAt)
         XCTAssertEqual(homes(controller, but: "held"), before)
 
+        drag(controller, "held", to: between, hold: 5)
+        XCTAssertNotNil(controller.hold?.openedAt)
+        controller.endHandMoves(committingSpace: false)
+        settle(controller)
+        XCTAssertNil(controller.hold?.openedAt)
+        XCTAssertEqual(homes(controller, but: "held"), before, "Cancellation made the room permanent")
+
         controller.beginResize(agentID: "held", corner: .bottomTrailing, at: drawn(controller, "held"))
         settle(controller, seconds: 6)
         XCTAssertNil(controller.hold?.openedAt, "Resizing opened room")

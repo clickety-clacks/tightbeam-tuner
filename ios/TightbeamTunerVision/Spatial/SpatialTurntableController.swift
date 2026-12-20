@@ -512,7 +512,7 @@ final class SpatialTurntableController {
     @discardableResult
     func beginDrag(agentID: String) -> Bool {
         guard let index = index(of: agentID) else { return false }
-        endHandMoves()
+        endHandMoves(committingSpace: false)
         take(index)
         windows[index].activity = .dragging
         return true
@@ -523,7 +523,7 @@ final class SpatialTurntableController {
     @discardableResult
     func beginResize(agentID: String) -> Bool {
         guard let index = index(of: agentID) else { return false }
-        endHandMoves()
+        endHandMoves(committingSpace: false)
         take(index)
         windows[index].activity = .resizing
         return true
@@ -537,7 +537,8 @@ final class SpatialTurntableController {
 
     /// The hand lets go: every window held by its bar or a corner rests on the turntable again,
     /// including one whose own drag ended without telling us.
-    func endHandMoves() {
+    func endHandMoves(committingSpace: Bool = true) {
+        if !committingSpace { hold = nil }
         for index in windows.indices where windows[index].activity.isHeldByHand {
             let agentID = windows[index].agentID
             takeOpenSpace(agentID)
@@ -801,6 +802,7 @@ final class SpatialTurntableController {
     /// Takes hold of the turntable, stopping any coast or settling push where it is: later grab
     /// updates are measured from where everything is now.
     func beginTwoHandGrab(headTransform: simd_float4x4) {
+        hold = nil
         // Both hands are fists, so neither is pinching: a window still waiting on a pinch to open
         // is put down where it is.
         for window in windows where window.activity.carry?.phase == .carrying {
