@@ -205,7 +205,7 @@ final class SpatialTurntableController {
     /// The rows turning on their own, each at its own speed, after the fists let go of them or from the
     /// rotate buttons.
     private(set) var rowTurns: [RowTurn] = []
-    /// The rows on their way to rest with one at head height after the fists let go.
+    /// The rows on their way to rest with one at the level after the fists let go.
     private(set) var paging: RowPaging?
 
     /// The windows the hand has taken while the turntable was moving by itself. They stay where they are
@@ -237,13 +237,14 @@ final class SpatialTurntableController {
 
     private struct TwoHandGrabStart {
         let origin: SIMD3<Float>
-        /// The user's head in world space at the grab: the turn and the push and pull are about it.
+        /// The user's head in world space at the grab.
         let head: SIMD3<Float>
+        /// What the turn and the push and pull are about, in the turntable's own space, where it stays
+        /// during the grab: the middle of the level rows rest at.
+        let center: SIMD3<Float>
         var windowPositions: [String: SIMD3<Float>]
         /// How far each window has turned since, with its row, in radians about +Y.
         var turned: [String: Float] = [:]
-        /// The head at the grab, in the turntable's own space, where it stays during the grab.
-        var localHead: SIMD3<Float> { head - origin }
     }
 
     /// The turntable's motion since the grab, chasing where the fists put it on a damped spring
@@ -611,7 +612,7 @@ final class SpatialTurntableController {
     /// Swings `agentID`'s window straight ahead of the user's gaze by the shortest way round, and
     /// brings the turntable back around the user if they have moved since, every window turning to face
     /// the user's head as it goes. Only the window's own row turns. If that is not the current row it
-    /// comes to head height, and the other rows go up or down with it.
+    /// comes to the level, and the other rows go up or down with it.
     @discardableResult
     func focusWindow(
         agentID: String,
@@ -633,7 +634,7 @@ final class SpatialTurntableController {
         )
         // Rows already on their way somewhere else go on to this one.
         let isRising = paging != nil || (swing?.left.y ?? 0) != 0
-        let rise = row == currentRow(eye: eye) && !isRising ? 0 : eye.y - row.height
+        let rise = row == currentRow(eye: eye) && !isRising ? 0 : Self.rowLevel(below: eye).y - row.height
         var next = Swing(
             agentIDs: row.agentIDs, left: SIMD2(turn, rise),
             leftVelocity: SIMD2(0, swing?.leftVelocity.y ?? -(paging?.velocity ?? 0)),
@@ -727,7 +728,7 @@ final class SpatialTurntableController {
             releaseCarry(agentID: window.agentID)
         }
         isTurntableGrabbed = true
-        // Taking hold stops every row, whichever is at head height.
+        // Taking hold stops every row, whichever is at the level.
         swing = nil
         pushCoast = 0
         rowTurns = []
@@ -739,13 +740,14 @@ final class SpatialTurntableController {
         grabStart = TwoHandGrabStart(
             origin: turntableOrigin,
             head: SIMD3(head.x, head.y, head.z),
+            center: Self.rowLevel(below: localEyePoint(from: headTransform)),
             windowPositions: Dictionary(uniqueKeysWithValues: windows.map { ($0.agentID, $0.localPosition) })
         )
     }
 
-    /// Where the fists now put the turntable, all since the grab began: the row at head height turned by
-    /// `rotation` (radians about +Y) about the user, each window's distance from the user's head scaled by
-    /// `separationScale`, and everything on it raised by `lift` meters. The turntable chases that
+    /// Where the fists now put the turntable, all since the grab began: the row at the level turned by
+    /// `rotation` (radians about +Y) about the user, each window's distance from the middle of that level
+    /// scaled by `separationScale`, and everything on it raised by `lift` meters. The turntable chases that
     /// on its spring as `step` runs.
     func updateTwoHandGrab(rotation: Float, separationScale: Float, lift: Float = 0, headTransform: simd_float4x4) {
         guard isTurntableGrabbed, rotation.isFinite, lift.isFinite, separationScale.isFinite, separationScale > 0 else { return }
@@ -755,21 +757,21 @@ final class SpatialTurntableController {
 
     /// Lets go of the turntable. The current row keeps turning, and everything pushing, at the speed the
     /// spring was moving, coasting and slowing to a stop, and the rows go on by at the speed they were
-    /// until one rests at head height, so it all carries on from where it was without a jump.
+    /// until one rests at the level, so it all carries on from where it was without a jump.
     func endTwoHandGrab() {
         guard isTurntableGrabbed else { return }
         isTurntableGrabbed = false
         grabStart = nil
-        let eye = localEyePoint(from: latestHeadTransform), speed = grabSpring.velocity
+        let eye = localEyePoint(from: latestHeadTransform), level = Self.rowLevel(below: eye), speed = grabSpring.velocity
         pushCoast = Self.stillMoving(speed.y)
         if let row = currentRow(eye: eye), Self.stillMoving(speed.x) != 0 {
             rowTurns.append(RowTurn(agentIDs: row.agentIDs, velocity: speed.x))
         }
         // The rows as they will be once the push has coasted out, so that it is one of those that ends
-        // at head height: pushed far enough out, a loose row parts into two.
+        // at the level: pushed far enough out, a loose row parts into two.
         let pushed = exp(pushCoast / Self.coastDecelerationPerSecond)
-        let ending = Self.rows(of: windows.filter { $0.activity == .resting }.map { Self.scaled($0, by: pushed, about: eye) }, around: eye)
-        paging = RowPaging(rows: ending.map { ($0.height - eye.y) / pushed }, velocity: speed.z)
+        let ending = Self.rows(of: windows.filter { $0.activity == .resting }.map { Self.scaled($0, by: pushed, about: level) }, around: eye)
+        paging = RowPaging(rows: ending.map { ($0.height - level.y) / pushed }, velocity: speed.z)
     }
 
     /// `velocity`, or zero once it has come to rest.
@@ -787,19 +789,19 @@ final class SpatialTurntableController {
         grabSpring.step(deltaTime: deltaTime, stiffness: max(grabSpringStiffness, 0))
         turntableOrigin = start.origin + grabSpring.headOffset
 
-        // The fists turn whichever row is at head height at the moment; the others stay as they are.
+        // The fists turn whichever row is at the level at the moment; the others stay as they are.
         let turn = grabSpring.motion.x - turnBefore
         let turning = currentRow(eye: localEyePoint(from: latestHeadTransform))?.agentIDs ?? []
         for agentID in turning { start.turned[agentID, default: 0] += turn }
         grabStart = start
 
-        // Measured from the grab, so pulling the windows in to the head and pushing them out again
+        // Measured from the grab, so pulling the windows in to the user and pushing them out again
         // restores their proportions.
-        let grabHead = start.localHead
-        moveContents(turning: { turning.contains($0) ? turn : 0 }, about: grabHead) { window in
+        let center = start.center
+        moveContents(turning: { turning.contains($0) ? turn : 0 }, about: center) { window in
             start.windowPositions[window.agentID].map {
-                let turned = Self.turned($0, by: start.turned[window.agentID] ?? 0, about: grabHead)
-                return grabHead + (turned - grabHead) * exp(grabSpring.motion.y) + SIMD3(0, grabSpring.motion.z, 0)
+                let turned = Self.turned($0, by: start.turned[window.agentID] ?? 0, about: center)
+                return center + (turned - center) * exp(grabSpring.motion.y) + SIMD3(0, grabSpring.motion.z, 0)
             }
         }
     }
@@ -812,10 +814,12 @@ final class SpatialTurntableController {
     ) {
         let head = latestHeadTransform.columns.3
         let localHead = Self.localPoint(SIMD3(head.x, head.y, head.z), in: turntableWorldTransform)
+        let level = Self.rowLevel(below: localEyePoint(from: latestHeadTransform))
         for index in windows.indices where windows[index].activity == .resting && !takenByHand.contains(windows[index].agentID) {
             guard let position = place(windows[index]) else { continue }
             let agentID = windows[index].agentID, angle = angle(agentID)
-            let placed = Self.clearOfHead(position, head: localHead)
+            // Clear of the level's middle too, which they are pulled in to, or they would end under the chin.
+            let placed = Self.clearOfHead(Self.clearOfHead(position, head: level), head: localHead)
             if var state = drawn[agentID] {
                 let turn = simd_quatf(angle: angle, axis: SIMD3(0, 1, 0))
                 state.position = placed + turn.act(state.position - windows[index].localPosition)
@@ -839,8 +843,8 @@ final class SpatialTurntableController {
         guard var start = grabStart else { return }
         for agentID in agentIDs {
             guard let window = window(for: agentID) else { continue }
-            let offset = window.localPosition - SIMD3(0, grabSpring.motion.z, 0) - start.localHead
-            start.windowPositions[agentID] = start.localHead + offset / exp(grabSpring.motion.y)
+            let offset = window.localPosition - SIMD3(0, grabSpring.motion.z, 0) - start.center
+            start.windowPositions[agentID] = start.center + offset / exp(grabSpring.motion.y)
             start.turned[agentID] = 0
         }
         grabStart = start
@@ -961,19 +965,18 @@ final class SpatialTurntableController {
     }
 
     /// Advances a push or pull coasting on by `deltaTime`: its speed decays exponentially, and the
-    /// motion is the exact distance that covers. It is about the user's head where it now is.
+    /// motion is the exact distance that covers. It is about the level at the user's head where it now is.
     private func stepPushCoast(deltaTime: Float) {
         guard pushCoast != 0 else { return }
         let k = Self.coastDecelerationPerSecond, decay = exp(-k * deltaTime)
         let scale = exp(pushCoast * (1 - decay) / k)
         pushCoast = Self.stillMoving(pushCoast * decay)
         paging?.scale(by: scale)
-        let head = latestHeadTransform.columns.3
-        let localHead = Self.localPoint(SIMD3(head.x, head.y, head.z), in: turntableWorldTransform)
-        moveContents { localHead + ($0.localPosition - localHead) * scale }
+        let level = Self.rowLevel(below: localEyePoint(from: latestHeadTransform))
+        moveContents { level + ($0.localPosition - level) * scale }
     }
 
-    /// Moves the rows on by `deltaTime`, on their way to rest with one at head height.
+    /// Moves the rows on by `deltaTime`, on their way to rest with one at the level.
     private func stepPaging(deltaTime: Float) {
         guard let rise = paging?.step(deltaTime: deltaTime) else { return }
         moveContents { $0.localPosition + SIMD3(0, rise, 0) }
