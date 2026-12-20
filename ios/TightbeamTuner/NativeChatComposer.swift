@@ -23,6 +23,7 @@ struct NativeChatComposer: View {
     let onFocusChange: (Bool) -> Void
     var onUserInteraction: (() -> Void)? = nil
     @State private var focused = false
+    @State private var field = ComposerPasteInput.Field()
     @State private var showingStatus = false
     @State private var showingLibrary = false
     @State private var showingFiles = false
@@ -216,6 +217,7 @@ struct NativeChatComposer: View {
                         ComposerPasteInput(
                             text: $draft,
                             focused: $focused,
+                            field: field,
                             onPaste: acquirePaste,
                             onUserInteraction: onUserInteraction,
                             onReturn: send
@@ -655,6 +657,8 @@ struct NativeChatComposer: View {
     }
 
     private func send() {
+        // An inline suggestion showing in the field is part of the draft until it is dropped.
+        field.input?.dropSuggestion()
         guard canSend else { return }
         onUserInteraction?()
         let text = draft
@@ -1022,10 +1026,16 @@ struct ComposerPasteDraft {
 struct ComposerPasteInput: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
+    let field: Field
     let onPaste: ([ComposerPasteItem], @escaping (String) -> Bool) -> Void
     var onUserInteraction: (() -> Void)? = nil
     /// Return on a hardware keyboard with no modifier, as in Chat's own composer.
     var onReturn: (() -> Void)? = nil
+
+    /// Gives Send the text view, to drop an inline suggestion from it.
+    @MainActor final class Field {
+        fileprivate(set) weak var input: Input?
+    }
 
     func makeUIView(context: Context) -> Input {
         let view = Input()
@@ -1043,6 +1053,7 @@ struct ComposerPasteInput: UIViewRepresentable {
 
     func updateUIView(_ view: Input, context: Context) {
         context.coordinator.parent = self
+        field.input = view
         view.onPaste = onPaste
         view.onReturn = onReturn
         if view.text != text {
@@ -1140,7 +1151,6 @@ struct ComposerPasteInput: UIViewRepresentable {
             switch key.modifierFlags.intersection([.shift, .control, .alternate, .command]) {
             case []:
                 guard let onReturn else { return false }
-                dropSuggestion()
                 onReturn()
             case .shift, .control:
                 dropSuggestion()
@@ -1151,7 +1161,7 @@ struct ComposerPasteInput: UIViewRepresentable {
             return true
         }
 
-        private func dropSuggestion() {
+        func dropSuggestion() {
             if marksSuggestion, let suggestion = markedTextRange { replace(suggestion, withText: "") }
         }
 
