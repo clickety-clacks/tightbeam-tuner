@@ -152,13 +152,21 @@ final class GapCloserEntities {
     private static func makeMarker(_ marker: SpatialTurntableController.GapCloser) -> ModelEntity? {
         let span = marker.gap.width, radius = marker.radius, halfHeight = marker.halfHeight
         let corner = min(0.08, span * radius / 4, halfHeight / 2)
-        let segments = max(12, Int(ceil(span / 0.05)))
+        let shoulder = span / 2 - corner / radius
+        let segments = max(12, Int(ceil(2 * shoulder / 0.05)))
+        // Keep the center strips broad. Sample the two rounded ends along the quarter-circle,
+        // including the almost vertical part of the curve nearest the side.
+        let cornerSegments = 6
+        let leading = (0..<cornerSegments).map { index in
+            let t = Float.pi / 2 * Float(index) / Float(cornerSegments)
+            return (angle: -shoulder - corner * cos(t) / radius, y: halfHeight - corner + corner * sin(t))
+        }
+        let middle = (0...segments).map { index in
+            (angle: shoulder * (2 * Float(index) / Float(segments) - 1), y: halfHeight)
+        }
+        let trailing = leading.reversed().map { (angle: -$0.angle, y: $0.y) }
         var positions: [SIMD3<Float>] = [], triangles: [UInt32] = []
-        for index in 0...segments {
-            let along = Float(index) / Float(segments)
-            let angle = span * (along - 0.5)
-            let inset = max(0, corner - min(along, 1 - along) * span * radius)
-            let y = halfHeight - corner + sqrt(max(0, corner * corner - inset * inset))
+        for (index, (angle, y)) in (leading + middle + trailing).enumerated() {
             positions.append(SpatialTurntableController.arcPosition(azimuth: angle, radius: radius, height: -y))
             positions.append(SpatialTurntableController.arcPosition(azimuth: angle, radius: radius, height: y))
             if index > 0 {
