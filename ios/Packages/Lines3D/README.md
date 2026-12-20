@@ -24,8 +24,10 @@ A curve can be a connected chain of straight segments, an arc or circle, one or 
 
 Use `curve.path()` to measure the same piecewise path the renderer uses. `path.length` is in meters. `path.at(distance)` returns a position and unit direction in the line’s local space. Closed paths wrap and open paths extrapolate along their end segments.
 
+The direction follows the current straight piece. For a label or another object that spans several pieces, take the direction between `path.at(distance - width / 2).position` and `path.at(distance + width / 2).position`.
+
 ## Rendering and depth
 
 A shader measures each pixel’s view ray against nearby curve pieces and filters the edge over a pixel. Camera-facing canvases supply depth at the front of each stroke piece. The fully covered core writes depth. Subpixel lines, soft edges, reduced opacity and glow use RealityKit’s transparent pass, where ordering follows RealityKit’s object sorting. Translucent spans can look denser where a curve overlaps itself or is viewed along its length. Glow intentionally builds up where more of the line falls along a viewing ray.
 
-Angle-width culling bounds cover the canvas reach at 10 m. The renderer was checked in the visionOS 26 simulator, including occlusion against an immersive SwiftUI attachment. Stereo presentation and depth ordering during head motion require a headset check.
+Angle-width culling bounds cover the canvas reach at 10 m. The package declares deployment targets of visionOS 2, iOS 18, and macOS 15. Runtime verification covered the visionOS 26 simulator, including occlusion against an immersive SwiftUI attachment. Stereo presentation and depth ordering during head motion require a headset check.

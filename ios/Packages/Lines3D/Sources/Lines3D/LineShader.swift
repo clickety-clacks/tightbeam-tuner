@@ -18,7 +18,7 @@ enum LineShader {
         let angleRadius = graph.input("lineAngleRadius", .float, default: "0")
         let softness = graph.input("lineSoftness", .float, default: "0")
         let opacity = graph.input("lineOpacity", .float, default: "1")
-        let glow = graph.input("lineGlow", .float, default: "0")
+        let glow = solid ? nil : graph.input("lineGlow", .float, default: "0")
 
         vertex(in: graph, radius: radius, angleRadius: angleRadius, glow: glow)
 
@@ -57,15 +57,13 @@ enum LineShader {
         let opaque = select(body, atLeast: SG(Tuning.solidCoverage), SG(1), SG(0)) *
                      select(opacity, atLeast: SG(1), SG(1), SG(0))
 
-        if solid {
-            graph.setUnlitSurface(color: color(tint), opacity: opaque, opacityThreshold: 0.5, premultiplied: false)
-        } else {
-            // Angle mode uses one glow reach per piece, measured at its midpoint.
-            let glowRadius = (radius + angleRadius * max(dot(ray, (a + b) * 0.5), 0)) * Tuning.glowReach
-            let halo = glowAlpha(from: pa, to: pb, pieceLength: length(end - start), reach: glowRadius,
-                                 strength: glow * opacity)
+        if let glow {
+            let halo = glowAlpha(from: pa, to: pb, pieceLength: length(end - start),
+                                 reach: halfWidth * Tuning.glowReach, strength: glow * opacity)
             let edge = body * (1 - opaque)
-            graph.setUnlitSurface(color: color(tint), opacity: 1 - (1 - edge) * (1 - halo), premultiplied: false)
+            graph.setUnlitSurface(color: color(tint), opacity: 1 - (1 - edge) * (1 - halo))
+        } else {
+            graph.setUnlitSurface(color: color(tint), opacity: opaque, opacityThreshold: 0.5)
         }
 
         var material = try await ShaderGraphMaterial(named: "/Root/\(name)", from: Data(graph.usda().utf8))
@@ -74,7 +72,7 @@ enum LineShader {
         return material
     }
 
-    private static func vertex(in graph: ShaderGraph, radius: SG, angleRadius: SG, glow: SG) {
+    private static func vertex(in graph: ShaderGraph, radius: SG, angleRadius: SG, glow: SG?) {
         let modelToWorld = graph.vertexModelToWorld()
         let worldToModel = graph.vertexWorldToModel()
         let a = transformPoint(modelToWorld, graph.texcoord4(2).xyz)
@@ -93,7 +91,7 @@ enum LineShader {
         let end = select(corner.x, greaterThan: SG(0), b, a)
         let endDistance = max(length(end - eye), 1e-8)
         let nearDistance = max(min(length(a - eye), length(b - eye)), 1e-8)
-        let halo = select(glow, greaterThan: SG(0), SG(Tuning.glowReach), SG(1))
+        let halo = glow.map { select($0, greaterThan: SG(0), SG(Tuning.glowReach), SG(1)) } ?? SG(1)
         // Both ends must cover the nearer cap's apparent width when viewed along the piece.
         let apparentReach = (radius / nearDistance + angleRadius) * halo + Tuning.canvasMargin
         let world = end + (along * corner.x + side * corner.y) * (endDistance * apparentReach)
