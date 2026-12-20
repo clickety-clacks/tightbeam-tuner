@@ -1,15 +1,9 @@
 import Foundation
 import simd
 
-/// How much smaller windows are drawn the further they are from the way the head points: one falloff
-/// sideways and one up and down, multiplied together. It is only how a window is drawn: its real size
-/// stays as it is. It goes by the window's own place, and peeking, spreading, Tile Row and the room made
-/// for a new window go by the size it gives, so nothing they do changes it.
+/// The displayed size and depth of a window as the head turns away from its real center.
 struct EdgeScaling: Equatable, Sendable {
-    /// How far off the head's direction, either way, a window is still full size, in radians: about
-    /// half the width of a chat at its usual distance, so reading one does not change it.
-    static let fullSizeAngle: Float = 10 * .pi / 180
-    /// The natural frequency, in radians per second, of the spring each window's scale follows the
+    /// The natural frequency, in radians per second, of the spring each window's size and depth follow the
     /// head on: as loose as the search field, so a small movement of the head hardly shows.
     static let stiffness: Float = 6
 
@@ -23,8 +17,8 @@ struct EdgeScaling: Equatable, Sendable {
         /// The far edge, in radians from the head's direction. No smaller beyond it.
         let edge: Float
 
-        func scale(at angle: Float) -> Float {
-            let out = (abs(angle) - EdgeScaling.fullSizeAngle) / (edge - EdgeScaling.fullSizeAngle)
+        func scale(at outwardAngle: Float, deadZone: Float) -> Float {
+            let out = outwardAngle / (edge - deadZone)
             return 1 - amount * pow(min(max(out, 0), 1), pow(4, curve))
         }
     }
@@ -39,25 +33,32 @@ struct EdgeScaling: Equatable, Sendable {
     )
 
     var depth = ImmersiveEdgeSetting.depth.defaultValue
+    /// Degrees from the head's forward direction, shared by both effects.
+    var deadZone = ImmersiveEdgeSetting.deadZone.defaultValue
 
     /// Size and distance factors for a window, both evaluated at its own place.
     func effects(ofWindowAt middle: SIMD3<Float>, from eye: SIMD3<Float>, head: simd_float4x4) -> SIMD2<Float> {
-        let offset = middle - eye
+        let offset = middle - eye, length = simd_length(offset)
+        guard length > 0 else { return .one }
         var turned = HeadSpace.leveled(head)
         turned.columns.3 = SIMD4(0, 0, 0, 1)
         let seen = turned.inverse * SIMD4(offset, 0)
-        let angles = HeadSpace.angles(of: SIMD3(seen.x, seen.y, seen.z))
-        // Bearing is undefined at the vertical poles. Outside the vertical falloff, blend
-        // sideways shrinkage with the length of the horizontal projection.
+        let ray = SIMD3(seen.x, seen.y, seen.z)
+        let angle = atan2(hypot(ray.x, ray.y), -ray.z)
+        let deadAngle = deadZone * .pi / 180
+        let beyond = max(angle - deadAngle, 0)
+        // The shared cone removes the same fraction of the off-axis angle from either size
+        // gradient. On each axis the existing far edge and falloff curve still apply.
+        let fraction = angle > 0 ? beyond / angle : 0
+        let angles = HeadSpace.angles(of: ray)
+        // Bearing is undefined at the poles. Fade sideways shrinkage out as the projection vanishes.
         let projection = min(max(cos(angles.y) / cos(upDown.edge), 0), 1)
-        let horizontal = 1 - (1 - sideways.scale(at: angles.x)) * projection
-        let scale = horizontal * upDown.scale(at: angles.y)
+        let horizontal = 1 - (1 - sideways.scale(at: abs(angles.x) * fraction, deadZone: deadAngle)) * projection
+        let scale = horizontal * upDown.scale(at: abs(angles.y) * fraction, deadZone: deadAngle)
 
-        let length = simd_length(offset)
-        guard depth != 0, length > 0 else { return SIMD2(scale, 1) }
-        // Keep a steady distance while reading. The effect crosses neutral at 90 degrees,
-        // and grows in the periphery, including behind and above the user.
-        let cosine = min((-seen.z / length) / cos(Self.fullSizeAngle), 1)
+        guard depth != 0 else { return SIMD2(scale, 1) }
+        // Flat within the cone, neutral at 90 degrees and farther away beyond that.
+        let cosine = cos(deadAngle + beyond) / cos(deadAngle)
         let nearest = min(1, SpatialTurntableController.headClearance / length)
         return SIMD2(scale, max(1 - depth * cosine, nearest))
     }
@@ -84,14 +85,15 @@ struct EdgeScaling: Equatable, Sendable {
         scaling.upDown.amount = ImmersiveEdgeSetting.upDownAmount.value(in: defaults)
         scaling.upDown.curve = ImmersiveEdgeSetting.upDownCurve.value(in: defaults)
         scaling.depth = ImmersiveEdgeSetting.depth.value(in: defaults)
+        scaling.deadZone = ImmersiveEdgeSetting.deadZone.value(in: defaults)
         return scaling
     }
 }
 
-/// How windows shrink away from the head's direction. Set in Settings, remembered, and read every
+/// How window size and distance respond to the head direction. Set in Settings and read every
 /// frame, so a change applies at once.
 enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
-    case sidewaysAmount, sidewaysCurve, upDownAmount, upDownCurve, depth
+    case sidewaysAmount, sidewaysCurve, upDownAmount, upDownCurve, depth, deadZone
 
     var id: String { rawValue }
 
@@ -102,6 +104,7 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         case .upDownAmount: "Up and down amount"
         case .upDownCurve: "Up and down curve"
         case .depth: "Depth"
+        case .deadZone: "Dead Zone"
         }
     }
 
@@ -115,6 +118,7 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         case .sidewaysAmount: 0.4
         case .upDownAmount: 0.25
         case .depth: 0
+        case .deadZone: 10
         case .sidewaysCurve, .upDownCurve: 0.5
         }
     }
@@ -122,6 +126,7 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
     /// At the most a window is a fifth of its size at the far edge, which can still be seen and taken.
     var range: ClosedRange<Float> {
         if self == .depth { return 0...0.25 }
+        if self == .deadZone { return 0...30 }
         return isAmount ? 0...0.8 : 0...1
     }
 

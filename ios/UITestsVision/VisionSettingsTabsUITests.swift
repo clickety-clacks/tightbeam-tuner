@@ -24,7 +24,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
         ("Safe Area", ["Top", "Bottom", "Sides"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
-        ("Window Scaling", ["Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth"]),
+        ("Window Scaling", ["Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth", "Dead Zone"]),
     ]
     private static let fields = ["Chat server URL", "Gateway URL", "Tightbeam user"]
 
@@ -155,12 +155,15 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(app.buttons["Save and connect"].firstMatch.exists)
     }
 
-    func testDepthStrengthIsRemembered() {
-        func openDepthSlider() -> XCUIElement {
+    func testDepthAndDeadZoneAreRemembered() {
+        func openScalingSettings() {
             launch()
             openSettingsOutside()
             tab("Window Scaling").tap()
-            let slider = app.sliders["immersiveEdgeScaling.depth"]
+        }
+
+        func slider(_ setting: String) -> XCUIElement {
+            let slider = app.sliders["immersiveEdgeScaling.\(setting)"]
             let form = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
                 .allElementsBoundByIndex.last
             for _ in 0..<12 where !(slider.exists && slider.isHittable) {
@@ -176,17 +179,29 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
                 .press(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: position, dy: 0.5)))
         }
 
-        let depth = openDepthSlider()
-        let initial = depth.value as? String
+        openScalingSettings()
+        let depth = slider("depth")
+        let initialDepth = depth.value as? String
         drag(depth, to: 0.8)
         let strength = depth.value as? String
         XCTAssertNotNil(strength)
-        XCTAssertNotEqual(strength, initial)
+        XCTAssertNotEqual(strength, initialDepth)
         XCTAssertNotEqual(strength, "0%")
 
-        let reopenedDepth = openDepthSlider()
+        let zone = slider("deadZone")
+        let initialZone = zone.value as? String
+        drag(zone, to: 0.7)
+        let angle = zone.value as? String
+        XCTAssertNotNil(angle)
+        XCTAssertNotEqual(angle, initialZone)
+
+        openScalingSettings()
+        let reopenedDepth = slider("depth")
         XCTAssertEqual(reopenedDepth.value as? String, strength)
         drag(reopenedDepth, to: 0)
+        let reopenedZone = slider("deadZone")
+        XCTAssertEqual(reopenedZone.value as? String, angle)
+        drag(reopenedZone, to: 1.0 / 3)
     }
 
     func testEveryTabInImmersive() throws {

@@ -154,11 +154,15 @@ final class VisionEdgeScalingUITests: XCTestCase {
         + (1...14).map { "<p style='font-size:\($0 % 3 == 0 ? 22 : 17)px'>\($0). The quick brown fox jumps over the lazy dog, 0123456789.</p>" }.joined()
         + "</body></html>"
 
-    /// What a window this far off is drawn at, as Settings starts out: full size within 10 degrees, 60% at
-    /// 90 to the side and 75% at 45 up or down, by the square of how far it is in between.
+    /// The default settings share a 10-degree cone and reduce size outside it.
     private static func scale(at degrees: SIMD2<Double>) -> Double {
-        func out(_ angle: Double, _ edge: Double) -> Double { min(max((abs(angle) - 10) / (edge - 10), 0), 1) }
-        return (1 - 0.4 * pow(out(degrees.x, 90), 2)) * (1 - 0.25 * pow(out(degrees.y, 45), 2))
+        let radians = degrees * .pi / 180
+        let cosine = cos(radians.x) * cos(radians.y)
+        let angle = acos(max(-1, min(1, cosine))) * 180 / .pi
+        let fraction = angle > 10 ? (angle - 10) / angle : 0
+        func out(_ axis: Double, _ edge: Double) -> Double { min(abs(axis) * fraction / (edge - 10), 1) }
+        let projection = min(max(cos(radians.y) / cos(.pi / 4), 0), 1)
+        return (1 - 0.4 * pow(out(degrees.x, 90), 2) * projection) * (1 - 0.25 * pow(out(degrees.y, 45), 2))
     }
 
     /// Opens Immersive with chats left at these angles, right and up, in degrees, from an eye at `height`.
@@ -185,6 +189,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         // Set the same falloff for each run, independent of what another test left in Settings.
         for (setting, value) in [
             ("sidewaysAmount", sidewaysAmount), ("sidewaysCurve", sidewaysCurve), ("upDownAmount", "0.25"), ("upDownCurve", "0.5"),
+            ("depth", "0"), ("deadZone", "10"),
         ] {
             app.launchArguments += ["-immersiveEdgeScaling.\(setting)", value]
         }
