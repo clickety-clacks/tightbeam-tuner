@@ -155,21 +155,33 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(app.buttons["Save and connect"].firstMatch.exists)
     }
 
-    func testDepthAndDeadZoneAreRemembered() {
+    func testDepthAndDeadZoneAreRemembered() throws {
         func openScalingSettings() {
             launch()
             openSettingsOutside()
             tab("Window Scaling").tap()
         }
 
-        func slider(_ setting: String) -> XCUIElement {
+        func slider(_ setting: String) throws -> XCUIElement {
             let slider = app.sliders["immersiveEdgeScaling.\(setting)"]
-            let form = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
-                .allElementsBoundByIndex.last
-            for _ in 0..<12 where !(slider.exists && slider.isHittable) {
-                form?.swipeUp(velocity: .slow)
+            let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
+            let form = try XCTUnwrap(app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+                .allElementsBoundByIndex.last)
+            let barBottom = app.navigationBars["Window Scaling"].frame.maxY
+
+            func knobIsVisible() -> Bool {
+                guard slider.exists, slider.isHittable, knob.exists else { return false }
+                return knob.frame.minY > barBottom && form.frame.contains(knob.frame)
             }
-            XCTAssertTrue(slider.exists && slider.isHittable)
+
+            for _ in 0..<12 where !knobIsVisible() {
+                if knob.exists && knob.frame.minY <= barBottom {
+                    form.swipeDown(velocity: .slow)
+                } else {
+                    form.swipeUp(velocity: .slow)
+                }
+            }
+            XCTAssertTrue(knobIsVisible(), "Could not reach the \(setting) knob")
             return slider
         }
 
@@ -180,7 +192,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         }
 
         openScalingSettings()
-        let depth = slider("depth")
+        let depth = try slider("depth")
         let initialDepth = depth.value as? String
         drag(depth, to: 0.8)
         let strength = depth.value as? String
@@ -188,7 +200,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         XCTAssertNotEqual(strength, initialDepth)
         XCTAssertNotEqual(strength, "0%")
 
-        let zone = slider("deadZone")
+        let zone = try slider("deadZone")
         let initialZone = zone.value as? String
         drag(zone, to: 0.7)
         let angle = zone.value as? String
@@ -196,10 +208,10 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         XCTAssertNotEqual(angle, initialZone)
 
         openScalingSettings()
-        let reopenedDepth = slider("depth")
+        let reopenedDepth = try slider("depth")
         XCTAssertEqual(reopenedDepth.value as? String, strength)
         drag(reopenedDepth, to: 0)
-        let reopenedZone = slider("deadZone")
+        let reopenedZone = try slider("deadZone")
         XCTAssertEqual(reopenedZone.value as? String, angle)
         drag(reopenedZone, to: 1.0 / 3)
     }
