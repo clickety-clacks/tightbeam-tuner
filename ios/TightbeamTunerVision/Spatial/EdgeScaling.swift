@@ -58,7 +58,8 @@ struct EdgeScaling: Equatable, Sendable {
         // Keep a steady distance while reading. The effect crosses neutral at 90 degrees,
         // and grows in the periphery, including behind and above the user.
         let cosine = min((-seen.z / length) / cos(Self.fullSizeAngle), 1)
-        return SIMD2(scale, 1 - depth * cosine)
+        let nearest = min(1, SpatialTurntableController.headClearance / length)
+        return SIMD2(scale, max(1 - depth * cosine, nearest))
     }
 
     /// The size a window is drawn at, as a share of its real size, with its middle at `middle` as seen

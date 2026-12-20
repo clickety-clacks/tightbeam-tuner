@@ -206,7 +206,22 @@ extension SpatialTurntableController {
             shown.localYaw = drawn.angles.x
             shown.localPitch = drawn.angles.y
         }
-        return atDrawnDepth(shown)
+        shown = atDrawnDepth(shown)
+        if window.activity == .dragging, let held = handHold, held.agentID == window.agentID,
+           viewEffects(window.agentID).y != held.depthAtPickup {
+            let eye = localEyePoint(from: latestHeadTransform)
+            let toHand = held.hand - turntableOrigin - eye
+            let reach = simd_length(toHand)
+            if reach > 0 {
+                // Keep the grip on the hand's sight ray while the plane moves in depth.
+                let spot = held.spot * drawnScale(window.agentID)
+                let radius = simd_distance(shown.localPosition, eye)
+                let gripRadius = hypot(hypot(spot.x, spot.y), radius - spot.z)
+                shown.localPosition = Self.middle(holding: spot, at: eye + toHand * (gripRadius / reach), facing: eye)
+                Self.aim(&shown, at: eye)
+            }
+        }
+        return shown
     }
 
     private func atDrawnDepth(_ window: SpatialChatWindow) -> SpatialChatWindow {
@@ -399,12 +414,10 @@ extension SpatialTurntableController {
         return fit.multiplier
     }
 
-    func standingRows(_ windows: [SpatialChatWindow], fittingRadially: Bool = false) -> [StandingRow] {
+    func standingRows(_ windows: [SpatialChatWindow]) -> [StandingRow] {
         let nearest = Self.headClearance / exp(pullGive)
         return circles(windows).map { circle in
-            let multiplier = fittingRadially
-                ? leastMultiplier(circle, nearest: nearest)
-                : standingFit(circle, nearest: nearest) ?? leastMultiplier(circle, nearest: nearest)
+            let multiplier = standingFit(circle, nearest: nearest) ?? leastMultiplier(circle, nearest: nearest)
             return StandingRow(circle: circle, multiplier: multiplier, nearest: nearest)
         }
     }
@@ -572,7 +585,7 @@ extension SpatialTurntableController {
         var pinned = windows[index]
         pinned.localPosition = position
         let resting = windows.filter { $0.activity == .resting && $0.agentID != agentID }
-        guard let placement = room(for: pinned, among: resting, rows: standingRows(resting, fittingRadially: true), gap: Self.tileRowGap, acrossRows: false) else { return }
+        guard let placement = room(for: pinned, among: resting, rows: standingRows(resting), gap: Self.tileRowGap, acrossRows: false) else { return }
         makePermanent(placement.positions)
         overlaps = overlaps.filter { !$0.key.contains(agentID) }
         putDown[agentID] = .resolved
@@ -622,7 +635,7 @@ extension SpatialTurntableController {
                 return window
             }
             let placement = room(
-                for: pinned, among: expanded, rows: standingRows(expanded, fittingRadially: true), gap: gap, acrossRows: true, fartherAside: fartherAside
+                for: pinned, among: expanded, rows: standingRows(expanded), gap: gap, acrossRows: true, fartherAside: fartherAside
             )
             let positions = placement?.positions ?? [:]
             let forecast = (expanded + [pinned]).map { window in
@@ -631,7 +644,7 @@ extension SpatialTurntableController {
                 return window
             }
             let homes = Dictionary(uniqueKeysWithValues: forecast.map { ($0.agentID, $0) })
-            let rows = standingRows(forecast, fittingRadially: true)
+            let rows = standingRows(forecast)
             let ownRow = rows.first { $0.circle.windows.contains { $0.agentID == key } }
             let rowIDs = Set(ownRow?.circle.windows.map(\.agentID) ?? [])
             let shown = spread(rows, proposed: homes)
@@ -850,7 +863,6 @@ extension SpatialTurntableController {
         rememberStandingFits(rows)
         var proposed: [String: SpatialChatWindow] = [:]
         if let hold, let position = hold.openedAt, var held = window(for: hold.agentID) {
-            rows = standingRows(restingWindows, fittingRadially: true)
             held.localPosition = position
             if let placement = room(for: held, among: restingWindows, rows: rows, gap: Self.tileRowGap, acrossRows: false) {
                 // Preview the same real places a drop would save. The held panel itself still
@@ -861,7 +873,7 @@ extension SpatialTurntableController {
                     return window
                 }
                 proposed = Dictionary(uniqueKeysWithValues: forecast.map { ($0.agentID, $0) })
-                rows = standingRows(forecast, fittingRadially: true)
+                rows = standingRows(forecast)
             }
         }
         let inRow = spread(rows, proposed: proposed), last = temporaryPlaces
@@ -1268,14 +1280,15 @@ extension SpatialTurntableController {
         let spot: SIMD3<Float>
         /// Where the hand is in the room.
         var hand: SIMD3<Float>
-        /// The displayed offset at pickup, so a stationary hand keeps the real center still.
-        let depthAtPickup: SIMD3<Float>
+        /// Keep the pickup's radial mapping for the real drag, even as drawn depth changes.
+        let depthAtPickup: Float
         /// The corner it resizes the window by, and the size that had, in points.
         var resizing: Resizing?
 
         struct Resizing: Equatable, Sendable {
             let corner: ChatResizeCorner
             let startSize: CGSize
+            let depthOffset: SIMD3<Float>
         }
     }
 
@@ -1290,16 +1303,20 @@ extension SpatialTurntableController {
     /// The hand takes a window by a bottom corner, at `hand` on the turntable, to resize it.
     @discardableResult
     func beginResize(agentID: String, corner: ChatResizeCorner, at hand: SIMD3<Float>) -> Bool {
-        guard beginResize(agentID: agentID), let window = window(for: agentID) else { return false }
-        hold(agentID, at: hand, resizing: .init(corner: corner, startSize: window.size))
+        guard beginResize(agentID: agentID) else { return false }
+        hold(agentID, at: hand, corner: corner)
         return true
     }
 
-    private func hold(_ agentID: String, at hand: SIMD3<Float>, resizing: HandHold.Resizing? = nil) {
+    private func hold(_ agentID: String, at hand: SIMD3<Float>, corner: ChatResizeCorner? = nil) {
         guard let window = window(for: agentID) else { return }
+        let resizing = corner.map {
+            HandHold.Resizing(corner: $0, startSize: window.size,
+                              depthOffset: drawnWindow(window).localPosition - window.localPosition)
+        }
         handHold = HandHold(
             agentID: agentID, spot: spot(of: window, at: hand), hand: turntableOrigin + hand,
-            depthAtPickup: drawnWindow(window).localPosition - window.localPosition, resizing: resizing
+            depthAtPickup: viewEffects(agentID).y, resizing: resizing
         )
     }
 
@@ -1319,10 +1336,21 @@ extension SpatialTurntableController {
     /// Puts a window the hand drags where its spot is under the hand, at the size it is drawn now.
     func followHand() {
         guard let held = handHold, held.resizing == nil, window(for: held.agentID)?.activity == .dragging else { return }
-        let middle = Self.middle(
-            holding: held.spot * drawnScale(held.agentID), at: held.hand - turntableOrigin - held.depthAtPickup, facing: localEyePoint(from: latestHeadTransform)
-        )
-        moveWindow(agentID: held.agentID, toLocalPosition: middle, headTransform: latestHeadTransform)
+        let eye = localEyePoint(from: latestHeadTransform)
+        let middle = Self.middle(holding: held.spot * drawnScale(held.agentID), at: held.hand - turntableOrigin, facing: eye)
+        let position = Self.pushed(middle, by: 1 / held.depthAtPickup, about: eye)
+        moveWindow(agentID: held.agentID, toLocalPosition: position, headTransform: latestHeadTransform)
+    }
+
+    /// Start the release spring from the visible pose, without saving the depth or grip correction.
+    func finishDrawnGrip(at index: Int) {
+        let window = windows[index]
+        let factor = viewEffects(window.agentID).y
+        guard window.activity == .dragging, let held = handHold, held.agentID == window.agentID,
+              factor != held.depthAtPickup else { return }
+        var shown = drawnWindow(window)
+        shown.localPosition = Self.pushed(shown.localPosition, by: 1 / factor, about: localEyePoint(from: latestHeadTransform))
+        drawn[window.agentID]?.snapPose(to: shown)
     }
 
     /// Where the middle of a window that faces `eye` is when its `spot`, in its own space as it is
@@ -1346,7 +1374,7 @@ extension SpatialTurntableController {
     var sizeInHand: (agentID: String, size: CGSize)? {
         guard let held = handHold, let resizing = held.resizing, let window = window(for: held.agentID),
               window.activity == .resizing else { return nil }
-        let hand = held.hand - turntableOrigin - held.depthAtPickup
+        let hand = held.hand - turntableOrigin - resizing.depthOffset
         let point = Self.orientation(of: window).inverse.act(hand - window.localPosition) / max(drawnScale(window.agentID), 1e-3)
         let moved = (point - held.spot) * WindowOcclusion.pointsPerMeter
         return (held.agentID, CGSize(

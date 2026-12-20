@@ -544,6 +544,7 @@ final class SpatialTurntableController {
         if !committingSpace { hold = nil }
         for index in windows.indices where windows[index].activity.isHeldByHand {
             let agentID = windows[index].agentID
+            finishDrawnGrip(at: index)
             takeOpenSpace(agentID)
             putDown[agentID] = putDown[agentID] ?? .released
             windows[index].activity = .resting

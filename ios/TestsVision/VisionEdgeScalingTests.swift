@@ -189,6 +189,38 @@ final class VisionEdgeScalingTests: XCTestCase {
         }
     }
 
+    func testDepthUsesTheExistingHeadClearance() throws {
+        let controller = workspace(["near": place(0, distance: 0.4)], head: head())
+        controller.edgeScaling.depth = 0.25
+        settle(controller, head: head())
+        let window = try XCTUnwrap(controller.window(for: "near"))
+        XCTAssertEqual(simd_distance(seen(window, in: controller).center, eye), SpatialTurntableController.headClearance, accuracy: 1e-4)
+        XCTAssertEqual(simd_distance(window.localPosition, eye), 0.4, accuracy: 1e-4)
+    }
+
+    func testDraggingThroughDepthKeepsTheGripOnTheHandRay() throws {
+        let controller = workspace(["held": place(0)], head: head())
+        (controller.edgeScaling.sideways.amount, controller.edgeScaling.upDown.amount) = (0, 0)
+        controller.edgeScaling.depth = 0.25
+        settle(controller, head: head())
+        let grip = SIMD3<Float>(0.12, -0.2, 0.008)
+        let hand = try drawn(grip, of: "held", in: controller)
+        XCTAssertTrue(controller.beginDrag(agentID: "held", at: hand))
+        let quarterTurn = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 1, 0))
+        let moved = eye + quarterTurn.act(hand - eye)
+        controller.moveHand(to: moved)
+        settle(controller, head: head())
+        let shownGrip = try drawn(grip, of: "held", in: controller)
+        XCTAssertEqual(simd_dot(simd_normalize(shownGrip - eye), simd_normalize(moved - eye)), 1, accuracy: 1e-6)
+        let real = try XCTUnwrap(controller.window(for: "held"))
+        XCTAssertEqual(simd_distance(real.localPosition, eye), 1.55, accuracy: 1e-4)
+
+        controller.endHandMoves()
+        let put = try XCTUnwrap(controller.window(for: "held"))
+        XCTAssertLessThan(simd_distance(try drawn(grip, of: "held", in: controller), shownGrip), 1e-4)
+        XCTAssertEqual(put.localPosition, real.localPosition)
+    }
+
     func testPickingUpAndResizingUseTheDrawnDepthWithoutSavingIt() throws {
         let controller = workspace(["front": place(0)], head: head())
         let real = try XCTUnwrap(controller.window(for: "front"))
