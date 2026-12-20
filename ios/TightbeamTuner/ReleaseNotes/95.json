@@ -16,12 +16,6 @@
       "platforms": ["vision"]
     },
     {
-      "symbol": "iphone",
-      "title": "iPhone and iPad",
-      "detail": "No changes since build 94. This build is the first one that also installs on Apple Vision Pro.",
-      "platforms": ["iphone", "ipad"]
-    },
-    {
       "symbol": "checklist",
       "title": "What to Test",
       "detail": "On Vision Pro: search the agent list, open two chats, send a prompt and attach a photo. Close the list and bring it back with Show Agents. Choose Immersive and check that it opens in the room, that the Digital Crown brings in the background, and that the list and windows can be dragged and placed. Rotate the windows with two fists held at different heights, and with the rotate buttons after declining hand tracking. Watch a flame go yellow then green, check green stays after leaving and re-entering Immersive, and clears when you use the window. Turn away and tap an edge indicator. Check chat text is readable at the default distance.",
