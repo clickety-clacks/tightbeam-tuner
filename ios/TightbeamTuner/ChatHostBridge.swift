@@ -188,7 +188,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
     @ObservationIgnored private let outgoingObserver: OutgoingObserver?
     @ObservationIgnored private weak var sceneHost: ChatSceneHost?
     @ObservationIgnored private let shouldShowSceneLinks: () -> Bool
-    @ObservationIgnored private var pageOpened = Date()
+    @ObservationIgnored private let pageOpened = Date()
     @ObservationIgnored var recoveryStateObserver: (@MainActor () -> Void)?
     @ObservationIgnored private(set) var hostModeDeclined = false
 
@@ -414,7 +414,6 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
     }
 
     private func resetPageState() {
-        pageOpened = Date()
         reportedAgentModel = nil
         unavailableReason = nil
         overlayOpen = false

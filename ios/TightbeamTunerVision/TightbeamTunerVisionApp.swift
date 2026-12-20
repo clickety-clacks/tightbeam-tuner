@@ -190,9 +190,11 @@ private struct VisionImmersiveSceneView: View {
 
     var body: some View {
         ImmersiveWorkspaceView(model: model, onExitImmersive: { Task { await exitImmersive() } })
-            .onAppear { visit = model.immersiveVisit }
+            .onAppear {
+                visit = model.immersiveVisit
+                model.playground.setActive(true)
+            }
             .onOpenURL { model.playground.open($0) }
-            .onChange(of: model.isImmersiveActive, initial: true) { _, active in model.playground.setActive(active) }
             .onDisappear {
                 model.playground.setActive(false)
                 returnToWindow()

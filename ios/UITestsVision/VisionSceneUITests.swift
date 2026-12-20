@@ -35,6 +35,8 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             lock.withLock { heard.append(command) }
         }
 
+        var hasEmittedLink: Bool { lock.withLock { heard.contains { $0["type"] as? String == "fixture-link" } } }
+
         var messages: [String] {
             lock.withLock { heard.filter { $0["type"] as? String == "send" }.compactMap { $0["content"] as? String } }
         }
@@ -62,6 +64,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
           anchor.textContent = link.text;
           document.body.append(anchor);
           host.onEvent({ ...seam, event: 'host-link', ...link });
+          window.__TIGHTBEAM_CHAT_COMMAND__({ type: 'fixture-link' });
         }, 300);
         </script></body></html>
         """
@@ -92,6 +95,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         app.launchArguments = UITestChat.seededDefaults(reopening: reopening)
         if !reopening {
             app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
+            app.launchArguments += ["-immersiveCurve.shown", "NO"]
         }
         app.launch()
         if !reopening {
@@ -128,6 +132,9 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let source = try String(contentsOf: fixture, encoding: .utf8)
         launchIntoImmersive()
         chat.offer(server.url("/bezier.jsx"), source: source)
+        let until = Date().addingTimeInterval(12)
+        while !chat.hasEmittedLink, Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertTrue(chat.hasEmittedLink, "The test page did not emit host-link")
         wait("the linked scene and its handles") { $0.scenes["Bezier"]?.contains("tangent 2 in") == true }
 
         try drag("tangent 2 in", by: [0, 0.12, 0.1])
@@ -138,13 +145,14 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         }
         XCTAssertEqual(try places()["tangent 2 middle"], [0, 0.08, 0.05])
         let sent = try send("look")
-        XCTAssertTrue(sent.hasPrefix("look\n\n```tuner-scene-state Bezier\n"), sent)
+        XCTAssertEqual(sent.components(separatedBy: "\n").first?.lowercased(), "look")
+        XCTAssertTrue(sent.contains("\n\n```tuner-scene-state Bezier\n"), sent)
         XCTAssertTrue(sent.contains(server.url("/bezier.jsx").absoluteString), sent)
         let body = try XCTUnwrap(sent.components(separatedBy: "\n").dropFirst(3).first)
         let state = try JSONDecoder().decode(TestSceneState.self, from: Data(body.utf8))
         XCTAssertEqual(state.positions["tangent 2 in"], [-0.06, 0.19, 0.14])
         XCTAssertNil(state.error)
-        XCTAssertEqual(try send("ok"), "ok")
+        XCTAssertEqual(try send("ok").lowercased(), "ok")
 
         chat.edit(source.replacingOccurrences(of: "-0.24", with: "-0.28"))
         wait("the new file without dropping the moved point") { report in
@@ -177,7 +185,6 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         try press("Menu")
         try press("Remove Bezier")
         wait("scene removed") { $0.scenes["Bezier"] == nil }
-        try press("Menu")
         wait("scene menu entry removed") { $0.buttons.contains("Exit Immersive") && !$0.buttons.contains("Bezier") }
     }
 

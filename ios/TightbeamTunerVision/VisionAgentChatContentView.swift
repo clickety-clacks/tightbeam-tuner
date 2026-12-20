@@ -32,7 +32,7 @@ struct VisionAgentChatContentView: View {
                     )
                 },
                 sceneHost: model.playground,
-                shouldShowSceneLinks: { model.isImmersiveActive && model.openChatIDs.contains(agentID) }
+                shouldShowSceneLinks: { (model.isImmersiveActive || model.isOpeningImmersive) && model.openChatIDs.contains(agentID) }
             )
         })
     }
@@ -144,7 +144,7 @@ struct VisionAgentChatContentView: View {
                 )
             },
             sceneHost: model.playground,
-                shouldShowSceneLinks: { model.isImmersiveActive && model.openChatIDs.contains(agentID) }
+                shouldShowSceneLinks: { (model.isImmersiveActive || model.isOpeningImmersive) && model.openChatIDs.contains(agentID) }
         )
     }
 }
