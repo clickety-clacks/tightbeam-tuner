@@ -7,7 +7,7 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
     let onPinch: (IndicatorPinchEvent) -> Void
 
     @GestureState private var isPinching = false
-    @State private var pinchEnded = false
+    @State private var pinchID: UUID?
     @State private var viewSize: CGSize = .zero
 
     private func fromCenter(_ point: Point3D) -> SIMD3<Float> {
@@ -22,13 +22,24 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
         DragGesture(minimumDistance: 0)
             .updating($isPinching) { _, pinching, _ in pinching = true }
             .onChanged { value in
-                pinchEnded = false
-                onPinch(.changed(location: fromCenter(value.location3D), flagSize: viewSize))
+                let location = fromCenter(value.location3D)
+                if let pinchID {
+                    onPinch(IndicatorPinchEvent(id: pinchID, phase: .changed(location: location, flagSize: viewSize)))
+                } else {
+                    let id = UUID()
+                    pinchID = id
+                    onPinch(IndicatorPinchEvent(id: id, phase: .began(location: location, flagSize: viewSize)))
+                }
             }
             .onEnded { value in
-                pinchEnded = true
-                onPinch(.ended(location: fromCenter(value.location3D), flagSize: viewSize))
+                finishPinch(.ended(location: fromCenter(value.location3D)))
             }
+    }
+
+    private func finishPinch(_ phase: IndicatorPinchEvent.Phase) {
+        guard let id = pinchID else { return }
+        pinchID = nil
+        onPinch(IndicatorPinchEvent(id: id, phase: phase))
     }
 
     func body(content: Content) -> some View {
@@ -43,8 +54,9 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
             .gesture(pinch)
             .onChange(of: isPinching) { _, pinching in
                 // The pinch ended without `onEnded`: the system took it away.
-                if !pinching && !pinchEnded { onPinch(.cancelled) }
+                if !pinching { finishPinch(.cancelled) }
             }
+            .onDisappear { finishPinch(.cancelled) }
     }
 }
 

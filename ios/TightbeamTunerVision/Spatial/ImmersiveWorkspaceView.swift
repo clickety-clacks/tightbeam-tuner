@@ -480,13 +480,13 @@ struct ImmersiveWorkspaceView: View {
                 turntableController.setSize(size, for: window.agentID)
             }
         }
-        updateIndicatorPinches()
         turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform)
         if turntableController.takeLayoutChange() { saveChatLayout() }
         resizeToHand()
         finishCarries()
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
+        updateIndicatorPinches()
         rig.curve.step(deltaTime: deltaTime, head: trackingCoordinator.headTransform)
         model.playground.step(head: trackingCoordinator.headTransform)
 
@@ -816,8 +816,7 @@ struct ImmersiveWorkspaceView: View {
             rig.release(indicator.entity)
             rig.indicatorEntities[agentID] = nil
             rig.indicatorOpacityOverride[agentID] = nil
-            rig.pinchHolds[agentID] = nil
-            rig.pinchLocations[agentID] = nil
+            clearIndicatorPinch(agentID)
             removed.append(agentID)
         }
         turntableController.indicatorsRemoved(removed)
@@ -849,8 +848,8 @@ struct ImmersiveWorkspaceView: View {
         case .ended: finishSpatialDrag()
         case nil: break
         }
-        if let pinch = rig.uiTestGatherDrag.indicatorPinch(on: rig.indicatorEntities.mapValues { ($0.entity, $0.model) }) {
-            handleIndicatorPinch(agentID: pinch.agentID, event: pinch.event)
+        for pinch in rig.uiTestGatherDrag.indicatorPinchEvents(on: rig.indicatorEntities.mapValues { ($0.entity, $0.model) }) {
+            handleIndicatorPinch(agentID: pinch.agentID, indicator: pinch.indicator, event: pinch.event)
         }
         rig.uiTestGatherDrag.report(
             deltaTime: deltaTime, head: head, isGathering: rig.gatherLook.isGathering, areHandsHidden: hidesHands, turntable: turntableController,
@@ -1071,8 +1070,9 @@ struct ImmersiveWorkspaceView: View {
 #if DEBUG
         UITestZoomKeys.indicatorTaps[agentID] = onTap
 #endif
+        let indicatorModel = indicator.model
         let onPinch = { (event: IndicatorPinchEvent) in
-            handleIndicatorPinch(agentID: agentID, event: event)
+            handleIndicatorPinch(agentID: agentID, indicator: indicatorModel, event: event)
         }
         if let page = model.browserPage(forWindowKey: agentID) {
             indicator.entity.components.set(ViewAttachmentComponent(
@@ -1101,54 +1101,66 @@ struct ImmersiveWorkspaceView: View {
     // MARK: - Carrying a Window Out of Its Indicator
 
     /// A short pinch on an indicator swings its window in front; a long one picks the window up.
-    private func handleIndicatorPinch(agentID: String, event: IndicatorPinchEvent) {
-        let now = CACurrentMediaTime()
-        // One window at a time: a new pinch waits until the last carried window has settled.
-        if let carried = turntableController.carriedWindow, rig.pinchHolds[agentID] == nil,
-           carried.agentID != agentID || carried.activity.carry?.phase != .carrying {
+    private func handleIndicatorPinch(agentID: String, indicator: PeripheralIndicatorModel, event: IndicatorPinchEvent) {
+        // An attachment that went away can still send a terminal callback.
+        guard rig.indicatorEntities[agentID]?.model === indicator else { return }
+        if case .began(let location, let flagSize) = event.phase {
+            if var previous = rig.pinchHolds[agentID], previous.cancel() == .cancel {
+                turntableController.cancelCarry(agentID: agentID)
+            }
+            clearIndicatorPinch(agentID)
+            guard turntableController.carriedWindow == nil,
+                  turntableController.indicators.targets[agentID] != nil else { return }
+            rig.pinchHolds[agentID] = IndicatorPinchHold(id: event.id, since: CACurrentMediaTime())
+            rig.pinchLocations[agentID] = (location, flagSize)
             return
         }
-        var hold = rig.pinchHolds[agentID] ?? IndicatorPinchHold()
-        switch event {
+
+        guard var hold = rig.pinchHolds[agentID], hold.id == event.id else { return }
+        switch event.phase {
+        case .began:
+            break
         case .changed(let location, let flagSize):
-            hold.press(at: now)
             rig.pinchLocations[agentID] = (location, flagSize)
-            rig.pinchHolds[agentID] = hold
-            if hold.phase != .carrying { updateIndicatorPinches() }
-            if let hand = pinchPoint(agentID: agentID, location: location) {
+            if hold.phase == .carrying, let hand = pinchPoint(agentID: agentID, location: location) {
                 turntableController.moveCarry(agentID: agentID, hand: hand)
             }
-        case .ended(let location, let flagSize):
-            rig.pinchLocations[agentID] = (location, flagSize)
-            let outcome = hold.release(at: now)
-            rig.pinchHolds[agentID] = nil
-            switch outcome {
+        case .ended(let location):
+            clearIndicatorPinch(agentID)
+            switch hold.release() {
             case .tap:
                 bringForward(agentID)
             case .place:
-                if turntableController.carriedWindow?.agentID != agentID { beginCarry(agentID: agentID) }
                 turntableController.releaseCarry(agentID: agentID, hand: pinchPoint(agentID: agentID, location: location))
             default: break
             }
-            rig.pinchLocations[agentID] = nil
         case .cancelled:
-            let outcome = hold.cancel()
-            rig.pinchHolds[agentID] = nil
-            rig.pinchLocations[agentID] = nil
-            if outcome == .cancel {
-                turntableController.cancelCarry(agentID: agentID)
-            }
+            clearIndicatorPinch(agentID)
+            if hold.cancel() == .cancel { turntableController.cancelCarry(agentID: agentID) }
         }
     }
 
-    /// Picks a window up once its indicator's pinch has been held long enough, even if the hand
-    /// has not moved since.
+    private func clearIndicatorPinch(_ agentID: String) {
+        rig.pinchHolds[agentID] = nil
+        rig.pinchLocations[agentID] = nil
+    }
+
+    /// Picks up only a live press on an indicator still in the layout. An indicator that is
+    /// fading out can still have an attachment, and a carried window keeps its hidden attachment.
     private func updateIndicatorPinches() {
         let now = CACurrentMediaTime()
         for (agentID, var hold) in rig.pinchHolds {
+            guard case .pressing = hold.phase else { continue }
+            guard turntableController.indicators.targets[agentID] != nil else {
+                clearIndicatorPinch(agentID)
+                continue
+            }
             if hold.update(at: now) == .carryBegan {
-                rig.pinchHolds[agentID] = hold
-                beginCarry(agentID: agentID)
+                if beginCarry(agentID: agentID) {
+                    rig.pinchHolds[agentID] = hold
+                } else {
+                    clearIndicatorPinch(agentID)
+                }
             }
         }
     }
@@ -1164,11 +1176,11 @@ struct ImmersiveWorkspaceView: View {
         )
     }
 
-    private func beginCarry(agentID: String) {
+    private func beginCarry(agentID: String) -> Bool {
         guard let indicator = rig.indicatorEntities[agentID]?.entity,
               let state = rig.chatPanelStates[agentID],
               let pinch = rig.pinchLocations[agentID],
-              let hand = pinchPoint(agentID: agentID, location: pinch.location) else { return }
+              let hand = pinchPoint(agentID: agentID, location: pinch.location) else { return false }
         let center = indicator.position(relativeTo: nil)
         // The indicator's flag measured in the space, so the window starts exactly as large.
         let scale = indicator.scale(relativeTo: nil).x
@@ -1178,12 +1190,13 @@ struct ImmersiveWorkspaceView: View {
             flagSize: flagSize,
             grabOffset: hand - center,
             hand: hand
-        ) else { return }
+        ) else { return false }
         state.morphFlagSize = pinch.flagSize
         if let direction = rig.indicatorEntities[agentID]?.model.direction { state.morphDirection = direction }
         state.morph = 0
         rig.indicatorOpacityOverride[agentID] = 0
         model.recordWindowInteraction(for: agentID)
+        return true
     }
 
     /// Follows up on carried windows the layout model has put down or back this frame.

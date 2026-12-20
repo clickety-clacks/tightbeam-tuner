@@ -156,6 +156,43 @@ final class VisionGatherDragUITests: XCTestCase {
         }
     }
 
+    func testAnInterruptedIndicatorPinchCanBeReacquiredAfterTheFistOpens() throws {
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchArguments += UITestChat.seededDefaults(extraAgentNames: (2...7).map { "Drag Agent \($0)" })
+        app.launch()
+        enterImmersive()
+
+        hands.set { $0.left = .fist }
+        wait("the gather", for: 10) { $0.isGathering && $0.flags.count >= 2 }
+        let name = try XCTUnwrap(hands.report?.flags.first?.name)
+        hands.set { $0.carry = .init(indicator: name, moved: [0, 0, 0], phase: .held) }
+        wait("the window to be picked up", for: 5) { $0.window(name)?.isCarried == true }
+
+        hands.set {
+            $0.left = .open
+            $0.carry = nil
+        }
+        wait("the ring to go away and the interrupted carry to return", for: 10) {
+            !$0.areHandsHidden && $0.window(name)?.isCarried == false
+        }
+        hands.set { $0.left = .fist }
+        wait("the same indicator to return to the ring", for: 10) {
+            $0.isGathering && $0.flags.contains { $0.name == name }
+        }
+        hands.set { $0.carry = .init(indicator: name, moved: [0, 0, 0], phase: .held) }
+        wait("a new hold to pick up the same window", for: 5) { $0.window(name)?.isCarried == true }
+
+        hands.set {
+            $0.left = .open
+            $0.carry?.moved = [0.02, -0.01, 0.01]
+        }
+        wait("the ring to go away while the moved pinch still carries", for: 5) {
+            !$0.isGathering && $0.window(name)?.isCarried == true
+        }
+        hands.set { $0.carry?.phase = .opened }
+        wait("the new pinch to put the window down", for: 5) { $0.window(name)?.isCarried == false }
+    }
+
     /// The app asks for the hands to be hidden from the start of a fist until the indicators are
     /// back at the sides, whichever way the gather ends.
     func testHandsAreHiddenFromTheFistUntilTheIndicatorsAreBack() throws {
