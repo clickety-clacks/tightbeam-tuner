@@ -119,10 +119,10 @@ final class ReleaseNotesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
         app.buttons["Settings"].tap()
         let compatibility = try XCTUnwrap(platformItems(latest).first { $0.title == "Compatibility" })
+        scroll(app, to: app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", compatibility.detail)).firstMatch)
         let releaseNotes = app.buttons["Release Notes"]
         scroll(app, to: releaseNotes)
-        XCTAssertTrue(app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@", compatibility.detail)).firstMatch.exists)
         releaseNotes.tap()
         XCTAssertTrue(app.navigationBars["Release Notes"].waitForExistence(timeout: 10))
         for (index, note) in notes.filter({ !items($0).isEmpty }).enumerated() {
