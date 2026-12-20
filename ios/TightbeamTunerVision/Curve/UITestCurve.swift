@@ -35,6 +35,31 @@ final class UITestCurve {
         var style: [Float]
         /// How many hands hold a handle.
         var held: Int
+        var placementPose: ViewPose?
+        var settledPose: ViewPose?
+    }
+
+    struct ViewPose: Codable {
+        /// The tracked head transform as four columns in world coordinates.
+        var headColumns: [[Float]]
+        var curveWorldPosition: [Float]
+        /// The endpoints in the tracked head's space, where forward is negative Z.
+        var handles: [[Float]]
+
+        @MainActor
+        init(curve: ImmersiveCurve, head: simd_float4x4) {
+            headColumns = [head.columns.0, head.columns.1, head.columns.2, head.columns.3]
+                .map { [$0.x, $0.y, $0.z, $0.w] }
+            let center = curve.root.position(relativeTo: nil)
+            curveWorldPosition = [center.x, center.y, center.z]
+            let worldToHead = head.inverse
+            handles = curve.tangents.flatMap { tangent in
+                [tangent.handle(.a), tangent.handle(.b)].map { handle in
+                    let point = worldToHead * SIMD4(handle.position(relativeTo: nil), 1)
+                    return [point.x, point.y, point.z]
+                }
+            }
+        }
     }
 
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_CURVE"].flatMap(URL.init(string:))
@@ -46,9 +71,20 @@ final class UITestCurve {
     private var landed: [Int: (point: SIMD3<Float>, moved: SIMD3<Float>)] = [:]
     private var untilReport: Float = 0
     private var isAsking = false
+    private var placementPose: ViewPose?
+    private var settledPose: ViewPose?
+    private var timeSincePlacement: Float = 0
 
     func step(deltaTime: Float, curve: ImmersiveCurve, head: simd_float4x4) {
         guard let address = Self.address else { return }
+        if placementPose == nil {
+            placementPose = ViewPose(curve: curve, head: head)
+        } else if settledPose == nil {
+            timeSincePlacement += deltaTime
+            if timeSincePlacement >= 2 {
+                settledPose = ViewPose(curve: curve, head: head)
+            }
+        }
         for index in landed.keys where !orders.hands.indices.contains(index) {
             landed[index] = nil
             curve.endDrag(index)
@@ -77,7 +113,9 @@ final class UITestCurve {
             tangents: curve.tangents.map { array($0.tangent.a, $0.tangent.b) },
             spans: curve.spans.map { array($0.p0, $0.c1, $0.c2, $0.p1) },
             style: [curve.thickness, curve.style.glow, curve.style.softness],
-            held: landed.count
+            held: landed.count,
+            placementPose: placementPose,
+            settledPose: settledPose
         )
         guard let state = try? JSONEncoder().encode(report) else { return }
         let ask = address.appending(queryItems: [URLQueryItem(name: "state", value: String(decoding: state, as: UTF8.self))])

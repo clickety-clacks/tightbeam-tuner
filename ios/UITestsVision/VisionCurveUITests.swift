@@ -136,8 +136,20 @@ final class VisionCurveUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(immersive.waitForExistence(timeout: 30))
         immersive.tap()
         XCTAssertTrue(immersive.waitForNonExistence(timeout: 30), "The window did not give way to Immersive")
-        waitForCurve("the curve") { $0.isShown }
-        sleep(2)
+        waitForCurve("the curve to settle in the room") { $0.isShown && $0.settledPose != nil }
+        let pose = try report()
+        let placement = try XCTUnwrap(pose.placementPose)
+        let settled = try XCTUnwrap(pose.settledPose)
+        print("CURVE PLACED: \(placement)")
+        print("CURVE AFTER TWO SECONDS: \(settled)")
+        XCTAssertFalse(settled.handles.isEmpty)
+        for handle in settled.handles {
+            let forward = -handle[2]
+            XCTAssertGreaterThan(forward, 0, "Curve handle is behind the eyes: \(handle)")
+            XCTAssertLessThan(abs(handle[0]), forward, "Curve handle is outside the forward horizontal view: \(handle)")
+            XCTAssertLessThan(abs(handle[1]), forward * tan(Float.pi / 6),
+                              "Curve handle is outside the forward vertical view: \(handle)")
+        }
     }
 
     /// Pinches each handle, moves it and lets go, checking that the curve still conforms.
@@ -206,6 +218,14 @@ private final class CurveHands: @unchecked Sendable {
         var spans: [[Float]]
         var style: [Float]
         var held: Int
+        var placementPose: ViewPose?
+        var settledPose: ViewPose?
+    }
+
+    struct ViewPose: Decodable {
+        var headColumns: [[Float]]
+        var curveWorldPosition: [Float]
+        var handles: [[Float]]
     }
 
     private let lock = NSLock()
