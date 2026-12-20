@@ -700,7 +700,8 @@ final class VisionLayoutUITests: XCTestCase {
     func testIndicatorsPointToAWindowUpAndBehindAsTheHeadTurns() throws {
         launchTileRow(
             chats: [Left(azimuth: 0, elevation: 0, distance: 1.5, size: [480, 560]), Left(azimuth: 140, elevation: 42, distance: 1.6)],
-            pages: [Left(azimuth: 165, elevation: -40, distance: 1.6)], around: [0, 1.4, 0, 0], environment: ["TUNER_UITEST_HEAD_TURN": "30"]
+            pages: [Left(azimuth: 165, elevation: -40, distance: 1.6)], around: [0, 1.4, 0, 0], every: 0.2,
+            environment: ["TUNER_UITEST_HEAD_TURN": "30"]
         )
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the windows never came to rest")
         XCTAssertTrue(waitFor(timeout: 40) {
