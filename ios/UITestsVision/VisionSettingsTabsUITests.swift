@@ -226,9 +226,11 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
                     .withOffset(CGVector(dx: -64, dy: 0))
                 offHandle.press(forDuration: 0.1, thenDragTo: offHandle.withOffset(CGVector(dx: 0, dy: -100)))
                 XCTAssertTrue(!handle.exists || handle.frame.minY < top - 20, "A drag outside the handle should scroll the form")
-                if handle.exists {
-                    XCTAssertEqual(handle.value as? String, current, "Scrolling beside the handle should not edit the curve")
+                if !handle.exists || !handle.isHittable {
+                    try scalingForm().swipeDown(velocity: .slow)
+                    try bringScalingControlIntoView(handle)
                 }
+                XCTAssertEqual(handle.value as? String, current, "Scrolling beside the handle should not edit the curve")
             }
         }
 
@@ -244,9 +246,13 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         tab("Window Scaling").tap()
     }
 
-    private func bringScalingControlIntoView(_ target: XCUIElement) throws {
-        let form = try XCTUnwrap(app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+    private func scalingForm() throws -> XCUIElement {
+        try XCTUnwrap(app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
             .allElementsBoundByIndex.last)
+    }
+
+    private func bringScalingControlIntoView(_ target: XCUIElement) throws {
+        let form = try scalingForm()
         let barBottom = app.navigationBars["Window Scaling"].frame.maxY
 
         func isVisible() -> Bool {
