@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(visionOS)
+import UIKit
+#endif
 
 struct SettingsView: View {
     let store: TunerStore
@@ -7,6 +10,7 @@ struct SettingsView: View {
     /// Whether the window Settings is in draws its tabs, as in the Immersive Space. Anywhere else they
     /// sit along the leading edge of the sheet.
     var windowDrawsTabs = false
+    @State private var copiedSettings = false
     @AppStorage(VisionSettingsTab.defaultsKey) private var tab = VisionSettingsTab.general
 #endif
     @State private var draft = Connection()
@@ -44,6 +48,7 @@ struct SettingsView: View {
     private func sections(of tab: VisionSettingsTab) -> some View {
         switch tab {
         case .general:
+            copySettings
             // Once Tuner is connected, what is changed often comes before the connection.
             if store.connection.isComplete {
                 appearanceSettings
@@ -68,6 +73,22 @@ struct SettingsView: View {
         case .windowScaling:
             VisionEdgeScalingSection()
         }
+    }
+
+    private var copySettings: some View {
+        Section {
+            Button("Copy Settings", systemImage: "document.on.document") {
+                UIPasteboard.general.string = VisionSettingsExport.text(
+                    appearance: appearance, connection: store.connection
+                )
+                copiedSettings = true
+            }
+            if copiedSettings {
+                Text("Settings copied to clipboard")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onDisappear { copiedSettings = false }
     }
 #else
     var body: some View {
@@ -193,3 +214,80 @@ struct SettingsView: View {
     }
 #endif
 }
+
+#if os(visionOS)
+/// One text block in Settings tab order, with numbers in the units the preferences use.
+private enum VisionSettingsExport {
+    static func text(appearance: String, connection: Connection) -> String {
+        let defaults = UserDefaults.standard
+        let volumes = SoundVolumes(defaults: defaults)
+
+        func value(_ key: String, fallback: Double) -> Double {
+            defaults.object(forKey: key) == nil ? fallback : defaults.double(forKey: key)
+        }
+
+        func follow(_ spring: ImmersiveFollowSpring) -> String {
+            "\(spring.title): \(spring.stiffness(in: defaults)) rad/s"
+        }
+
+        let theme = switch appearance {
+        case "light": "Light"
+        case "dark": "Dark"
+        default: "System"
+        }
+
+        return VisionSettingsTab.allCases.map { tab in
+            let lines: [String]
+            switch tab {
+            case .general:
+                lines = [
+                    "Theme: \(theme)",
+                    "Device connection (saved)",
+                    "  Chat server URL: \(connection.origin(connection.chatServer)?.absoluteString ?? "Not set")",
+                    "  Gateway URL: \(connection.origin(connection.gateway, allowHTTP: true)?.absoluteString ?? "Not set")",
+                    "  Tightbeam user: \(connection.tightbeamUser.isEmpty ? "Not set" : connection.tightbeamUser)",
+                    "Immersive curve",
+                    "  Thickness: \(value(CurveSettings.thicknessKey, fallback: CurveSettings.defaultThickness)) m",
+                    "  Glow: \(value(CurveSettings.glowKey, fallback: CurveSettings.defaultGlow)) (0–1)",
+                    "  Softness: \(value(CurveSettings.softnessKey, fallback: CurveSettings.defaultSoftness)) (0–1)",
+                ]
+            case .sounds:
+                lines = ["Master: \(volumes.master)×"] + TunerSound.allCases.map { sound in
+                    "\(sound.title): \(volumes.volume(of: sound))×"
+                }
+            case .flames:
+                lines = FlameSetting.allCases.map { setting in
+                    let unit = setting == .distance ? " pt" : "×"
+                    return "\(setting.title): \(value(setting.key, fallback: setting.defaultValue))\(unit)"
+                }
+            case .gestures:
+                lines = [follow(.turntable)] + ImmersiveRowSetting.allCases.map { setting in
+                    let unit = switch setting {
+                    case .height: "m relative to eye level"
+                    case .force: "rad/s"
+                    case .hold: "s"
+                    }
+                    return "\(setting.title): \(setting.value(in: defaults)) \(unit)"
+                }
+            case .safeArea:
+                lines = ViewSafeArea.Edge.allCases.map { edge in
+                    "\(edge.title): \(value(edge.defaultsKey, fallback: edge.defaultAngle))°"
+                }
+            case .following:
+                lines = ImmersiveFollowSpring.allCases.filter { $0 != .turntable }.map(follow)
+            case .windowScaling:
+                lines = ImmersiveEdgeSetting.allCases.map { setting in
+                    let unit = switch setting {
+                    case .sidewaysAmount, .upDownAmount: " (fraction of size)"
+                    case .sidewaysCurve, .upDownCurve: " (0–1)"
+                    case .depth: " (fraction of distance)"
+                    case .deadZone: "°"
+                    }
+                    return "\(setting.title): \(setting.value(in: defaults))\(unit)"
+                }
+            }
+            return ([tab.title] + lines).joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+}
+#endif
