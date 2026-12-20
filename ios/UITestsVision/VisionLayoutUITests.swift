@@ -314,7 +314,7 @@ final class VisionLayoutUITests: XCTestCase {
 
     /// Chooses Tile Row in the space's menu and checks what it did: the windows of the row at
     /// head height, and no others, now stand next to each other at one distance and height, in the order they
-    /// were in, `gap` degrees apart, centered ahead, and behind only as far as they need.
+    /// were in, centered ahead, and behind only as far as they need.
     private func checkTileRow(_ name: String, inRow count: Int, gap: Double = 5) throws {
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
         let before = try XCTUnwrap(places.resting, name)

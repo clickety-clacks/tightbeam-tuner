@@ -632,11 +632,11 @@ extension SpatialTurntableController {
     /// Puts the windows of the current row next to each other in front of the user, centered on where
     /// they face, keeping them in order from left to right; one behind goes to the end of the row it
     /// is nearer. One alone is straight ahead and two are side by side about the middle. More windows
-    /// carry on as far round either side, and behind when those are full. The gap between them shrinks
-    /// if that keeps more of them in front, or has them all fit round the user; if even the full circle has
-    /// no room for the smallest gap the row moves out just until it has. The row stays at its height, at head height or not, and its windows
+    /// carry on as far round either side, and behind when those are full; if even the full circle has
+    /// no room the row moves out just until it has. The row stays at its height, at head height or not, and its windows
     /// share that and the middle one of their distances. These are real moves: homes change and are
-    /// saved, and the windows spring there.
+    /// saved, and the windows spring there. The gap between them shrinks first, if that keeps more of them
+    /// in front or saves moving out (`tileRowGap(between:)`).
     func tileRow(headTransform: simd_float4x4) {
         finishMoves()
         let eye = localEyePoint(from: headTransform), ahead = Self.headForwardAzimuth(from: headTransform)
