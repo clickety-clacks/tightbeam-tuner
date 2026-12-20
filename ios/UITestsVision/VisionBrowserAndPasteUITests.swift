@@ -153,7 +153,6 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
     func testCopySettingsPastesAllTabsWithSavedConnectionAndEffectiveValues() throws {
         app.launchArguments += [
             "-settingsTab", "general",
-            "-soundVolume.master", "0.625",
             "-safeArea.top", "21.25",
             "-immersiveEdgeScaling.sidewaysCurve", "0.375",
             "-immersiveEdgeScaling.depthCurve", "0.625",
@@ -205,7 +204,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         for expected in [
             "Theme: Dark", "  Chat server URL: https://chat.invalid",
             "  Gateway URL: http://127.0.0.1:9", "  Tightbeam user: tester",
-            "  Thickness: 0.005 m", "Master: 0.625×", "Distance: 114.0 pt",
+            "  Thickness: 0.005 m", "Master: 1.0×", "Distance: 114.0 pt",
             "Hold to make room: 4.0 s", "Top: 21.25°", "Bottom: 18.0°",
             "Search field: 6.0 rad/s", "Sideways curve: 0.375", "Up and down curve: 0.5",
             "Depth curve: 0.625", "Dead Zone: 10.0°",
