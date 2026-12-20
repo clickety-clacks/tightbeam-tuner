@@ -146,7 +146,10 @@ final class VisionEdgeScalingUITests: XCTestCase {
     }
 
     /// Opens Immersive with chats left at these angles, right and up, in degrees, from an eye at `height`.
-    private func launch(_ chats: [SIMD2<Double>], height: Double, distance: Double = 1.55, environment: [String: String]) {
+    private func launch(
+        _ chats: [SIMD2<Double>], height: Double, distance: Double = 1.55,
+        sidewaysAmount: String = "0.4", sidewaysCurve: String = "0.5", environment: [String: String]
+    ) {
         app?.terminate()
         space.reset()
         app = XCUIApplication()
@@ -163,8 +166,10 @@ final class VisionEdgeScalingUITests: XCTestCase {
         }.joined() + "</dict></plist>"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: chats.indices.dropFirst().map { "Edge Agent \($0 + 1)" })
         app.launchArguments += ["-immersiveChatLayout.v1", layout, "-immersiveBrowserLayout.v1", "{}", "-immersiveWindowOverlaps.v1", "{}"]
-        // As Settings starts out, whatever another test set.
-        for (setting, value) in [("sidewaysAmount", "0.4"), ("sidewaysCurve", "0.5"), ("upDownAmount", "0.25"), ("upDownCurve", "0.5")] {
+        // Set the same falloff for each run, independent of what another test left in Settings.
+        for (setting, value) in [
+            ("sidewaysAmount", sidewaysAmount), ("sidewaysCurve", sidewaysCurve), ("upDownAmount", "0.25"), ("upDownCurve", "0.5"),
+        ] {
             app.launchArguments += ["-immersiveEdgeScaling.\(setting)", value]
         }
         app.launchArguments += ["-immersiveRows.hold", "4"]
@@ -292,7 +297,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
     /// the windows it faces grow, and the others make room and settle back.
     func testTilingARowAndTurningAlongIt() throws {
         let chats = (0..<7).map { SIMD2<Double>(Double($0) * 27 - 81, -5) }
-        launch(chats, height: try eyeHeight(), environment: ["TUNER_UITEST_HEAD_LOOK": "40"])
+        launch(chats, height: try eyeHeight(), sidewaysAmount: "0.8", sidewaysCurve: "0",
+               environment: ["TUNER_UITEST_HEAD_LOOK": "40"])
         wait("the windows", for: 60) { self.space.seen.last?.windows.count == chats.count }
         for button in ["Menu", "Tile Row"] {
             XCTAssertTrue(app.buttons[button].waitForExistence(timeout: 10), "No \(button)")

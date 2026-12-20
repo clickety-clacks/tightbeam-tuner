@@ -157,6 +157,10 @@ final class VisionEdgeScalingTests: XCTestCase {
     func testATiledRowMakesRoomForTheWindowsTheHeadTurnsTo() throws {
         let ids = (0..<6).map { "w\($0)" }
         let controller = workspace(Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, place(Float($0) * 30 - 75, -5)) }), head: head())
+        // Use enough falloff for growth to exhaust the five-degree gap. At the default setting
+        // the gap already absorbs the growth in this fixture.
+        controller.edgeScaling.sideways.amount = 0.8
+        controller.edgeScaling.sideways.curve = 0
         controller.tileRow(headTransform: head())
         settle(controller, head: head())
         let homes = controller.windows, gap = SpatialTurntableController.tileRowSmallestGap
@@ -202,7 +206,7 @@ final class VisionEdgeScalingTests: XCTestCase {
             last = drawn
             if frame == 299 || frame == 699 {
                 for window in controller.windows {
-                    let own = EdgeScaling().scale(ofWindowAt: window.localPosition, from: eye, head: head(turned: turned))
+                    let own = controller.edgeScaling.scale(ofWindowAt: window.localPosition, from: eye, head: head(turned: turned))
                     XCTAssertEqual(controller.drawnScale(window.agentID), own, accuracy: 1e-3, "\(window.agentID) is sized by where it was moved aside to")
                 }
             }
