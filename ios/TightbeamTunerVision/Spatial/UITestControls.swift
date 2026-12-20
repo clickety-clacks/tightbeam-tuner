@@ -17,7 +17,8 @@ extension View {
 /// Lets a UI test use the Immersive Space's panels, which the simulator does not expose to it. With
 /// `TUNER_UITEST_CONTROLS` set to an address, the app asks for it twice a second with a `Report` in
 /// the query's `state`, and does what the answer says once for each new number: runs a control's
-/// action (`pressedInUITests`), moves two fists, turns the head, taps a window's off-screen indicator, or puts the keyboard in a text field, as a pinch on it does. The keys
+/// action (`pressedInUITests`), moves two fists, turns the head, taps a window's off-screen indicator,
+/// sets the safe area, resizes a window, or puts the keyboard in a text field, as a pinch on it does. The keys
 /// the test then types are real. That a pinch lands on the control is for the headset to show.
 @MainActor
 final class UITestControls {
@@ -31,6 +32,26 @@ final class UITestControls {
         var tap: String?
         /// The ways the head turns, one after another (`UITestHeadTurn`).
         var look: [Float]?
+        /// The thing in a chat's scene to drag.
+        var drag: Drag?
+        /// The safe area in degrees: top, bottom, and sides. Empty for one never set.
+        var safeArea: [Double]?
+        var resize: Resize?
+    }
+
+    struct Drag: Codable, Equatable {
+        var scene: String
+        var thing: String
+        /// In meters, in the scene's own space.
+        var by: [Float]
+        var seconds: Float
+    }
+
+    /// Gives a window another size, in points, as a drag on its corner does.
+    struct Resize: Codable, Equatable {
+        var window: String
+        var width: Double
+        var height: Double
     }
 
     struct Report: Codable {
@@ -42,7 +63,14 @@ final class UITestControls {
         /// What has the keyboard, and what each text field holds.
         var keyboard: String?
         var fields: [String: String] = [:]
+        /// What the list in front reads out, such as Settings' rows and sliders.
+        var list: [String] = []
+        /// The state of each scene in sight, by name, as its agent would get it.
+        var scenes: [String: String] = [:]
     }
+
+    /// The app's scenes, set when its model starts.
+    static weak var playground: ScenePlayground?
 
     /// What each control in sight does, by name.
     static var actions: [String: () -> Void] = [:]
@@ -53,7 +81,7 @@ final class UITestControls {
     private var isAsking = false
 
     /// `windows` gives each open window's center as the head sees it, and which way it faces.
-    func step(deltaTime: Float, windows: () -> [String: [Float]]) {
+    func step(deltaTime: Float, windows: () -> [String: [Float]], resize: @escaping (Resize) -> Bool) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
         guard untilNext <= 0, !isAsking else { return }
@@ -63,6 +91,10 @@ final class UITestControls {
         report.buttons = Self.actions.keys.sorted()
         report.keyboard = KeyboardHolder.currentField.map(Self.name(of:))
         report.fields = Dictionary(views.compactMap { view in Self.text(of: view).map { (Self.name(of: view), $0) } }, uniquingKeysWith: { $1 })
+        report.list = views.last { $0 is UICollectionView }.map(Self.labels(in:)) ?? []
+        report.scenes = Dictionary(
+            (Self.playground?.scenes ?? []).filter(\.isShown).map { ($0.name, $0.state.json) }, uniquingKeysWith: { $1 }
+        )
         guard let state = try? JSONEncoder().encode(report) else { return }
         let ask = address.appending(queryItems: [URLQueryItem(name: "state", value: String(decoding: state, as: UTF8.self))])
         isAsking = true
@@ -91,6 +123,19 @@ final class UITestControls {
                 tap?()
                 report.found = tap != nil
             }
+            if let size = step.resize {
+                report.found = resize(size)
+            }
+            if let drag = step.drag {
+                let scene = Self.playground?.scenes.first { $0.name == drag.scene }
+                report.found = await scene?.uiTestDrag(drag.thing, by: SIMD3(drag.by), seconds: drag.seconds) ?? false
+            }
+            if let angles = step.safeArea {
+                for (index, edge) in ViewSafeArea.Edge.allCases.enumerated() {
+                    UserDefaults.standard.set(angles.isEmpty ? nil : angles[index], forKey: edge.defaultsKey)
+                }
+                report.found = true
+            }
             report.done = step.number
         }
     }
@@ -116,6 +161,13 @@ final class UITestControls {
     private static var views: [UIView] {
         func all(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(all) }
         return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).flatMap(all)
+    }
+
+    /// What accessibility reads out of `element` and everything in it.
+    private static func labels(in element: NSObject) -> [String] {
+        let own = element.isAccessibilityElement ? [element.accessibilityLabel].compactMap(\.self) : []
+        let parts = element.accessibilityElements?.compactMap { $0 as? NSObject } ?? (element as? UIView)?.subviews ?? []
+        return own + parts.flatMap(labels(in:))
     }
 
     private static func text(of view: UIView) -> String? {

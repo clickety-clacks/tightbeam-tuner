@@ -159,6 +159,8 @@ private final class ImmersiveSceneRig {
     var pinchLocations: [String: (location: SIMD3<Float>, flagSize: CGSize)] = [:]
     /// Indicators kept hidden after their window was carried out of them, `0` hidden to `1` shown.
     var indicatorOpacityOverride: [String: Float] = [:]
+    /// The curve the user shapes by hand.
+    let curve = ImmersiveCurve()
     var updateSubscription: EventSubscription?
     var hasArrangedWindows = false
     var activeDrag: ActiveSpatialDrag?
@@ -174,10 +176,11 @@ private final class ImmersiveSceneRig {
     func tearDown() {
         updateSubscription?.cancel()
         updateSubscription = nil
-        for root in [hudHead, indicatorHead, palmPanel, turntableRoot, spotlightContainer, gatherBadgeRoot] {
+        for root in [hudHead, indicatorHead, palmPanel, turntableRoot, spotlightContainer, gatherBadgeRoot, curve.root] {
             for child in Array(root.children) { release(child) }
             root.removeFromParent()
         }
+        curve.tearDown()
         // Its view holds the workspace, and so this rig, which would keep both alive.
         palmList = Entity()
         windowEntities.removeAll()
@@ -239,6 +242,7 @@ struct ImmersiveWorkspaceView: View {
     private static let settingsWindowSize = CGSize(width: 720, height: 820)
     /// Smallest a chat window can be resized to, still wide enough for the message field.
     private static let minimumChatWindowSize = CGSize(width: 360, height: 420)
+    /// The room round a chat window used to decide whether it counts as off-screen.
     private static let chatHaloWidth: CGFloat = 76
     private static let chatCornerRadius: CGFloat = 28
     /// Attachment points in a meter.
@@ -249,11 +253,14 @@ struct ImmersiveWorkspaceView: View {
     ) / ImmersiveSpotlightHUD.pointsPerMeter
     /// What a chat window of `size` covers around its center in meters, with its halo and the
     /// window bar under it.
-    private static func chatPanelExtents(for size: CGSize) -> (lower: SIMD2<Float>, upper: SIMD2<Float>) {
+    static func chatPanelExtents(
+        for size: CGSize, haloWidth: CGFloat = chatHaloWidth
+    ) -> (lower: SIMD2<Float>, upper: SIMD2<Float>) {
         let half = SIMD2(Float(size.width), Float(size.height)) / 2 / pointsPerMeter
-        let halo = Float(chatHaloWidth) / pointsPerMeter
+        let halo = Float(haloWidth) / pointsPerMeter
         return (SIMD2(-half.x - halo, -half.y - halo - 0.025), SIMD2(half.x + halo, half.y + halo))
     }
+
     /// The HUD covers its field and exit button.
     private static let spotlightPanelExtents = (
         lower: SIMD2<Float>(
@@ -275,6 +282,7 @@ struct ImmersiveWorkspaceView: View {
         }
         .upperLimbVisibility(hidesHands ? .hidden : .automatic)
         .gesture(spatialDragGesture)
+        .modifier(CurveHandleGesture(curve: rig.curve))
         .onChange(of: isSpatialDragging) { _, dragging in
             if !dragging { finishSpatialDrag(committingSpace: false) }
         }
@@ -293,6 +301,8 @@ struct ImmersiveWorkspaceView: View {
             turntableController.windows = []
             turntableController.indicators.reset()
             hidesHands = false
+            RoomGrab.shared.letGoOfAll()
+            model.playground.root.removeFromParent()
             rig.tearDown()
         }
         .onChange(of: model.openWindowKeys) { _, newIDs in
@@ -366,6 +376,7 @@ struct ImmersiveWorkspaceView: View {
         )
         rig.palmPanel.addChild(palmList)
         content.add(rig.palmPanel)
+        content.add(model.playground.root)
 
         // Spotlight HUD riding on the spring-following head (stays at relative dragged offset; ignores turntable rotation).
         rig.spotlightContainer.name = "spotlight-hud-container"
@@ -407,6 +418,9 @@ struct ImmersiveWorkspaceView: View {
         rig.spotlightContainer.addChild(spotlightHandle)
         rig.hudHead.addChild(rig.spotlightContainer)
 
+        rig.curve.setUp()
+        content.add(rig.curve.root)
+
         applySceneTransforms()
 
         rig.chatLayout = ImmersiveChatLayoutStore.load(ImmersiveChatLayoutStore.chatKey)
@@ -430,23 +444,24 @@ struct ImmersiveWorkspaceView: View {
             rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
             rig.uiTestReport.step(
                 deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
-                bar: shownSpotlightHUDOffset, indicators: rig.indicatorEntities.mapValues(\.model)
+                bar: shownSpotlightHUDOffset, indicators: rig.indicatorEntities.mapValues(\.model),
+                settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey]
             ) {
                 rig.chatPanelStates[$0]?.size ?? .zero
             }
-            rig.uiTestControls.step(deltaTime: deltaTime) {
+            rig.uiTestControls.step(deltaTime: deltaTime, windows: {
                 let head = HeadSpace.leveled(trackingCoordinator.headTransform).inverse
                 return rig.chatPanelEntities.mapValues { window in
                     let place = head * window.transformMatrix(relativeTo: nil)
                     return [place.columns.3, place.columns.2].flatMap { [$0.x, $0.y, $0.z] }
                 }
-            }
+            }, resize: { resizeChatWindow($0.window, to: CGSize(width: $0.width, height: $0.height)) })
         }
         #endif
         turntableController.setRowLevel(ImmersiveRowSetting.height.value())
         turntableController.rowPull = ImmersiveRowSetting.force.value()
         turntableController.holdTime = ImmersiveRowSetting.hold.value()
-        trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand
+        trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand || rig.curve.isHeld || RoomGrab.shared.isHolding
         trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
 
         if !rig.hasArrangedWindows {
@@ -459,7 +474,9 @@ struct ImmersiveWorkspaceView: View {
         turntableController.grabSpringStiffness = ImmersiveFollowSpring.turntable.stiffness()
         turntableController.edgeScaling = .current()
         for window in turntableController.windows {
-            if let size = rig.chatPanelStates[window.agentID]?.size { turntableController.setSize(size, for: window.agentID) }
+            if let size = rig.chatPanelStates[window.agentID]?.size {
+                turntableController.setSize(size, for: window.agentID)
+            }
         }
         updateIndicatorPinches()
         turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform)
@@ -468,6 +485,8 @@ struct ImmersiveWorkspaceView: View {
         finishCarries()
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
+        rig.curve.step(deltaTime: deltaTime, head: trackingCoordinator.headTransform)
+        model.playground.step(head: trackingCoordinator.headTransform)
 
         let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
@@ -674,6 +693,8 @@ struct ImmersiveWorkspaceView: View {
         var windows: [PeripheralWindowInput] = []
         // What could cover a gathered indicator, where it is drawn.
         var drawn = [CoveringPanel(panel: agentList)]
+        let flameReach = CGFloat(UserDefaults.standard.object(forKey: FlameSetting.distance.key) as? Double
+            ?? FlameSetting.distance.defaultValue)
         for current in turntableController.windows {
             // A window being carried out of its indicator keeps its indicator where it was until it
             // is placed, so a cancelled carry can shrink straight back into it. Every other window
@@ -681,30 +702,59 @@ struct ImmersiveWorkspaceView: View {
             let window = current.activity.carry == nil ? turntableController.drawnWindow(current) : current.restingWindow
             let isBrowser = BrowserWindowRequest.isWindowKey(window.agentID)
             let size = rig.chatPanelStates[window.agentID]?.size ?? (isBrowser ? Self.browserWindowSize : Self.chatWindowSize)
-            let extents = Self.chatPanelExtents(for: size)
-            func panel(at position: SIMD3<Float>, _ rotation: simd_quatf, upper: SIMD2<Float>, scale: Float = 1) -> SpatialPanel {
+            let half = SIMD2(Float(size.width), Float(size.height)) / 2 / Self.pointsPerMeter
+            let extents = window.hasSettingsTabs
+                ? (lower: -half, upper: half) : Self.chatPanelExtents(for: size)
+            let isChat = !isBrowser && !window.hasSettingsTabs
+            // Keep the configured band clear even as a flame catches or fades.
+            let covering = isChat ? Self.chatPanelExtents(for: size, haloWidth: flameReach) : extents
+            func panel(
+                at position: SIMD3<Float>, _ rotation: simd_quatf,
+                lower: SIMD2<Float>, upper: SIMD2<Float>, scale: Float = 1, front: Float = 0
+            ) -> SpatialPanel {
                 SpatialPanel(
-                    transform: turntableController.turntableWorldTransform * Transform(rotation: rotation, translation: position).matrix,
-                    lower: extents.lower * scale,
+                    transform: turntableController.turntableWorldTransform * Transform(
+                        rotation: rotation, translation: position + rotation.act(SIMD3(0, 0, front * scale))
+                    ).matrix,
+                    lower: lower * scale,
                     upper: upper * scale
                 )
             }
+            let tabBounds = window.hasSettingsTabs ? VisionSettingsTabStrip.spatialBounds(windowWidth: size.width) : nil
+            let restingOrientation = chatWindowOrientation(window)
+            let restingScale = current.activity.carry == nil
+                ? turntableController.edgeScale(window.agentID) : turntableController.edgeScale(at: window.localPosition)
             windows.append(PeripheralWindowInput(
                 agentID: window.agentID,
-                panel: panel(
-                    at: window.localPosition, chatWindowOrientation(window), upper: extents.upper,
-                    scale: current.activity.carry == nil
-                        ? turntableController.edgeScale(window.agentID) : turntableController.edgeScale(at: window.localPosition)
-                )
+                panel: panel(at: window.localPosition, restingOrientation, lower: extents.lower, upper: extents.upper, scale: restingScale),
+                coveringPanel: isChat ? panel(
+                    at: window.localPosition, restingOrientation, lower: covering.lower, upper: covering.upper, scale: restingScale
+                ) : nil,
+                tabStrip: tabBounds.map {
+                    panel(at: window.localPosition, restingOrientation, lower: $0.lower, upper: $0.upper,
+                          scale: restingScale, front: ChatWindowControlLayout.frontOffset)
+                }
             ))
+            let drawnWindow = turntableController.drawnWindow(current)
+            let drawnOrientation = turntableController.drawnOrientation(current)
+            let scale = turntableController.drawnScale(current.agentID)
             let titleTop = Float(size.height) / 2 / Self.pointsPerMeter + ChatWindowControlLayout.titleTop
             drawn.append(CoveringPanel(
                 panel: panel(
-                    at: turntableController.drawnWindow(current).localPosition, turntableController.drawnOrientation(current),
-                    upper: SIMD2(extents.upper.x, titleTop), scale: turntableController.drawnScale(current.agentID)
+                    at: drawnWindow.localPosition, drawnOrientation,
+                    lower: covering.lower,
+                    upper: SIMD2(covering.upper.x, isChat ? max(covering.upper.y, titleTop) : titleTop),
+                    scale: scale
                 ),
                 carriedFrom: current.activity.carry == nil ? nil : current.agentID
             ))
+            if let tabBounds {
+                drawn.append(CoveringPanel(
+                    panel: panel(at: drawnWindow.localPosition, drawnOrientation, lower: tabBounds.lower,
+                                 upper: tabBounds.upper, scale: scale, front: ChatWindowControlLayout.frontOffset),
+                    carriedFrom: current.activity.carry == nil ? nil : current.agentID
+                ))
+            }
         }
         // Fisting: one fist pulls the indicators into a ring around it until it opens.
         let fist = rig.fisting.update(
@@ -712,8 +762,8 @@ struct ImmersiveWorkspaceView: View {
             right: trackingCoordinator.latestRightHand,
             armListHand: rig.palmDetector.shownHand,
             isTurntableGrabbed: trackingCoordinator.isTwoHandFistEngaged,
-            isDraggingWindow: turntableController.draggingWindowAgentID != nil,
-            keepsRing: turntableController.windows.contains { $0.activity.isMovedByPinch },
+            isDraggingWindow: turntableController.draggingWindowAgentID != nil || rig.curve.isHeld || RoomGrab.shared.isHolding,
+            keepsRing: turntableController.windows.contains { $0.activity.isMovedByPinch } || rig.curve.isHeld,
             timestamp: CACurrentMediaTime()
         )
         #if DEBUG
@@ -732,6 +782,7 @@ struct ImmersiveWorkspaceView: View {
             deltaTime: deltaTime,
             head: leveledHead,
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
+            safeArea: ViewSafeArea(),
             windows: windows,
             agentList: agentBar,
             flags: flags,
@@ -971,6 +1022,7 @@ struct ImmersiveWorkspaceView: View {
                 isDragged: window.activity == .dragging,
                 size: size,
                 title: (SIMD2(-titleHalfWidth, titleBottom), SIMD2(titleHalfWidth, titleBottom + titleHeight)),
+                hasSettingsTabs: window.hasSettingsTabs,
                 titleFront: ChatWindowControlLayout.frontOffset,
                 badge: badge
             )
@@ -1156,9 +1208,9 @@ struct ImmersiveWorkspaceView: View {
         setChromeOpacity(IndicatorWindowMorph.chromeOpacity(carry.morph.progress), in: entity, agentID: agentID)
     }
 
-    /// The window's title and the controls under it.
+    /// The window's flame, its title and the controls under it.
     private func setChromeOpacity(_ opacity: Float, in entity: Entity, agentID: String) {
-        for name in ["chat-title-", "chat-grab-handle-", "chat-close-", "chat-reload-", "chat-resize-leading-", "chat-resize-trailing-"] {
+        for name in ["chat-flame-", "chat-title-", "chat-tabs-", "chat-grab-handle-", "chat-close-", "chat-reload-", "chat-resize-leading-", "chat-resize-trailing-"] {
             entity.findEntity(named: name + agentID)?.components.set(OpacityComponent(opacity: opacity))
         }
     }
@@ -1224,6 +1276,18 @@ struct ImmersiveWorkspaceView: View {
             dismiss: { [state] in state.popover = nil }
         )
 
+        let flame = Entity()
+        flame.name = "chat-flame-\(agentID)"
+        flame.components.set(
+            ViewAttachmentComponent(
+                rootView: ImmersiveChatFlameAttachment(
+                    model: model, agentID: agentID, state: state, cornerRadius: Self.chatCornerRadius
+                )
+            )
+        )
+        flame.position.z = -ChatWindowControlLayout.flameBackOffset
+        container.addChild(flame)
+
         let webPages = PanelWebPages()
         let panelAttachment = Entity()
         panelAttachment.name = "chat-attachment-\(agentID)"
@@ -1235,7 +1299,6 @@ struct ImmersiveWorkspaceView: View {
                     agentID: agentID,
                     state: state,
                     popoverHost: popoverHost,
-                    haloWidth: Self.chatHaloWidth,
                     cornerRadius: Self.chatCornerRadius
                 )
                 .environment(\.panelWebPages, webPages)
@@ -1300,7 +1363,8 @@ struct ImmersiveWorkspaceView: View {
         layOutChatWindowControls(in: container, agentID: agentID, size: state.size)
     }
 
-    /// Settings, with a chat window's controls but for reload, which it has no use for.
+    /// Settings, with its tabs beside it and a chat window's controls but for reload, which it has no
+    /// use for.
     private func addSettingsPanel(to container: Entity, state: ImmersiveChatPanelState) {
         let key = VisionAppModel.settingsWindowKey
         func add(_ name: String, _ view: some View) {
@@ -1315,6 +1379,7 @@ struct ImmersiveWorkspaceView: View {
         container.addChild(soundSource)
         add("chat-attachment-", ImmersiveSettingsPanel(model: model, state: state, cornerRadius: Self.chatCornerRadius)
             .environment(\.soundPreviewSource, soundSource))
+        add("chat-tabs-", VisionSettingsTabStrip())
         add("chat-title-", ImmersiveSettingsTitle(model: model, state: state, inset: Self.chatCornerRadius))
         container.addChild(makeGrabHandleEntity(
             name: "chat-grab-handle-\(key)", width: ChatWindowControlLayout.barWidth, role: .chatWindow(agentID: key)
@@ -1424,6 +1489,10 @@ struct ImmersiveWorkspaceView: View {
         let titleY = half.y + ChatWindowControlLayout.titleGap
             + Float(ChatWindowControlLayout.titleHeight) / 2 / Self.pointsPerMeter
         container.findEntity(named: "chat-title-\(agentID)")?.position = SIMD3(0, titleY, front)
+        // The strip's icons stand clear of the window; their names open over it.
+        let tabsX = VisionSettingsTabStrip.spatialBounds(windowWidth: size.width).lower.x
+            + Float(VisionSettingsTabStrip.openWidth / 2) / Self.pointsPerMeter
+        container.findEntity(named: "chat-tabs-\(agentID)")?.position = SIMD3(tabsX, 0, front)
         container.findEntity(named: "chat-grab-handle-\(agentID)")?.position = SIMD3(0, barY, front)
         container.findEntity(named: "chat-close-\(agentID)")?.position = SIMD3(-buttonX, barY, front)
         container.findEntity(named: "chat-reload-\(agentID)")?.position = SIMD3(buttonX, barY, front)
@@ -1532,7 +1601,7 @@ struct ImmersiveWorkspaceView: View {
 
     private var spatialDragGesture: some Gesture {
         DragGesture(minimumDistance: 0)
-            .targetedToAnyEntity()
+            .targetedToEntity(where: .has(SpatialDragTargetComponent.self))
             .updating($isSpatialDragging) { _, dragging, _ in dragging = true }
             .onChanged { value in
                 guard let target = value.entity.components[SpatialDragTargetComponent.self] else {
@@ -1618,14 +1687,23 @@ struct ImmersiveWorkspaceView: View {
     /// Gives the window a hand resizes the size that has its corner under the hand, also while only
     /// the head moves.
     private func resizeToHand() {
-        guard let (agentID, size) = turntableController.sizeInHand,
-              let container = rig.chatPanelEntities[agentID], let state = rig.chatPanelStates[agentID] else { return }
-        let held = CGSize(
-            width: max(Self.minimumChatWindowSize.width, size.width), height: max(Self.minimumChatWindowSize.height, size.height)
-        )
-        guard state.size != held else { return }
-        state.size = held
-        layOutChatWindowControls(in: container, agentID: agentID, size: held)
+        guard let (agentID, size) = turntableController.sizeInHand else { return }
+        resizeChatWindow(agentID, to: size)
+    }
+
+    /// Gives a window `size`, or the smallest it can have, with its controls in their places around it.
+    @discardableResult
+    private func resizeChatWindow(_ agentID: String, to size: CGSize) -> Bool {
+        guard let container = rig.chatPanelEntities[agentID], let state = rig.chatPanelStates[agentID] else { return false }
+        var minimum = Self.minimumChatWindowSize
+        // The strip of tabs stays clear of the handles at the corners, however many tabs there are.
+        if agentID == VisionAppModel.settingsWindowKey { minimum.height = max(minimum.height, VisionSettingsTabStrip.height + 88) }
+        let resized = CGSize(width: max(minimum.width, size.width), height: max(minimum.height, size.height))
+        if state.size != resized {
+            state.size = resized
+            layOutChatWindowControls(in: container, agentID: agentID, size: resized)
+        }
+        return true
     }
 
     private func handleSpotlightHUDDrag(value: EntityTargetValue<DragGesture.Value>) {
@@ -1682,7 +1760,7 @@ struct ImmersiveWorkspaceView: View {
 // MARK: - RealityKit Attachment Views
 
 /// Sizes of the controls under a chat window, in meters.
-private enum ChatWindowControlLayout {
+enum ChatWindowControlLayout {
     static let barWidth: Float = 0.11
     /// The stroke of the window bar and the corner resize curves, and the diameter of the resting
     /// button dots.
@@ -1691,8 +1769,10 @@ private enum ChatWindowControlLayout {
     static let controlGap: Float = 0.012
     /// From the end of the bar to the middle of a button dot.
     static let buttonOffset: Float = 0.022
-    /// In front of the window's halo, so the controls are what the eyes and hands reach.
+    /// In front of the window, so the controls are what the eyes and hands reach.
     static let frontOffset: Float = 0.008
+    /// The flame burns just behind the window.
+    static let flameBackOffset: Float = 0.001
     /// From the window's top edge to the bottom of its floating title.
     static let titleGap: Float = 0.006
     /// The title's two lines, in points.
@@ -1701,54 +1781,59 @@ private enum ChatWindowControlLayout {
     static let titleTop = titleGap + Float(titleHeight) / 1360
 }
 
+/// A chat window's flame, mounted behind its panel.
+private struct ImmersiveChatFlameAttachment: View {
+    let model: VisionAppModel
+    let agentID: String
+    let state: ImmersiveChatPanelState
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        ChatWindowFlame(state: model.flameState(for: agentID), windowSize: state.size, cornerRadius: cornerRadius)
+    }
+}
+
 /// Chat panel view mounted on each 3D window entity in `turntableRoot`.
 private struct ImmersiveChatPanelAttachment: View {
     let model: VisionAppModel
     let agentID: String
     let state: ImmersiveChatPanelState
     let popoverHost: ComposerPopoverHost
-    let haloWidth: CGFloat
     let cornerRadius: CGFloat
 
     var body: some View {
-        FlameHaloFrameView(
-            state: model.flameState(for: agentID),
+        // Coming out of its indicator, the window grows out of the indicator's flag.
+        IndicatorMorphFrame(
+            progress: state.morph,
+            flagSize: state.morphFlagSize,
+            windowSize: state.size,
+            direction: state.morphDirection,
+            name: model.displayName(for: agentID),
+            accent: PeripheralIndicatorBubble.accentColor(for: model.flameState(for: agentID)),
             cornerRadius: cornerRadius,
-            haloWidth: haloWidth,
-            haloOpacity: Double(IndicatorWindowMorph.chromeOpacity(state.morph))
+            isMorphing: state.morph < 1
         ) {
-            // Coming out of its indicator, the window grows out of the indicator's flag.
-            IndicatorMorphFrame(
-                progress: state.morph,
-                flagSize: state.morphFlagSize,
-                windowSize: state.size,
-                direction: state.morphDirection,
-                name: model.displayName(for: agentID),
-                accent: PeripheralIndicatorBubble.accentColor(for: model.flameState(for: agentID)),
-                cornerRadius: cornerRadius,
-                isMorphing: state.morph < 1
-            ) {
-                VisionAgentChatContentView(
-                    model: model,
-                    agentID: agentID,
-                    reloadRequests: state.reloadRequests
-                )
-                .frame(width: state.size.width, height: state.size.height)
-                .coordinateSpace(.named(ComposerPopoverHost.coordinateSpace))
-                .environment(\.composerPopoverHost, popoverHost)
-                .glassBackgroundEffect()
-                .overlay(alignment: .topLeading) {
-                    if let popover = state.popover {
-                        ImmersiveChatPopoverCard(popover: popover, windowSize: state.size) {
-                            state.popover = nil
-                        }
-                        .id(popover.id)
-                        // It stands in front of the surface the window is dragged by.
-                        .allowsHitTesting(!state.isGathering)
+            VisionAgentChatContentView(
+                model: model,
+                agentID: agentID,
+                reloadRequests: state.reloadRequests
+            )
+            .frame(width: state.size.width, height: state.size.height)
+            .coordinateSpace(.named(ComposerPopoverHost.coordinateSpace))
+            .environment(\.composerPopoverHost, popoverHost)
+            .glassBackgroundEffect()
+            .overlay(alignment: .topLeading) {
+                if let popover = state.popover {
+                    ImmersiveChatPopoverCard(popover: popover, windowSize: state.size) {
+                        state.popover = nil
                     }
+                    .id(popover.id)
+                    // It stands in front of the surface the window is dragged by.
+                    .allowsHitTesting(!state.isGathering)
                 }
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .simultaneousGesture(
             TapGesture().onEnded {
                 model.recordWindowInteraction(for: agentID)
@@ -1853,7 +1938,7 @@ private struct ImmersiveSettingsPanel: View {
             SettingsView(store: model.store, showing: Binding(
                 get: { model.isSettingsFloating },
                 set: { if !$0 { model.closeFloatingSettings() } }
-            ))
+            ), windowDrawsTabs: true)
             .frame(width: state.size.width, height: state.size.height)
             .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
             .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius, style: .continuous))

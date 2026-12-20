@@ -1,0 +1,41 @@
+{
+  "version": "1.0",
+  "build": 133,
+  "date": "December 20, 2026",
+  "items": [
+    {
+      "symbol": "flame",
+      "title": "Bigger flames around windows",
+      "detail": "The flames around a window now reach half as far again from its edge, and off-screen indicators keep clear of them.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "slider.horizontal.3",
+      "title": "Flame sliders",
+      "detail": "Settings has a Flames section: Distance, Speed, Size, Flicker and Brightness. The flames change as you drag. The indicators’ small flames follow all but Distance.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "In Immersive, open a few windows with busy agents and try each flame slider. Check that the flames feel right at a distance and never cover an off-screen indicator.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only the flames and their Settings on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

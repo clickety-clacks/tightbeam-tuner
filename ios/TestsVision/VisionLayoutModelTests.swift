@@ -1004,6 +1004,65 @@ final class VisionLayoutModelTests: XCTestCase {
         }
     }
 
+    func testTheClosestWindowOnTheHeadRayChoosesTheRow() {
+        let straight = head(), ids = ["near", "left", "right", "far"]
+        let controller = workspace(ids, head: straight), eye = controller.localEyePoint(from: straight)
+        for (id, offset) in [
+            ("near", SIMD3<Float>(0, 0.24, -0.8)),
+            ("left", SIMD3(-2.8, 0.24, 0)),
+            ("right", SIMD3(2.8, 0.24, 0)),
+            ("far", SIMD3(0, 0.96, -3.2)),
+        ] {
+            controller.moveWindow(agentID: id, toLocalPosition: eye + offset, headTransform: straight)
+        }
+        XCTAssertEqual(controller.rows(around: eye).map(\.agentIDs), [["near", "left", "right"], ["far"]])
+        let pitch = simd_quatf(angle: atan(Float(0.3)), axis: SIMD3(1, 0, 0))
+        var looking = simd_float4x4(pitch)
+        looking.columns.3 = straight.columns.3
+        XCTAssertEqual(controller.rowLookedAt(from: looking)?.agentIDs, ["near", "left", "right"])
+        // Looking away at the same tilt misses both panels and keeps the tilt-based choice.
+        looking = simd_float4x4(simd_quatf(angle: .pi, axis: SIMD3(0, 1, 0)) * pitch)
+        looking.columns.3 = straight.columns.3
+        XCTAssertEqual(controller.rowLookedAt(from: looking)?.agentIDs, ["far"])
+    }
+
+    func testTheSameWindowsTurnAndCoastAfterTheirRowSplits() {
+        let head = head(), ids = ["first", "second", "other"]
+        let controller = workspace(ids, head: head), eye = controller.localEyePoint(from: head)
+        let level = controller.levelPoint(around: eye)
+        for (id, offset) in [
+            ("first", SIMD3<Float>(0, 0, -1.55)),
+            ("second", SIMD3(1.55, 0.32, 0)),
+            ("other", SIMD3(-1.55, 0.9, 0)),
+        ] {
+            controller.moveWindow(agentID: id, toLocalPosition: level + offset, headTransform: head)
+        }
+        let before = ids.map { controller.bearing($0, from: head) }
+        func turns() -> [Float] {
+            zip(ids, before).map { id, bearing in
+                SpatialTurntableController.shortestAngleDelta(from: controller.bearing(id, from: head), to: bearing)
+            }
+        }
+        XCTAssertEqual(controller.rowLookedAt(from: head)?.agentIDs, ["first", "second"])
+        controller.beginTwoHandGrab(headTransform: head)
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 3, headTransform: head)
+        settle(controller, seconds: 1, head: head)
+        XCTAssertEqual(controller.rows(around: eye).map(\.agentIDs), [["first"], ["second"], ["other"]])
+        for frame in 1...45 {
+            controller.updateTwoHandGrab(rotation: Float(frame) / 45, separationScale: 3, headTransform: head)
+            controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        }
+        let held = turns()
+        XCTAssertGreaterThan(held[0], 0.5)
+        XCTAssertEqual(held[1], held[0], accuracy: 1e-3)
+        controller.endTwoHandGrab()
+        settle(controller, seconds: 6, head: head)
+        let coasted = turns()
+        XCTAssertGreaterThan(coasted[0], held[0] + 0.4)
+        XCTAssertEqual(coasted[1], coasted[0], accuracy: 1e-3)
+        XCTAssertEqual(coasted[2], 0, accuracy: 1e-3)
+    }
+
     /// Between two rows the nearer one turns, with nothing near where the head points still the nearest,
     /// and a row of one window like any other. Another row's coast stops as the fists close.
     func testTheNearestRowToTheHeadsDirectionTurnsWhereverItPoints() throws {
@@ -1145,6 +1204,39 @@ final class VisionLayoutModelTests: XCTestCase {
             seen(controller, try home(controller, "front")),
             seen(controller, try home(controller, "new")), from: eye
         ))
+    }
+
+    func testOpeningSettingsOnlyMovesWindowsThatOverlapItsVisibleTabs() throws {
+        let head = self.head()
+        let settingsID = VisionAppModel.settingsWindowKey
+        for height in [Float(0.22), -0.22, 0] {
+            let controller = workspace(["neighbor", settingsID], head: head)
+            let eye = self.eye(controller, head)
+            let settingsSize = CGSize(width: 720, height: 820)
+            let strip = VisionSettingsTabStrip.spatialBounds(windowWidth: settingsSize.width)
+            let stripCenterX = (strip.lower.x + strip.upper.x) / 2
+
+            controller.windows[1].size = settingsSize
+            controller.windows[1].localPosition = eye + SIMD3(0, 0, -1.5)
+            controller.windows[1].localYaw = 0
+            controller.windows[1].localPitch = 0
+            controller.windows[0].size = CGSize(width: 40, height: 40)
+            controller.windows[0].localPosition = eye + SIMD3(stripCenterX, height, -1.5) * (1.6 / 1.5)
+            controller.windows[0].localYaw = 0
+            controller.windows[0].localPitch = 0
+            let before = try home(controller, "neighbor").localPosition
+            controller.newlyOpenedAgentIDs.insert(settingsID)
+            controller.makeRoomForOpenedWindows()
+
+            let after = try home(controller, "neighbor").localPosition
+            if height == 0 {
+                XCTAssertNotEqual(after, before, "The strip itself needs room")
+                XCTAssertEqual(controller.savedCustomPlacements["neighbor"], after)
+            } else {
+                XCTAssertEqual(after, before, "Empty space beside Settings needs no room")
+                XCTAssertNil(controller.savedCustomPlacements["neighbor"])
+            }
+        }
     }
 
     func testRoomIsMadeForAWindowOpenedStraightOverhead() throws {

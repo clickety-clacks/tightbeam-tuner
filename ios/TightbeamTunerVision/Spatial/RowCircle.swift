@@ -22,6 +22,8 @@ struct RowCircle: Sendable {
         var offset: SIMD3<Float>
         /// Half the window's own size, in meters.
         let half: SIMD2<Float>
+        /// The distance the Settings tabs extend beyond the leading edge, in meters.
+        let leadingWidth: Float
         /// Whether it stays at its distance as the row comes nearer or goes out.
         var isFixed = false
         /// Where it stands round the user whatever the others need, as an azimuth: the window in the hand,
@@ -55,10 +57,10 @@ struct RowCircle: Sendable {
 
     // MARK: - Room
 
-    /// How far round to either side a window this size reaches at its widest, `distance` away over the
-    /// floor and `rise` up: at the corners that tilt toward the user.
-    static func reach(_ half: SIMD2<Float>, distance: Float, rise: Float) -> Float {
-        atan2(half.x, distance - half.y * abs(sin(atan2(rise, distance))))
+    /// How far round to each side a window reaches, at the corners that tilt toward the user.
+    static func reach(_ half: SIMD2<Float>, leadingWidth: Float, distance: Float, rise: Float) -> (left: Float, right: Float) {
+        let near = distance - half.y * abs(sin(atan2(rise, distance)))
+        return (atan2(half.x + leadingWidth, near), atan2(half.x, near))
     }
 
     /// Where a window at `offset` is with the row `multiplier` times as far away: no nearer than `nearest`.
@@ -70,10 +72,12 @@ struct RowCircle: Sendable {
 
     /// How far each window reaches to either side with the row `multiplier` times as far away, drawn at
     /// `scales` times its size.
-    func reaches(times multiplier: Float, nearest: Float, scales: [Float]) -> [Double] {
+    func reaches(times multiplier: Float, nearest: Float, scales: [Float]) -> [(left: Double, right: Double)] {
         zip(windows, scales).map { window, scale in
             let place = Self.place(window.offset, times: window.isFixed ? 1 : multiplier, nearest: nearest)
-            return Double(Self.reach(window.half * scale, distance: hypot(place.x, place.z), rise: place.y - eyeHeight))
+            let reach = Self.reach(window.half * scale, leadingWidth: window.leadingWidth * scale,
+                                   distance: hypot(place.x, place.z), rise: place.y - eyeHeight)
+            return (Double(reach.left), Double(reach.right))
         }
     }
 
@@ -81,15 +85,17 @@ struct RowCircle: Sendable {
     private func round(_ i: Int, to j: Int) -> Double { azimuths[j] - azimuths[i] + (j > i ? 0 : 2 * .pi) }
 
     /// How far round to the right of window `i` window `j` has to be.
-    private func room(_ i: Int, to j: Int, _ reaches: [Double]) -> Double {
-        max(reaches[i] + reaches[j] + (windows[i].pinned == nil && windows[j].pinned == nil ? Self.gap : pinnedGap) - (round(i, to: j) <= .pi ? overlaps[i][j] : 0), 0)
+    private func room(_ i: Int, to j: Int, _ reaches: [(left: Double, right: Double)]) -> Double {
+        max(reaches[i].right + reaches[j].left + (windows[i].pinned == nil && windows[j].pinned == nil ? Self.gap : pinnedGap)
+            - (round(i, to: j) <= .pi ? overlaps[i][j] : 0), 0)
     }
 
     /// How much of the circle the windows need, next to each other at the smallest gap: the longest way
     /// round from one to another, since a small window in front of a wide one may need no room itself.
-    func needed(_ reaches: [Double]) -> Double {
+    func needed(_ reaches: [(left: Double, right: Double)]) -> Double {
         let count = windows.count
-        guard count > 1, let widest = reaches.indices.max(by: { reaches[$0] < reaches[$1] }) else { return 0 }
+        let widths = reaches.map { $0.left + $0.right }
+        guard count > 1, let widest = widths.indices.max(by: { widths[$0] < widths[$1] }) else { return 0 }
         var longest = [Double](repeating: 0, count: count + 1)
         for step in 1...count {
             let to = (widest + step) % count
@@ -143,7 +149,7 @@ struct RowCircle: Sendable {
     /// How far round to the right of its own place each window stands, so that each has its room: the
     /// least there can be, all together, which keeps them in order. They go round the sides and on behind
     /// only as far as that takes. Where the whole circle has too little, they share what there is.
-    func spread(_ reaches: [Double]) -> [Double] {
+    func spread(_ reaches: [(left: Double, right: Double)]) -> [Double] {
         let count = windows.count
         var moved = zip(windows, azimuths).map { window, azimuth in
             window.pinned.map { Double(SpatialTurntableController.shortestAngleDelta(from: Float(azimuth), to: $0)) } ?? 0

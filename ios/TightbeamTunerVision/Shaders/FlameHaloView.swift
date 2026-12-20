@@ -39,13 +39,22 @@ private struct FlameHaloBackdrop: View {
     /// How long the flame takes to spread all the way around a window that catches fire.
     private static let ignitionDuration: TimeInterval = 1.2
 
+    @AppStorage(.speed) private var speed
+    @AppStorage(.size) private var tongueSize
+    @AppStorage(.flicker) private var flicker
+    @AppStorage(.brightness) private var brightness
+    /// Every flame moves by these, so a new one burns as the others do.
+    private static var flow = FlameClock()
+    private static var flickering = FlameClock()
+
     var body: some View {
         Group {
             if isTimelineActive || state != .none {
                 TimelineView(.animation(paused: !isTimelineActive)) { timeline in
                     let now = timeline.date
                     let intensity = currentIntensity(at: now)
-                    let shaderTime = Float(now.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3_600))
+                    let flow = Float(Self.flow.time(at: now, rate: speed).truncatingRemainder(dividingBy: 3_600))
+                    let flickering = Float(Self.flickering.time(at: now, rate: flicker).truncatingRemainder(dividingBy: 3_600))
                     let mode = currentColor(at: now)
                     let ignition = currentIgnition(at: now)
 
@@ -59,7 +68,8 @@ private struct FlameHaloBackdrop: View {
                                 .colorEffect(
                                     makeShader(
                                         size: size,
-                                        time: shaderTime,
+                                        flow: flow,
+                                        flickering: flickering,
                                         intensity: intensity,
                                         mode: mode,
                                         ignition: ignition
@@ -160,14 +170,16 @@ private struct FlameHaloBackdrop: View {
         return transitionFromIntensity + (transitionToIntensity - transitionFromIntensity) * eased
     }
 
-    private func makeShader(size: CGSize, time: Float, intensity: Float, mode: Float, ignition: Float) -> Shader {
+    private func makeShader(size: CGSize, flow: Float, flickering: Float, intensity: Float, mode: Float, ignition: Float) -> Shader {
+        let look = Shader.Argument.float4(flow, flickering, Float(flicker), Float(tongueSize))
         switch shape {
         case .roundedRect(let cornerRadius):
             return ShaderLibrary.flameHaloRect(
                 .float2(Float(size.width), Float(size.height)),
                 .float(Float(cornerRadius)),
                 .float(Float(haloWidth)),
-                .float(time),
+                look,
+                .float(Float(brightness)),
                 .float(intensity),
                 .float(mode),
                 .float(ignition)
@@ -183,7 +195,8 @@ private struct FlameHaloBackdrop: View {
                 .float(point.radius),
                 .float2(point.tip.x, point.tip.y),
                 .float(Float(haloWidth)),
-                .float(time),
+                look,
+                .float(Float(brightness)),
                 .float(intensity),
                 .float(mode)
             )
@@ -191,41 +204,20 @@ private struct FlameHaloBackdrop: View {
     }
 }
 
-/// Wraps an Immersive Space chat window with an organic animated Metal flame halo around its border.
-struct FlameHaloFrameView<Content: View>: View {
+/// The flame around an Immersive Space chat window of `windowSize`. It is only a picture, in a panel
+/// of its own behind the window's: a panel cuts off what is drawn past its edge, and the window's own
+/// stays the size of the window however far the flame reaches, so it takes no pinch or look meant for
+/// something else.
+struct ChatWindowFlame: View {
     let state: ChatFlameState
+    let windowSize: CGSize
     let cornerRadius: CGFloat
-    let haloWidth: CGFloat
-    /// Lets the flame fade while a window grows out of its off-screen indicator.
-    let haloOpacity: Double
-    private let content: Content
-
-    init(
-        state: ChatFlameState,
-        cornerRadius: CGFloat = 28,
-        haloWidth: CGFloat = 38,
-        haloOpacity: Double = 1,
-        @ViewBuilder content: () -> Content
-    ) {
-        self.state = state
-        self.cornerRadius = cornerRadius
-        self.haloWidth = haloWidth
-        self.haloOpacity = haloOpacity
-        self.content = content()
-    }
+    /// How far from the window's edge the flame can reach. It is gone by there.
+    @AppStorage(.distance) private var reach
 
     var body: some View {
-        ZStack {
-            FlameHaloBackdrop(
-                state: state,
-                shape: .roundedRect(cornerRadius: cornerRadius),
-                haloWidth: haloWidth
-            )
-            .opacity(haloOpacity)
-            content
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .padding(haloWidth)
-        }
+        FlameHaloBackdrop(state: state, shape: .roundedRect(cornerRadius: cornerRadius), haloWidth: reach)
+            .frame(width: windowSize.width + 2 * reach, height: windowSize.height + 2 * reach)
     }
 }
 

@@ -20,6 +20,10 @@ import WebKit
 /// holds); Tuner puts them in the native composer for editing and sends them only when the person
 /// taps Send, as a new message.
 ///
+/// The Vision Pro scene host receives links from finished replies and can append scene state
+/// to a user-initiated message. The addition is kept out of
+/// the draft.
+///
 /// Chat keeps its own composer until it reports `ready` for the page it is running.
 /// Tuner shows its native composer only between `ready` and the end of that page or lifetime,
 /// sends only to the conversation named by the latest `ready`, and never resends on its own.
@@ -143,6 +147,8 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
         let sessionKey: String
         let content: String
         var attachments: [Attachment] = []
+        /// What `sceneHost` added to the end of the message. A retry sends the same again.
+        var addition: String?
         var lifetimeId: String
         var attempt: Int?
         var status: Status
@@ -180,6 +186,9 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
     typealias OutgoingObserver = @MainActor (Outgoing) -> Void
 
     @ObservationIgnored private let outgoingObserver: OutgoingObserver?
+    @ObservationIgnored private weak var sceneHost: ChatSceneHost?
+    @ObservationIgnored private let shouldShowSceneLinks: () -> Bool
+    @ObservationIgnored private let pageOpened = Date()
     @ObservationIgnored var recoveryStateObserver: (@MainActor () -> Void)?
     @ObservationIgnored private(set) var hostModeDeclined = false
 
@@ -283,6 +292,8 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
     init(
         chatURL: URL,
         outgoingObserver: OutgoingObserver? = nil,
+        sceneHost: ChatSceneHost? = nil,
+        shouldShowSceneLinks: @escaping () -> Bool = { false },
         stalledReconnectDelay: Duration = ChatHostBridge.defaultStalledReconnectDelay
     ) {
         self.stalledReconnectDelay = stalledReconnectDelay
@@ -292,11 +303,20 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
         parts.port = chatURL.port
         allowedOrigin = parts.url?.absoluteString ?? ""
         self.outgoingObserver = outgoingObserver
+        self.sceneHost = sceneHost
+        self.shouldShowSceneLinks = shouldShowSceneLinks
     }
 
     /// Document-start script that declares Tuner as a host, only on the configured Chat origin.
     var declarationScript: WKUserScript {
         let origin = Self.jsonString(allowedOrigin)
+        let sceneOptions = sceneHost.map { host in
+            """
+            linkSchemes: Object.freeze(["tuner"]),
+                foldBlocks: Object.freeze(\(Self.json(host.foldedLanguages))),
+            """
+        } ?? ""
+        let linkEvent = sceneHost == nil ? "" : ",\n      'host-link': Object.freeze([1])"
         let source = """
         (() => {
           if (window.location.origin !== \(origin)) return;
@@ -307,8 +327,9 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             capabilities: Object.freeze({ fileAttachments: Object.freeze([1]) }),
             events: Object.freeze({
               'restore-requested': Object.freeze([1]),
-              'agent-model': Object.freeze([1])
+              'agent-model': Object.freeze([1])\(linkEvent)
             }),
+            \(sceneOptions)
             onEvent: (event) => handler.postMessage(JSON.stringify(event))
           });
         })();
@@ -518,6 +539,13 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             default: break
             }
         }
+        // A retry, also one Chat never got to try, sends exactly what it was to send before.
+        var addition: String?
+        if let previous = outgoing, previous.correlationId == correlationId {
+            addition = previous.addition
+        } else {
+            addition = sceneHost?.addition(to: sessionKey)
+        }
         // An answered assessment of exactly these attachments lets Chat reuse what it already
         // prepared and uploaded; Chat ignores it if anything differs.
         var assessmentId: String?
@@ -529,10 +557,10 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
         self.assessment = nil
         if let previous = outgoing, previous.status == .accepted { earlier.append(previous) }
         outgoing = Outgoing(correlationId: correlationId, sessionKey: sessionKey, content: text,
-                            attachments: attachments, lifetimeId: lifetimeId,
+                            attachments: attachments, addition: addition, lifetimeId: lifetimeId,
                             attempt: nil, status: localFailure.map(Status.failed) ?? .sending, attempted: retry)
         if let localFailure {
-            if let outgoing { outgoingObserver?(outgoing) }
+            if let outgoing { report(outgoing) }
             return
         }
         var command: [String: Any] = [
@@ -540,7 +568,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             "lifetimeId": lifetimeId,
             "sessionKey": sessionKey,
             "correlationId": correlationId,
-            "content": text
+            "content": [text, addition].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
         ]
         if !attachments.isEmpty {
             command["attachments"] = attachments.map {
@@ -597,12 +625,29 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
         assessment?.wontReach[attachmentID]
     }
 
+    private func report(_ message: Outgoing) {
+        if let addition = message.addition {
+            switch message.status {
+            case .accepted, .delivered: sceneHost?.additionArrived(addition, sessionKey: message.sessionKey)
+            case .failed, .uncertain: sceneHost?.additionLost(addition, sessionKey: message.sessionKey)
+            case .sending, .interrupted: break
+            }
+        }
+        outgoingObserver?(message)
+    }
+
+    func openSceneLink(_ url: URL) -> Bool {
+        guard case let .ready(_, sessionKey) = phase else { return false }
+        guard sceneHost?.open(url, sessionKey: sessionKey) == true else { return false }
+        return shouldShowSceneLinks()
+    }
+
     private func commandFailed(_ correlationId: String) {
         guard var current = outgoing, current.correlationId == correlationId,
               current.status == .sending, current.attempt == nil else { return }
         current.status = .failed("unreachable")
         outgoing = current
-        outgoingObserver?(current)
+        report(current)
     }
 
     /// An earlier message that failed or may not have sent becomes the current one, so its words
@@ -695,7 +740,10 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             guard (event["version"] as? Int) == 1, case let .ready(current, sessionKey) = phase,
                   lifetimeId == current, event["sessionKey"] as? String == sessionKey,
                   let messageId = event["messageId"] as? String,
-                  let content = event["content"] as? String else { return }
+                  let sent = event["content"] as? String else { return }
+            // The draft gets the person's own words back; what Tuner had added goes out anew.
+            let content = sceneHost?.withoutAddition(sent) ?? sent
+            if content != sent { sceneHost?.additionLost(sent, sessionKey: sessionKey) }
             let rawItems = event["attachments"]
             let parsedItems = rawItems as? [[String: Any]]
             let items = parsedItems ?? []
@@ -726,6 +774,10 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
                     outgoing = current
                 }
             }
+        case "host-link":
+            guard case let .ready(current, sessionKey) = phase, lifetimeId == current,
+                  event["sessionKey"] as? String == sessionKey, let link = ChatHostLink(event) else { return }
+            sceneHost?.received(link, chatOpened: shouldShowSceneLinks() ? pageOpened : .distantFuture)
         case "attachment-assessment":
             // Only the answer for the current selection counts; an earlier selection's is stale.
             guard case let .ready(current, sessionKey) = phase, lifetimeId == current,
@@ -779,20 +831,20 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             let reason = event["reason"] as? String ?? "rejected"
             current.status = reason == "already-delivered" || reason == "local-command" ? .delivered : .failed(reason)
             outgoing = current
-            outgoingObserver?(current)
+            report(current)
         case "accepted", "delivered", "failed", "uncertain":
             if let index = earlier.firstIndex(where: { matches($0, event) }) {
                 var message = earlier[index]
                 Self.apply(type: type, event: event, to: &message)
                 if message.status == .delivered { earlier.remove(at: index) } else { earlier[index] = message }
-                outgoingObserver?(message)
+                report(message)
                 surfaceEarlierProblem()
                 return
             }
             guard var current = matching(event) else { return }
             Self.apply(type: type, event: event, to: &current)
             outgoing = current
-            outgoingObserver?(current)
+            report(current)
             surfaceEarlierProblem()
         default:
             break
@@ -839,9 +891,54 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
         return parts.url?.absoluteString ?? ""
     }
 
+    private static func json(_ value: Any) -> String {
+        (try? JSONSerialization.data(withJSONObject: value)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+    }
+
     private static func jsonString(_ value: String) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: [value]),
               let array = String(data: data, encoding: .utf8) else { return "\"\"" }
         return String(array.dropFirst().dropLast())
     }
+}
+
+/// A link in a finished agent message.
+struct ChatHostLink {
+    let sessionKey: String
+    let messageID: String
+    let index: Int
+    let createdAt: Date?
+    let href: String
+    let text: String
+
+    init?(_ event: [String: Any]) {
+        guard (event["version"] as? Int) == 1, let sessionKey = event["sessionKey"] as? String,
+              let messageID = event["messageId"] as? String, let index = event["index"] as? Int,
+              let href = event["href"] as? String else { return nil }
+        self.sessionKey = sessionKey
+        self.messageID = messageID
+        self.index = index
+        self.href = href
+        text = event["text"] as? String ?? ""
+        if let time = event["createdAt"] as? String {
+            createdAt = (try? Date(time, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+                ?? (try? Date(time, strategy: .iso8601))
+        } else {
+            createdAt = nil
+        }
+    }
+}
+
+@MainActor
+protocol ChatSceneHost: AnyObject {
+    var foldedLanguages: [String] { get }
+    func received(_ link: ChatHostLink, chatOpened: Date)
+    func open(_ href: URL, sessionKey: String?) -> Bool
+    /// What goes at the end of a new message to this conversation.
+    func addition(to sessionKey: String) -> String?
+    /// Chat took the message with this addition, or it may not have reached the agent.
+    func additionArrived(_ text: String, sessionKey: String)
+    func additionLost(_ text: String, sessionKey: String)
+    /// `text` as the person wrote it.
+    func withoutAddition(_ text: String) -> String
 }

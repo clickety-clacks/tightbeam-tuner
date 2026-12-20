@@ -16,6 +16,7 @@ struct SpatialChatWindow: Identifiable, Equatable, Sendable {
     var localPitch: Float
     /// Logical SwiftUI attachment size in points.
     var size: CGSize
+    var hasSettingsTabs: Bool { agentID == VisionAppModel.settingsWindowKey }
     /// True once the user has manually dragged this window to a custom 3D position.
     var hasCustomPlacement: Bool
     /// What decides where the window is this frame.
@@ -62,9 +63,9 @@ struct SpatialChatWindow: Identifiable, Equatable, Sendable {
 /// shortens, so typing does not move the field, and goes back up once the list is gone. The place the
 /// field was dragged to stays as it is.
 struct SearchListDrop: Sendable {
-    /// The highest in view a list may end, in radians above eye level: the top of the band the
-    /// off-screen indicators stack in, 27° up. The very edge of the view, at about 30°, cuts it off.
-    static let highestListElevation = PeripheralIndicatorLayout.stackReach + PeripheralIndicatorLayout.indicatorHalfAngles.y
+    /// The highest in view a list may end, in radians above eye level. The very edge of the view, at
+    /// about 30°, cuts it off.
+    static let highestListElevation: Float = 27 * .pi / 180
 
     /// How far the matches reach above the field's center, in meters: `0` with none.
     var listReach: Float = 0 {
@@ -270,8 +271,8 @@ final class SpatialTurntableController {
         /// during the grab: the middle of the level rows rest at.
         let center: SIMD3<Float>
         var windowPositions: [String: SIMD3<Float>]
-        /// A window of the row the fists turn: the row the user looked at as they closed.
-        var turning: String?
+        /// The windows in the row the user looked at as the fists closed.
+        var turning: Set<String>?
         /// How far each window has turned since, with its row, in radians about +Y.
         var turned: [String: Float] = [:]
     }
@@ -458,7 +459,7 @@ final class SpatialTurntableController {
         putDown = Dictionary(uniqueKeysWithValues: agentIDs.map { ($0, .released) })
     }
 
-    /// How big the window is drawn, in points: what it covers depends on it.
+    /// How big the window is drawn, in points.
     func setSize(_ size: CGSize, for agentID: String) {
         guard let index = index(of: agentID), windows[index].size != size else { return }
         windows[index].size = size
@@ -830,7 +831,7 @@ final class SpatialTurntableController {
             head: SIMD3(head.x, head.y, head.z),
             center: levelMiddle,
             windowPositions: Dictionary(uniqueKeysWithValues: windows.map { ($0.agentID, $0.localPosition) }),
-            turning: rowLookedAt(from: headTransform)?.agentIDs.min()
+            turning: rowLookedAt(from: headTransform)?.agentIDs
         )
     }
 
@@ -867,14 +868,12 @@ final class SpatialTurntableController {
 
     /// The row the fists turn, the same one until they let go. If everything was still being put down
     /// when they closed, it is the one the user looks at once something is.
-    private func rowTurnedByFists() -> SpatialRow? {
-        guard let start = grabStart else { return nil }
-        guard let turning = start.turning else {
-            let row = rowLookedAt(from: latestHeadTransform)
-            grabStart?.turning = row?.agentIDs.min()
-            return row
-        }
-        return rows().first { $0.agentIDs.contains(turning) }
+    private func windowsTurnedByFists() -> Set<String> {
+        guard let start = grabStart else { return [] }
+        if let turning = start.turning { return turning }
+        let turning = rowLookedAt(from: latestHeadTransform)?.agentIDs
+        grabStart?.turning = turning
+        return turning ?? []
     }
 
     /// Lets go of the turntable. The row the fists turned keeps turning, and everything pushing, at the speed the
@@ -882,13 +881,13 @@ final class SpatialTurntableController {
     /// until one rests at the level, so it all carries on from where it was without a jump.
     func endTwoHandGrab() {
         guard isTurntableGrabbed else { return }
-        let turning = rowTurnedByFists()
+        let turning = windowsTurnedByFists()
         isTurntableGrabbed = false
         grabStart = nil
         let eye = localEyePoint(from: latestHeadTransform), level = levelPoint(around: eye), speed = grabSpring.velocity
         pushCoast = Self.stillMoving(speed.y)
-        if let row = turning, Self.stillMoving(speed.x) != 0 {
-            rowTurns.append(RowTurn(agentIDs: row.agentIDs, velocity: speed.x))
+        if !turning.isEmpty, Self.stillMoving(speed.x) != 0 {
+            rowTurns.append(RowTurn(agentIDs: turning, velocity: speed.x))
         }
         // The rows as they will be once the push has coasted out, so that it is one of those that ends
         // at the level: pushed far enough out, a loose row parts into two.
@@ -909,7 +908,7 @@ final class SpatialTurntableController {
     /// Advances the two-fist turntable's spring by `deltaTime` and puts the windows where it is.
     private func stepGrabSpring(deltaTime: Float) {
         // The fists turn one row; the others stay as they are.
-        let turning = rowTurnedByFists()?.agentIDs ?? []
+        let turning = windowsTurnedByFists()
         guard var start = grabStart else { return }
         // Turn about the vertical line through the head, and carry the whole turntable along
         // with the head as it moves: the turntable is about the user, wherever they go.
@@ -1146,14 +1145,11 @@ final class SpatialTurntableController {
 
     // MARK: - Spotlight HUD Head-Space Offset
 
-    /// The lowest the search field HUD may be dragged in view, in radians below eye level: the
-    /// bottom of the band the off-screen indicators stack in, 27° below eye level.
-    static var lowestSpotlightHUDElevation: Float {
-        -(PeripheralIndicatorLayout.stackReach + PeripheralIndicatorLayout.indicatorHalfAngles.y)
-    }
+    /// The lowest the search field HUD may be dragged in view, in radians below eye level.
+    static let lowestSpotlightHUDElevation: Float = -27 * .pi / 180
 
     /// Puts the head-anchored Spotlight HUD wherever the user drags it, short of their own head
-    /// and with the bottom of its field no lower in view than the indicators' band.
+    /// and with the bottom of its field no lower in view than that.
     func setSpotlightHUDOffset(_ offset: SIMD3<Float>) {
         guard offset.x.isFinite, offset.y.isFinite, offset.z.isFinite else { return }
         let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter

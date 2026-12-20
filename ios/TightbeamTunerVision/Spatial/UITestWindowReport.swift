@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import RealityKit
 import simd
 
 /// Tells a UI test what is open in the Immersive Space, which the simulator does not expose to UI
@@ -9,7 +10,10 @@ import simd
 /// their size; the rows they are in, lowest
 /// first; whether the turntable moves; the eye and which way it faces (its azimuth); the height of the
 /// level rows rest at; where the agent bar's field is; and for each off-screen indicator its center,
-/// where its point grows from, the point's tip, and the lower left and upper right corners of its body.
+/// where its point grows from, the point's tip, the lower left and upper right corners of its body,
+/// and its layout angles in degrees.
+/// While Settings is open, also the lower left, lower right and upper left corners of its window
+/// and of its strip of tabs.
 struct UITestWindowReport {
     static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_REPORT"].flatMap(URL.init(string:))
     private static let interval = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_REPORT_EVERY"].flatMap(Float.init) ?? 1
@@ -19,7 +23,7 @@ struct UITestWindowReport {
     @MainActor
     mutating func step(
         deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4,
-        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], size: (String) -> CGSize
+        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?, size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
@@ -44,9 +48,24 @@ struct UITestWindowReport {
             indicatorPlaces[key] = [.zero, SIMD2(point.root.x, -point.root.y), SIMD2(point.tip.x, -point.tip.y), -half, half].flatMap { point -> [Double] in
                 let place = pose.position + pose.orientation.act(SIMD3(point * scale, 0))
                 return [Double(place.x), Double(place.y), Double(place.z)]
+            } + [Double(item.angles.x) * 180 / .pi, Double(item.angles.y) * 180 / .pi]
+        }
+        var settingsCorners: [String: [Double]] = [:]
+        func corners(of entity: Entity, from lower: CGPoint, to upper: CGPoint) -> [Double] {
+            [(lower.x, lower.y), (upper.x, lower.y), (lower.x, upper.y)].flatMap { x, y -> [Double] in
+                let place = entity.convert(position: SIMD3(Float(x), Float(y), 0) / ImmersiveSpotlightHUD.pointsPerMeter, to: nil)
+                return [Double(place.x), Double(place.y), Double(place.z)]
             }
         }
+        let key = VisionAppModel.settingsWindowKey
+        if let settings, let strip = settings.findEntity(named: "chat-tabs-" + key) {
+            let half = CGSize(width: size(key).width / 2, height: size(key).height / 2)
+            settingsCorners["window"] = corners(of: settings, from: CGPoint(x: -half.width, y: -half.height), to: CGPoint(x: half.width, y: half.height))
+            let left = -VisionSettingsTabStrip.openWidth / 2, up = VisionSettingsTabStrip.height / 2
+            settingsCorners["tabs"] = corners(of: strip, from: CGPoint(x: left, y: -up), to: CGPoint(x: left + VisionSettingsTabStrip.width, y: up))
+        }
         let values = [
+            "settings": settingsCorners,
             "windows": report { turntable.worldPosition(for: $0) },
             "drawn": report { turntable.worldPosition(for: turntable.drawnWindow($0)) },
             "scales": Dictionary(uniqueKeysWithValues: turntable.windows.map { ($0.agentID, [Double(turntable.drawnScale($0.agentID))]) }),
