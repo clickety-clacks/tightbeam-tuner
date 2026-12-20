@@ -840,8 +840,8 @@ final class VisionLayoutModelTests: XCTestCase {
 
         // All the way up and down the slider, as a hand drags it.
         var controller = rows()
-        var last = try home(controller, "middle").localPosition.y
         for (from, to) in [(controller.rowLevel, lowest()), (lowest(), highest())] {
+            var last = try home(controller, "middle").localPosition.y
             for frame in 1...60 {
                 controller.setRowLevel(from + (to - from) * Float(frame) / 60)
                 controller.step(deltaTime: 1.0 / 90, headTransform: head)
