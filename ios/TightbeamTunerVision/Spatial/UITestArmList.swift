@@ -19,6 +19,7 @@ struct UITestArmList {
         case open
         /// Neither a fist nor open: on the way from one to the other.
         case halfOpen
+        case curledMiddleFinger
         case fist
     }
 
@@ -32,7 +33,7 @@ struct UITestArmList {
     private static let steps = [
         Step(name: "before", duration: 3),
         Step(name: "raised", duration: 5, right: .open),
-        Step(name: "lowered", duration: 3, right: .halfOpen),
+        Step(name: "lowered", duration: 3, right: .curledMiddleFinger),
         Step(name: "raised briefly", duration: 0.4, right: .open),
         Step(name: "dismissed halfway in", duration: 3),
         Step(name: "raised again", duration: 3, right: .open),
@@ -84,12 +85,12 @@ struct UITestArmList {
         func hand(_ side: HandSide, _ pose: Pose?) -> HandJointSample? {
             guard var hand = pose.map({ Self.hand(side, $0) }) else { return nil }
             if step.name == "lowered" {
-                // Dismiss by curling the fingers, then move the same hand before its sample is lost.
+                // Dismiss by curling one finger, then move the same hand before its sample is lost.
                 guard held < 0.5 else { return nil }
                 let progress = min(held / 0.25, 1)
                 let rotation = simd_quatf(angle: 0.6 * progress, axis: SIMD3(0, 0, 1))
                 let pivot = hand.palmCenter
-                hand = hand.mapped { pivot + rotation.act($0 - pivot) + SIMD3(0.18 * progress, 0, 0) }
+                hand = hand.mapped { pivot + rotation.act($0 - pivot) + SIMD3(-0.15, 0.08, 0) * progress }
             }
             return hand.mapped { point in
                 let point = head * SIMD4(point, 1)
@@ -108,7 +109,7 @@ struct UITestArmList {
         func knuckle(_ across: Float, _ up: Float) -> SIMD3<Float> { knuckles + SIMD3(across * out, up, 0) }
         func tip(_ knuckle: SIMD3<Float>, _ length: Float) -> SIMD3<Float> {
             switch pose {
-            case .open: knuckle + SIMD3((knuckle.x - knuckles.x) * 0.3, length, 0)
+            case .open, .curledMiddleFinger: knuckle + SIMD3((knuckle.x - knuckles.x) * 0.3, length, 0)
             case .halfOpen: knuckle + SIMD3(0, length * 0.15, 0.065)
             case .fist: knuckle + SIMD3(0, -0.035, 0.03)
             }
@@ -118,7 +119,8 @@ struct UITestArmList {
         let wrist = knuckles + SIMD3(0, -0.09, 0)
         return HandJointSample(
             wrist: wrist, palmCenter: wrist * 0.4 + middle * 0.6,
-            indexKnuckle: index, indexTip: tip(index, 0.078), middleKnuckle: middle, middleTip: tip(middle, 0.088),
+            indexKnuckle: index, indexTip: tip(index, 0.078),
+            middleKnuckle: middle, middleTip: pose == .curledMiddleFinger ? wrist : tip(middle, 0.088),
             ringKnuckle: ring, ringTip: tip(ring, 0.08), littleKnuckle: little, littleTip: tip(little, 0.063)
         )
     }
