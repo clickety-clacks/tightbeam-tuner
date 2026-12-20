@@ -263,6 +263,41 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertEqual(controller.window(for: "front")?.localPosition, beforeResize.localPosition)
     }
 
+    func testDepthCurvePreservesBuild138ByDefaultAndChangesOnlyTheInterior() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defaults.removePersistentDomain(forName: #function)
+        defer { defaults.removePersistentDomain(forName: #function) }
+        defaults.set(0.25, forKey: ImmersiveEdgeSetting.depth.defaultsKey)
+        defaults.set(0.3, forKey: ImmersiveEdgeSetting.sidewaysCurve.defaultsKey)
+        defaults.set(0.7, forKey: ImmersiveEdgeSetting.upDownCurve.defaultsKey)
+        let baseline = EdgeScaling.current(in: defaults)
+        XCTAssertEqual(baseline.sideways.curve, 0.3)
+        XCTAssertEqual(baseline.upDown.curve, 0.7)
+        XCTAssertEqual(baseline.depthCurve, 0.5)
+
+        func effects(_ degrees: Float, _ scaling: EdgeScaling) -> SIMD2<Float> {
+            scaling.effects(ofWindowAt: place(degrees), from: eye, head: head())
+        }
+        for angle in stride(from: Float(0), through: 180, by: 1) {
+            let phase = angle < 90 ? max(angle - 10, 0) / 80 * 90 : angle
+            XCTAssertEqual(effects(angle, baseline).y, 1 - 0.25 * cos(phase * degree), accuracy: 1e-5)
+        }
+
+        defaults.set(0.9, forKey: ImmersiveEdgeSetting.depthCurve.defaultsKey)
+        let edited = EdgeScaling.current(in: defaults)
+        XCTAssertEqual(edited.depthCurve, 0.9)
+        for angle: Float in [0, 5, 10, 90, 180] {
+            XCTAssertEqual(effects(angle, edited).y, effects(angle, baseline).y, accuracy: 1e-5)
+        }
+        for angle: Float in [89.999, 90.001] {
+            XCTAssertEqual(effects(angle, edited).y, 1, accuracy: 1e-5)
+        }
+        for angle: Float in [35, 60, 130] {
+            XCTAssertEqual(effects(angle, edited).x, effects(angle, baseline).x, accuracy: 1e-5)
+            XCTAssertGreaterThan(abs(effects(angle, edited).y - effects(angle, baseline).y), 0.01)
+        }
+    }
+
     func testDeadZoneIsOneLiveConeForScaleAndDepth() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defaults.removePersistentDomain(forName: #function)

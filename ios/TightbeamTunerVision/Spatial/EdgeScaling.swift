@@ -19,7 +19,7 @@ struct EdgeScaling: Equatable, Sendable {
 
         func scale(at outwardAngle: Float, deadZone: Float) -> Float {
             let out = outwardAngle / (edge - deadZone)
-            return 1 - amount * pow(min(max(out, 0), 1), pow(4, curve))
+            return 1 - amount * WindowResponsePower.apply(to: min(max(out, 0), 1), curve: curve)
         }
     }
 
@@ -33,6 +33,7 @@ struct EdgeScaling: Equatable, Sendable {
     )
 
     var depth = ImmersiveEdgeSetting.depth.defaultValue
+    var depthCurve = ImmersiveEdgeSetting.depthCurve.defaultValue
     /// Degrees from the head's forward direction, shared by both effects.
     var deadZone = ImmersiveEdgeSetting.deadZone.defaultValue
 
@@ -60,11 +61,14 @@ struct EdgeScaling: Equatable, Sendable {
         // Ease from the cone to neutral at 90 degrees. Past that, the amount of push
         // depends on Depth alone, so widening the cone keeps the two endpoints the same.
         let sidewaysAngle = Float.pi / 2
+        guard angle != sidewaysAngle else { return SIMD2(scale, 1) }
         let cosine = angle < sidewaysAngle
             ? cos(beyond * sidewaysAngle / (sidewaysAngle - deadAngle))
             : cos(angle)
         let nearest = min(1, SpatialTurntableController.headClearance / length)
-        return SIMD2(scale, max(1 - depth * cosine, nearest))
+        // The neutral point and both endpoints stay put as the response is reshaped.
+        let response = WindowDepthResponse.apply(to: cosine, curve: depthCurve)
+        return SIMD2(scale, max(1 - depth * response, nearest))
     }
 
     /// The size a window is drawn at, as a share of its real size, with its middle at `middle` as seen
@@ -89,15 +93,50 @@ struct EdgeScaling: Equatable, Sendable {
         scaling.upDown.amount = ImmersiveEdgeSetting.upDownAmount.value(in: defaults)
         scaling.upDown.curve = ImmersiveEdgeSetting.upDownCurve.value(in: defaults)
         scaling.depth = ImmersiveEdgeSetting.depth.value(in: defaults)
+        scaling.depthCurve = ImmersiveEdgeSetting.depthCurve.value(in: defaults)
         scaling.deadZone = ImmersiveEdgeSetting.deadZone.value(in: defaults)
         return scaling
+    }
+}
+
+/// Power shaping shared by the runtime falloffs and the editor's half-effect handle.
+enum WindowResponsePower {
+    static func apply(to input: Float, curve: Float) -> Float {
+        curve == 0 ? input : pow(input, pow(4, curve))
+    }
+
+    static func halfEffectInput(curve: Float) -> Float {
+        pow(0.5, 1 / pow(4, curve))
+    }
+
+    static func curve(halfEffectInput input: Float) -> Float {
+        log(log(0.5) / log(input)) / log(4)
+    }
+}
+
+/// Bends the signed cosine smoothly without amplifying rounding error near neutral.
+enum WindowDepthResponse {
+    static func apply(to cosine: Float, curve: Float) -> Float {
+        let bend = 2 * curve - 1
+        return cosine * (1 + bend * (1 - abs(cosine)))
+    }
+
+    static func halfEffectInput(curve: Float) -> Float {
+        let bend = 2 * curve - 1
+        // Solve input * (1 + bend * (1 - input)) == 0.5 for the positive input.
+        return 1 / (1 + bend + hypot(1, bend))
+    }
+
+    static func curve(halfEffectInput input: Float) -> Float {
+        let bend = (0.5 - input) / (input * (1 - input))
+        return (bend + 1) / 2
     }
 }
 
 /// How window size and distance respond to the head direction. Set in Settings and read every
 /// frame, so a change applies at once.
 enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
-    case sidewaysAmount, sidewaysCurve, upDownAmount, upDownCurve, depth, deadZone
+    case sidewaysAmount, sidewaysCurve, upDownAmount, upDownCurve, depth, depthCurve, deadZone
 
     var id: String { rawValue }
 
@@ -108,6 +147,7 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         case .upDownAmount: "Up and down amount"
         case .upDownCurve: "Up and down curve"
         case .depth: "Depth"
+        case .depthCurve: "Depth curve"
         case .deadZone: "Dead Zone"
         }
     }
@@ -123,7 +163,7 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         case .upDownAmount: 0.25
         case .depth: 0
         case .deadZone: 10
-        case .sidewaysCurve, .upDownCurve: 0.5
+        case .sidewaysCurve, .upDownCurve, .depthCurve: 0.5
         }
     }
 
