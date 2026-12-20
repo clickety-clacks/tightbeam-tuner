@@ -15,8 +15,8 @@ struct WindowPair: Hashable, Sendable {
 ///
 /// Angles are about the middle of the level rows rest at, where the user last arranged the windows from.
 /// They do not follow every movement of the head, so a user who leans does not make windows jostle.
-struct RowCircle: Sendable {
-    struct Window: Sendable {
+struct RowCircle: Equatable, Sendable {
+    struct Window: Equatable, Sendable {
         let agentID: String
         /// From the middle of the level.
         var offset: SIMD3<Float>

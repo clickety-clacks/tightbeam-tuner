@@ -24,7 +24,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
         ("Safe Area", ["Top", "Bottom", "Sides"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
-        ("Window Scaling", ["Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve"]),
+        ("Window Scaling", ["Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth"]),
     ]
     private static let fields = ["Chat server URL", "Gateway URL", "Tightbeam user"]
 
@@ -153,6 +153,25 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(host.waitForExistence(timeout: 60), "A failed connection did not show where it is set")
         scrollTo(element("That address didn't answer as a Tightbeam Chat server."), named: "connection error")
         XCTAssertTrue(app.buttons["Save and connect"].firstMatch.exists)
+    }
+
+    func testDepthStrengthIsRemembered() {
+        launch()
+        openSettingsOutside()
+        tab("Window Scaling").tap()
+        let depth = app.sliders["immersiveEdgeScaling.depth"]
+        scrollTo(depth, named: "Depth")
+        depth.adjust(toNormalizedSliderPosition: 0.8)
+        let strength = depth.value as? String
+        XCTAssertNotNil(strength)
+        XCTAssertNotEqual(strength, "0%")
+
+        launch()
+        openSettingsOutside()
+        tab("Window Scaling").tap()
+        scrollTo(depth, named: "Depth")
+        XCTAssertEqual(depth.value as? String, strength)
+        depth.adjust(toNormalizedSliderPosition: 0)
     }
 
     func testEveryTabInImmersive() throws {

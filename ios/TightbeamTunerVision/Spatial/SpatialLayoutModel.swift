@@ -383,13 +383,36 @@ extension SpatialTurntableController {
         }
     }
 
-    /// Passive spacing is angular. Fitting a proposed insertion can deliberately make the row
-    /// stand farther out, and a pull uses the capacity calculation for its stop.
+    /// The radial fit belongs to the real layout. Hold that fit through changes in view effects,
+    /// so a row that stopped during a pull keeps its distance when its panels grow or shrink.
+    struct RowFit {
+        let circle: RowCircle
+        let nearest: Float
+        let multiplier: Float
+    }
+
+    private func standingFit(_ circle: RowCircle, nearest: Float) -> Float? {
+        let first = circle.windows.first?.agentID ?? ""
+        guard let fit = standingFits[first], fit.circle == circle, fit.nearest == nearest else { return nil }
+        return fit.multiplier
+    }
+
     func standingRows(_ windows: [SpatialChatWindow], fittingRadially: Bool = false) -> [StandingRow] {
         let nearest = Self.headClearance / exp(pullGive)
         return circles(windows).map { circle in
-            StandingRow(circle: circle, multiplier: fittingRadially ? leastMultiplier(circle, nearest: nearest) : 1, nearest: nearest)
+            let multiplier = fittingRadially
+                ? leastMultiplier(circle, nearest: nearest)
+                : standingFit(circle, nearest: nearest) ?? leastMultiplier(circle, nearest: nearest)
+            return StandingRow(circle: circle, multiplier: multiplier, nearest: nearest)
         }
+    }
+
+    func rememberStandingFits(_ rows: [StandingRow]) {
+        standingFits = Dictionary(uniqueKeysWithValues: rows.compactMap { row in
+            row.circle.windows.first.map {
+                ($0.agentID, RowFit(circle: row.circle, nearest: row.nearest, multiplier: row.multiplier))
+            }
+        })
     }
 
     func standingRows() -> [StandingRow] {
@@ -822,6 +845,7 @@ extension SpatialTurntableController {
         let eye = localEyePoint(from: latestHeadTransform)
         let restingWindows = windows.filter { $0.activity == .resting }
         var rows = standingRows(restingWindows)
+        rememberStandingFits(rows)
         var proposed: [String: SpatialChatWindow] = [:]
         if let hold, let position = hold.openedAt, var held = window(for: hold.agentID) {
             rows = standingRows(restingWindows, fittingRadially: true)
@@ -1179,36 +1203,49 @@ extension SpatialTurntableController {
         let height = SpatialRow(row.map { shown[windows[$0.index].agentID] ?? windows[$0.index] }).height, rise = height - eye.y
         let items = row.map { rowWindow(windows[$0.index]) }
         func place(_ aside: Float, at distance: Float) -> SIMD3<Float> { Self.arcPosition(azimuth: ahead + aside, radius: distance, height: rise) }
-        func tiled(at distance: Float, effects: [SIMD2<Float>]) -> (asides: [Float], needed: Float) {
-            let reaches = zip(items, effects).map { item, view in
-                RowCircle.reach(item.half * view.x, leadingWidth: item.leadingWidth * view.x,
-                                distance: distance * view.y, rise: rise * view.y)
+        /// How far round to the right of ahead each window's middle is in a row `distance` away over the
+        /// floor, and how much of the circle they need: a window's size goes by its place, and the places by
+        /// the sizes and depths. This preview solves for the new real anchors, before any of the
+        /// temporary spacing and peeking applied by the frame loop.
+        func tiled(at distance: Float) -> (asides: [Float], needed: Float) {
+            var asides: [Float] = [], needed: Float = 0, effects = [SIMD2<Float>](repeating: .one, count: row.count)
+            for _ in 0..<60 {
+                let reaches = zip(items, effects).map { item, view in
+                    RowCircle.reach(item.half * view.x, leadingWidth: item.leadingWidth * view.x,
+                                    distance: distance * view.y, rise: rise * view.y)
+                }
+                let gap = Self.tileRowGap(between: reaches)
+                let width = reaches.reduce(0) { $0 + $1.left + $1.right }
+                var edge = -(width + gap * Float(row.count - 1)) / 2
+                asides = reaches.map { reach in
+                    defer { edge += reach.left + reach.right + gap }
+                    return edge + reach.left
+                }
+                needed = width + Float(row.count) * Self.tileRowSmallestGap
+                let next = asides.map {
+                    edgeScaling.effects(ofWindowAt: place(min(max($0, -.pi), .pi), at: distance), from: .zero, facing: place(0, at: distance))
+                }
+                let change = zip(next, effects).map { simd_length($0 - $1) }.max() ?? 0
+                effects = zip(effects, next).map { ($0 + $1) / 2 }
+                if change < 1e-5 { break }
             }
-            let gap = Self.tileRowGap(between: reaches)
-            let width = reaches.reduce(0) { $0 + $1.left + $1.right }
-            var edge = -(width + gap * Float(row.count - 1)) / 2
-            let asides = reaches.map { reach in
-                defer { edge += reach.left + reach.right + gap }
-                return edge + reach.left
-            }
-            return (asides, width + Float(row.count) * Self.tileRowSmallestGap)
+            return (asides, needed)
         }
-        let startingDistance = Self.median(row.map(\.distance))
-        let centered = tiled(at: startingDistance, effects: Array(repeating: .one, count: row.count))
-        let fraction = min(1, 2 * .pi / centered.needed)
-        let facing = place(0, at: startingDistance)
-        let effects = centered.asides.map {
-            edgeScaling.effects(ofWindowAt: place($0 * fraction, at: startingDistance), from: .zero, facing: facing)
-        }
-        let distance = RowCircle.leastFittingMultiplier(from: 1) {
-            tiled(at: startingDistance * $0, effects: effects).needed <= 2 * .pi
-        }.map { startingDistance * $0 } ?? startingDistance
-        let tile = tiled(at: distance, effects: effects)
+        var distance = Self.median(row.map(\.distance))
         if !isTurntableGrabbed { layoutEye = eye }
         // Next to each other, none is over another any more.
         overlaps = overlaps.filter { !current.agentIDs.contains($0.key.first) || !current.agentIDs.contains($0.key.second) }
-        for (item, aside) in zip(row, tile.asides) {
-            windows[item.index].localPosition = eye + place(aside, at: distance)
+        for _ in 0..<12 {
+            let tile = tiled(at: distance)
+            // Preserve the order in the provisional circle until there is room to fit the whole row.
+            let fraction = min(1, 2 * .pi / tile.needed)
+            for (item, aside) in zip(row, tile.asides) {
+                windows[item.index].localPosition = eye + place(aside * fraction, at: distance)
+            }
+            // Far enough that they also fit as they grow and shrink with the head turned elsewhere.
+            let more = leastMultiplier(circle(row.map { windows[$0.index] }))
+            if more < 1.0001 { break }
+            distance *= more
         }
         for item in row {
             Self.aim(&windows[item.index], at: eye)
@@ -1369,7 +1406,7 @@ extension SpatialTurntableController {
                     state.velocity -= direction * simd_dot(state.velocity, direction)
                 }
                 LayoutSpring.step(&state.angles, &state.angularVelocity, toward: targetAngles, omega: omega, deltaTime: deltaTime)
-                if simd_distance(state.position, target.localPosition) < 1e-5, simd_length(state.velocity) < 1e-4,
+                if simd_distance(state.position, target.localPosition) < 1e-5, simd_length(state.velocity) < 1e-4, abs(state.radialVelocity) < 1e-4,
                    simd_distance(state.angles, targetAngles) < 1e-5, simd_length(state.angularVelocity) < 1e-4 {
                     state.snapPose(to: target)
                 }

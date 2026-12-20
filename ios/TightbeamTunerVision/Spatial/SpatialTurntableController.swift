@@ -183,6 +183,7 @@ final class SpatialTurntableController {
     var temporaryPlaces: [String: TemporaryPlace] = [:]
     /// Where the eyes were, in turntable space, when the windows were last arranged: rows stand round
     /// here, so that they do not jostle with every movement of the head.
+    var standingFits: [String: RowFit] = [:]
     var layoutEye = SIMD3<Float>(0, SpatialTurntableController.defaultEyeHeight, 0)
     /// How far each two windows are over one another because the user put them so, in radians round
     /// the user (`RowCircle`).
