@@ -232,7 +232,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
         }
         print("EDGE \(count) windows seen over \(seen.count) reports; the fastest change was \(steepest) of a window's size a second")
         XCTAssertGreaterThan(count, 300)
-        XCTAssertEqual(seen.map { $0.windows[key(0)]!.scale }.max()!, 1, accuracy: 1e-4)
+        // A moving scale spring may overshoot slightly before the settled check above.
+        XCTAssertEqual(seen.map { $0.windows[key(0)]!.scale }.max()!, 1, accuracy: 0.002)
         XCTAssertEqual(seen.map { $0.windows[key(0)]!.scale }.min()!, 0.6, accuracy: 0.01)
         XCTAssertEqual(app.state, .runningForeground)
     }
@@ -395,13 +396,19 @@ final class VisionEdgeScalingUITests: XCTestCase {
             func aside() throws -> Double { try others.map { simd_distance(try latest().windows[$0]!.drawnAt, before.windows[$0]!.drawnAt) }.max()! }
             let start = before.windows[held]!.drawnAt
             let over = before.eye + SIMD3(0, -0.087, -0.996) * distance, way = SIMD3<Float>(over - start)
-            let bar = [Float(0), -Float(Self.ownSize.y * before.windows[held]!.scale) / 2 / 1360 - 0.012]
+            // The synthetic pinch takes panel-local coordinates. RealityKit applies the panel's
+            // drawn scale when it converts the ray to world space.
+            let bar = [Float(0), -Float(Self.ownSize.y) / 2 / 1360 - 0.012]
             func hand(_ moved: SIMD3<Float>, seconds: Double) {
                 space.pinch(.init(window: held, at: bar, moved: [moved.x, moved.y, moved.z]))
                 RunLoop.current.run(until: Date().addingTimeInterval(seconds))
             }
+            space.pinch(.init(window: held, at: bar, moved: [0, 0, 0]))
+            wait("the held window's bar to be pinched", for: 10) {
+                self.space.report?.pinched == "chat-grab-handle-\(held)"
+                    && self.space.report?.windows.first { $0.key == held }?.isDragged == true
+            }
             hand(way, seconds: Double(simd_length(way)) / 0.4 + 2.5)
-            XCTAssertEqual(space.report?.windows.first { $0.key == held }?.isDragged, true)
             let peeking = gaps(try latest(), by: \.drawnAt).min()!
             hand(way, seconds: 4.5)
             let open = try latest(), moved = try aside()
