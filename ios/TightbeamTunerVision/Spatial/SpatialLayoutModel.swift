@@ -619,18 +619,29 @@ extension SpatialTurntableController {
         return rows(around: eye).min { abs($0.height - level) < abs($1.height - level) }
     }
 
-    /// The row the user looks at, as near as the head can tell, since visionOS gives apps no eye
-    /// direction: the one that looks nearest in height to where the head points, whichever way round it
-    /// points. This is the row two fists turn.
+    /// The row of the first drawn window along the head's forward ray. When the ray misses, pick
+    /// the row nearest in height to where the head points, whichever way round it points.
     func rowLookedAt(from headTransform: simd_float4x4) -> SpatialRow? {
         let eye = localEyePoint(from: headTransform), ahead = -headTransform.columns.2
+        let direction = SIMD3(ahead.x, ahead.y, ahead.z)
+        let rows = rows(around: eye)
+        let hit = windows.compactMap { window -> (agentID: String, depth: Float)? in
+            guard window.activity == .resting else { return nil }
+            let quad = Self.quad(of: drawnWindow(window))
+            let depth = simd_dot(quad.center - eye, quad.normal) / simd_dot(direction, quad.normal)
+            let point = quad.planeCoordinates(of: eye + direction * depth)
+            let scale = drawnScale(window.agentID)
+            guard depth > 0, abs(point.x) <= quad.halfWidth * scale, abs(point.y) <= quad.halfHeight * scale else { return nil }
+            return (window.agentID, depth)
+        }.min { $0.depth < $1.depth }
+        if let hit { return rows.first { $0.agentIDs.contains(hit.agentID) } }
         let tilt = atan2(ahead.y, hypot(ahead.x, ahead.z))
         func off(_ row: SpatialRow) -> Float {
             let distances = windows.filter { row.agentIDs.contains($0.agentID) }
                 .map { hypot($0.localPosition.x - eye.x, $0.localPosition.z - eye.z) }
             return abs(atan2(row.height - eye.y, Self.median(distances)) - tilt)
         }
-        return rows(around: eye).min { off($0) < off($1) }
+        return rows.min { off($0) < off($1) }
     }
 
     // MARK: - Tile Row
