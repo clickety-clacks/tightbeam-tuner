@@ -1,5 +1,4 @@
 import SwiftUI
-
 import simd
 
 struct VisionEdgeScalingSection: View {
@@ -85,10 +84,13 @@ private enum WindowResponse: Equatable {
         return deadZone + (handleEndAngle - deadZone) * fraction
     }
 
+    func handleRange(deadZone: Float) -> ClosedRange<Float> {
+        handleAngle(for: shape.range.lowerBound, deadZone: deadZone)...handleAngle(for: shape.range.upperBound, deadZone: deadZone)
+    }
+
     func shape(for angle: Float, deadZone: Float) -> Double {
-        let first = handleAngle(for: shape.range.lowerBound, deadZone: deadZone)
-        let last = handleAngle(for: shape.range.upperBound, deadZone: deadZone)
-        let fraction = (min(max(angle, first), last) - deadZone) / (handleEndAngle - deadZone)
+        let range = handleRange(deadZone: deadZone)
+        let fraction = (min(max(angle, range.lowerBound), range.upperBound) - deadZone) / (handleEndAngle - deadZone)
         let value = self == .depth
             ? WindowDepthResponse.curve(halfEffectInput: cos(fraction * .pi / 2))
             : WindowResponsePower.curve(halfEffectInput: fraction)
@@ -178,34 +180,32 @@ private struct WindowResponseEditor: View {
                 tick("\(Int(angle))°")
                     .position(x: x(angle), y: frame.maxY + 13)
             }
+            let limits = response.handleRange(deadZone: settings.deadZone)
+            let travel = x(limits.upperBound) - x(limits.lowerBound)
+            // Keep native indirect input and accessibility, with the chart drawing the
+            // adjustable point in place of the slider's visual track.
+            Slider(value: Binding(get: { angle }, set: moveHandle), in: limits) {
+                Text(response.shape.title)
+            }
+            .labelsHidden()
+            .tint(.clear)
+            .opacity(0.02)
+            .frame(width: travel + 32, height: 44)
+            .contentShape(CurveHandleHitArea(centerX: x(angle) - x(limits.lowerBound) + 16))
+            .accessibilityValue(Text("Half effect at \(angle, specifier: "%.1f") degrees"))
+            .accessibilityIdentifier(response.shape.defaultsKey)
+            .pressedInUITests(as: "Earlier \(response.shape.title)") { moveHandle(to: angle - 12) }
+            .position(x: x(limits.lowerBound) + travel / 2, y: point(angle).y)
+
             Circle()
                 .fill(Color.accentColor)
-                .frame(width: 15, height: 15)
                 .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(response.shape.id)).onChanged { drag in
-                    let angle = Float((drag.location.x - frame.minX) / frame.width) * response.endAngle
-                    moveHandle(to: angle)
-                })
-                .accessibilityElement()
-                .accessibilityLabel(response.shape.title)
-                .accessibilityValue(Text("Half effect at \(angle, specifier: "%.1f") degrees"))
-                .accessibilityHint("Adjusts the head angle where the curve reaches half strength.")
-                .accessibilityAdjustableAction { direction in
-                    switch direction {
-                    case .increment:
-                        shape = min(shape + 0.05, Double(response.shape.range.upperBound))
-                    case .decrement:
-                        shape = max(shape - 0.05, Double(response.shape.range.lowerBound))
-                    @unknown default: break
-                    }
-                }
-                .accessibilityIdentifier(response.shape.defaultsKey)
-                .pressedInUITests(as: "Earlier \(response.shape.title)") { moveHandle(to: angle - 12) }
+                .frame(width: 15, height: 15)
                 .position(point(angle))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
         }
-        .coordinateSpace(name: response.shape.id)
     }
 
     private func tick(_ title: String) -> some View {
@@ -214,6 +214,14 @@ private struct WindowResponseEditor: View {
             .foregroundStyle(.secondary)
             .fixedSize()
             .accessibilityHidden(true)
+    }
+}
+
+private struct CurveHandleHitArea: Shape {
+    let centerX: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: centerX - 22, y: rect.midY - 22, width: 44, height: 44))
     }
 }
 
