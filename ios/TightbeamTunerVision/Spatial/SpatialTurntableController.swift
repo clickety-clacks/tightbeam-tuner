@@ -721,6 +721,13 @@ final class SpatialTurntableController {
         }
     }
 
+    /// `point` pushed out, or pulled in, `scale` times as far from `center`, the middle of the level rows
+    /// rest at. None is pulled in nearer than `headClearance`, or it would end under the user's chin.
+    nonisolated static func pushed(_ point: SIMD3<Float>, by scale: Float, about center: SIMD3<Float>) -> SIMD3<Float> {
+        let offset = point - center
+        return center + offset * max(scale, min(1, headClearance / max(simd_length(offset), 1e-4)))
+    }
+
     nonisolated static func turned(_ point: SIMD3<Float>, by angle: Float, about pivot: SIMD3<Float>) -> SIMD3<Float> {
         pivot + simd_quatf(angle: angle, axis: SIMD3(0, 1, 0)).act(point - pivot)
     }
@@ -846,7 +853,7 @@ final class SpatialTurntableController {
         moveContents(turning: { turning.contains($0) ? turn : 0 }, about: center) { window in
             start.windowPositions[window.agentID].map {
                 let turned = Self.turned($0, by: start.turned[window.agentID] ?? 0, about: center)
-                return center + (turned - center) * exp(grabSpring.motion.y) + SIMD3(0, grabSpring.motion.z, 0)
+                return Self.pushed(turned, by: exp(grabSpring.motion.y), about: center) + SIMD3(0, grabSpring.motion.z, 0)
             }
         }
     }
@@ -859,12 +866,10 @@ final class SpatialTurntableController {
     ) {
         let head = latestHeadTransform.columns.3
         let localHead = Self.localPoint(SIMD3(head.x, head.y, head.z), in: turntableWorldTransform)
-        let level = levelPoint(around: localEyePoint(from: latestHeadTransform))
         for index in windows.indices where windows[index].activity == .resting && !takenByHand.contains(windows[index].agentID) {
             guard let position = place(windows[index]) else { continue }
             let agentID = windows[index].agentID, angle = angle(agentID)
-            // Clear of the level's middle too, which they are pulled in to, or they would end under the chin.
-            let placed = Self.clearOfHead(Self.clearOfHead(position, head: level), head: localHead)
+            let placed = Self.clearOfHead(position, head: localHead)
             if var state = drawn[agentID] {
                 let turn = simd_quatf(angle: angle, axis: SIMD3(0, 1, 0))
                 state.position = placed + turn.act(state.position - windows[index].localPosition)
@@ -1018,7 +1023,7 @@ final class SpatialTurntableController {
         pushCoast = Self.stillMoving(pushCoast * decay)
         paging?.scale(by: scale)
         let level = levelPoint(around: localEyePoint(from: latestHeadTransform))
-        moveContents { level + ($0.localPosition - level) * scale }
+        moveContents { Self.pushed($0.localPosition, by: scale, about: level) }
     }
 
     /// Moves the rows on by `deltaTime`, on their way to rest with one at the level.

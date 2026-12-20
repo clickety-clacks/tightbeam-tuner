@@ -613,7 +613,8 @@ final class VisionSpatialTests: XCTestCase {
         controller.arrangeAroundHead(agentIDs: ["alpha", "beta"], headTransform: matrix_identity_float4x4)
 
         let originalBeta = try XCTUnwrap(controller.window(for: "beta"))
-        let customPos = SIMD3<Float>(1.20, 1.62, -0.95)
+        // In one row with the others, so that they turn together.
+        let customPos = SIMD3<Float>(1.20, 1.47, -0.95)
         controller.moveWindow(agentID: "alpha", toLocalPosition: customPos, headTransform: makeHeadTransform(position: SIMD3(0, 1.35, 0)))
 
         // Sibling window stays untouched.
