@@ -1,0 +1,27 @@
+{
+  "version": "1.0",
+  "build": 128,
+  "date": "December 20, 2026",
+  "items": [
+    {
+      "symbol": "return",
+      "title": "Return ignores a suggestion",
+      "detail": "With a hardware keyboard, when iOS shows a gray suggestion after what you typed, Return now sends only what you typed. Shift-Return and Control-Return add a line without taking the suggestion. Before, Return took the suggestion and added a line."
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "With a hardware keyboard, type an unfinished phrase such as “how are yo” until a gray suggestion appears, then press Return, Shift-Return and Control-Return. If you type in a language such as Japanese or Chinese, check that Return still confirms your choice."
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only the Return key in the chat composer."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
