@@ -216,10 +216,8 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             XCTAssertNotEqual(current, original, "\(setting) did not move")
             edited[setting] = current
 
-            let screenshot = XCTAttachment(screenshot: app.screenshot())
-            screenshot.name = setting
-            screenshot.lifetime = .keepAlways
-            add(screenshot)
+            // visionOS XCTest records a video but does not expose window screenshot capture.
+            print("CURVE_CAPTURE \(setting) \(Date().timeIntervalSince1970) \(current)")
 
             if setting == "sidewaysCurve" {
                 let top = point.frame.minY
