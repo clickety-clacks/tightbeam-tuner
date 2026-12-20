@@ -263,7 +263,9 @@ final class VisionLayoutUITests: XCTestCase {
     }
 
     /// As the row sliders start out, whatever an earlier test left them at.
-    private static let usualRowSettings = ["-immersiveRows.height", "-0.15", "-immersiveRows.force", "1.5"]
+    private static let usualRowSettings = [
+        "-immersiveRows.height", "<plist version=\"1.0\"><real>-0.15</real></plist>", "-immersiveRows.force", "1.5",
+    ]
 
     /// Opens Immersive with windows left at these places around `eye` in an earlier visit, or, with
     /// none, as it was when it quit.
@@ -420,8 +422,8 @@ final class VisionLayoutUITests: XCTestCase {
             return turns[0]
         }
 
-        XCTAssertEqual(start.level, eye[1] - 0.15, accuracy: 0.001, "T9")
         try page("From eye height to the level", .init(lift: -0.02, seconds: 0.25), to: middle)
+        XCTAssertEqual(try XCTUnwrap(places.resting).level, eye[1] - 0.15, accuracy: 0.001, "T9")
         try page("A weak flick", .init(lift: 0.05, seconds: 0.25), to: middle)
         try page("A medium flick", .init(lift: 0.125, seconds: 0.25), to: low)
         try page("A hard flick", .init(lift: -0.225, seconds: 0.25), to: top)
