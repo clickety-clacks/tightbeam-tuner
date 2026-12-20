@@ -220,6 +220,14 @@ final class VisionLayoutUITests: XCTestCase {
         ], around: eye)
         try checkTileRow("three scattered in front", inRow: 3)
 
+        // At the usual distance four fit in front with the full gap; a little nearer they need a smaller one.
+        launchTileRow(chats: (0..<4).map { Left(Double($0) * 28 - 45, up: 0) }, around: eye)
+        try checkTileRow("four", inRow: 4)
+        launchTileRow(chats: (0..<4).map { Left(Double($0) * 28 - 45, up: 0, away: 1.4) }, around: eye)
+        try checkTileRow("four nearer", inRow: 4, gap: 3)
+        launchTileRow(chats: (0..<6).map { Left(Double($0) * 28 - 70, up: 0) }, around: eye)
+        try checkTileRow("six", inRow: 6)
+
         launchTileRow(
             chats: [Left(azimuth: -25, elevation: 2, distance: 1.5, size: [480, 700]), Left(azimuth: 172, elevation: 0, distance: 1.7)],
             pages: [Left(azimuth: 8, elevation: -3, distance: 1.6, size: [1300, 800]), Left(azimuth: 50, elevation: 5, distance: 1.8, size: [900, 600])],
@@ -258,7 +266,7 @@ final class VisionLayoutUITests: XCTestCase {
         try checkTileRow("one high and one low", inRow: 3)
 
         launchTileRow(chats: (0..<20).map { Left(azimuth: Double($0) * 17 - 160, elevation: 0, distance: 1.5) }, around: eye)
-        try checkTileRow("too many for the full circle", inRow: 20)
+        try checkTileRow("too many for the full circle", inRow: 20, gap: 2.5)
         XCTAssertEqual(app.state, .runningForeground)
     }
 
@@ -315,7 +323,7 @@ final class VisionLayoutUITests: XCTestCase {
     /// Chooses Tile Row in the space's menu and checks what it did: the windows of the row at
     /// the level, and no others, now stand next to each other at one distance and height, in the order they
     /// were in, centered ahead, and behind only as far as they need.
-    private func checkTileRow(_ name: String, inRow count: Int) throws {
+    private func checkTileRow(_ name: String, inRow count: Int, gap: Double = 5) throws {
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
         let before = try XCTUnwrap(places.resting, name)
         for button in ["Menu", "Tile Row"] {
@@ -363,8 +371,8 @@ final class VisionLayoutUITests: XCTestCase {
         let gaps = zip(edges, edges.dropFirst()).map { ($1.left - $0.right) * degrees }
         let reach = (edges[last].right - edges[0].left) * degrees
         print("Tile Row, \(name): \(count) windows \(distance(after.windows[tiled[0]]!)) m away, gaps \(gaps), \(reach) degrees from end to end")
-        for gap in gaps { XCTAssertEqual(gap, 2.5, accuracy: 0.1, "\(name): not next to each other") }
-        XCTAssertLessThan(reach + 2.5, 360.2, name)
+        for shown in gaps { XCTAssertEqual(shown, gap, accuracy: 0.1, "\(name): not next to each other") }
+        XCTAssertLessThan(reach + gap, 360.2, name)
     }
 
     // MARK: - Rows

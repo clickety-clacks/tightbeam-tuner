@@ -635,9 +635,33 @@ extension SpatialTurntableController {
 
     // MARK: - Tile Row
 
-    /// The room between neighbors in the row, seen from the eye: the resize corners of both fit between
-    /// them.
-    nonisolated static let tileRowGap: Float = 2.5 * .pi / 180
+    /// The room between neighbors in the row, seen from the eye.
+    nonisolated static let tileRowGap: Float = 5 * .pi / 180
+    /// The least it shrinks to: the resize corners of both neighbors still fit between them.
+    nonisolated static let tileRowSmallestGap: Float = 2.5 * .pi / 180
+    /// How far to either side of straight ahead a window of the row can reach and still be in front.
+    nonisolated static let tileRowFront: Float = 45 * .pi / 180
+
+    /// The room between neighbors in a row centered ahead, whose windows reach `reaches` to either side of
+    /// their own middle: the most, up to `tileRowGap` and what the full circle has, that keeps as many of them
+    /// in front as `tileRowSmallestGap` to `tileRowGap` can.
+    nonisolated static func tileRowGap(between reaches: [Float]) -> Float {
+        let width = 2 * reaches.reduce(0, +), count = Float(reaches.count)
+        let widest = min(tileRowGap, max((2 * .pi - width) / count, tileRowSmallestGap))
+        // Each window's edges without gaps, and how many gaps there are between its middle and the row's.
+        var edge = -width / 2
+        let windows = reaches.enumerated().map { index, reach in
+            defer { edge += 2 * reach }
+            return (left: edge, right: edge + 2 * reach, gaps: Float(index) - (count - 1) / 2)
+        }
+        // More come in front only at a gap that has one just reach the side of the front.
+        let candidates = windows.filter { $0.gaps != 0 }.flatMap { [(-tileRowFront - $0.left) / $0.gaps, (tileRowFront - $0.right) / $0.gaps] }
+        let inFront = { (gap: Float) in
+            windows.count { $0.left + $0.gaps * gap > -tileRowFront - 1e-4 && $0.right + $0.gaps * gap < tileRowFront + 1e-4 }
+        }
+        return ([widest] + candidates.filter { $0 >= tileRowSmallestGap && $0 < widest })
+            .max { (inFront($0), $0) < (inFront($1), $1) }!
+    }
 
     /// Puts the windows of the current row next to each other in front of the user, centered on where
     /// they face, keeping them in order from left to right; one behind goes to the end of the row it
@@ -645,7 +669,8 @@ extension SpatialTurntableController {
     /// carry on as far round either side, and behind when those are full; if even the full circle has
     /// no room the row moves out just until it has. The row stays at its height, at the level or not, and its windows
     /// share that and the middle one of their distances. These are real moves: homes change and are
-    /// saved, and the windows spring there.
+    /// saved, and the windows spring there. The gap between them shrinks first, if that keeps more of them
+    /// in front or saves moving out (`tileRowGap(between:)`).
     func tileRow(headTransform: simd_float4x4) {
         finishMoves()
         let eye = localEyePoint(from: headTransform), ahead = Self.headForwardAzimuth(from: headTransform)
@@ -670,7 +695,7 @@ extension SpatialTurntableController {
             }
         }
         func needed(at distance: Float) -> Float {
-            reaches(at: distance).reduce(0) { $0 + 2 * $1 + Self.tileRowGap }
+            reaches(at: distance).reduce(0) { $0 + 2 * $1 + Self.tileRowSmallestGap }
         }
         if needed(at: distance) > 2 * .pi {
             var near = distance, far = max(2 * distance, Self.defaultArcRadius)
@@ -682,10 +707,11 @@ extension SpatialTurntableController {
             distance = far
         }
 
-        var edge = ahead - (needed(at: distance) - Self.tileRowGap) / 2
-        for (item, reach) in zip(row, reaches(at: distance)) {
+        let reaches = reaches(at: distance), gap = Self.tileRowGap(between: reaches)
+        var edge = ahead - reaches.reduce(0, +) - gap * Float(row.count - 1) / 2
+        for (item, reach) in zip(row, reaches) {
             let position = SIMD3(eye.x, 0, eye.z) + Self.arcPosition(azimuth: edge + reach, radius: distance, height: current.height)
-            edge += 2 * reach + Self.tileRowGap
+            edge += 2 * reach + gap
             windows[item.index].localPosition = position
             Self.aim(&windows[item.index], at: eye)
             windows[item.index].hasCustomPlacement = true
