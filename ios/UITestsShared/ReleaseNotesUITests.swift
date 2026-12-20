@@ -118,6 +118,11 @@ final class ReleaseNotesUITests: XCTestCase {
         if !app.buttons["Settings"].waitForExistence(timeout: 5), sidebar.exists { sidebar.tap() }
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
         app.buttons["Settings"].tap()
+#if os(visionOS)
+        let general = app.buttons["General"]
+        XCTAssertTrue(general.waitForExistence(timeout: 10))
+        general.tap()
+#endif
         let compatibility = try XCTUnwrap(platformItems(latest).first { $0.title == "Compatibility" })
         scroll(app, to: app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", compatibility.detail)).firstMatch)
