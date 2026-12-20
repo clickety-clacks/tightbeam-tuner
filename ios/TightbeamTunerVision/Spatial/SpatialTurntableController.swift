@@ -942,13 +942,16 @@ final class SpatialTurntableController {
         return limit
     }
 
+    private func movesWithTurntable(_ window: SpatialChatWindow) -> Bool {
+        window.activity == .resting && !takenByHand.contains(window.agentID)
+    }
+
     /// Carries the rendered pose with an already-smooth turntable movement, keeping any
     /// displacement and velocity of the window's own spring.
     private func moveContents(_ place: (SpatialChatWindow) -> SIMD3<Float>?) {
         let moves = windows.indices.compactMap { index -> (Int, SIMD3<Float>)? in
             let window = windows[index]
-            guard window.activity == .resting, !takenByHand.contains(window.agentID),
-                  let position = place(window), position != window.localPosition else { return nil }
+            guard movesWithTurntable(window), let position = place(window), position != window.localPosition else { return nil }
             return (index, position)
         }
         guard !moves.isEmpty else { return }
@@ -1036,7 +1039,7 @@ final class SpatialTurntableController {
     /// Springs a swing to the front on toward its end.
     private func stepSwing(deltaTime: Float) {
         guard var swing else { return }
-        if let target = window(for: swing.targetID) {
+        if let target = windows.first(where: { $0.agentID == swing.targetID && movesWithTurntable($0) }) {
             swing.left.x = Self.shortestAngleDelta(from: swing.targetAzimuth, to: standingAzimuth(of: target))
         }
         let before = swing.left
