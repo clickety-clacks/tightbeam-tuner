@@ -237,6 +237,8 @@ extension SpatialTurntableController {
         return window(for: agentID).map { effects(at: $0.localPosition) } ?? .one
     }
 
+    func edgeScale(at position: SIMD3<Float>) -> Float { effects(at: position).x }
+
     private func effects(at position: SIMD3<Float>) -> SIMD2<Float> {
         edgeScaling.effects(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform), head: latestHeadTransform)
     }
@@ -399,7 +401,6 @@ extension SpatialTurntableController {
     struct DragHold {
         let agentID: String
         var hand: SIMD3<Float>
-        let depthAtPickup: SIMD3<Float>
         var elapsed: Float = 0
         var openedAt: SIMD3<Float>?
     }
@@ -1228,6 +1229,8 @@ extension SpatialTurntableController {
         let spot: SIMD3<Float>
         /// Where the hand is in the room.
         var hand: SIMD3<Float>
+        /// The displayed offset at pickup, so a stationary hand keeps the real center still.
+        let depthAtPickup: SIMD3<Float>
         /// The corner it resizes the window by, and the size that had, in points.
         var resizing: Resizing?
 
