@@ -106,6 +106,7 @@ struct SettingsView: View {
             Text("How many recently opened agents appear above the agent tree.")
         }
 #else
+        VisionRowSettingsSection()
         VisionImmersiveFollowSettingsSection()
 #endif
     }

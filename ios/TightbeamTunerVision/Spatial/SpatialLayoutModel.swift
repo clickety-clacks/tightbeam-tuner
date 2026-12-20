@@ -77,19 +77,19 @@ struct SpatialRow: Equatable, Sendable {
     }
 }
 
-/// The rows going by the level they rest at, `SpatialTurntableController.rowLevelDrop` below the eyes,
-/// once two fists let go of them, like the Price Is Right wheel. Each row pulls itself to the level, so
+/// The rows going by the level they rest at, `SpatialTurntableController.rowLevel`, once two
+/// fists let go of them, like the Price Is Right wheel. Each row pulls itself to the level, so
 /// it takes speed to push one past: with enough, the rows go by one after another, slowing, and without
 /// it the row that was going falls back. The last row either way has none behind it to go on to, and
 /// bounces. It always ends with a row at the level.
 struct RowPaging: Equatable, Sendable {
     /// How hard a row going by pulls itself to the level: the natural frequency of that spring, in
     /// radians per second. The speed it takes to push any number of rows past is in proportion to this.
-    /// With rows 0.7 m apart it is 0.76 m/s for one, 1.3 for two and 1.9 for three; the rows go
-    /// `TwoHandTurntableGesture.liftPerHandMeter` as fast as the fists.
-    static let pull: Float = 1.5
+    /// At 1.5, with rows 0.7 m apart, it is 0.76 m/s for one, 1.3 for two and 1.9 for three; the rows
+    /// go `TwoHandTurntableGesture.liftPerHandMeter` as fast as the fists.
+    let pull: Float
     /// How fast the rows slow as they go by, per second.
-    static let drag: Float = pull * 5 / 9
+    private var drag: Float { pull * 5 / 9 }
     /// The natural frequency, in radians per second, of the spring that brings the row it ends on to
     /// the level once it can go no further.
     static let settleStiffness: Float = 5
@@ -101,11 +101,14 @@ struct RowPaging: Equatable, Sendable {
     /// The row that comes to the level, once there is no pushing past it.
     private var ending: Int?
 
-    /// Nil without any rows. `rows` need not be near the level.
-    init?(rows: [Float], velocity: Float) {
+    /// Nil without any rows. `rows` need not be near the level. `ending` is the row that comes to the
+    /// level, or nil for the one their speed takes them to.
+    init?(rows: [Float], velocity: Float, pull: Float, ending: Int? = nil) {
         guard !rows.isEmpty else { return nil }
         self.rows = rows
         self.velocity = velocity
+        self.pull = pull
+        self.ending = ending
     }
 
     /// The row at the level, or nearest to it.
@@ -121,11 +124,21 @@ struct RowPaging: Equatable, Sendable {
         guard above * velocity < 0 else { return nil }
         // On its way there: with the speed it would arrive with, could it get halfway to the next?
         let halfway = (rows[current] - rows[next]) / 2
-        return velocity * velocity + Self.pull * Self.pull * (above * above - halfway * halfway) > 0 ? nil : current
+        return velocity * velocity + pull * pull * (above * above - halfway * halfway) > 0 ? nil : current
     }
 
     /// Pushes or pulls the rows `scale` times as far from the level.
     mutating func scale(by scale: Float) { rows = rows.map { $0 * scale } }
+
+    /// The level is now `rise` meters higher: the row on its way to it, or going to be, goes there.
+    mutating func raiseLevel(by rise: Float) {
+        if ending == nil {
+            var ahead = self
+            _ = ahead.finish()
+            ending = ahead.ending
+        }
+        rows = rows.map { $0 - rise }
+    }
 
     /// Moves on by `deltaTime` and returns how far everything rose. At rest, and over, once `isAtRest`.
     mutating func step(deltaTime: Float) -> Float {
@@ -142,7 +155,7 @@ struct RowPaging: Equatable, Sendable {
                 if abs(above) < 0.0005, abs(velocity) < 0.0005 { (above, velocity) = (0, 0) }
             } else {
                 let direction = velocity
-                velocity -= (Self.pull * Self.pull * above + Self.drag * velocity) * dt
+                velocity -= (pull * pull * above + drag * velocity) * dt
                 above += velocity * dt
                 // It has gone as far as it could, and falls back.
                 if velocity * direction <= 0 { ending = row }
@@ -596,17 +609,13 @@ extension SpatialTurntableController {
         Self.rows(of: windows.filter { $0.activity == .resting }, around: eye)
     }
 
-    /// How far below the eyes the level is that a row rests at, in meters. Every row is brought to this
-    /// level, and the current row is the one nearest to it.
-    nonisolated static let rowLevelDrop: Float = 0.15
-
     /// The middle of the level rows rest at, around a user at `eye`. Pushing out and pulling in are
     /// about this point, so a row at the level stays at it.
-    nonisolated static func rowLevel(below eye: SIMD3<Float>) -> SIMD3<Float> { eye - SIMD3(0, rowLevelDrop, 0) }
+    func levelPoint(around eye: SIMD3<Float>) -> SIMD3<Float> { eye + SIMD3(0, rowLevel, 0) }
 
     /// The current row: the one at the level, or nearest to it.
     func currentRow(eye: SIMD3<Float>) -> SpatialRow? {
-        let level = Self.rowLevel(below: eye).y
+        let level = levelPoint(around: eye).y
         return rows(around: eye).min { abs($0.height - level) < abs($1.height - level) }
     }
 

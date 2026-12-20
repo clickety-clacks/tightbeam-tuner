@@ -1,7 +1,8 @@
 import XCTest
 
 /// The sound volumes in Settings, outside the Immersive Space: a master slider and one for each
-/// sound, each of which moves and is where it was left when Tuner is opened again.
+/// sound, each of which moves and is where it was left when Tuner is opened again. So are the sliders
+/// for the rows of windows in Immersive.
 ///
 /// A UI test hears nothing. The app logs each take it plays and its level (subsystem
 /// `co.clicketyclacks.tightbeam-tuner`, category `SoundEngine`): to see the takes the moving
@@ -24,9 +25,18 @@ final class VisionSoundVolumeUITests: XCTestCase {
     }
 
     func testEachSoundHasAVolumeSliderThatMovesAndIsRemembered() throws {
+        try checkSliders(Self.sliders)
+    }
+
+    /// The sliders for the rows in Immersive, set from outside it.
+    func testTheRowSlidersMoveAndAreRemembered() throws {
+        try checkSliders(["Row height", "Force to switch rows"])
+    }
+
+    private func checkSliders(_ titles: [String]) throws {
         try openSettings()
         var left: [String: String] = [:]
-        for (index, title) in Self.sliders.enumerated() {
+        for (index, title) in titles.enumerated() {
             let slider = try slider(title)
             drag(slider, to: 0.9)
             let high = try XCTUnwrap(slider.value as? String)
@@ -40,7 +50,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
         app.terminate()
 
         try openSettings()
-        for title in Self.sliders {
+        for title in titles {
             XCTAssertEqual(try slider(title).value as? String, left[title], "\(title) was not remembered")
         }
     }

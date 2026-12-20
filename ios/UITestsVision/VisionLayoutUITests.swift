@@ -161,7 +161,7 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: Self.agents)
         // Not where earlier tests left these agents' windows: they open around the user.
-        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"] + Self.usualRowSettings
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
@@ -262,11 +262,14 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    /// As the row sliders start out, whatever an earlier test left them at.
+    private static let usualRowSettings = ["-immersiveRows.height", "-0.15", "-immersiveRows.force", "1.5"]
+
     /// Opens Immersive with windows left at these places around `eye` in an earlier visit, or, with
     /// none, as it was when it quit.
     private func launchTileRow(
         chats: [Left]?, names: [String] = [], pages: [Left] = [], around eye: [Double], every interval: Double = 1,
-        environment: [String: String] = [:]
+        environment: [String: String] = [:], rowSettings: [String] = usualRowSettings
     ) {
         app?.terminate()
         places.reset()
@@ -277,6 +280,7 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_WINDOW_REPORT_EVERY"] = "\(interval)"
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchEnvironment.merge(environment) { $1 }
+        app.launchArguments += rowSettings
         guard let chats else {
             app.launchArguments += UITestChat.seededDefaults(reopening: true)
             app.launch()
@@ -477,6 +481,67 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertEqual(height(top, after), 0, accuracy: 0.002, "P8")
         XCTAssertEqual(remainder(bearing(window, after) - eye[3], 2 * .pi), 0, accuracy: 0.005, "P3: not straight ahead")
         for row in [middle, low] { for turn in turned(row, before, after) { XCTAssertEqual(turn, 0, accuracy: 0.002, "another row turned") } }
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// The row sliders in Settings, opened in Immersive: every window goes up and down with the height
+    /// slider as it moves, with no two-fist move, and the force slider sets what it takes to switch rows.
+    func testTheRowSlidersMoveTheRowsAndSetTheForceToSwitchThem() throws {
+        launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0])
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the window never came to rest")
+        let eye = try XCTUnwrap(places.resting).eye
+        // Left where earlier builds did, with a row at eye height. Nothing overrides the sliders here.
+        launchTileRow(chats: [
+            Left(-30, up: 0.03), Left(30, up: -0.03), Left(-25, up: 0.75), Left(25, up: 0.75), Left(-25, up: -0.75), Left(25, up: -0.75),
+        ], around: eye, every: 0.1, rowSettings: [])
+        func press(_ name: String) {
+            buttons.press(name)
+            XCTAssertTrue(waitFor(timeout: 20) { self.buttons.isPressed }, "no \(name)")
+        }
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the windows never came to rest")
+        for button in ["Menu", "Settings…"] {
+            XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "no \(button)")
+            press(button)
+        }
+        places.reset()
+        XCTAssertTrue(waitFor(timeout: 30) { self.places.resting?.windows["settings"] != nil }, "Settings did not open")
+
+        let middle: Set = ["s_uitest", "s_uitest2"]
+        func current(_ place: Places.Place) throws -> Set<String> { try XCTUnwrap(place.rows.first { $0.isSuperset(of: middle) }) }
+        func height(_ row: Set<String>, _ place: Places.Place) -> Double {
+            row.reduce(0) { $0 + place.windows[$1]![1] } / Double(row.count) - place.level
+        }
+        // To either end and back, the same row at the level each time, the others along with it.
+        for (position, level) in [("0%", -0.5), ("100%", 0.1), ("50%", -0.2)] {
+            let before = try XCTUnwrap(places.resting), name = "Row height \(position)"
+            let after = try XCTUnwrap(try move(name) { press(name) }.last)
+            XCTAssertEqual(after.level, eye[1] + level, accuracy: 0.002, name)
+            XCTAssertEqual(height(try current(after), after), 0, accuracy: 0.002, "\(name), T9")
+            XCTAssertEqual(after.rows, before.rows, "\(name): the rows changed")
+            let rise = after.windows["s_uitest"]![1] - before.windows["s_uitest"]![1]
+            for (key, place) in before.windows {
+                XCTAssertEqual(after.windows[key]![1] - place[1], rise, accuracy: 0.002, "\(name): \(key) did not go along")
+            }
+            sleep(3) // For captures.
+        }
+        // The same pull falls back when switching is firm, and switches when it is light.
+        for (position, switches) in [("100%", false), ("0%", true)] {
+            press("Force to switch rows \(position)")
+            let after = try XCTUnwrap(try move("A pull at \(position)") { buttons.move(.init(lift: 0.1, seconds: 0.25)) }.last)
+            XCTAssertEqual(abs(height(try current(after), after)) < 0.002, !switches, "\(position), T8")
+            XCTAssertTrue(after.rows.contains { abs(height($0, after)) < 0.002 }, "\(position), T5")
+        }
+        // Both are remembered, and the windows stay as they were.
+        let left = try XCTUnwrap(places.resting)
+        press("Force to switch rows 50%")
+        app.terminate()
+        launchTileRow(chats: nil, around: eye, rowSettings: [])
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the windows never came to rest")
+        let now = try XCTUnwrap(places.resting)
+        XCTAssertEqual(now.level, eye[1] - 0.2, accuracy: 0.002)
+        for key in ["s_uitest", "s_uitest4", "s_uitest6"] {
+            for (was, place) in zip(left.windows[key]!, now.windows[key] ?? []) { XCTAssertEqual(was, place, accuracy: 0.005, "\(key) moved") }
+        }
         XCTAssertEqual(app.state, .runningForeground)
     }
 

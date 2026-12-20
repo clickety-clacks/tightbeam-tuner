@@ -42,7 +42,7 @@ final class VisionLayoutModelTests: XCTestCase {
 
     /// The middle of the level rows rest at.
     private func level(_ controller: SpatialTurntableController, _ head: simd_float4x4) -> SIMD3<Float> {
-        SpatialTurntableController.rowLevel(below: eye(controller, head))
+        controller.levelPoint(around: eye(controller, head))
     }
 
     private func eye(_ controller: SpatialTurntableController, _ head: simd_float4x4) -> SIMD3<Float> {
@@ -730,10 +730,14 @@ final class VisionLayoutModelTests: XCTestCase {
 
     func testRaisingTheFistsLiftsEverythingAndTheRowComesToRestBelowTheEyes() throws {
         let head = self.head()
-        let controller = workspace(["a", "b", "c"], head: head)
+        let controller = workspace(["a", "b", "c"], head: head), eye = self.eye(controller, head)
+        // Never placed before, the windows start at the level.
+        XCTAssertEqual(try home(controller, "a").localPosition.y, eye.y - 0.15, accuracy: 1e-5)
+        // At the eyes' own height, where earlier builds left them, they stay until the fists move them.
+        for id in ["a", "b", "c"] {
+            controller.moveWindow(agentID: id, toLocalPosition: try home(controller, id).localPosition + SIMD3(0, 0.15, 0), headTransform: head)
+        }
         let before = try ["a", "b", "c"].map { try home(controller, $0).localPosition }
-        // At the eyes' own height, where earlier builds left it, it stays until the fists move it.
-        XCTAssertEqual(before[0].y, eye(controller, head).y, accuracy: 1e-5)
         settle(controller, seconds: 1, head: head)
         XCTAssertEqual(try ["a", "b", "c"].map { try home(controller, $0).localPosition }, before)
 
@@ -793,6 +797,88 @@ final class VisionLayoutModelTests: XCTestCase {
             let row = try XCTUnwrap(controller.currentRow(eye: eye))
             XCTAssertEqual(row.height, level.y, accuracy: 1e-3)
         }
+    }
+
+    /// The speed it takes to push one row past goes with the force set in Settings. However light it is,
+    /// a gentler pull falls back, and however firm, a hard one passes several.
+    func testTheForceSetsTheSpeedItTakesToPassARow() throws {
+        let force = ImmersiveRowSetting.force
+        for pull in [force.range.lowerBound, force.defaultValue, force.range.upperBound] {
+            func passed(_ speed: Float) throws -> Int {
+                var paging = try XCTUnwrap(RowPaging(rows: (0..<30).map { 0.7 * Float($0) }, velocity: -speed, pull: pull))
+                return Int((-paging.finish() / 0.7).rounded())
+            }
+            for (speed, rows) in [(Float(0.4), 0), (0.48, 0), (0.54, 1), (0.8, 1), (0.95, 2), (2, 4)] {
+                XCTAssertGreaterThanOrEqual(try passed(speed * pull), min(rows, 3), "\(speed) of \(pull)")
+                if rows < 3 { XCTAssertEqual(try passed(speed * pull), rows, "\(speed) of \(pull)") }
+            }
+        }
+    }
+
+    /// The level is live: the row at it, or on its way to it, goes with the slider on a spring and stays
+    /// the current one, and the other rows go along.
+    func testTheRowsGoWithTheHeightSlider() throws {
+        let head = self.head(), ids = ["low", "middle", "middleToo", "top"], heights: [Float] = [-0.7, 0.04, -0.04, 0.7]
+        func rows() -> SpatialTurntableController {
+            let controller = workspace(ids, head: head), level = self.level(controller, head)
+            for (index, id) in ids.enumerated() {
+                controller.moveWindow(
+                    agentID: id, toLocalPosition: level + SpatialTurntableController.arcPosition(azimuth: Float(index), radius: 1.55, height: heights[index]), headTransform: head
+                )
+            }
+            return controller
+        }
+        func assertRest(_ controller: SpatialTurntableController, _ row: Int, _ name: String) throws {
+            settle(controller, seconds: 6, head: head)
+            XCTAssertFalse(controller.isTurntableManipulated, name)
+            for (index, id) in ids.enumerated() {
+                XCTAssertEqual(try home(controller, id).localPosition.y, level(controller, head).y + heights[index] - 0.7 * Float(row), accuracy: 1e-3, "\(name): \(id)")
+            }
+        }
+        func lowest() -> Float { ImmersiveRowSetting.height.range.lowerBound }
+        func highest() -> Float { ImmersiveRowSetting.height.range.upperBound }
+
+        // All the way up and down the slider, as a hand drags it.
+        var controller = rows()
+        var last = try home(controller, "middle").localPosition.y
+        for (from, to) in [(controller.rowLevel, lowest()), (lowest(), highest())] {
+            for frame in 1...60 {
+                controller.setRowLevel(from + (to - from) * Float(frame) / 60)
+                controller.step(deltaTime: 1.0 / 90, headTransform: head)
+                let now = try home(controller, "middle").localPosition.y
+                XCTAssertLessThan(abs(now - last), 0.03, "it jumped")
+                last = now
+            }
+            XCTAssertEqual(last, level(controller, head).y + 0.04, accuracy: 0.35, "it is not live")
+            try assertRest(controller, 0, "slid to \(to)")
+        }
+
+        // Still gliding: the row it was going to is the one that comes to the new level.
+        for speed: Float in [0.3, -0.9] {
+            controller = rows()
+            controller.grabSpringStiffness = 80
+            flick(controller, lift: speed, frames: 12, head: head)
+            controller.setRowLevel(lowest())
+            try assertRest(controller, speed < -0.5 ? 1 : 0, "slid while gliding at \(speed)")
+        }
+
+        // An indicator tapped meanwhile: its row goes on to the new level.
+        controller = rows()
+        controller.focusWindow(agentID: "top", headTransform: head)
+        settle(controller, seconds: 0.1, head: head)
+        controller.setRowLevel(0.05)
+        try assertRest(controller, 1, "slid during a swing")
+
+        // Held by the fists: nothing moves until they let go.
+        controller = rows()
+        controller.beginTwoHandGrab(headTransform: head)
+        settle(controller, seconds: 0.1, head: head)
+        controller.setRowLevel(-0.3)
+        let held = try home(controller, "middle").localPosition
+        settle(controller, seconds: 1, head: head)
+        XCTAssertEqual(simd_distance(try home(controller, "middle").localPosition, held), 0, accuracy: 1e-4)
+        controller.endTwoHandGrab()
+        try assertRest(controller, 0, "slid while held")
     }
 
     /// Each row turns on its own, and coasts at its own speed. One it passes in front of peeks, and

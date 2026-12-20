@@ -262,7 +262,7 @@ final class VisionSpatialTests: XCTestCase {
         let controller = SpatialTurntableController()
         let head = makeHeadTransform(position: SIMD3(0.3, 1.4, -0.2), yawRadians: 0.5)
         // The middle of the level rows rest at.
-        let level = SpatialTurntableController.rowLevel(below: SIMD3(0.3, 1.4, -0.2))
+        let level = controller.levelPoint(around: SIMD3(0.3, 1.4, -0.2))
         controller.arrangeAroundHead(agentIDs: ["a", "b", "c"], headTransform: head)
         controller.applyManualTurntableDelta(0.7, headTransform: head)
         settle(controller)
@@ -399,7 +399,7 @@ final class VisionSpatialTests: XCTestCase {
         let controller = SpatialTurntableController()
         XCTAssertEqual(controller.grabSpringStiffness, ImmersiveFollowSpring.turntable.defaultStiffness)
         let head = makeHeadTransform(position: SIMD3(0.2, 1.4, -0.1))
-        let level = SpatialTurntableController.rowLevel(below: SIMD3(0.2, 1.4, -0.1))
+        let level = controller.levelPoint(around: SIMD3(0.2, 1.4, -0.1))
         controller.arrangeAroundHead(agentIDs: ["a", "b", "c"], headTransform: head)
         let startBearing = controller.bearing("a", from: head)
         func turned() -> Float { startBearing - controller.bearing("a", from: head) }
@@ -595,7 +595,7 @@ final class VisionSpatialTests: XCTestCase {
             let radius = hypot(window.localPosition.x, window.localPosition.z)
 
             XCTAssertEqual(radius, SpatialTurntableController.defaultArcRadius, accuracy: 0.001)
-            XCTAssertEqual(window.localPosition.y, SpatialTurntableController.defaultEyeHeight, accuracy: 0.001)
+            XCTAssertEqual(window.localPosition.y, SpatialTurntableController.defaultEyeHeight - 0.15, accuracy: 0.001)
             XCTAssertEqual(actualAzimuth, expectedAzimuth, accuracy: 0.001)
 
             // Front face (+Z rotated by localYaw) must point directly back toward the head, here

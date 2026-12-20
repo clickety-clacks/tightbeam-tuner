@@ -59,7 +59,7 @@ struct UITestWindowReport {
         items += [
             URLQueryItem(name: "rows", value: rows.joined(separator: ",")),
             URLQueryItem(name: "moving", value: "\(turntable.isTurntableManipulated)"),
-            URLQueryItem(name: "level", value: "\(SpatialTurntableController.rowLevel(below: eye).y)"),
+            URLQueryItem(name: "level", value: "\(turntable.levelPoint(around: eye).y)"),
             URLQueryItem(name: "time", value: "\(time)"),
         ]
         URLSession.shared.dataTask(with: address.appending(queryItems: items)).resume()

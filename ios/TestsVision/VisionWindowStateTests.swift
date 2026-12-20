@@ -261,7 +261,7 @@ final class VisionWindowStateTests: XCTestCase {
 
     func testAWindowOpenedWhileTheFistsHoldTheTurntableIsPushedWithTheOthers() throws {
         let (controller, entities) = openWorkspace(["a"])
-        let level = SpatialTurntableController.rowLevel(below: SIMD3(0, 1.4, 0))
+        let level = controller.levelPoint(around: SIMD3(0, 1.4, 0))
         controller.beginTwoHandGrab(headTransform: startHead)
         controller.updateTwoHandGrab(rotation: 0, separationScale: 1.5, headTransform: startHead)
         settle(controller, seconds: 2, head: startHead)
