@@ -1015,7 +1015,7 @@ final class VisionLayoutModelTests: XCTestCase {
         ] {
             controller.moveWindow(agentID: id, toLocalPosition: eye + offset, headTransform: straight)
         }
-        XCTAssertEqual(controller.rows(around: eye).map(\.agentIDs), [["near", "left", "right"], ["far"]])
+        XCTAssertEqual(controller.rows().map(\.agentIDs), [["near", "left", "right"], ["far"]])
         let pitch = simd_quatf(angle: atan(Float(0.3)), axis: SIMD3(1, 0, 0))
         var looking = simd_float4x4(pitch)
         looking.columns.3 = straight.columns.3
@@ -1047,7 +1047,7 @@ final class VisionLayoutModelTests: XCTestCase {
         controller.beginTwoHandGrab(headTransform: head)
         controller.updateTwoHandGrab(rotation: 0, separationScale: 3, headTransform: head)
         settle(controller, seconds: 1, head: head)
-        XCTAssertEqual(controller.rows(around: eye).map(\.agentIDs), [["first"], ["second"], ["other"]])
+        XCTAssertEqual(controller.rows().map(\.agentIDs), [["first"], ["second"], ["other"]])
         for frame in 1...45 {
             controller.updateTwoHandGrab(rotation: Float(frame) / 45, separationScale: 3, headTransform: head)
             controller.step(deltaTime: 1.0 / 90, headTransform: head)
