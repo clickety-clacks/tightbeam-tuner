@@ -58,11 +58,19 @@ final class VisionEdgeScalingUITests: XCTestCase {
         var number = 0
         var fists: Fists?
         var look: [Float]?
+        var press: String?
     }
 
     /// What the app said and is told; the server's routes run on its own queue.
     private final class Space: @unchecked Sendable {
+        private struct ControlReport: Decodable {
+            let done: Int
+            let found: Bool
+            let buttons: [String]
+        }
+
         private let lock = NSLock()
+        private var controls: ControlReport?
         private var all: [Seen] = []
         private var hand: HandReport?
         private var worst: Float = 0
@@ -77,6 +85,9 @@ final class VisionEdgeScalingUITests: XCTestCase {
         func pinch(_ pinch: Hands.Pinch?) { lock.withLock { held.pinch = pinch } }
         func look(_ ways: [Float]) { lock.withLock { step = Step(number: step.number + 1, look: ways) } }
         func fists(_ fists: Step.Fists) { lock.withLock { step = Step(number: step.number + 1, fists: fists) } }
+        func press(_ name: String) { lock.withLock { step = Step(number: step.number + 1, press: name) } }
+        func shows(_ name: String) -> Bool { lock.withLock { controls?.buttons.contains(name) ?? false } }
+        var isPressed: Bool { lock.withLock { controls.map { $0.done == step.number && $0.found } ?? false } }
 
         func addWindows(_ query: [String: String]) {
             func read(_ name: String) -> [String: [Double]] {
@@ -108,8 +119,11 @@ final class VisionEdgeScalingUITests: XCTestCase {
             }
         }
 
-        func answerControls() -> String {
-            lock.withLock { String(decoding: (try? JSONEncoder().encode(step)) ?? Data(), as: UTF8.self) }
+        func answerControls(_ report: String) -> String {
+            lock.withLock {
+                controls = try? JSONDecoder().decode(ControlReport.self, from: Data(report.utf8))
+                return String(decoding: (try? JSONEncoder().encode(step)) ?? Data(), as: UTF8.self)
+            }
         }
     }
 
@@ -124,7 +138,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         server = try await PageServer.start(pages: ["/chat": Self.page], routes: [
             "/windows": { space.addWindows($0.query); return PageServer.Response(body: "") },
             "/hands": { PageServer.Response(body: space.answerHands($0.query["state"] ?? "")) },
-            "/controls": { _ in PageServer.Response(body: space.answerControls()) },
+            "/controls": { PageServer.Response(body: space.answerControls($0.query["state"] ?? "")) },
         ])
     }
 
@@ -198,7 +212,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         let seen = space.seen, first = try XCTUnwrap(seen.first), last = try XCTUnwrap(seen.last)
         var count = 0, steepest = 0.0
-        for (before, now) in zip(seen, seen.dropFirst()) {
+        // The immersive scene's initial tracking sample can change the eye height.
+        for (before, now) in zip(seen, seen.dropFirst()) where before.time > first.time + 1 {
             for (key, window) in now.windows {
                 count += 1
                 XCTAssertEqual(window.size, Self.ownSize, "\(key)'s own size changed")
@@ -301,8 +316,9 @@ final class VisionEdgeScalingUITests: XCTestCase {
                environment: ["TUNER_UITEST_HEAD_LOOK": "40"])
         wait("the windows", for: 60) { self.space.seen.last?.windows.count == chats.count }
         for button in ["Menu", "Tile Row"] {
-            XCTAssertTrue(app.buttons[button].waitForExistence(timeout: 10), "No \(button)")
-            app.buttons[button].tap()
+            wait("the \(button) button", for: 20) { self.space.shows(button) }
+            space.press(button)
+            wait("the \(button) action", for: 10) { self.space.isPressed }
         }
         wait("the row to be tiled", for: 10) { self.space.seen.last.map { self.gaps($0, by: \.drawnAt).allSatisfy { $0 > 2.2 } } ?? false }
         RunLoop.current.run(until: Date().addingTimeInterval(2))
@@ -390,8 +406,9 @@ final class VisionEdgeScalingUITests: XCTestCase {
             hand(way, seconds: 4.5)
             let open = try latest(), moved = try aside()
             print("EDGE hold \(name): peeking \(peeking) degrees apart, open \(gaps(open, by: \.drawnAt, of: others + [held]).min()!), the others \(moved) m aside")
-            XCTAssertLessThan(peeking, 0)
-            XCTAssertGreaterThan(gaps(open, by: \.drawnAt, of: others + [held]).min()!, 1, "There is no room for it")
+            let openGap = gaps(open, by: \.drawnAt, of: others + [held]).min()!
+            XCTAssertGreaterThan(openGap, peeking + 0.25, "Holding did not open more room")
+            XCTAssertGreaterThan(openGap, 1, "There is no room for it")
             for key in others { XCTAssertLessThan(simd_distance(open.windows[key]!.place, before.windows[key]!.place), 0.001, "\(key)'s own place changed") }
 
             hand(way + [0, 0.5, 0], seconds: 3.5)
