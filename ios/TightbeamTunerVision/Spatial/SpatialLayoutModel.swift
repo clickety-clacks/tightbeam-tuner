@@ -311,13 +311,15 @@ extension SpatialTurntableController {
         }
     }
 
+    private func rowWindow(_ window: SpatialChatWindow) -> RowCircle.Window {
+        RowCircle.Window(
+            agentID: window.agentID, offset: window.localPosition - levelMiddle,
+            half: SIMD2(Float(window.size.width), Float(window.size.height)) / WindowOcclusion.pointsPerMeter / 2
+        )
+    }
+
     private func circle(_ windows: [SpatialChatWindow]) -> RowCircle {
-        RowCircle(windows.map {
-            RowCircle.Window(
-                agentID: $0.agentID, offset: $0.localPosition - levelMiddle,
-                half: SIMD2(Float($0.size.width), Float($0.size.height)) / WindowOcclusion.pointsPerMeter / 2
-            )
-        }, eyeHeight: -rowLevel) { overlaps[$0] }
+        RowCircle(windows.map(rowWindow), eyeHeight: -rowLevel) { overlaps[$0] }
     }
 
     private func circles(_ windows: [SpatialChatWindow]) -> [RowCircle] {
@@ -328,7 +330,8 @@ extension SpatialTurntableController {
     /// the sizes it is drawn wherever they face.
     func leastMultiplier(_ circle: RowCircle, from least: Float = 1, nearest: Float = SpatialTurntableController.headClearance) -> Float {
         let eye = SIMD3<Float>(0, -rowLevel, 0)
-        return circle.leastMultiplier(from: least, nearest: nearest) { direction in
+        let scales = circle.windows.map { edgeScale($0.agentID) }
+        return circle.leastMultiplier(from: least, nearest: nearest, drawnScales: scales) { direction in
             circle.windows.map { edgeScaling.scale(ofWindowAt: $0.offset, from: eye, facing: direction) }
         }
     }
@@ -362,7 +365,7 @@ extension SpatialTurntableController {
     }
 
     private struct Room {
-        let before: [StandingRow]
+        let before: [String: SpatialChatWindow]
         let after: [StandingRow]
         let expansion: Float
     }
@@ -409,20 +412,29 @@ extension SpatialTurntableController {
         gap: Float, acrossRows: Bool
     ) -> Room? {
         let joined = self.rows(of: resting + [pinned]).first { $0.agentIDs.contains(pinned.agentID) }
+        let members = joined?.agentIDs.subtracting([pinned.agentID]) ?? []
+        // Grouping the window with the resting positions determines where a drop would join.
+        // A preview preserves the existing rows, even if the new member can reach two of them.
+        let joinedRow = rows.enumerated().compactMap { index, row -> (Int, Int)? in
+            let shared = row.circle.windows.filter { members.contains($0.agentID) }.count
+            return shared == 0 ? nil : (index, shared)
+        }.max { a, b in a.1 < b.1 }?.0
+        if joinedRow == nil, !acrossRows { return nil }
         let shown = spread(rows)
         let eye = localEyePoint(from: latestHeadTransform)
         let pinnedQuad = layoutQuad(pinned)
         var expansion: Float = 1
-        var affected: Set<String> = []
         var adjusted: [StandingRow] = []
-        for row in rows {
-            let sameRow = row.circle.windows.contains { joined?.agentIDs.contains($0.agentID) == true }
+        var others: [StandingRow] = []
+        for (index, row) in rows.enumerated() {
             let coversRow = acrossRows && row.circle.windows.contains { member in
                 shown[member.agentID].map { Self.overlap(layoutQuad($0), pinnedQuad, from: eye) } ?? false
             }
-            guard sameRow || coversRow else { continue }
-            affected.formUnion(row.circle.windows.map(\.agentID))
-            var item = circle([pinned]).windows[0]
+            guard index == joinedRow || coversRow else {
+                others.append(row)
+                continue
+            }
+            var item = rowWindow(pinned)
             item.pinned = Self.horizontalAzimuth(of: item.offset)
             item.offset = own(item.offset, among: row.circle, shown: shown)
             item.isFixed = true
@@ -438,11 +450,10 @@ extension SpatialTurntableController {
             adjusted.append(StandingRow(circle: neighbours, multiplier: fits, nearest: row.nearest))
         }
         guard !adjusted.isEmpty else { return nil }
-        let others = rows.filter { $0.circle.windows.allSatisfy { !affected.contains($0.agentID) } }
         let after = (adjusted + others).map { row in
             StandingRow(circle: row.circle, multiplier: max(row.multiplier, expansion), nearest: row.nearest)
         }
-        return Room(before: rows, after: after, expansion: expansion)
+        return Room(before: shown, after: after, expansion: expansion)
     }
 
     private func layoutQuad(_ window: SpatialChatWindow) -> WindowQuad {
@@ -471,12 +482,12 @@ extension SpatialTurntableController {
 
     /// Makes only the shifts introduced by the pinned window permanent.
     private func makePermanent(_ room: Room) {
-        let before = spread(room.before), after = spread(room.after), middle = levelMiddle
+        let after = spread(room.after), middle = levelMiddle
         func azimuth(_ position: SIMD3<Float>) -> Float { Self.horizontalAzimuth(of: position - middle) }
         var moved: [String] = []
         for index in windows.indices {
             let window = windows[index], agentID = window.agentID
-            guard let was = before[agentID], let now = after[agentID] else { continue }
+            guard let was = room.before[agentID], let now = after[agentID] else { continue }
             let displaced = abs(Self.shortestAngleDelta(from: azimuth(was.localPosition), to: azimuth(now.localPosition))) > 1e-4
             guard displaced || room.expansion != 1 else { continue }
             var offset = (window.localPosition - middle) * room.expansion

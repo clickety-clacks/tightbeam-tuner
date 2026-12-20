@@ -92,16 +92,20 @@ struct RowCircle: Sendable {
         guard count > 1, let widest = reaches.indices.max(by: { reaches[$0] < reaches[$1] }) else { return 0 }
         var longest = [Double](repeating: 0, count: count + 1)
         for step in 1...count {
-            longest[step] = (0..<step).filter { step - $0 < count }.map {
-                longest[$0] + room((widest + $0) % count, to: (widest + step) % count, reaches)
-            }.max()!
+            let to = (widest + step) % count
+            for earlier in max(0, step - count + 1)..<step {
+                let from = (widest + earlier) % count
+                longest[step] = max(longest[step], longest[earlier] + room(from, to: to, reaches))
+            }
         }
         return longest[count]
     }
 
     /// The least multiple of its distance, from `least` up, at which the whole row fits round the user
     /// wherever they face: `seen` gives each window's size with the head toward one direction.
-    func leastMultiplier(from least: Float, nearest: Float, seen: (SIMD3<Float>) -> [Float]) -> Float {
+    func leastMultiplier(
+        from least: Float, nearest: Float, drawnScales: [Float], seen: (SIMD3<Float>) -> [Float]
+    ) -> Float {
         guard windows.count > 1 else { return least }
         let full = [Float](repeating: 1, count: windows.count)
         if needed(reaches(times: least, nearest: nearest, scales: full)) <= 2 * .pi { return least }
@@ -111,7 +115,7 @@ struct RowCircle: Sendable {
             let middle = a + b
             return simd_length(middle) > 0.01 ? simd_normalize(middle) : nil
         }
-        let sizes = facings.map(seen)
+        let sizes = [drawnScales] + facings.map(seen)
         func fits(_ multiplier: Float) -> Bool {
             sizes.allSatisfy { needed(reaches(times: multiplier, nearest: nearest, scales: $0)) <= 2 * .pi }
         }
