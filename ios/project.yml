@@ -14,6 +14,9 @@ settings:
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
     SUPPORTS_MACCATALYST: NO
+packages:
+  Lines3D:
+    path: Packages/Lines3D
 targets:
   TightbeamTuner:
     type: application
@@ -88,6 +91,8 @@ targets:
       - path: TightbeamTuner/ReleaseNotes
         type: folder
         buildPhase: resources
+    dependencies:
+      - package: Lines3D
     info:
       path: TightbeamTunerVision/Info.plist
       properties:
