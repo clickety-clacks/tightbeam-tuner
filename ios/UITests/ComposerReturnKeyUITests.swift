@@ -81,10 +81,17 @@ final class ComposerReturnKeyUITests: XCTestCase {
 
         text = try typeUntilSuggestion(in: field, after: text + "\n")
         field.typeKey(returnKey, modifierFlags: [])
-        let sent = app.staticTexts["Sent: \"" + text.replacingOccurrences(of: "\n", with: "\\n") + "\""]
-        XCTAssertTrue(sent.waitForExistence(timeout: 10),
-                      app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | "))
-        assertText("", in: field)
+        assertSent(text, from: field)
+    }
+
+    /// The Send button sends only what was typed, as Return does.
+    func testSendButtonIgnoresAnInlineSuggestion() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "The iPad simulator offers no inline suggestions")
+        let field = try openComposer()
+
+        let text = try typeUntilSuggestion(in: field, after: "")
+        app.buttons["Send"].tap()
+        assertSent(text, from: field)
     }
 
     /// Types unfinished phrases until iOS suggests the rest of one, and returns the field's text
@@ -104,6 +111,13 @@ final class ComposerReturnKeyUITests: XCTestCase {
             typed += "\n"
         }
         throw XCTSkip("iOS offered no inline suggestion")
+    }
+
+    private func assertSent(_ text: String, from field: XCUIElement) {
+        let sent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sent:'")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 10))
+        XCTAssertEqual(sent.label, "Sent: \"" + text.replacingOccurrences(of: "\n", with: "\\n") + "\"")
+        assertText("", in: field)
     }
 
     private func assertText(_ text: String, in field: XCUIElement) {
