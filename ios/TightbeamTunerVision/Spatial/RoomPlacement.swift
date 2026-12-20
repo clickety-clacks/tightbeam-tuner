@@ -10,7 +10,7 @@ struct RoomPlacement: Codable, Equatable {
 
     static let defaultDistance: Float = 0.8
 
-    enum Direction: String {
+    enum Direction: String, Codable {
         case front, left
     }
 

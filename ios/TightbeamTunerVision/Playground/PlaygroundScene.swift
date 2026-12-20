@@ -10,10 +10,16 @@ final class PlaygroundScene {
         var isShown = true
         var placement: RoomPlacement?
         var scale: Float?
+        var pendingMove: Move?
         var moves: [SceneScript.Move] = []
         var changed = false
         var error: String?
         var positions: [String: SIMD3<Double>]?
+    }
+
+    struct Move: Codable {
+        let direction: RoomPlacement.Direction
+        let distance: Float
     }
 
     @ObservationIgnored private(set) var record: Record
@@ -57,7 +63,6 @@ final class PlaygroundScene {
         height: ChatWindowControlLayout.strokeWidth, role: .playgroundScene(id: id)
     )
     @ObservationIgnored private var dragStart: SIMD3<Float>?
-    @ObservationIgnored private var pendingMove: (RoomPlacement.Direction, Float)?
     @ObservationIgnored private var needsHandlePlacement = false
     var isHoldingRoomHandle: Bool { dragStart != nil }
 
@@ -241,7 +246,8 @@ final class PlaygroundScene {
     }
 
     func move(_ direction: RoomPlacement.Direction, distance: Float) {
-        pendingMove = (direction, distance)
+        record.pendingMove = Move(direction: direction, distance: distance)
+        onChange()
     }
 
     func resize(_ scale: Float) {
@@ -257,15 +263,16 @@ final class PlaygroundScene {
 
     func step(head: simd_float4x4) {
         root.isEnabled = isShown
-        if isShown || pendingMove != nil {
+        if isShown || record.pendingMove != nil {
             var placement = record.placement ?? .inFront(of: head)
-            if let (direction, distance) = pendingMove {
+            let pendingMove = record.pendingMove
+            if let move = pendingMove {
                 let before = placement.position
-                placement.move(direction, distance: distance, from: head)
+                placement.move(move.direction, distance: move.distance, from: head)
                 if let start = dragStart { dragStart = start + (placement.position - before) }
-                pendingMove = nil
+                record.pendingMove = nil
             }
-            if record.placement != placement {
+            if record.placement != placement || pendingMove != nil {
                 record.placement = placement
                 onChange()
             }

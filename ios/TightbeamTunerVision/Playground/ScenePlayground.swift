@@ -133,10 +133,11 @@ final class ScenePlayground: ChatSceneHost {
     }
 
     @discardableResult
-    func open(_ href: URL, sessionKey: String? = nil) -> Bool {
-        guard let action = Link(href.absoluteString) else { return false }
+    func open(_ href: URL, sessionKey: String? = nil) -> ChatSceneLinkKind? {
+        guard let action = Link(href.absoluteString) else { return nil }
         perform(action, sessionKey: sessionKey)
-        return true
+        if case .scene = action { return .scene }
+        return .command
     }
 
     private func perform(_ action: Link, sessionKey: String?) {
