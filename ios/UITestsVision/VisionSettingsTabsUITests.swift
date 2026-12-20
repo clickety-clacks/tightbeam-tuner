@@ -104,11 +104,14 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         for (upper, lower) in zip(icons, icons.dropFirst()) { XCTAssertLessThan(upper.maxY, lower.minY + 1, "The tabs are not one under the other") }
         for (name, holds) in Self.tabs {
             tab(name).tap()
-            for label in holds { XCTAssertTrue(element(label).waitForExistence(timeout: 10), "\(name) has no \(label)") }
-            if name == "General" {
-                for field in Self.fields { XCTAssertTrue(app.textFields[field].exists, "General has no \(field)") }
-            }
+            XCTAssertTrue(element(holds[0]).waitForExistence(timeout: 10), "Settings did not open \(name)")
             shot("outside \(name)")
+            for label in holds {
+                if label == "Version" {
+                    for field in Self.fields { scrollTo(app.textFields[field], named: field) }
+                }
+                scrollTo(element(label), named: label)
+            }
         }
         app.buttons["Cancel"].tap()
         XCTAssertTrue(tab("Following").waitForNonExistence(timeout: 10), "Cancel did not close Settings")
@@ -124,18 +127,21 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         // tab it was saved from.
         tab("General").tap()
         let host = app.textFields["Chat server URL"]
-        host.focus()
-        app.typeText("x")
-        let typed = try XCTUnwrap(host.value as? String)
-        XCTAssertTrue(typed.contains("x"), "Typing did not arrive: \(typed)")
+        let address = server.url("").absoluteString
+        let previous = try XCTUnwrap(host.value as? String)
+        host.tap()
+        host.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count))
+        host.typeText(address)
+        XCTAssertEqual(host.value as? String, address)
         tab("Sounds").tap()
         XCTAssertTrue(element("Master").waitForExistence(timeout: 10))
         tab("General").tap()
-        XCTAssertEqual(host.value as? String, typed, "The address typed was lost")
+        XCTAssertEqual(host.value as? String, address, "The address typed was lost")
         tab("Sounds").tap()
         app.buttons["Save and connect"].firstMatch.tap()
         XCTAssertTrue(host.waitForExistence(timeout: 60), "A failed connection did not show where it is set")
-        XCTAssertTrue(app.buttons["Save and connect"].firstMatch.waitForExistence(timeout: 30))
+        scrollTo(element("That address didn't answer as a Tightbeam Chat server."), named: "connection error")
+        XCTAssertTrue(app.buttons["Save and connect"].firstMatch.exists)
     }
 
     func testEveryTabInImmersive() throws {
@@ -270,6 +276,13 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
     }
 
     private func tab(_ name: String) -> XCUIElement { settingsTab(name, in: app) }
+
+    private func scrollTo(_ element: XCUIElement, named name: String) {
+        let form = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+            .allElementsBoundByIndex.last
+        for _ in 0..<12 where !element.exists { form?.swipeUp(velocity: .slow) }
+        XCTAssertTrue(element.exists, "Settings has no \(name)")
+    }
 
     private func element(_ label: String) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
