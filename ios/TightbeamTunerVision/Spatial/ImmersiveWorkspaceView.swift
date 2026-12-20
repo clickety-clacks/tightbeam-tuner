@@ -548,16 +548,13 @@ struct ImmersiveWorkspaceView: View {
 
     /// Shows the arm list beside a hand held open with its palm toward the face, following the
     /// hand's position and orientation on a spring, and hides it when the palm turns away. Its
-    /// rows fly out from the arm as it shows, and back into the arm before it hides, where it was.
+    /// rows fly out from the arm as it shows, and back into the arm before it hides.
     private func updatePalmPanel(deltaTime: Float) {
         let head = trackingCoordinator.headTransform
         let headPosition = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
+        let left = trackingCoordinator.latestLeftHand, right = trackingCoordinator.latestRightHand
         guard trackingCoordinator.hasHeadPose,
-              let shown = rig.palmDetector.update(
-                left: trackingCoordinator.latestLeftHand,
-                right: trackingCoordinator.latestRightHand,
-                headPosition: headPosition
-              ) else {
+              let shown = rig.palmDetector.update(left: left, right: right, headPosition: headPosition) else {
             if rig.armList.shown {
                 rig.armList.shown = false
                 rig.palmHideRemaining = Float(ImmersivePalmPanel.flightTime)
@@ -567,6 +564,12 @@ struct ImmersiveWorkspaceView: View {
             }
             if rig.palmHideRemaining == nil {
                 rig.palmPanel.isEnabled = false
+            } else {
+                let side = rig.armList.side
+                if let hand = side == .left ? left : right,
+                   let target = PalmPanelDetector.trackedPanelTransform(beside: hand, side: side) {
+                    followPalmPanel(toward: target, deltaTime: deltaTime)
+                }
             }
             return
         }
@@ -576,11 +579,15 @@ struct ImmersiveWorkspaceView: View {
             // again while its rows still fly back comes along from where it is.
             rig.palmFollower.snap(to: target)
         }
-        rig.palmFollower.stiffness = ImmersiveFollowSpring.palmPanel.stiffness()
-        rig.palmPanel.transform = Transform(matrix: rig.palmFollower.step(toward: target, deltaTime: deltaTime))
+        followPalmPanel(toward: target, deltaTime: deltaTime)
         rig.palmPanel.isEnabled = true
         rig.palmHideRemaining = nil
         showArmList(beside: shown.side)
+    }
+
+    private func followPalmPanel(toward target: simd_float4x4, deltaTime: Float) {
+        rig.palmFollower.stiffness = ImmersiveFollowSpring.palmPanel.stiffness()
+        rig.palmPanel.transform = Transform(matrix: rig.palmFollower.step(toward: target, deltaTime: deltaTime))
     }
 
     /// Flies the arm list's rows out from the arm. On another arm than last time, the hidden rows
