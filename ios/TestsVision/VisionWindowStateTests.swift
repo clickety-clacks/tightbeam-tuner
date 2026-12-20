@@ -107,7 +107,7 @@ final class VisionWindowStateTests: XCTestCase {
             ($0.agentID, controller.worldPosition(for: controller.drawnWindow($0)))
         })
         let angle: Float = 0.4
-        // Only the row at head height turns.
+        // Only the row at the level turns.
         let turning = controller.currentRow(eye: controller.localEyePoint(from: head))?.agentIDs ?? []
         XCTAssertEqual(turning.isEmpty, controller.windows.isEmpty, file: file, line: line)
         controller.applyManualTurntableDelta(angle, headTransform: head)
@@ -207,7 +207,7 @@ final class VisionWindowStateTests: XCTestCase {
         settle(controller, head: startHead)
         let pivot = SIMD3<Float>(0, 0, 0)
         let expected = pivot + simd_quatf(angle: 0.6, axis: SIMD3(0, 1, 0)).act(before - pivot), now = try world(controller, "a")
-        // Over the floor: the row then comes to head height.
+        // Over the floor: the row then comes to the level.
         XCTAssertEqual(hypot(now.x - expected.x, now.z - expected.z), 0, accuracy: 1e-3, "turned with the others")
         try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
     }
@@ -261,7 +261,7 @@ final class VisionWindowStateTests: XCTestCase {
 
     func testAWindowOpenedWhileTheFistsHoldTheTurntableIsPushedWithTheOthers() throws {
         let (controller, entities) = openWorkspace(["a"])
-        let headPoint = SIMD3<Float>(0, 1.4, 0)
+        let level = controller.levelPoint(around: SIMD3(0, 1.4, 0))
         controller.beginTwoHandGrab(headTransform: startHead)
         controller.updateTwoHandGrab(rotation: 0, separationScale: 1.5, headTransform: startHead)
         settle(controller, seconds: 2, head: startHead)
@@ -271,8 +271,8 @@ final class VisionWindowStateTests: XCTestCase {
         XCTAssertEqual(simd_distance(try world(controller, "new"), opened), 0, accuracy: 1e-3, "no jump as it joins")
         controller.updateTwoHandGrab(rotation: 0, separationScale: 1.0, headTransform: startHead)
         settle(controller, seconds: 2, head: startHead)
-        XCTAssertEqual(simd_distance(try world(controller, "new"), headPoint),
-                       simd_distance(opened, headPoint) / 1.5, accuracy: 1e-3, "pulled in with the others")
+        XCTAssertEqual(simd_distance(try world(controller, "new"), level),
+                       simd_distance(opened, level) / 1.5, accuracy: 1e-3, "pulled in with the others")
         controller.endTwoHandGrab()
         settle(controller, head: startHead)
         try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
