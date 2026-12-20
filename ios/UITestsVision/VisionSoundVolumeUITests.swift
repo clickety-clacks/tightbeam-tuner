@@ -88,14 +88,20 @@ final class VisionSoundVolumeUITests: XCTestCase {
             guard slider.exists, slider.isHittable, knob.exists else { return false }
             return knob.frame.minY > barBottom && form.frame.insetBy(dx: 0, dy: 24).contains(knob.frame)
         }
-        for _ in 0..<12 where !knobIsVisible() {
-            if knob.exists, knob.frame.minY <= barBottom {
-                form.swipeDown(velocity: .slow)
-            } else {
-                form.swipeUp(velocity: .slow)
-            }
+        // Short drags without a fling, from the edge clear of the sliders: a swipe can carry the knob
+        // from below the form to under the bar in one go.
+        for _ in 0..<24 where !knobIsVisible() {
+            let under = knob.exists && knob.frame.minY <= barBottom
+            form.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.6)).press(
+                forDuration: 0.05,
+                thenDragTo: form.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: under ? 0.75 : 0.45)),
+                withVelocity: .slow, thenHoldForDuration: 0.2
+            )
         }
-        XCTAssertTrue(knobIsVisible(), "No visible slider knob for \(title). \(form.debugDescription)")
+        XCTAssertTrue(
+            knobIsVisible(),
+            "No visible slider knob for \(title). Bar bottom \(barBottom), knob \(knob.exists ? knob.frame : .zero). \(form.debugDescription)"
+        )
         return slider
     }
 
