@@ -57,6 +57,13 @@ for (const [props, mesh, controlled] of [
   const entry = drag(scene, 'point', [0.10, 0.05, 0.02])
   close(at(await load(text, [entry]), 'point'), at(scene, 'point'))
 }
+for (const [shape, args] of [
+  ['circleGeometry', '[0.01, 32, 0, Math.PI]'],
+  ['sphereGeometry', '[0.01, 32, 24, 0, Math.PI]'],
+]) {
+  await assert.rejects(() => load(group('', dot.replace('<sphereGeometry args={[0.01]}', `<${shape} args={${args}}`))),
+    /Partial (CircleGeometry|SphereGeometry)/)
+}
 const active = await load(source)
 active.input({ kind: 'begin', name: end })
 const candidate = await load(source.replace('0.14, -0.06', '0.24, -0.06'))

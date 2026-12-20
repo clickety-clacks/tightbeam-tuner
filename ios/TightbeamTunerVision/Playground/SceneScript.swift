@@ -51,11 +51,18 @@ final class SceneScript: @unchecked Sendable {
     private static let bundleSource: String? = Bundle.main.url(forResource: "scene-runtime", withExtension: "js")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 
+    private let onTimer: @MainActor @Sendable (SceneScript) -> Void
+
+    init(onTimer: @escaping @MainActor @Sendable (SceneScript) -> Void) {
+        self.onTimer = onTimer
+    }
+
     private let queue = DispatchQueue(label: "Playground scene", qos: .userInitiated)
     // Accessed only on queue.
     private var context: JSContext?
     private var session: JSValue?
     private var error: Failure?
+    private var pendingTimerError: Failure?
     private var timers: [Int: JSValue] = [:]
     private var nextTimer = 0
 
@@ -116,6 +123,17 @@ final class SceneScript: @unchecked Sendable {
         }
     }
 
+    func refresh(reply: @escaping Reply<Frame>) {
+        queue.async { [self] in
+            if let pendingTimerError {
+                self.pendingTimerError = nil
+                deliver(reply, .failure(pendingTimerError))
+            } else {
+                deliver(reply, snapshot())
+            }
+        }
+    }
+
     private func snapshot() -> Result<Frame, Failure> {
         if let error { return .failure(error) }
         let value = session?.invokeMethod("snapshot", withArguments: [])
@@ -142,7 +160,17 @@ final class SceneScript: @unchecked Sendable {
             let id = self.nextTimer
             self.timers[id] = callback
             self.queue.asyncAfter(deadline: .now() + max(milliseconds, 0) / 1000) { [weak self] in
-                self?.timers.removeValue(forKey: id)?.call(withArguments: [])
+                guard let self, let callback = timers.removeValue(forKey: id) else { return }
+                let previous = error
+                error = nil
+                callback.call(withArguments: [])
+                if let error { pendingTimerError = error }
+                error = previous
+                if session != nil {
+                    DispatchQueue.main.async { [weak self] in
+                        if let self { onTimer(self) }
+                    }
+                }
             }
             return id
         }
