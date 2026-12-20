@@ -35,7 +35,6 @@ enum SceneGlyphs {
     private static let fontSize: CGFloat = 100
     private static let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
     private static var faces: [String: Face?] = [:]
-    private static var shapes: [SceneShape: MeshResource] = [:]
     private static var icons: [String: (TextureResource, SIMD2<Float>)] = [:]
     static let quad = MeshResource.generatePlane(width: 1, height: 1)
 
@@ -96,33 +95,6 @@ enum SceneGlyphs {
         return (try? MeshResource(extruding: Path(path.normalized(using: .winding)), extrusionOptions: options)).map(Face.outline)
     }
 
-    // MARK: Shapes and icons
-
-    static func shape(_ shape: SceneShape) -> MeshResource {
-        if let made = shapes[shape] { return made }
-        let outline = shape.outline
-        let count = UInt32(outline.count)
-        var corners = outline
-        var triangles: [UInt32] = []
-        if shape == .ring {
-            corners += outline.map { $0 * 0.72 }
-            for i in 0..<count {
-                let next = (i + 1) % count
-                triangles += [i, next, count + next, i, count + next, count + i]
-            }
-        } else {
-            corners.append(.zero)
-            for i in 0..<count { triangles += [i, (i + 1) % count, count] }
-        }
-        var descriptor = MeshDescriptor(name: shape.rawValue)
-        descriptor.positions = MeshBuffers.Positions(corners.map { SIMD3($0, 0) })
-        descriptor.normals = MeshBuffers.Normals(corners.map { _ in SIMD3<Float>(0, 0, 1) })
-        descriptor.primitives = .triangles(triangles)
-        let mesh = (try? MeshResource.generate(from: [descriptor])) ?? quad
-        shapes[shape] = mesh
-        return mesh
-    }
-
     /// An SF Symbol as a mask, and its size in a box one unit high and wide.
     static func icon(_ name: String) -> (texture: TextureResource, size: SIMD2<Float>)? {
         if let made = icons[name] { return made }
@@ -157,17 +129,17 @@ enum SceneGlyphs {
 
     // MARK: Materials
 
-    static func material(_ color: SceneColor, opacity: Float) -> UnlitMaterial {
+    static func material(_ color: UIColor, opacity: Float) -> UnlitMaterial {
         var material = UnlitMaterial(applyPostProcessToneMap: false)
-        material.color = .init(tint: color.uiColor)
+        material.color = .init(tint: color)
         if opacity < 1 { material.blending = .transparent(opacity: .init(scale: opacity)) }
         return material
     }
 
     /// A picture's own colors times `color`, and its own transparency times `opacity`.
-    static func material(_ picture: TextureResource, color: SceneColor?, opacity: Float) -> UnlitMaterial {
+    static func material(_ picture: TextureResource, color: UIColor?, opacity: Float) -> UnlitMaterial {
         var material = UnlitMaterial(applyPostProcessToneMap: false)
-        material.color = .init(tint: color?.uiColor ?? .white, texture: .init(picture))
+        material.color = .init(tint: color ?? .white, texture: .init(picture))
         material.blending = .transparent(opacity: .init(scale: opacity, texture: .init(picture)))
         return material
     }
