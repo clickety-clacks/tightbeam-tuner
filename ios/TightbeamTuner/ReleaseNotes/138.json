@@ -1,0 +1,35 @@
+{
+  "version": "1.0",
+  "build": 138,
+  "date": "December 20, 2026",
+  "items": [
+    {
+      "symbol": "arrow.left.and.right",
+      "title": "Control window depth",
+      "detail": "In Immersive, Settings → Window Scaling → Depth brings windows straight ahead closer and pushes peripheral windows farther away. It starts Off. The size controls change how large windows are drawn and no longer push a crowded row farther away.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "viewfinder",
+      "title": "Set the Window Scaling dead zone",
+      "detail": "Dead Zone sets how far you can look away from a window's center before it changes size or distance. It starts at 10°. Tuner remembers both new settings.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "With Depth off, adjust window size in a crowded row and check that the row does not move farther away. Then turn Depth on and look across the row. Try both effects while dragging a window and change Dead Zone to feel where they start.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains the previous build's compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening scene links from chat replies requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
