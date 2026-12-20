@@ -6,6 +6,7 @@ struct SpatialDragTargetComponent: Component {
     enum Role: Equatable, Sendable {
         case chatWindow(agentID: String)
         case chatResize(agentID: String, corner: ChatResizeCorner)
+        case playgroundScene(id: String)
         case spotlightHUD
     }
 

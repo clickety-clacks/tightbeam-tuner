@@ -302,6 +302,7 @@ struct ImmersiveWorkspaceView: View {
             turntableController.indicators.reset()
             hidesHands = false
             RoomGrab.shared.letGoOfAll()
+            model.playground.releaseRoomHandles()
             model.playground.root.removeFromParent()
             rig.tearDown()
         }
@@ -462,6 +463,7 @@ struct ImmersiveWorkspaceView: View {
         turntableController.rowPull = ImmersiveRowSetting.force.value()
         turntableController.holdTime = ImmersiveRowSetting.hold.value()
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand || rig.curve.isHeld || RoomGrab.shared.isHolding
+            || model.playground.isHoldingRoomHandle
         trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
 
         if !rig.hasArrangedWindows {
@@ -762,7 +764,8 @@ struct ImmersiveWorkspaceView: View {
             right: trackingCoordinator.latestRightHand,
             armListHand: rig.palmDetector.shownHand,
             isTurntableGrabbed: trackingCoordinator.isTwoHandFistEngaged,
-            isDraggingWindow: turntableController.draggingWindowAgentID != nil || rig.curve.isHeld || RoomGrab.shared.isHolding,
+            isDraggingWindow: turntableController.draggingWindowAgentID != nil || rig.curve.isHeld || RoomGrab.shared.isHolding
+                || model.playground.isHoldingRoomHandle,
             keepsRing: turntableController.windows.contains { $0.activity.isMovedByPinch } || rig.curve.isHeld,
             timestamp: CACurrentMediaTime()
         )
@@ -841,7 +844,7 @@ struct ImmersiveWorkspaceView: View {
             switch role {
             case .chatWindow(let agentID): dragChatWindow(agentID: agentID, pinched: entity, from: start, to: current)
             case .chatResize(let agentID, let corner): resizeChatWindow(agentID: agentID, corner: corner, from: start, to: current)
-            case .spotlightHUD: break
+            case .spotlightHUD, .playgroundScene: break
             }
         case .ended: finishSpatialDrag()
         case nil: break
@@ -1621,6 +1624,13 @@ struct ImmersiveWorkspaceView: View {
                         from: value.convert(value.startLocation3D, from: .local, to: rig.turntableRoot),
                         to: value.convert(value.location3D, from: .local, to: rig.turntableRoot)
                     )
+                case .playgroundScene:
+                    let room = model.playground.root
+                    model.playground.moveRoomHandle(
+                        value.entity,
+                        from: value.convert(value.startLocation3D, from: .local, to: room),
+                        to: value.convert(value.location3D, from: .local, to: room)
+                    )
                 case .spotlightHUD:
                     handleSpotlightHUDDrag(value: value)
                 }
@@ -1632,6 +1642,7 @@ struct ImmersiveWorkspaceView: View {
     private func finishSpatialDrag(committingSpace: Bool = true) {
         // Every held window is released, including an earlier drag whose end never came.
         turntableController.endHandMoves(committingSpace: committingSpace)
+        model.playground.releaseRoomHandles()
         switch rig.activeDrag {
         case .chatWindow, .chatResize: saveChatLayout()
         case .spotlightHUD: turntableController.saveSpotlightHUDOffset()

@@ -149,6 +149,7 @@
 		C2F5CFFB5495A8D2BBD2F2C1 /* GatherBadgeClearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BEC715DD4E2F4FE9C0E65E3 /* GatherBadgeClearance.swift */; };
 		C3D405314F732B739D7904CF /* ListItemSwoosh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 238D4B7F0909E88F3E294124 /* ListItemSwoosh.swift */; };
 		C3EF9FC271EC7081E21DAA11 /* bezier.jsx in Resources */ = {isa = PBXBuildFile; fileRef = 3D1F49A3FF428DCF07A694F6 /* bezier.jsx */; };
+		336F50BA80CE4F3F92021F84 /* orrery.jsx in Resources */ = {isa = PBXBuildFile; fileRef = 588F3C4687524A1D929DBAFE /* orrery.jsx */; };
 		C808F2978B82570552F9B5BA /* VisionSearchResultsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A782C194995AFF29F07F97F /* VisionSearchResultsTests.swift */; };
 		C889208E2E7AE3C4CB1B50F8 /* GatherGrabSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29EDF3DBF95E3E9F27266181 /* GatherGrabSurface.swift */; };
 		C996970487593221B7A3C379 /* AgentSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1889714920FB481A232F0CB /* AgentSidebar.swift */; };
@@ -260,6 +261,7 @@
 		3A6346F05A278BDFB5CD929E /* NativeChatComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeChatComposer.swift; sourceTree = "<group>"; };
 		3C0F58121FC5978A71B40737 /* VisionBrowserIndicatorUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionBrowserIndicatorUITests.swift; sourceTree = "<group>"; };
 		3D1F49A3FF428DCF07A694F6 /* bezier.jsx */ = {isa = PBXFileReference; path = bezier.jsx; sourceTree = "<group>"; };
+		588F3C4687524A1D929DBAFE /* orrery.jsx */ = {isa = PBXFileReference; path = orrery.jsx; sourceTree = "<group>"; };
 		3D5C1914D356597CCEA5988A /* BrowserTabIndicatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserTabIndicatorTests.swift; sourceTree = "<group>"; };
 		40732605027618179577F5DA /* SceneScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneScript.swift; sourceTree = "<group>"; };
 		40C657F566CFDBCC98E0E675 /* TangentEntity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TangentEntity.swift; sourceTree = "<group>"; };
@@ -442,6 +444,7 @@
 			isa = PBXGroup;
 			children = (
 				3D1F49A3FF428DCF07A694F6 /* bezier.jsx */,
+				588F3C4687524A1D929DBAFE /* orrery.jsx */,
 			);
 			name = playground;
 			path = ../tools/playground;
@@ -888,6 +891,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C3EF9FC271EC7081E21DAA11 /* bezier.jsx in Resources */,
+				336F50BA80CE4F3F92021F84 /* orrery.jsx in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
