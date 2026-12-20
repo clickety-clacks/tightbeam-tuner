@@ -1,9 +1,9 @@
 import XCTest
 import simd
 
-/// Settings' tabs on Vision Pro: every tab opens and holds its settings, in the system's tab bar over
-/// the window outside the Immersive Space and in Tuner's own strip beside Settings in it, and Settings
-/// opens on the tab last used. In Immersive the strip stays just off the window's leading edge as the
+/// Settings' tabs on Vision Pro: every tab opens and holds its settings, outside the Immersive Space,
+/// where the strip of tabs stands beside the Settings sheet, and in it, and Settings opens on the tab
+/// last used. In Immersive the strip stays just off the window's leading edge as the
 /// window pops in, turns, is pushed away and is resized, and other windows keep clear of it.
 ///
 /// The Immersive Space's panels are not exposed to UI tests, so there the app presses the tabs and
@@ -97,6 +97,11 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
     func testEveryTabOutsideImmersive() throws {
         launch()
         openSettingsOutside()
+        // Beside Settings' edge, one under the other, and not over the settings.
+        let cancel = app.buttons["Cancel"].frame, icons = Self.tabs.map { tab($0.name).frame }
+        print("The tabs are at \(icons) and Cancel at \(cancel)")
+        for icon in icons { XCTAssertLessThan(icon.minX, cancel.minX - 30, "A tab is not off Settings' edge") }
+        for (upper, lower) in zip(icons, icons.dropFirst()) { XCTAssertLessThan(upper.maxY, lower.minY + 1, "The tabs are not one under the other") }
         for (name, holds) in Self.tabs {
             tab(name).tap()
             for label in holds { XCTAssertTrue(element(label).waitForExistence(timeout: 10), "\(name) has no \(label)") }

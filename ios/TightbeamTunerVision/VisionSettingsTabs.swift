@@ -32,9 +32,9 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Settings' tabs in the Immersive Space, where the system draws no tab bar: a strip of icons beside
-/// the window's leading edge that widens over the window to show their names while it is looked at,
-/// like the system's.
+/// Settings' tabs: a strip of icons beside its leading edge that widens over it to show their names
+/// while it is looked at, like the system's tab bar. The system draws none in the Immersive Space, and
+/// puts the one of a sheet beside the window behind it, where it reads as that window's.
 ///
 /// The view is as wide as the strip gets. Only the icons can be looked at and pinched, so the names'
 /// room, clear until then, leaves the settings under it to be used.

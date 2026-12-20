@@ -4,9 +4,9 @@ struct SettingsView: View {
     let store: TunerStore
     @Binding var showing: Bool
 #if os(visionOS)
-    /// Whether the tabs are drawn beside Settings by its window, as in the Immersive Space, where the
-    /// system has no tab bar.
-    var tabsAreBeside = false
+    /// Whether the window Settings is in draws its tabs, as in the Immersive Space. Anywhere else they
+    /// are an ornament beside it.
+    var windowDrawsTabs = false
     @AppStorage(VisionSettingsTab.defaultsKey) private var tab = VisionSettingsTab.general
 #endif
     @State private var draft = Connection()
@@ -19,20 +19,17 @@ struct SettingsView: View {
 
 #if os(visionOS)
     var body: some View {
-        Group {
-            if tabsAreBeside {
-                // Each tab opens at its top, with nothing left pushed from another.
-                page(tab.title) { sections(of: tab) }
-                    .id(tab)
-            } else {
-                TabView(selection: $tab) {
-                    ForEach(VisionSettingsTab.allCases) { tab in
-                        Tab(tab.title, systemImage: tab.systemImage, value: tab) {
-                            page(tab.title) { sections(of: tab) }
-                        }
-                    }
-                }
-            }
+        ZStack {
+            // Each tab opens at its top, with nothing left pushed from another.
+            page(tab.title) { sections(of: tab) }
+                .id(tab)
+        }
+        .ornament(
+            visibility: windowDrawsTabs ? .hidden : .visible, attachmentAnchor: .parent(.leading), contentAlignment: .trailing
+        ) {
+            // The names open over Settings, past the edge the icons stand off.
+            VisionSettingsTabStrip()
+                .frame(width: VisionSettingsTabStrip.width + VisionSettingsTabStrip.gap, alignment: .leading)
         }
         .onAppear {
             startDraft()

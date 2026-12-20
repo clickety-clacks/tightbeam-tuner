@@ -122,15 +122,9 @@ class ImmersiveControlsTestCase: XCTestCase {
 }
 
 extension XCTestCase {
-    /// A tab of Settings outside the Immersive Space, in the system's tab bar.
+    /// A tab of Settings outside the Immersive Space.
     @MainActor
-    func settingsTab(_ name: String, in app: XCUIApplication) -> XCUIElement {
-        // Not the tab's title, which reads the same.
-        app.descendants(matching: .any).matching(NSPredicate(
-            format: "label == %@ AND NOT (elementType IN %@)", name,
-            [XCUIElement.ElementType.staticText, .other, .navigationBar, .image].map(\.rawValue)
-        )).firstMatch
-    }
+    func settingsTab(_ name: String, in app: XCUIApplication) -> XCUIElement { app.buttons[name] }
 }
 
 extension XCUIElement {
