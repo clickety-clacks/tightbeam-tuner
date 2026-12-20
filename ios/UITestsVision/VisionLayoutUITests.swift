@@ -169,7 +169,7 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
         immersive.tap()
 
-        // The script takes 41 seconds.
+        // The script takes 45 seconds.
         await fulfillment(of: [reported], timeout: 120)
         for drag in ["near", "far"] {
             func value(_ name: String) throws -> Double { try XCTUnwrap(report["\(drag).\(name)"], "\(drag) \(name)") }

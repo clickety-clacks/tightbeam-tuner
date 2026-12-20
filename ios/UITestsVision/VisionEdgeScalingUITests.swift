@@ -411,10 +411,10 @@ final class VisionEdgeScalingUITests: XCTestCase {
             // Aim at the actual gap nearest the head after pulling, in the row's own level.
             let nearby = others.sorted { abs(before.angles(of: $0, by: \.drawnAt).x) < abs(before.angles(of: $1, by: \.drawnAt).x) }.prefix(2)
             let angle = nearby.map { before.angles(of: $0, by: \.drawnAt).x }.reduce(0, +) / 2 * .pi / 180 + before.facing
-            let radius = nearby.map { id in
+            let radius = nearby.reduce(0.0) { (sum: Double, id) in
                 let offset = before.windows[id]!.drawnAt - before.eye
-                return hypot(offset.x, offset.z)
-            }.reduce(0, +) / 2
+                return sum + (offset.x * offset.x + offset.z * offset.z).squareRoot()
+            } / 2
             let rowHeight = nearby.map { before.windows[$0]!.place.y }.reduce(0, +) / 2
             let over = SIMD3(before.eye.x + radius * sin(angle), rowHeight, before.eye.z - radius * cos(angle))
             let way = SIMD3<Float>(over - start)

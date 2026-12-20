@@ -60,7 +60,7 @@ struct UITestLayoutScript {
     /// How far the fists raise the turntable, in meters, and when they start up and have held
     /// still at the top for long enough that the turntable's spring is at rest there.
     private static let highLift: Float = 0.25
-    private static let liftTimes = (start: Float(23.5), top: Float(25.1))
+    private static let liftTimes = (start: Float(25.5), top: Float(27.1))
 
     static func act(at time: Float) -> Act {
         func ramp(_ from: Float, _ to: Float, _ time: Float) -> Float { PeripheralIndicatorLayout.smoothstep((time - from) / (to - from)) }
@@ -79,11 +79,11 @@ struct UITestLayoutScript {
         case ..<11: return fists(turn: 0.5 * ramp(8.5, 10, time), lift: 0, spread: 1)
         case ..<12.5: return .nothing
         case ..<21: return dragging(time - 12.5)
-        case ..<23: return .letGo
-        case ..<27: return fists(turn: 0, lift: highLift * ramp(23.5, 24.5, time) - 0.2 * ramp(25.2, 26.2, time), spread: exp(1.2 * max(time - 26.5, 0)))
-        case ..<30.5: return .nothing
-        case ..<39: return dragging(time - 30.5)
-        case ..<41: return .letGo
+        case ..<25: return .letGo
+        case ..<29: return fists(turn: 0, lift: highLift * ramp(25.5, 26.5, time) - 0.2 * ramp(27.2, 28.2, time), spread: exp(1.2 * max(time - 28.5, 0)))
+        case ..<32.5: return .nothing
+        case ..<41: return dragging(time - 32.5)
+        case ..<45: return .letGo
         default: return .report
         }
     }
@@ -220,7 +220,7 @@ struct UITestLayoutScript {
         case .fists(let left, let right):
             Self.close(left, right, tracking: tracking)
             guard let opened, let height = turntable.window(for: opened)?.localPosition.y else { return }
-            if time > 23, time < Self.liftTimes.start { heightBeforeLift = height }
+            if time > 25, time < Self.liftTimes.start { heightBeforeLift = height }
             if time >= Self.liftTimes.top, rise == nil, let heightBeforeLift { rise = height - heightBeforeLift }
         }
     }
