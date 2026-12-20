@@ -42,7 +42,8 @@ final class UITestControls {
     struct Drag: Codable, Equatable {
         var scene: String
         var thing: String
-        /// In meters, in the scene's own space.
+        var movesRoom: Bool?
+        /// In meters, in the room for the scene bar and scene-local for an authored handle.
         var by: [Float]
         var seconds: Float
     }
@@ -67,6 +68,7 @@ final class UITestControls {
         var list: [String] = []
         /// The state of each scene in sight, by name, as its agent would get it.
         var scenes: [String: String] = [:]
+        var sceneRoomPoses: [String: [Float]] = [:]
     }
 
     /// The app's scenes, set when its model starts.
@@ -94,6 +96,14 @@ final class UITestControls {
         report.list = views.last { $0 is UICollectionView }.map(Self.labels(in:)) ?? []
         report.scenes = Dictionary(
             (Self.playground?.scenes ?? []).filter(\.isShown).map { ($0.name, $0.state.json) }, uniquingKeysWith: { $1 }
+        )
+        report.sceneRoomPoses = Dictionary(
+            (Self.playground?.scenes ?? []).compactMap { scene in
+                guard scene.root.isEnabled, scene.roomHandle.isEnabled else { return nil }
+                let position = scene.root.position
+                let rotation = scene.root.orientation.vector
+                return (scene.name, [position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w])
+            }, uniquingKeysWith: { $1 }
         )
         guard let state = try? JSONEncoder().encode(report) else { return }
         let ask = address.appending(queryItems: [URLQueryItem(name: "state", value: String(decoding: state, as: UTF8.self))])
@@ -128,7 +138,20 @@ final class UITestControls {
             }
             if let drag = step.drag {
                 let scene = Self.playground?.scenes.first { $0.name == drag.scene }
-                report.found = await scene?.uiTestDrag(drag.thing, by: SIMD3(drag.by), seconds: drag.seconds) ?? false
+                if drag.movesRoom == true, let scene, scene.root.isEnabled, scene.roomHandle.isEnabled,
+                   let playground = Self.playground {
+                    let handle = scene.roomHandle
+                    let originalPosition = scene.root.position
+                    let start = handle.position(relativeTo: playground.root)
+                    playground.moveRoomHandle(handle, from: start, to: start + SIMD3(drag.by) / 2)
+                    playground.moveRoomHandle(handle, from: start, to: start + SIMD3(drag.by))
+                    playground.releaseRoomHandles()
+                    report.found = !scene.isHoldingRoomHandle && scene.root.position != originalPosition
+                } else if drag.movesRoom != true {
+                    report.found = await scene?.uiTestDrag(drag.thing, by: SIMD3(drag.by), seconds: drag.seconds) ?? false
+                } else {
+                    report.found = false
+                }
             }
             if let angles = step.safeArea {
                 for (index, edge) in ViewSafeArea.Edge.allCases.enumerated() {

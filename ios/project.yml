@@ -141,6 +141,8 @@ targets:
       - UITestsShared
       - path: ../tools/playground/bezier.jsx
         buildPhase: resources
+      - path: ../tools/playground/orrery.jsx
+        buildPhase: resources
     dependencies:
       - target: TightbeamTunerVision
     settings:

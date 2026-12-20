@@ -50,7 +50,14 @@ final class PlaygroundScene {
 
     var id: String { record.block.url.absoluteString }
     private(set) var name: String
-    var root: Entity { drawing.root }
+    @ObservationIgnored let root = Entity()
+    @ObservationIgnored private(set) lazy var roomHandle = TurntableWindowEntities.makeGrabHandle(
+        name: "playground-room-handle", width: ChatWindowControlLayout.barWidth,
+        height: ChatWindowControlLayout.strokeWidth, role: .playgroundScene(id: id)
+    )
+    @ObservationIgnored private var dragStart: SIMD3<Float>?
+    @ObservationIgnored private var needsHandlePlacement = false
+    var isHoldingRoomHandle: Bool { dragStart != nil }
 
     init(block: SceneBlock) {
         record = Record(block: block)
@@ -70,6 +77,39 @@ final class PlaygroundScene {
     private func prepare() {
         root.name = "scene-\(name)"
         root.isEnabled = false
+        root.addChild(drawing.root)
+        roomHandle.isEnabled = false
+        root.addChild(roomHandle)
+    }
+
+    private func placeRoomHandle() {
+        guard !isHoldingRoomHandle else {
+            needsHandlePlacement = true
+            return
+        }
+        needsHandlePlacement = false
+        // Use the installed drawing's bounds so the bar does not chase animation or authored drags.
+        let bounds = drawing.root.visualBounds(relativeTo: root)
+        let clearance = 2 * RoomGrab.smallestReach
+        roomHandle.position = SIMD3(bounds.center.x, bounds.min.y - clearance,
+                                    bounds.max.z + ChatWindowControlLayout.frontOffset)
+        roomHandle.isEnabled = true
+    }
+
+    func moveRoomHandle(from start: SIMD3<Float>, to current: SIMD3<Float>) {
+        guard active, root.isEnabled, roomHandle.isEnabled, var placement = record.placement else { return }
+        let origin = dragStart ?? placement.position
+        dragStart = origin
+        placement.position = origin + (current - start)
+        record.placement = placement
+        root.position = placement.position
+    }
+
+    func releaseRoomHandle() {
+        guard isHoldingRoomHandle else { return }
+        dragStart = nil
+        if needsHandlePlacement { placeRoomHandle() }
+        onChange()
     }
 
     func associate(sessionKey: String?, name: String?) {
@@ -82,6 +122,7 @@ final class PlaygroundScene {
 
     func setActive(_ active: Bool) {
         self.active = active
+        if !active { releaseRoomHandle() }
         updatePolling()
     }
 
@@ -124,6 +165,7 @@ final class PlaygroundScene {
             case .success(let frame):
                 script = cached
                 apply(frame)
+                placeRoomHandle()
             case .failure(let failure):
                 if candidate == nil, error == nil { setError(failure.message) }
             }
@@ -178,6 +220,7 @@ final class PlaygroundScene {
         isShown = false
         record.isShown = false
         root.isEnabled = false
+        releaseRoomHandle()
         updatePolling()
         drawing.releaseHandles()
         onChange()
@@ -281,6 +324,7 @@ final class PlaygroundScene {
         restoring = nil
         record.block.content = text
         apply(frame)
+        placeRoomHandle()
         onChange()
     }
 

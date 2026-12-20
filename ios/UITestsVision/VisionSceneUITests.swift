@@ -9,13 +9,13 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         private var link: [String: Any]?
         private var heard: [[String: Any]] = []
 
-        func offer(_ url: URL, source: String) {
+        func offer(_ url: URL, source: String, name: String = "Bezier") {
             lock.withLock {
                 self.source = source
                 link = [
                     "messageId": "scene-message", "index": 0,
                     "createdAt": Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
-                    "href": "tuner://scene?url=" + url.absoluteString, "text": "Bezier",
+                    "href": "tuner://scene?url=" + url.absoluteString, "text": name,
                 ]
             }
         }
@@ -79,6 +79,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             "/controls": { PageServer.Response(body: controls.answer($0.query["state"] ?? "")) },
             "/link": { _ in PageServer.Response(body: chat.latest()) },
             "/bezier.jsx": { _ in PageServer.Response(body: chat.file()) },
+            "/orrery.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/heard": { chat.hear($0.query["command"] ?? ""); return PageServer.Response(body: "") },
         ])
         app = XCUIApplication()
@@ -137,6 +138,18 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(chat.hasEmittedLink, "The test page did not emit host-link")
         wait("the linked scene and its handles") { $0.scenes["Bezier"]?.contains("tangent 2 in") == true }
 
+        let startingPoints = try places()
+        let originalPose = try XCTUnwrap(controls.report?.sceneRoomPoses["Bezier"])
+        let translation: [Float] = [0.21, 0.08, -0.14]
+        try perform(controls.next(drag: .init(scene: "Bezier", thing: "", movesRoom: true, by: translation, seconds: 0)),
+                    "the whole-scene bar could not be dragged")
+        let movedPose = try XCTUnwrap(controls.report?.sceneRoomPoses["Bezier"])
+        for axis in 0..<3 {
+            XCTAssertEqual(movedPose[axis] - originalPose[axis], translation[axis], accuracy: 0.001)
+        }
+        XCTAssertEqual(movedPose.dropFirst(3), originalPose.dropFirst(3))
+        XCTAssertEqual(try places(), startingPoints)
+
         try drag("tangent 2 in", by: [0, 0.12, 0.1])
         wait("the moved point") { report in
             guard let json = report.scenes["Bezier"],
@@ -144,6 +157,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             return state.positions["tangent 2 in"] == [-0.06, 0.19, 0.14]
         }
         XCTAssertEqual(try places()["tangent 2 middle"], [0, 0.08, 0.05])
+        XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
         let sent = try send("look")
         XCTAssertEqual(sent.components(separatedBy: "\n").first?.lowercased(), "look")
         XCTAssertTrue(sent.contains("\n\n```tuner-scene-state Bezier\n"), sent)
@@ -197,12 +211,15 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         XCTAssertEqual(try places()["tangent 2 in"], [-0.06, 0.22, 0.14])
         XCTAssertEqual(try places()["tangent 1 in"]?.first, -0.28)
 
+        XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
+
         try press("Menu")
         try press("Bezier")
         wait("scene hidden") { $0.scenes["Bezier"] == nil }
         try press("Menu")
         try press("Bezier")
         wait("scene shown again") { $0.scenes["Bezier"]?.contains("0.22") == true }
+        XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
         chat.edit(labeled + "\nexport const reset = true")
         wait("scene reset") { report in
             guard let json = report.scenes["Bezier"],
@@ -213,6 +230,20 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         try press("Remove Bezier")
         wait("scene removed") { $0.scenes["Bezier"] == nil }
         wait("scene menu entry removed") { $0.buttons.contains("Exit Immersive") && !$0.buttons.contains("Bezier") }
+    }
+
+    func testOrreryHasRoomHandle() throws {
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "orrery", withExtension: "jsx"))
+        launchIntoImmersive()
+        chat.offer(server.url("/orrery.jsx"), source: try String(contentsOf: fixture, encoding: .utf8), name: "Orrery")
+        wait("the orrery and its room handle") { $0.sceneRoomPoses["Orrery"] != nil }
+        XCTAssertTrue(try places("Orrery").isEmpty)
+        try perform(controls.next(drag: .init(scene: "Orrery", thing: "", movesRoom: true, by: [-0.40, 0.15, 0.10], seconds: 0)),
+                    "the orrery could not be dragged")
+        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        screenshot.name = "Orrery and its room handle"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
 
     private struct TestSceneState: Decodable {
