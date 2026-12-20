@@ -1,77 +1,100 @@
 import Foundation
+import OSLog
 import RealityKit
 import simd
 
-/// A line in a RealityKit scene. Set `curve` or `style` at any time, as often as every frame.
+/// A line in a RealityKit scene. Set `curve` or `style` as often as every frame.
 @MainActor
 public final class LineEntity: Entity {
     public var curve: LineCurve {
         didSet { if curve != oldValue { rebuildMesh() } }
     }
     public var style: LineStyle {
-        didSet { if style != oldValue { rebuildMesh(); applyStyle() } }
+        didSet {
+            if style != oldValue {
+                updateBounds()
+                applyStyle()
+            }
+        }
     }
 
-    private var tube = TubeMesh()
+    private var canvas = CanvasMesh()
+    private let core = Entity()
+    private let edge = Entity()
+    private var materials: (core: ShaderGraphMaterial, edge: ShaderGraphMaterial)?
+    private static let logger = Logger(subsystem: "Lines3D", category: "Renderer")
 
     public init(curve: LineCurve, style: LineStyle = LineStyle()) {
         self.curve = curve
         self.style = style
         super.init()
+        addChild(core)
+        addChild(edge)
+        // This puts the edge in RealityKit's transparent pass. The shader supplies per-pixel opacity.
+        edge.components.set(OpacityComponent(opacity: 0.999))
         rebuildMesh()
-        applyStyle()
+        Task { [weak self] in
+            do {
+                let materials = try await LineShader.materials.value
+                self?.materials = materials
+                self?.applyStyle()
+            } catch {
+                Self.logger.error("Could not load line materials: \(error, privacy: .public)")
+            }
+        }
     }
 
     public required convenience init() {
         self.init(curve: .segments([]))
     }
 
-    private func rebuildMesh() {
-        let radius: Float
+    private var radii: (meters: Float, angle: Float) {
         switch style.thickness {
-        case .meters(let width): radius = width / 2
-        case .angle(let angle): radius = tan(angle / 2)  // as seen from one meter, for now
+        case .meters(let width): (max(width, 0) / 2, 0)
+        case .angle(let radians): (0, tan(max(radians, 0) / 2))
         }
-        let changedResource = tube.update(lines: curve.sampledPolylines(), radius: radius)
-        if changedResource || components[ModelComponent.self] == nil {
-            if let mesh = tube.resource {
-                components.set(ModelComponent(mesh: mesh, materials: [material()]))
-            } else {
-                components.remove(ModelComponent.self)
-            }
+    }
+
+    private func rebuildMesh() {
+        let oldMesh = canvas.resource
+        do {
+            try canvas.update(curve.runs())
+            updateBounds()
+            if oldMesh !== canvas.resource { applyStyle() }
+        } catch {
+            Self.logger.error("Could not update line mesh: \(error, privacy: .public)")
         }
+    }
+
+    private func updateBounds() {
+        let radius = radii
+        canvas.updateBounds(radius: radius.meters, angleRadius: radius.angle, hasGlow: style.glow > 0)
     }
 
     private func applyStyle() {
-        guard var model = components[ModelComponent.self] else { return }
-        model.materials = [material()]
-        components.set(model)
-    }
-
-    private func material() -> any Material {
-        var material = UnlitMaterial(color: platformColor(style.color))
-        if style.opacity < 1 {
-            material.blending = .transparent(opacity: .init(floatLiteral: max(0, style.opacity)))
+        guard let mesh = canvas.resource, var materials else { return }
+        let radius = radii
+        let opacity = min(max(style.opacity, 0), 1)
+        let parameters: [(String, MaterialParameters.Value)] = [
+            ("lineColor", .simd3Float(style.color)),
+            ("lineRadius", .float(radius.meters)),
+            ("lineAngleRadius", .float(radius.angle)),
+            ("lineSoftness", .float(min(max(style.softness, 0), 1))),
+            ("lineOpacity", .float(opacity)),
+            ("lineGlow", .float(max(style.glow, 0))),
+        ]
+        do {
+            for (name, value) in parameters {
+                try materials.core.setParameter(name: name, value: value)
+                try materials.edge.setParameter(name: name, value: value)
+            }
+            self.materials = materials
+            core.components.set(ModelComponent(mesh: mesh, materials: [materials.core]))
+            edge.components.set(ModelComponent(mesh: mesh, materials: [materials.edge]))
+            core.isEnabled = opacity == 1
+            edge.isEnabled = opacity > 0
+        } catch {
+            Self.logger.error("Could not apply line style: \(error, privacy: .public)")
         }
-        return material
     }
-}
-
-#if canImport(UIKit)
-import UIKit
-private typealias PlatformColor = UIColor
-#else
-import AppKit
-private typealias PlatformColor = NSColor
-#endif
-
-private func platformColor(_ linear: SIMD3<Float>) -> PlatformColor {
-    let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
-    let cg = CGColor(colorSpace: space,
-                     components: [CGFloat(linear.x), CGFloat(linear.y), CGFloat(linear.z), 1])!
-    #if canImport(UIKit)
-    return PlatformColor(cgColor: cg)
-    #else
-    return PlatformColor(cgColor: cg) ?? .white
-    #endif
 }
