@@ -6,6 +6,7 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
     case general
     case sounds
     case gestures
+    case safeArea
     case following
 
     /// Where the tab last used is kept, so Settings opens on it again.
@@ -18,6 +19,7 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
         case .general: "General"
         case .sounds: "Sounds"
         case .gestures: "Gestures"
+        case .safeArea: "Safe Area"
         case .following: "Following"
         }
     }
@@ -27,6 +29,7 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
         case .general: "gearshape"
         case .sounds: "speaker.wave.2"
         case .gestures: "hand.draw"
+        case .safeArea: "viewfinder"
         case .following: "figure.walk.motion"
         }
     }

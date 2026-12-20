@@ -20,7 +20,8 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
     private static let tabs: [(name: String, holds: [String])] = [
         ("General", ["System", "Version", "Release Notes"]),
         ("Sounds", ["Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out"]),
-        ("Gestures", ["Turntable, following the fists"]),
+        ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
+        ("Safe Area", ["Top", "Bottom", "Sides"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
     ]
     private static let fields = ["Chat server URL", "Gateway URL", "Tightbeam user"]
@@ -111,6 +112,9 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
                     for field in Self.fields { scrollTo(app.textFields[field], named: field) }
                 }
                 scrollTo(element(label), named: label)
+            }
+            if name == "General" {
+                for label in ["Thickness", "Glow", "Softness"] { scrollTo(element(label), named: label) }
             }
         }
         app.buttons["Cancel"].tap()

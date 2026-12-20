@@ -53,10 +53,14 @@ struct SettingsView: View {
                 appearanceSettings
             }
             about
+            CurveSettingsSection()
         case .sounds:
             SoundVolumeSection()
         case .gestures:
             VisionTurntableSettingsSection()
+            VisionRowSettingsSection()
+        case .safeArea:
+            SafeAreaSettingsSection()
         case .following:
             VisionFollowSettingsSection()
         }

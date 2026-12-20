@@ -671,6 +671,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         /// Hands a web page to `onOpenLink`, where there is one. Other links, such as mail, are
         /// for the system.
         private func openInApp(_ url: URL) -> Bool {
+            if (webView as? ChatPageView)?.bridge?.openSceneLink(url) == true { return true }
             guard let onOpenLink, let scheme = url.scheme?.lowercased(),
                   scheme == "http" || scheme == "https" else { return false }
             onOpenLink(url)
