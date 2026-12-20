@@ -18,6 +18,11 @@
       ]
     },
     {
+      "symbol": "sparkles",
+      "title": "What's New shows what changed here",
+      "detail": "After an update, What's New lists only what changed on this device, and doesn't open when nothing did. It and Release Notes in Settings no longer repeat Compatibility or “Breaking changes: None” for every build."
+    },
+    {
       "symbol": "checklist",
       "title": "What to Test",
       "detail": "Type an unfinished phrase such as “how are yo” until a gray suggestion appears, then tap Send. With an agent filter typed and the keyboard open, put the device to sleep, wake it and go on typing.",
@@ -37,7 +42,7 @@
     {
       "symbol": "info.circle",
       "title": "Compatibility",
-      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only the chat composer, and the agent list on iPhone and iPad."
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only the chat composer, What's New, and the agent list on iPhone and iPad."
     },
     {
       "symbol": "exclamationmark.triangle",
