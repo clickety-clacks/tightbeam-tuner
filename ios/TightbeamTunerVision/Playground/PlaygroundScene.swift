@@ -82,6 +82,15 @@ final class PlaygroundScene {
         root.addChild(roomHandle)
     }
 
+    private func updateRoomHandle(draggable: Bool) {
+        if draggable {
+            placeRoomHandle()
+        } else {
+            needsHandlePlacement = false
+            roomHandle.isEnabled = false
+        }
+    }
+
     private func placeRoomHandle() {
         guard !isHoldingRoomHandle else {
             needsHandlePlacement = true
@@ -110,6 +119,7 @@ final class PlaygroundScene {
         dragStart = nil
         if needsHandlePlacement { placeRoomHandle() }
         onChange()
+        swapWhenIdle()
     }
 
     func associate(sessionKey: String?, name: String?) {
@@ -165,7 +175,7 @@ final class PlaygroundScene {
             case .success(let frame):
                 script = cached
                 apply(frame)
-                placeRoomHandle()
+                updateRoomHandle(draggable: frame.draggable)
             case .failure(let failure):
                 if candidate == nil, error == nil { setError(failure.message) }
             }
@@ -282,7 +292,7 @@ final class PlaygroundScene {
     }
 
     private func swapWhenIdle() {
-        guard holds.isEmpty, waiting.isEmpty, !running, let ready else { return }
+        guard !isHoldingRoomHandle, holds.isEmpty, waiting.isEmpty, !running, let ready else { return }
         self.ready = nil
         if ready.frame.resetsMoves {
             record.moves = []
@@ -324,7 +334,7 @@ final class PlaygroundScene {
         restoring = nil
         record.block.content = text
         apply(frame)
-        placeRoomHandle()
+        updateRoomHandle(draggable: frame.draggable)
         onChange()
     }
 
