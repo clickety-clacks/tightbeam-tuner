@@ -30,6 +30,8 @@ public final class LineEntity: Entity {
         super.init()
         addChild(core)
         addChild(edge)
+        // This puts the edge in RealityKit's transparent pass. The shader supplies per-pixel opacity.
+        edge.components.set(OpacityComponent(opacity: 0.999))
         rebuildMesh()
         Task { [weak self] in
             do {

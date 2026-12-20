@@ -90,15 +90,16 @@ final class ShaderGraph {
     func setUnlitSurface(color: Value, opacity: Value, opacityThreshold: Float = 0, premultiplied: Bool) {
         count += 1
         let name = "surface\(count)"
-        body.append([
+        var lines = [
             "        def Shader \"\(name)\"", "        {",
             "            uniform token info:id = \"ND_realitykit_unlit_surfaceshader\"",
             "            bool inputs:applyPostProcessToneMap = 0",
             "            bool inputs:hasPremultipliedAlpha = \(premultiplied ? 1 : 0)",
             assign("color", color, as: .color3), assign("opacity", opacity),
-            "            float inputs:opacityThreshold = \(opacityThreshold)",
-            "            token outputs:out", "        }",
-        ].joined(separator: "\n"))
+        ]
+        if opacityThreshold > 0 { lines.append("            float inputs:opacityThreshold = \(opacityThreshold)") }
+        lines += ["            token outputs:out", "        }"]
+        body.append(lines.joined(separator: "\n"))
         surfaceOutput = "<\(root)/\(name).outputs:out>"
     }
 

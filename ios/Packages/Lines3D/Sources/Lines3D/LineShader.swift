@@ -91,11 +91,16 @@ enum LineShader {
         let side = cross(view, along)
         let corner = graph.texcoord2(0)
         let end = select(corner.x, greaterThan: SG(0), b, a)
-        let depth = max(length(a - eye), length(b - eye))
+        let endDistance = max(length(end - eye), 1e-8)
+        let nearDistance = max(min(length(a - eye), length(b - eye)), 1e-8)
         let halo = select(glow, greaterThan: SG(0), SG(Tuning.glowReach), SG(1))
-        let reach = (radius + angleRadius * depth) * halo + depth * Tuning.canvasMargin
-        let world = end + (along * corner.x + side * corner.y) * reach
-        let offset = transformPoint(worldToModel, world) - graph.position(space: "object")
+        // Both ends must cover the nearer cap's apparent width when viewed along the piece.
+        let apparentReach = (radius / nearDistance + angleRadius) * halo + Tuning.canvasMargin
+        let world = end + (along * corner.x + side * corner.y) * (endDistance * apparentReach)
+        // Project the canvas onto the front of the stroke while preserving its footprint.
+        let depthScale = max(1 - (radius / endDistance + angleRadius), 1e-3)
+        let front = eye + (world - eye) * depthScale
+        let offset = transformPoint(worldToModel, front) - graph.position(space: "object")
         graph.setGeometryModifier(offset: offset, values: [
             vec4(a, SG(0)), vec4(b, SG(0)),
             vec4(transformPoint(modelToWorld, previous.xyz), previous.w),
