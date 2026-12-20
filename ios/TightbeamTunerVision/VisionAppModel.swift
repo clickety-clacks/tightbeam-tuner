@@ -63,6 +63,8 @@ final class VisionAppModel {
     let repliedFeed: RepliedFeed
     /// Pages opened in the browser, offered back as the agent search fields are typed in.
     let browserHistory: BrowserHistory
+    /// The scenes agents send in their chats, shown in the Immersive Space.
+    let playground: ScenePlayground
     /// The chats floating in the Immersive Space. They stay open between visits: the window outside
     /// shows one chat or page at a time and has no set of its own.
     var openChatIDs: [String] = []
@@ -148,6 +150,7 @@ final class VisionAppModel {
         self.repliedFeed = repliedFeed
         self.browserHistory = browserHistory
         self.defaults = defaults
+        playground = ScenePlayground(defaults: defaults)
         self.photoDrafts = photoDrafts
         self.textDrafts = defaults.data(forKey: Self.draftsKey)
             .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
@@ -230,6 +233,7 @@ final class VisionAppModel {
         started = true
 #if DEBUG
         UITestZoomKeys.start(model: self)
+        UITestControls.playground = playground
 #endif
         whatsNew = ReleaseNotes.takeUnseen(firstInstall: !store.connection.isComplete)
         if store.connection.isComplete {

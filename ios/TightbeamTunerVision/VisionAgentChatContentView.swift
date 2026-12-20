@@ -30,7 +30,8 @@ struct VisionAgentChatContentView: View {
                         sessionKey: outgoing.sessionKey,
                         correlationID: outgoing.correlationId
                     )
-                }
+                },
+                blockHost: model.playground
             )
         })
     }
@@ -140,7 +141,8 @@ struct VisionAgentChatContentView: View {
                     sessionKey: outgoing.sessionKey,
                     correlationID: outgoing.correlationId
                 )
-            }
+            },
+            blockHost: model.playground
         )
     }
 }

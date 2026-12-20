@@ -29,6 +29,16 @@ final class UITestControls {
         var fists: UITestLayoutScript.Move?
         /// The window key of the indicator to tap.
         var tap: String?
+        /// The thing in a chat's scene to drag.
+        var drag: Drag?
+    }
+
+    struct Drag: Codable, Equatable {
+        var scene: String
+        var thing: String
+        /// In meters, in the scene's own space.
+        var by: [Float]
+        var seconds: Float
     }
 
     struct Report: Codable {
@@ -40,7 +50,12 @@ final class UITestControls {
         /// What has the keyboard, and what each text field holds.
         var keyboard: String?
         var fields: [String: String] = [:]
+        /// The state of each scene in sight, by name, as its agent would get it.
+        var scenes: [String: String] = [:]
     }
+
+    /// The app's scenes, set when its model starts.
+    static weak var playground: ScenePlayground?
 
     /// What each control in sight does, by name.
     static var actions: [String: () -> Void] = [:]
@@ -61,6 +76,9 @@ final class UITestControls {
         report.buttons = Self.actions.keys.sorted()
         report.keyboard = KeyboardHolder.currentField.map(Self.name(of:))
         report.fields = Dictionary(views.compactMap { view in Self.text(of: view).map { (Self.name(of: view), $0) } }, uniquingKeysWith: { $1 })
+        report.scenes = Dictionary(
+            (Self.playground?.scenes ?? []).filter(\.isShown).map { ($0.name, $0.state.json) }, uniquingKeysWith: { $1 }
+        )
         guard let state = try? JSONEncoder().encode(report) else { return }
         let ask = address.appending(queryItems: [URLQueryItem(name: "state", value: String(decoding: state, as: UTF8.self))])
         isAsking = true
@@ -84,6 +102,10 @@ final class UITestControls {
                 let tap = UITestZoomKeys.indicatorTaps[window]
                 tap?()
                 report.found = tap != nil
+            }
+            if let drag = step.drag {
+                let scene = Self.playground?.scenes.first { $0.name == drag.scene }
+                report.found = await scene?.uiTestDrag(drag.thing, by: SIMD3(drag.by), seconds: drag.seconds) ?? false
             }
             report.done = step.number
         }

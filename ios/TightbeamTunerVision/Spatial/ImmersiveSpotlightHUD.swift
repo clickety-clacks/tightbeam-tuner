@@ -255,7 +255,7 @@ struct ImmersiveSpotlightHUD: View {
             .init(title: "Exit Immersive", systemImage: "arrow.down.right.and.arrow.up.left", action: onExitImmersive),
             .init(title: "Settings…", systemImage: "gearshape", action: onOpenSettings),
             .init(title: "Tile Row", systemImage: "rectangle.split.3x1", action: onTileRow),
-        ])
+        ] + model.playground.menuItems)
     }
 
     private var searchField: some View {

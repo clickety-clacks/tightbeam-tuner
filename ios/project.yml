@@ -88,6 +88,8 @@ targets:
       - path: TightbeamTuner/ReleaseNotes
         type: folder
         buildPhase: resources
+    dependencies:
+      - package: Lines3D
     info:
       path: TightbeamTunerVision/Info.plist
       properties:
@@ -141,6 +143,9 @@ targets:
         TARGETED_DEVICE_FAMILY: '7'
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: TightbeamTunerVision
+packages:
+  Lines3D:
+    path: Packages/Lines3D
 schemes:
   TightbeamTuner:
     build:
