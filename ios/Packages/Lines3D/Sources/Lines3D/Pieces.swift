@@ -10,6 +10,8 @@ struct Run {
 enum Tuning {
     /// How far the straight pieces may stray from the true curve, in meters.
     static let flatness: Float = 0.00002
+    /// Short canvases keep the depth close to the stroke even when viewed end-on.
+    static let maxPieceLength: Float = 0.01
     /// How far glow reaches from the center line, in half thicknesses.
     static let glowReach: Float = 5
     /// Extra canvas around the line for its antialiased edge, in radians of view.
@@ -59,7 +61,22 @@ extension LineCurve {
             var closed = run.closed
             if closed, points.count > 1, points.first == points.last { points.removeLast() }
             if points.count < 3 { closed = false }
-            return points.count >= 2 ? Run(points: points, closed: closed) : nil
+            guard points.count >= 2 else { return nil }
+            var subdivided: [SIMD3<Float>] = []
+            let count = points.count
+            for i in 0..<(closed ? count : count - 1) {
+                let start = points[i]
+                let delta = points[(i + 1) % count] - start
+                let steps = (simd_length(delta) / Tuning.maxPieceLength).rounded(.up)
+                subdivided.append(start)
+                if let steps = Int(exactly: steps), steps > 1 {
+                    for j in 1..<steps {
+                        subdivided.append(start + delta * (Float(j) / Float(steps)))
+                    }
+                }
+            }
+            if !closed { subdivided.append(points[count - 1]) }
+            return Run(points: subdivided, closed: closed)
         }
     }
 
@@ -88,7 +105,7 @@ extension LineCurve {
         let a = (c.c1 - c.p0) * 3 - chord
         let b = (c.c2 - c.p1) * 3 + chord
         let limit = 4 * Tuning.flatness
-        if depth >= 16 || max(simd_length_squared(a), simd_length_squared(b)) <= limit * limit {
+        guard depth < 16, max(simd_length_squared(a), simd_length_squared(b)) > limit * limit else {
             points.append(c.p1)
             return
         }

@@ -87,14 +87,13 @@ final class ShaderGraph {
     }
 
     /// Ends the surface stage with an unlit color and coverage.
-    func setUnlitSurface(color: Value, opacity: Value, opacityThreshold: Float = 0, premultiplied: Bool) {
+    func setUnlitSurface(color: Value, opacity: Value, opacityThreshold: Float = 0) {
         count += 1
         let name = "surface\(count)"
         var lines = [
             "        def Shader \"\(name)\"", "        {",
             "            uniform token info:id = \"ND_realitykit_unlit_surfaceshader\"",
             "            bool inputs:applyPostProcessToneMap = 0",
-            "            bool inputs:hasPremultipliedAlpha = \(premultiplied ? 1 : 0)",
             assign("color", color, as: .color3), assign("opacity", opacity),
         ]
         if opacityThreshold > 0 { lines.append("            float inputs:opacityThreshold = \(opacityThreshold)") }
@@ -104,16 +103,14 @@ final class ShaderGraph {
     }
 
     /// Ends the vertex stage. `values` are passed on to the surface stage as `uv2`...`uv7`.
-    func setGeometryModifier(offset: Value, uv0: Value? = nil, uv1: Value? = nil, values: [Value?]) {
+    func setGeometryModifier(offset: Value, values: [Value]) {
         count += 1
         let name = "vertex\(count)"
         var lines = ["        def Shader \"\(name)\"", "        {",
                      "            uniform token info:id = \"ND_realitykit_geometrymodifier_2_0_vertexshader\"",
                      assign("modelPositionOffset", offset)]
-        if let uv0 { lines.append(assign("uv0", uv0)) }
-        if let uv1 { lines.append(assign("uv1", uv1)) }
         for (i, value) in values.enumerated() {
-            if let value { lines.append(assign("uv\(i + 2)", value)) }
+            lines.append(assign("uv\(i + 2)", value))
         }
         lines.append("            token outputs:out")
         lines.append("        }")
@@ -164,9 +161,6 @@ final class ShaderGraph {
     func vertexWorldToModel() -> Value {
         node("ND_realitykit_geometry_modifier_world_to_model", .matrix44, output: "worldToModel")
     }
-    func surfaceModelToWorld() -> Value {
-        node("ND_realitykit_surface_model_to_world", .matrix44, output: "modelToWorld")
-    }
 }
 
 typealias SG = ShaderGraph.Value
@@ -174,7 +168,6 @@ typealias SG = ShaderGraph.Value
 extension ShaderGraph.Value {
     init(_ x: Float) { self = .constant("\(x)", .float) }
     init(_ v: SIMD3<Float>) { self = .constant("(\(v.x), \(v.y), \(v.z))", .vector3) }
-    init(_ v: SIMD4<Float>) { self = .constant("(\(v.x), \(v.y), \(v.z), \(v.w))", .vector4) }
 
     var x: SG { parts()[0] }
     var y: SG { parts()[1] }
@@ -230,7 +223,6 @@ func cross(_ a: SG, _ b: SG) -> SG { graph(a, b).node("ND_crossproduct_vector3",
 func length(_ a: SG) -> SG { a.g.node("ND_magnitude_\(a.kind.rawValue)", .float, [("in", a)]) }
 func sqrt(_ a: SG) -> SG { a.g.node("ND_sqrt_float", .float, [("in", a)]) }
 func abs(_ a: SG) -> SG { a.g.node("ND_absval_\(a.kind.rawValue)", a.kind, [("in", a)]) }
-func floor(_ a: SG) -> SG { a.g.node("ND_floor_\(a.kind.rawValue)", a.kind, [("in", a)]) }
 func min(_ a: SG, _ b: SG) -> SG { binary("min", a, b) }
 func max(_ a: SG, _ b: SG) -> SG { binary("max", a, b) }
 func min(_ a: SG, _ b: Float) -> SG { min(a, SG(b)) }
@@ -239,9 +231,7 @@ func clamp(_ a: SG, _ low: SG, _ high: SG) -> SG {
     a.g.node("ND_clamp_float", .float, [("in", a), ("low", low), ("high", high)])
 }
 func saturate(_ a: SG) -> SG { clamp(a, SG(0), SG(1)) }
-func smoothstep(_ low: SG, _ high: SG, _ a: SG) -> SG {
-    a.g.node("ND_smoothstep_float", .float, [("in", a), ("low", low), ("high", high)])
-}
+
 /// `a > b ? yes : no`
 func select(_ a: SG, greaterThan b: SG, _ yes: SG, _ no: SG) -> SG {
     let g = a.graph ?? b.graph ?? yes.graph ?? no.g
@@ -254,9 +244,7 @@ func select(_ a: SG, atLeast b: SG, _ yes: SG, _ no: SG) -> SG {
     let kind = yes.kind
     return g.node("ND_ifgreatereq_\(kind.rawValue)", kind, [("value1", a), ("value2", b), ("in1", yes), ("in2", no)])
 }
-func vec2(_ x: SG, _ y: SG) -> SG {
-    (x.graph ?? y.g).node("ND_combine2_vector2", .vector2, [("in1", x), ("in2", y)])
-}
+
 func vec3(_ x: SG, _ y: SG, _ z: SG) -> SG {
     (x.graph ?? y.graph ?? z.g).node("ND_combine3_vector3", .vector3, [("in1", x), ("in2", y), ("in3", z)])
 }

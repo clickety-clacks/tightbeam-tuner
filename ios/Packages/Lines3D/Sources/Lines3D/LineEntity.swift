@@ -81,13 +81,13 @@ public final class LineEntity: Entity {
             ("lineAngleRadius", .float(radius.angle)),
             ("lineSoftness", .float(min(max(style.softness, 0), 1))),
             ("lineOpacity", .float(opacity)),
-            ("lineGlow", .float(max(style.glow, 0))),
         ]
         do {
             for (name, value) in parameters {
                 try materials.core.setParameter(name: name, value: value)
                 try materials.edge.setParameter(name: name, value: value)
             }
+            try materials.edge.setParameter(name: "lineGlow", value: .float(max(style.glow, 0)))
             self.materials = materials
             core.components.set(ModelComponent(mesh: mesh, materials: [materials.core]))
             edge.components.set(ModelComponent(mesh: mesh, materials: [materials.edge]))
