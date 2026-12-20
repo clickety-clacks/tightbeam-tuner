@@ -1224,6 +1224,8 @@ final class VisionLayoutModelTests: XCTestCase {
             let head = self.head(SIMD3(random(-1...1), random(1.1...1.7), random(-1...1)), yaw: random(-3...3))
             controller.turntableOrigin = SIMD3(random(-1...1), 0, random(-1...1))
             let eye = self.eye(controller, head)
+            // These saved positions were arranged around the new center.
+            controller.layoutEye = eye
             for id in ids {
                 let rise: Float = switch id {
                 case "high": 1

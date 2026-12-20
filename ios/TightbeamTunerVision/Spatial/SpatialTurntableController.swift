@@ -187,7 +187,8 @@ final class SpatialTurntableController {
     /// the user (`RowCircle`).
     var overlaps: [WindowPair: Float] = [:]
     /// The windows put somewhere since the last frame, by hand or as a visit begins.
-    var putDown: Set<String> = []
+    enum Placement: Equatable { case released, resolved }
+    var putDown: [String: Placement] = [:]
     /// How far the turntable is pulled in past where nothing can come nearer, as a share of the distance
     /// (its natural logarithm): it gives a little, and springs back once the fists let go.
     private(set) var pullGive: Float = 0
@@ -424,7 +425,7 @@ final class SpatialTurntableController {
         drawn = drawn.filter { openSet.contains($0.key) }
         temporaryPlaces = temporaryPlaces.filter { openSet.contains($0.key) }
         overlaps = overlaps.filter { openSet.contains($0.key.first) && openSet.contains($0.key.second) }
-        putDown.formIntersection(openSet)
+        putDown = putDown.filter { openSet.contains($0.key) }
         peekMemory = peekMemory.filter { openSet.contains($0.key) }
         peekScenes = peekScenes.filter { openSet.contains($0.key) }
 
@@ -454,14 +455,14 @@ final class SpatialTurntableController {
         handHold = nil
         hold = nil
         setOpenWindows(agentIDs: agentIDs, headTransform: headTransform, duringVisit: false)
-        putDown = Set(agentIDs)
+        putDown = Dictionary(uniqueKeysWithValues: agentIDs.map { ($0, .released) })
     }
 
     /// How big the window is drawn, in points: what it covers depends on it.
     func setSize(_ size: CGSize, for agentID: String) {
         guard let index = index(of: agentID), windows[index].size != size else { return }
         windows[index].size = size
-        if windows[index].activity == .resting { putDown.insert(agentID) }
+        if windows[index].activity == .resting { putDown[agentID] = putDown[agentID] ?? .released }
     }
 
     /// Returns the window state for an agent ID if currently open.
@@ -490,7 +491,7 @@ final class SpatialTurntableController {
         // Put here: drawn here at once, keeping any pop-in under way.
         drawn[agentID, default: DrawnWindow(windows[index])].snapPose(to: windows[index])
         temporaryPlaces[agentID] = nil
-        if windows[index].activity == .resting { putDown.insert(agentID) }
+        if windows[index].activity == .resting { putDown[agentID] = putDown[agentID] ?? .released }
     }
 
     /// Puts a window back exactly where it was, as a carry that was cancelled leaves it.
@@ -542,7 +543,7 @@ final class SpatialTurntableController {
         for index in windows.indices where windows[index].activity.isHeldByHand {
             let agentID = windows[index].agentID
             takeOpenSpace(agentID)
-            putDown.insert(agentID)
+            putDown[agentID] = putDown[agentID] ?? .released
             windows[index].activity = .resting
         }
         handHold = nil
@@ -641,7 +642,7 @@ final class SpatialTurntableController {
                 break
             case .placing:
                 takeOpenSpace(agentID)
-                putDown.insert(agentID)
+                putDown[agentID] = putDown[agentID] ?? .released
                 windows[index].activity = .resting
                 carryOutcomes.append(.placed(agentID: agentID))
             case .returning:
@@ -770,8 +771,10 @@ final class SpatialTurntableController {
         return center + offset * scale
     }
 
-    nonisolated static func turned(_ point: SIMD3<Float>, by angle: Float, about pivot: SIMD3<Float>) -> SIMD3<Float> {
-        pivot + simd_quatf(angle: angle, axis: SIMD3(0, 1, 0)).act(point - pivot)
+    nonisolated static func turned(
+        _ point: SIMD3<Float>, by angle: Float, about pivot: SIMD3<Float>, axis: SIMD3<Float> = SIMD3(0, 1, 0)
+    ) -> SIMD3<Float> {
+        pivot + simd_quatf(angle: angle, axis: axis).act(point - pivot)
     }
 
     // MARK: - Row Level

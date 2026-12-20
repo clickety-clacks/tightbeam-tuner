@@ -208,8 +208,15 @@ final class VisionPullInTests: XCTestCase {
             XCTAssertEqual(drawn(controller, "a"), home(controller, "a"))
         }
         func over() -> Float {
-            let half = SpatialTurntableController.defaultWindowSize.width / 2 / 1360
-            func reach(_ id: String) -> Float { atan(Float(half) / away(controller, id)) }
+            func reach(_ id: String) -> Float {
+                let window = controller.drawnWindow(controller.window(for: id)!)
+                var quad = SpatialTurntableController.quad(of: window)
+                quad.halfWidth *= controller.drawnScale(id)
+                quad.halfHeight *= controller.drawnScale(id)
+                return quad.corners.map { abs(SpatialTurntableController.shortestAngleDelta(
+                    from: azimuth(quad.center), to: azimuth($0)
+                )) }.max()!
+            }
             return reach("a") + reach("b") - abs(azimuth(drawn(controller, "a")) - azimuth(drawn(controller, "b")))
         }
         let before = over()
