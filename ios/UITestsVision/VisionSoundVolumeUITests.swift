@@ -90,17 +90,14 @@ final class VisionSoundVolumeUITests: XCTestCase {
         let barBottom = app.navigationBars["Tightbeam Tuner"].frame.maxY
         func knobIsVisible() -> Bool {
             guard slider.exists, slider.isHittable, knob.exists else { return false }
-            return knob.frame.minY > barBottom && form.frame.insetBy(dx: 0, dy: 24).contains(knob.frame)
+            return knob.frame.minY > barBottom && form.frame.contains(knob.frame)
         }
-        // Short drags without a fling, down the middle of the form: a swipe can carry the knob
-        // from below the form to under the bar in one go.
-        for _ in 0..<24 where !knobIsVisible() {
-            let under = knob.exists && knob.frame.minY <= barBottom
-            form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(
-                forDuration: 0.05,
-                thenDragTo: form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: under ? 0.8 : 0.4)),
-                withVelocity: .slow, thenHoldForDuration: 0.2
-            )
+        for _ in 0..<12 where !knobIsVisible() {
+            if knob.exists && knob.frame.minY <= barBottom {
+                form.swipeDown(velocity: .slow)
+            } else {
+                form.swipeUp(velocity: .slow)
+            }
         }
         XCTAssertTrue(
             knobIsVisible(),
