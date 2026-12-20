@@ -65,6 +65,8 @@ final class ImmersiveCurve {
     /// Called every frame once the head has been found.
     func step(deltaTime: Float, head: simd_float4x4) {
         if !isPlaced {
+            // Tracking can briefly report the world origin before it supplies the viewer's pose.
+            guard head != matrix_identity_float4x4 else { return }
             isPlaced = true
             root.transform = Self.place(head: head)
         }
