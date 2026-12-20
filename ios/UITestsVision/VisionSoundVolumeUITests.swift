@@ -53,7 +53,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
             let slider = try safeAreaSlider(title)
             drag(slider, to: 0.9)
             let high = try XCTUnwrap(slider.value as? String)
-            drag(slider, to: 0.15 + 0.15 * CGFloat(index))
+            drag(slider, to: [0.15, 0.30, 0.25][index])
             let low = try XCTUnwrap(slider.value as? String)
             XCTAssertNotEqual(high, low, "\(title) did not move")
             left[title] = low
@@ -72,10 +72,15 @@ final class VisionSoundVolumeUITests: XCTestCase {
         let slider = app.sliders["safeArea.\(title.lowercased())"]
         let form = try XCTUnwrap(app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
             .allElementsBoundByIndex.last)
-        for _ in 0..<12 where !(slider.exists && slider.isHittable) {
+        func knobIsVisible() -> Bool {
+            guard slider.exists, slider.isHittable else { return false }
+            let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
+            return knob.exists && form.frame.insetBy(dx: 0, dy: 24).contains(knob.frame)
+        }
+        for _ in 0..<12 where !knobIsVisible() {
             form.swipeUp(velocity: .slow)
         }
-        XCTAssertTrue(slider.exists && slider.isHittable, "No visible slider for \(title). \(form.debugDescription)")
+        XCTAssertTrue(knobIsVisible(), "No visible slider knob for \(title). \(form.debugDescription)")
         return slider
     }
 
