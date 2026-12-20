@@ -10,8 +10,8 @@
     },
     {
       "symbol": "clock.arrow.circlepath",
-      "title": "Every release is listed again",
-      "detail": "Settings > Release Notes skipped every release after build 85. They are all back.",
+      "title": "Later releases are listed again",
+      "detail": "Settings > Release Notes skipped every release after build 85. Those that changed something on this device are back.",
       "platforms": ["iphone", "ipad"]
     },
     {
@@ -29,7 +29,7 @@
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Open Settings > Release Notes and scroll down: every build from 86 on should be there except 103, which never shipped, and nothing should be only about Vision Pro. The What's New list you saw after updating should follow the same rule.",
+      "detail": "Open Settings > Release Notes and scroll down: builds after 85 should be there if they changed something on this device, and nothing should be only about Vision Pro. The What's New list you saw after updating should follow the same rule.",
       "platforms": ["iphone", "ipad"]
     },
     {

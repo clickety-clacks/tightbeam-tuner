@@ -131,6 +131,7 @@
 		D406A42D5CB97D456F5279C2 /* VisionArmPanelRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5350E142479B8CF41D9E7FF2 /* VisionArmPanelRenderTests.swift */; };
 		D430044FA8185A335666DB76 /* ListItemMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89481F2151ABF45F120B2DA6 /* ListItemMotion.swift */; };
 		D7101A34F01D2C221B69AD93 /* FlameWhoosh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 429425443AC06600FC9D69E8 /* FlameWhoosh.swift */; };
+		D824249C4C172152106DF837 /* FilterKeyboardUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DEAABBA72FAB6F19CAC178A /* FilterKeyboardUITests.swift */; };
 		DAC125331267F11FE0DF31CE /* UITestChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F8C9A284C202A3A34D858E7 /* UITestChat.swift */; };
 		DCFA8E844BB5EB4B567CFF45 /* VisionFlameRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D9C527E3D2255E179026053 /* VisionFlameRenderTests.swift */; };
 		E081323FFE59F11BD5222421 /* KeyboardHolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93ECB62ED891632CF0C2FEB0 /* KeyboardHolder.swift */; };
@@ -267,6 +268,7 @@
 		88689FFEE10C435A25EC1D8C /* PanelWebPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelWebPages.swift; sourceTree = "<group>"; };
 		89481F2151ABF45F120B2DA6 /* ListItemMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListItemMotion.swift; sourceTree = "<group>"; };
 		8A782C194995AFF29F07F97F /* VisionSearchResultsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionSearchResultsTests.swift; sourceTree = "<group>"; };
+		8DEAABBA72FAB6F19CAC178A /* FilterKeyboardUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilterKeyboardUITests.swift; sourceTree = "<group>"; };
 		8EC43C4DA02F78D1A16CC77C /* UITestGatherArm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestGatherArm.swift; sourceTree = "<group>"; };
 		909EB351688A3D3786B9D8B5 /* VisionGatherDragUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionGatherDragUITests.swift; sourceTree = "<group>"; };
 		93ECB62ED891632CF0C2FEB0 /* KeyboardHolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardHolder.swift; sourceTree = "<group>"; };
@@ -543,6 +545,7 @@
 			isa = PBXGroup;
 			children = (
 				3824BC949999392959A7B65D /* ComposerReturnKeyUITests.swift */,
+				8DEAABBA72FAB6F19CAC178A /* FilterKeyboardUITests.swift */,
 			);
 			path = UITests;
 			sourceTree = "<group>";
@@ -768,6 +771,7 @@
 			files = (
 				2E95B1C72DAAE4C299269530 /* ComposerReturnKeyUITests.swift in Sources */,
 				EFFF45EF9F1DD4B8E7BCC2BB /* ConnectingUITests.swift in Sources */,
+				D824249C4C172152106DF837 /* FilterKeyboardUITests.swift in Sources */,
 				5EAC149CCE02942E55CC9A38 /* ReleaseNotesUITests.swift in Sources */,
 				DAC125331267F11FE0DF31CE /* UITestChat.swift in Sources */,
 			);

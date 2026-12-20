@@ -407,15 +407,6 @@ struct AgentSidebar: View {
         .onChange(of: store.error) { _, error in
             if error == nil { showingRosterError = false }
         }
-#if os(iOS)
-        .background {
-            GeometryReader { geometry in
-                SidebarKeyboardOcclusionReader { keyboardBottomOverlap = $0 }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .accessibilityHidden(true)
-            }
-        }
-#endif
         // Let filtered rows scroll above a docked iPad keyboard. Compact devices keep their
         // existing spacing, and oversized accessibility rows keep their existing behavior.
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -426,6 +417,18 @@ struct AgentSidebar: View {
                     .allowsHitTesting(false)
             }
         }
+#if os(iOS)
+        // Behind the list and its clearance together. Were it behind the list alone, the clearance
+        // would take it off the keyboard, so there would be none, so it would be on it again, and
+        // Tuner would stop there, laying out the list for ever.
+        .background {
+            GeometryReader { geometry in
+                SidebarKeyboardOcclusionReader { keyboardBottomOverlap = $0 }
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .accessibilityHidden(true)
+            }
+        }
+#endif
         .refreshable {
             // End the system refresh indicator while the heading shows fetch progress.
             _ = Task { await store.refresh() }
