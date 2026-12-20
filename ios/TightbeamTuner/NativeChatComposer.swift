@@ -23,6 +23,7 @@ struct NativeChatComposer: View {
     let onFocusChange: (Bool) -> Void
     var onUserInteraction: (() -> Void)? = nil
     @State private var focused = false
+    @State private var field = ComposerPasteInput.Field()
     @State private var showingStatus = false
     @State private var showingLibrary = false
     @State private var showingFiles = false
@@ -216,6 +217,7 @@ struct NativeChatComposer: View {
                         ComposerPasteInput(
                             text: $draft,
                             focused: $focused,
+                            field: field,
                             onPaste: acquirePaste,
                             onUserInteraction: onUserInteraction,
                             onReturn: send
@@ -655,6 +657,8 @@ struct NativeChatComposer: View {
     }
 
     private func send() {
+        // An inline suggestion showing in the field is part of the draft until it is dropped.
+        field.input?.dropSuggestion()
         guard canSend else { return }
         onUserInteraction?()
         let text = draft
@@ -1022,10 +1026,16 @@ struct ComposerPasteDraft {
 struct ComposerPasteInput: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
+    let field: Field
     let onPaste: ([ComposerPasteItem], @escaping (String) -> Bool) -> Void
     var onUserInteraction: (() -> Void)? = nil
     /// Return on a hardware keyboard with no modifier, as in Chat's own composer.
     var onReturn: (() -> Void)? = nil
+
+    /// Gives Send the text view, to drop an inline suggestion from it.
+    @MainActor final class Field {
+        fileprivate(set) weak var input: Input?
+    }
 
     func makeUIView(context: Context) -> Input {
         let view = Input()
@@ -1043,6 +1053,7 @@ struct ComposerPasteInput: UIViewRepresentable {
 
     func updateUIView(_ view: Input, context: Context) {
         context.coordinator.parent = self
+        field.input = view
         view.onPaste = onPaste
         view.onReturn = onReturn
         if view.text != text {
@@ -1093,10 +1104,23 @@ struct ComposerPasteInput: UIViewRepresentable {
         var onPaste: (([ComposerPasteItem], @escaping (String) -> Bool) -> Void)?
         var onReturn: (() -> Void)?
         private var handledPresses = Set<UIPress>()
+        private var marksSuggestion = false
+
+        // UIKit shows an inline suggestion as marked text, as it does text being composed with an
+        // input method. A suggestion has the caret at its start and no underline; composed text is
+        // underlined wherever its caret is.
+        override func setAttributedMarkedText(_ markedText: NSAttributedString?, selectedRange: NSRange) {
+            marksSuggestion = markedText.map {
+                $0.length > 0 && selectedRange == NSRange(location: 0, length: 0)
+                    && $0.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil
+            } ?? false
+            super.setAttributedMarkedText(markedText, selectedRange: selectedRange)
+        }
 
         // Hardware keys arrive here; the on-screen keyboard's Return still types a newline.
         // Return sends, Shift+Return and Control+Return start a new line, and Return while
-        // composing with an input method, or with Option or Command, stays with UIKit.
+        // composing with an input method, or with Option or Command, stays with UIKit. An inline
+        // suggestion is dropped first, so only what was typed is sent or kept.
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
             let handled = presses.filter(handleReturn)
             handledPresses.formUnion(handled)
@@ -1122,17 +1146,23 @@ struct ComposerPasteInput: UIViewRepresentable {
         }
 
         private func handleReturn(_ press: UIPress) -> Bool {
-            guard let key = press.key, key.keyCode == .keyboardReturnOrEnter, markedTextRange == nil else { return false }
+            guard let key = press.key, key.keyCode == .keyboardReturnOrEnter,
+                  markedTextRange == nil || marksSuggestion else { return false }
             switch key.modifierFlags.intersection([.shift, .control, .alternate, .command]) {
             case []:
                 guard let onReturn else { return false }
                 onReturn()
             case .shift, .control:
+                dropSuggestion()
                 insertText("\n")
             default:
                 return false
             }
             return true
+        }
+
+        func dropSuggestion() {
+            if marksSuggestion, let suggestion = markedTextRange { replace(suggestion, withText: "") }
         }
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {

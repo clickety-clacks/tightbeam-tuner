@@ -62,7 +62,7 @@ ENTRY_HEADER = re.compile(
 )
 ITEM_FIELDS = re.compile(
     rf"\s*symbol:\s*({STRING})\s*,\s*title:\s*({STRING})\s*,\s*"
-    rf"detail:\s*({STRING})\s*",
+    rf"detail:\s*({STRING})\s*(?:,\s*platforms:\s*\[([\s.,a-z]+)\]\s*)?",
     re.DOTALL,
 )
 
@@ -158,7 +158,10 @@ def _parse_item(item_source: str) -> NoteItem:
     detail = _decode_string(match.group(3)).strip()
     if not title or not detail:
         raise ReleaseNoteError("release-note titles and details must not be empty")
-    return NoteItem(title=title, detail=detail)
+    if match.group(4) is None:
+        return NoteItem(title=title, detail=detail)
+    platforms = tuple(re.findall(r"\.(\w+)", match.group(4)))
+    return NoteItem(title=title, detail=detail, platforms=platforms)
 
 
 def _parse_entry(entry_source: str) -> Note:

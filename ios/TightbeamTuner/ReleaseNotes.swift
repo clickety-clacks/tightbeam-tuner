@@ -207,7 +207,8 @@ enum ReleaseNotes {
         ]),
         ReleaseNote(version: "1.0", build: 45, date: "November 2, 2026", items: [
             .init(symbol: "line.3.horizontal.decrease.circle", title: "Keep filtered iPad results above the keyboard",
-                  detail: "At standard text size on iPad, the last filtered result stays visible above the keyboard, clear of Filter agents, and tappable."),
+                  detail: "At standard text size on iPad, the last filtered result stays visible above the keyboard, clear of Filter agents, and tappable.",
+                  platforms: [.ipad]),
         ]),
         ReleaseNote(version: "1.0", build: 44, date: "November 1, 2026", items: [
             .init(symbol: "sidebar.left", title: "The agent list stays where you left it",
@@ -279,7 +280,8 @@ enum ReleaseNotes {
             .init(symbol: "keyboard", title: "The conversation moves with the keyboard",
                   detail: "When the keyboard opens or closes, the newest message slides along with it and the message field, instead of jumping first and leaving an empty gap."),
             .init(symbol: "rectangle.split.2x1", title: "Message field lines up with Filter",
-                  detail: "On a large iPhone in landscape, with the agent list beside the chat, the message field sits level with the Filter agents field."),
+                  detail: "On a large iPhone in landscape, with the agent list beside the chat, the message field sits level with the Filter agents field.",
+                  platforms: [.iphone]),
         ]),
         ReleaseNote(version: "1.0", build: 28, date: "October 26, 2026", items: [
             .init(symbol: "circle.fill", title: "The dot shows the connection",
@@ -367,25 +369,39 @@ enum ReleaseNotes {
 
     private static let lastSeenKey = "releaseNotesLastSeenBuild"
 
-    /// The notes for the device Tuner runs on: every build's own file up to the installed build,
-    /// then the history above.
+    /// What each release changed on the device Tuner runs on: every build's own file up to the
+    /// installed build, then the history above.
     @MainActor static var all: [ReleaseNote] {
         notes(including: bundled.filter { $0.build <= currentBuild }, for: .current)
     }
 
+    /// Leaves out the items that ask nothing of the person, then the builds that changed nothing on
+    /// the platform, where at most What to Test is left.
     static func notes(including bundled: [ReleaseNote], for platform: ReleaseNote.Platform) -> [ReleaseNote] {
-        (bundled + history)
+        var showsCompatibility = true
+        return (bundled + history)
             .filter { platform != .vision || $0.build >= 95 } // The first build with a Vision Pro app.
-            .map { $0.items(for: platform) }
             .sorted { $0.build > $1.build }
+            .map { note in
+                note.items(for: platform).filteringItems { item in
+                    if item.isCompatibility {
+                        // Only the newest one: it covers what earlier builds asked for.
+                        guard item.needsAction == true, showsCompatibility else { return false }
+                        showsCompatibility = false
+                        return true
+                    }
+                    return !item.isNoBreakingChanges
+                }
+            }
+            .filter { !$0.items.allSatisfy(\.isWhatToTest) }
     }
 
     static func compatibilityStatement(in note: ReleaseNote?) -> String? {
-        note?.items.first(where: { $0.title.caseInsensitiveCompare("Compatibility") == .orderedSame })?.detail
+        note?.items.first(where: \.isCompatibility)?.detail
     }
 
     @MainActor static var currentCompatibilityStatement: String? {
-        compatibilityStatement(in: all.first { $0.build == currentBuild })
+        compatibilityStatement(in: bundled.first { $0.build == currentBuild }?.items(for: .current))
     }
 
     /// The ReleaseNotes folder: one file per build, added by the release that ships it.
@@ -465,7 +481,18 @@ struct ReleaseNote: Identifiable, Decodable {
         let detail: String
         /// The platforms this item is for. Without any, it is for everyone.
         var platforms: [Platform]?
+        /// On a Compatibility item: the person has to do something, such as update Chat. Without it,
+        /// the app leaves the item out of What's New and Release Notes.
+        var needsAction: Bool?
         var id: String { title }
+
+        var isCompatibility: Bool { isTitled("Compatibility") }
+        var isWhatToTest: Bool { isTitled("What to Test") }
+        var isNoBreakingChanges: Bool {
+            isTitled("Breaking changes") && ["none", "none."].contains(detail.lowercased())
+        }
+
+        private func isTitled(_ name: String) -> Bool { title.caseInsensitiveCompare(name) == .orderedSame }
     }
 
     let version: String
@@ -476,9 +503,11 @@ struct ReleaseNote: Identifiable, Decodable {
     var label: String { "\(version) (\(build))" }
 
     func items(for platform: Platform) -> ReleaseNote {
-        ReleaseNote(version: version, build: build, date: date, items: items.filter {
-            $0.platforms?.contains(platform) ?? true
-        })
+        filteringItems { $0.platforms?.contains(platform) ?? true }
+    }
+
+    func filteringItems(_ isIncluded: (Item) -> Bool) -> ReleaseNote {
+        ReleaseNote(version: version, build: build, date: date, items: items.filter(isIncluded))
     }
 }
 
@@ -569,7 +598,7 @@ struct ReleaseNotesView: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(ReleaseNotes.all) { note in
-                    // Each note has its own stack: titles such as Compatibility repeat from note to
+                    // Each note has its own stack: titles such as What to Test repeat from note to
                     // note, and one lazy stack leaves the repeats blank.
                     VStack(alignment: .leading, spacing: 0) {
                         Text("\(note.label) · \(note.date)")
