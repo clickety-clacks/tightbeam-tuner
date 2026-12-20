@@ -1094,9 +1094,13 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertEqual(after.map(\.agentID), before.map(\.agentID))
         let oldTarget = try XCTUnwrap(before.first)
         let newTarget = try XCTUnwrap(after.first)
-        let flameRect = try XCTUnwrap(AngularRect(panel: flamePanel, headTransform: head))
-        XCTAssertGreaterThan(indicatorRect(oldTarget).overlapArea(with: flameRect), 0)
-        XCTAssertEqual(indicatorRect(newTarget).overlapArea(with: flameRect), 0, accuracy: 1e-6)
+        let flameQuad = WindowQuad(flamePanel, inHead: head)
+        func coveredArea(_ target: PeripheralIndicatorTarget) -> Float {
+            let flag = PeripheralIndicatorLayout.quad(at: target.angles, distance: target.distance)
+            return WindowOcclusion.hiddenArea(of: flag, by: flameQuad, from: .zero)
+        }
+        XCTAssertGreaterThan(coveredArea(oldTarget), 0)
+        XCTAssertEqual(coveredArea(newTarget), 0, accuracy: 1e-6)
         XCTAssertEqual(newTarget.opacity, oldTarget.opacity)
     }
 
