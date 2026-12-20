@@ -156,22 +156,37 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
     }
 
     func testDepthStrengthIsRemembered() {
-        launch()
-        openSettingsOutside()
-        tab("Window Scaling").tap()
-        let depth = app.sliders["immersiveEdgeScaling.depth"]
-        scrollTo(depth, named: "Depth")
-        depth.adjust(toNormalizedSliderPosition: 0.8)
+        func openDepthSlider() -> XCUIElement {
+            launch()
+            openSettingsOutside()
+            tab("Window Scaling").tap()
+            let slider = app.sliders["immersiveEdgeScaling.depth"]
+            let form = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+                .allElementsBoundByIndex.last
+            for _ in 0..<12 where !(slider.exists && slider.isHittable) {
+                form?.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(slider.exists && slider.isHittable)
+            return slider
+        }
+
+        func drag(_ slider: XCUIElement, to position: CGFloat) {
+            let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
+            knob.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: position, dy: 0.5)))
+        }
+
+        let depth = openDepthSlider()
+        let initial = depth.value as? String
+        drag(depth, to: 0.8)
         let strength = depth.value as? String
         XCTAssertNotNil(strength)
+        XCTAssertNotEqual(strength, initial)
         XCTAssertNotEqual(strength, "0%")
 
-        launch()
-        openSettingsOutside()
-        tab("Window Scaling").tap()
-        scrollTo(depth, named: "Depth")
-        XCTAssertEqual(depth.value as? String, strength)
-        depth.adjust(toNormalizedSliderPosition: 0)
+        let reopenedDepth = openDepthSlider()
+        XCTAssertEqual(reopenedDepth.value as? String, strength)
+        drag(reopenedDepth, to: 0)
     }
 
     func testEveryTabInImmersive() throws {
