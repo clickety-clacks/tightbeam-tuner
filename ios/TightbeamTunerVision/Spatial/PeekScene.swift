@@ -20,11 +20,11 @@ struct PeekScene: Sendable {
     var eye: SIMD3<Float>
     var places: [String: Place]
     /// Windows held by hand, which never move for another.
-    var held: [WindowQuad]
+    var held: [WindowFootprint]
     /// Resting windows before this one in order, where they are drawn.
-    var before: [WindowQuad]
+    var before: [WindowFootprint]
     /// Resting windows after it, in their own places.
-    var after: [WindowQuad]
+    var after: [WindowFootprint]
     /// The window itself, in its own place.
     var window: SpatialChatWindow
 
@@ -38,31 +38,34 @@ struct PeekScene: Sendable {
         }
     }
 
-    /// The window's panel, drawn at `peek`.
-    func quad(at peek: WindowPeek) -> WindowQuad {
-        SpatialTurntableController.quad(
+    /// The window's footprint, drawn at `peek`.
+    func footprint(at peek: WindowPeek) -> WindowFootprint {
+        SpatialTurntableController.footprint(
             of: SpatialTurntableController.aside(window, peek.way, by: peek.angle, around: eye)
         )
     }
 
     /// Whether the window can stay at `peek`: nothing held is covered, and no window is all but
     /// hidden, itself included, that it can do something about.
-    func allowsStaying(at peek: WindowPeek) -> Bool { allows(quad(at: peek), isMoving: false) }
+    func allowsStaying(at peek: WindowPeek) -> Bool { allows(footprint(at: peek), isMoving: false) }
 
     /// Whether the window can move to `peek`: the same with a whole strip of every window in sight,
     /// and well clear of what is held.
-    func allowsMoving(to peek: WindowPeek) -> Bool { allows(quad(at: peek), isMoving: true) }
+    func allowsMoving(to peek: WindowPeek) -> Bool { allows(footprint(at: peek), isMoving: true) }
 
-    private func allows(_ quad: WindowQuad, isMoving: Bool) -> Bool {
+    private func allows(_ footprint: WindowFootprint, isMoving: Bool) -> Bool {
         let least: Float = isMoving ? 1 : 0.5
-        guard !held.contains(where: { coversHeld(quad, $0, isMoving: isMoving) }) else { return false }
+        let quads = footprint.quads
+        guard !held.contains(where: { held in
+            held.quads.contains { target in quads.contains { coversHeld($0, target, isMoving: isMoving) } }
+        }) else { return false }
         let others = held + before
-        guard strips(quad, past: others) >= least else { return false }
+        guard strips(footprint.panel, past: others.flatMap(\.quads)) >= least else { return false }
 
-        /// Whether `quad` takes `window` out of sight, that can be seen past `others` and `without`.
+        /// Whether this footprint takes another window's body out of sight.
         func hides(_ window: WindowQuad, past others: [WindowQuad], without: [WindowQuad] = []) -> Bool {
-            guard WindowOcclusion.covers(quad, window, from: eye) else { return false }
-            let left = strips(window, past: others + [quad])
+            guard quads.contains(where: { WindowOcclusion.covers($0, window, from: eye) }) else { return false }
+            let left = strips(window, past: others + quads)
             guard left < least else { return false }
             let seen = strips(window, past: others + without)
             return (left < 0.5 && seen >= 0.5) || (isMoving && seen >= 1)
@@ -70,11 +73,11 @@ struct PeekScene: Sendable {
         for index in before.indices {
             var rest = others
             let window = rest.remove(at: held.count + index)
-            if hides(window, past: rest) { return false }
+            if hides(window.panel, past: rest.flatMap(\.quads)) { return false }
         }
         // One after this in order still makes its own move if this window's own place hides it.
-        let home = SpatialTurntableController.quad(of: window)
-        return !after.contains { hides($0, past: others, without: [home]) }
+        let home = SpatialTurntableController.footprint(of: window)
+        return !after.contains { hides($0.panel, past: others.flatMap(\.quads), without: home.quads) }
     }
 
     /// Whether `quad` covers any of `window`, which is held; when moving, or comes within half a

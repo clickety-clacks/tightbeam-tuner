@@ -24,15 +24,13 @@ struct WindowQuad: Equatable, Sendable {
         self.halfHeight = halfHeight
     }
 
-    /// A panel at `position` turned by `orientation`, `size` points across, as it is drawn, with
-    /// `leadingReach` points more off its leading edge.
-    init(position: SIMD3<Float>, orientation: simd_quatf, size: CGSize, leadingReach: CGFloat = 0) {
-        let right = orientation.act(SIMD3(1, 0, 0))
+    /// A panel at `position` turned by `orientation`, `size` points across.
+    init(position: SIMD3<Float>, orientation: simd_quatf, size: CGSize) {
         self.init(
-            center: position - right * Float(leadingReach) / WindowOcclusion.pointsPerMeter / 2,
-            right: right,
+            center: position,
+            right: orientation.act(SIMD3(1, 0, 0)),
             up: orientation.act(SIMD3(0, 1, 0)),
-            halfWidth: Float(size.width + leadingReach) / WindowOcclusion.pointsPerMeter / 2,
+            halfWidth: Float(size.width) / WindowOcclusion.pointsPerMeter / 2,
             halfHeight: Float(size.height) / WindowOcclusion.pointsPerMeter / 2
         )
     }
@@ -60,6 +58,28 @@ struct WindowQuad: Equatable, Sendable {
         grown.halfWidth += margin
         grown.halfHeight += margin
         return grown
+    }
+}
+
+/// The body of a window and its separate Settings tab strip, if present.
+struct WindowFootprint: Sendable {
+    var panel: WindowQuad
+    var tabs: WindowQuad?
+
+    var quads: [WindowQuad] { tabs.map { [panel, $0] } ?? [panel] }
+
+    init(window: SpatialChatWindow, orientation: simd_quatf, scale: Float = 1) {
+        let size = CGSize(width: window.size.width * CGFloat(scale), height: window.size.height * CGFloat(scale))
+        panel = WindowQuad(position: window.localPosition, orientation: orientation, size: size)
+        if window.hasSettingsTabs {
+            let bounds = VisionSettingsTabStrip.spatialBounds(windowWidth: window.size.width)
+            let center = (bounds.lower + bounds.upper) * (scale / 2)
+            let half = (bounds.upper - bounds.lower) * (scale / 2)
+            tabs = WindowQuad(
+                center: panel.center + orientation.act(SIMD3(center, ChatWindowControlLayout.frontOffset * scale)),
+                right: panel.right, up: panel.up, halfWidth: half.x, halfHeight: half.y
+            )
+        }
     }
 }
 

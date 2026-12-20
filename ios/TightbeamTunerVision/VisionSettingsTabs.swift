@@ -49,18 +49,25 @@ struct VisionSettingsTabStrip: View {
     @Namespace private var look
 
     /// The strip, while only its icons show.
-    static let width: CGFloat = iconSize + padding * 2
+    nonisolated static let width: CGFloat = iconSize + padding * 2
     /// The strip, while the names show too.
     static let openWidth: CGFloat = 196
     /// Between the strip and the window.
-    static let gap: CGFloat = 16
-    static let height: CGFloat = {
+    nonisolated static let gap: CGFloat = 16
+    nonisolated static let height: CGFloat = {
         let count = CGFloat(VisionSettingsTab.allCases.count)
         return count * iconSize + (count - 1) * spacing + padding * 2
     }()
-    private static let iconSize: CGFloat = 44
-    private static let spacing: CGFloat = 12
-    private static let padding: CGFloat = 12
+    private nonisolated static let iconSize: CGFloat = 44
+    private nonisolated static let spacing: CGFloat = 12
+    private nonisolated static let padding: CGFloat = 12
+    /// The visible strip in the Settings window's local coordinates, in meters.
+    nonisolated static func spatialBounds(windowWidth: CGFloat) -> (lower: SIMD2<Float>, upper: SIMD2<Float>) {
+        let right = -Float(windowWidth / 2 + gap) / WindowOcclusion.pointsPerMeter
+        let halfHeight = Float(height / 2) / WindowOcclusion.pointsPerMeter
+        return (SIMD2(right - Float(width) / WindowOcclusion.pointsPerMeter, -halfHeight), SIMD2(right, halfHeight))
+    }
+
     /// How long a look lasts before the names show, as with the system's tab bar, and how long they
     /// stay after it.
     private static let openDelay = 0.25

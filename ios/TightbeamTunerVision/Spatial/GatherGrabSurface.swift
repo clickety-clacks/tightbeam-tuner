@@ -22,7 +22,7 @@ final class GatherGrabSurface {
 
     private let window = Entity()
     private let badge = Entity()
-    private var coveredWindow: (size: SIMD2<Float>, title: (lower: SIMD2<Float>, upper: SIMD2<Float>), leadingReach: Float)?
+    private var coveredWindow: (size: SIMD2<Float>, title: (lower: SIMD2<Float>, upper: SIMD2<Float>), hasSettingsTabs: Bool)?
     private var coveredBadge: SIMD2<Float>?
 
     init(agentID: String, container: Entity) {
@@ -37,16 +37,14 @@ final class GatherGrabSurface {
 
     static func isSurface(_ entity: Entity) -> Bool { entity.name.hasPrefix(namePrefix) }
 
-    /// Covers a window of `size` meters, its `title`, which floats `titleFront` in front of it, what
-    /// stands beside it as far in front, up to `leadingReach` off its leading edge, and,
-    /// when it is shown, its name badge during a gather, and uncovers them after it. While the
-    /// window `isDragged`, nothing changes.
+    /// Covers the window, its title, its tab strip if present, and its visible name badge during a
+    /// gather. While the window `isDragged`, nothing changes.
     func update(
         isGathering: Bool,
         isDragged: Bool,
         size: SIMD2<Float>,
         title: (lower: SIMD2<Float>, upper: SIMD2<Float>),
-        leadingReach: Float,
+        hasSettingsTabs: Bool,
         titleFront: Float,
         badge shownBadge: (entity: Entity, size: SIMD2<Float>)?
     ) {
@@ -55,18 +53,20 @@ final class GatherGrabSurface {
         badge.isEnabled = isGathering && shownBadge != nil
         guard isGathering else { return }
 
-        if coveredWindow.map({ $0.size != size || $0.title != title || $0.leadingReach != leadingReach }) ?? true {
+        if coveredWindow.map({ $0.size != size || $0.title != title || $0.hasSettingsTabs != hasSettingsTabs }) ?? true {
             var shapes = [
                 Self.box(-size / 2, size / 2, front: Self.front),
                 Self.box(title.lower, title.upper, front: titleFront + Self.front),
             ]
-            if leadingReach > 0 {
-                shapes.append(Self.box(
-                    SIMD2(-size.x / 2 - leadingReach, -size.y / 2), SIMD2(-size.x / 2, size.y / 2), front: titleFront + Self.front
-                ))
+            if hasSettingsTabs {
+                let bounds = VisionSettingsTabStrip.spatialBounds(
+                    windowWidth: CGFloat(size.x * WindowOcclusion.pointsPerMeter)
+                )
+                shapes.append(Self.box(bounds.lower, bounds.upper, front: Self.front)
+                    .offsetBy(translation: SIMD3(0, 0, ChatWindowControlLayout.frontOffset)))
             }
             window.components.set(CollisionComponent(shapes: shapes))
-            coveredWindow = (size, title, leadingReach)
+            coveredWindow = (size, title, hasSettingsTabs)
         }
         if let shownBadge {
             if coveredBadge != shownBadge.size {
