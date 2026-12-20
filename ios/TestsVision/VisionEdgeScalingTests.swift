@@ -80,6 +80,18 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertEqual(scale(place(50, distance: 4), head()), scale(place(50), head()), accuracy: 1e-5, "Distance changes it")
     }
 
+    func testFarOffAxisWindowsKeepTheirMinorAxisFalloff() {
+        let scaling = EdgeScaling()
+        func scale(_ right: Float, _ up: Float) -> Float {
+            scaling.scale(ofWindowAt: place(right, up), from: eye, head: head())
+        }
+        for tilt: Float in [-10, 10] {
+            XCTAssertEqual(scale(120, tilt), 0.6, accuracy: 1e-4)
+            XCTAssertEqual(scale(tilt, -50), 0.75, accuracy: 1e-4)
+        }
+        XCTAssertLessThan(scale(120, 16), 0.6)
+    }
+
     func testAmountAndCurve() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defaults.removePersistentDomain(forName: #function)
