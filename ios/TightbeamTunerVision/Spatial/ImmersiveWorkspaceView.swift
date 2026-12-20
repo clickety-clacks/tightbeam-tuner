@@ -460,7 +460,7 @@ struct ImmersiveWorkspaceView: View {
         finishCarries()
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
-        rig.curve.step(deltaTime: deltaTime, head: trackingCoordinator.headTransform, opacity: rig.gatherLook.sceneOpacity)
+        rig.curve.step(deltaTime: deltaTime, head: trackingCoordinator.headTransform)
 
         let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }

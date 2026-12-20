@@ -71,6 +71,17 @@ final class VisionCurveUITests: ImmersiveControlsTestCase {
         waitForCurve("a tangent fewer") { $0.tangents.count == count }
         try expectConforming()
 
+        // The settings the sliders change reach the curve while it is in sight.
+        for (index, (key, values)) in [
+            ("thickness", [0.001, 0.02, 0.005]), ("glow", [0, 1, 0.4]), ("softness", [0, 1, 0.2]),
+        ].enumerated() {
+            for value in values {
+                curve.set("immersiveCurve.\(key)", to: value)
+                waitForCurve("\(key) \(value)") { abs($0.style[index] - Float(value)) < 0.0001 }
+                sleep(1) // For captures.
+            }
+        }
+
         try press("Menu")
         try press("Hide Curve")
         waitForCurve("the curve to hide") { !$0.isShown }
@@ -87,8 +98,28 @@ final class VisionCurveUITests: ImmersiveControlsTestCase {
         XCTAssertEqual(try report().tangents, kept, "The shape was not kept")
     }
 
-    private func enterImmersive() throws {
+    /// Moves the real sliders in Settings, outside the Immersive Space, where a test can reach them.
+    func testTheSlidersInSettingsChangeTheCurve() throws {
         app.launch()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 60))
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["Sound"].waitForExistence(timeout: 10))
+        for (name, position) in [("Thickness", 1.0), ("Glow", 0.0), ("Softness", 1.0)] {
+            let slider = app.sliders[name]
+            for _ in 0..<8 where !(slider.exists && slider.isHittable) { app.swipeUp() }
+            slider.adjust(toNormalizedSliderPosition: position)
+        }
+        app.buttons["Cancel"].tap()
+        try enterImmersive(launching: false)
+        let style = try report().style
+        XCTAssertGreaterThan(style[0], 0.015)
+        XCTAssertLessThan(style[1], 0.2)
+        XCTAssertGreaterThan(style[2], 0.8)
+    }
+
+    private func enterImmersive(launching: Bool = true) throws {
+        if launching { app.launch() }
         let agent = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
         XCTAssertTrue(agent.waitForExistence(timeout: 60))
         agent.tap()
@@ -164,6 +195,7 @@ private final class CurveHands: @unchecked Sendable {
         var isShown: Bool
         var tangents: [[Float]]
         var spans: [[Float]]
+        var style: [Float]
         var held: Int
     }
 

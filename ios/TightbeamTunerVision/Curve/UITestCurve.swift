@@ -31,6 +31,8 @@ final class UITestCurve {
         /// Each tangent's two points, and each span's four, as drawn.
         var tangents: [[Float]]
         var spans: [[Float]]
+        /// The curve's thickness in meters, its glow and its softness, as drawn.
+        var style: [Float]
         /// How many hands hold a handle.
         var held: Int
     }
@@ -74,6 +76,7 @@ final class UITestCurve {
             isShown: curve.root.isEnabled,
             tangents: curve.tangents.map { array($0.tangent.a, $0.tangent.b) },
             spans: curve.spans.map { array($0.p0, $0.c1, $0.c2, $0.p1) },
+            style: [curve.thickness, curve.style.glow, curve.style.softness],
             held: landed.count
         )
         guard let state = try? JSONEncoder().encode(report) else { return }
@@ -96,6 +99,12 @@ final class UITestCurve {
             .filter { $0.entity.components.has(InputTargetComponent.self) }
             .min { $0.distance < $1.distance }
         return hit?.entity === handle ? hit?.position : nil
+    }
+}
+
+private extension ImmersiveCurve {
+    var thickness: Float {
+        if case .meters(let width) = style.thickness { width } else { 0 }
     }
 }
 #endif

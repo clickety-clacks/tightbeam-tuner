@@ -31,6 +31,8 @@ final class ImmersiveCurve {
     /// Whether a hand holds one of the handles.
     var isHeld: Bool { !drags.isEmpty }
 
+    var style: LineStyle { line.style }
+
     /// The line as drawn.
     var spans: [CubicBezier] {
         if case .bezier(let spans) = line.curve { spans } else { [] }
@@ -60,8 +62,8 @@ final class ImmersiveCurve {
         tangents = []
     }
 
-    /// Called every frame once the head has been found. `opacity` is how far the scene has faded.
-    func step(deltaTime: Float, head: simd_float4x4, opacity: Float) {
+    /// Called every frame once the head has been found.
+    func step(deltaTime: Float, head: simd_float4x4) {
         if !isPlaced {
             isPlaced = true
             root.transform = Self.place(head: head)
@@ -72,11 +74,6 @@ final class ImmersiveCurve {
             if !isShown { endAllDrags() }
         }
         if line.style != CurveSettings.style { line.style = CurveSettings.style }
-        if opacity < 1 {
-            root.components.set(OpacityComponent(opacity: opacity))
-        } else if root.components.has(OpacityComponent.self) {
-            root.components.remove(OpacityComponent.self)
-        }
         #if DEBUG
         uiTest.step(deltaTime: deltaTime, curve: self, head: head)
         #endif
