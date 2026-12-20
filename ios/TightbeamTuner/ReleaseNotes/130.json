@@ -1,0 +1,32 @@
+{
+  "version": "1.0",
+  "build": 130,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "paperplane",
+      "title": "Return waits without changing your draft",
+      "detail": "Pressing Return while your last message was still sending could double letters, as in “Thank yoyo”. Tuner now leaves the draft alone until it can send."
+    },
+    {
+      "symbol": "arrow.uturn.backward",
+      "title": "Undo no longer brings back a suggestion",
+      "detail": "Command-Z after Shift-Return could restore a gray suggestion you never accepted, and Return then sent it. Undo now removes only the new line."
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Send a message, then type an unfinished phrase such as “how are yo” and press Return before the first one finishes. Press Return again once it has sent."
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only the chat composer."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

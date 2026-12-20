@@ -657,6 +657,7 @@ struct NativeChatComposer: View {
     }
 
     private func send() {
+        guard canSend else { return }
         // An inline suggestion showing in the field is part of the draft until it is dropped.
         field.input?.dropSuggestion()
         guard canSend else { return }
@@ -1162,7 +1163,12 @@ struct ComposerPasteInput: UIViewRepresentable {
         }
 
         func dropSuggestion() {
-            if marksSuggestion, let suggestion = markedTextRange { replace(suggestion, withText: "") }
+            guard marksSuggestion, let suggestion = markedTextRange else { return }
+            // Dismissing a prediction is not a user edit. Undo should only remove the newline.
+            let undo = undoManager
+            undo?.disableUndoRegistration()
+            defer { undo?.enableUndoRegistration() }
+            replace(suggestion, withText: "")
         }
 
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
