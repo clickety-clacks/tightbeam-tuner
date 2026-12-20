@@ -50,7 +50,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
         try openSettings()
         var left: [String: String] = [:]
         for (index, title) in ["Top", "Bottom", "Sides"].enumerated() {
-            let slider = try slider(title)
+            let slider = try safeAreaSlider(title)
             drag(slider, to: 0.9)
             let high = try XCTUnwrap(slider.value as? String)
             drag(slider, to: 0.15 + 0.15 * CGFloat(index))
@@ -64,8 +64,22 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
         try openSettings()
         for title in ["Top", "Bottom", "Sides"] {
-            XCTAssertEqual(try slider(title).value as? String, left[title], "\(title) was not remembered")
+            XCTAssertEqual(try safeAreaSlider(title).value as? String, left[title], "\(title) was not remembered")
         }
+    }
+
+    private func safeAreaSlider(_ title: String) throws -> XCUIElement {
+        let slider = app.sliders["safeArea.\(title.lowercased())"]
+        let form = try XCTUnwrap(app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+            .allElementsBoundByIndex.last)
+        for _ in 0..<20 where !(slider.exists && slider.isHittable) {
+            // Move less than a screen so a single row cannot skip over the visible form.
+            form.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.72))
+                .press(forDuration: 0.05, thenDragTo: form.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.35)),
+                       withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(slider.exists && slider.isHittable, "No visible slider for \(title)")
+        return slider
     }
 
     private func openSettings() throws {

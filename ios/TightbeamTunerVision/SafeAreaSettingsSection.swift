@@ -40,6 +40,7 @@ private struct SafeAreaSlider: View {
                 Text("Edge").font(.caption).fixedSize()
             }
             .accessibilityValue(Text(degrees))
+            .accessibilityIdentifier(edge.defaultsKey)
         }
     }
 }

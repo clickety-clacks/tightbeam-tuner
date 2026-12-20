@@ -42,7 +42,7 @@ final class VisionLayoutUITests: XCTestCase {
             /// The middle of the agent bar's field.
             var bar: [Double]
             /// Each indicator in sight: its center, where its point grows from, the point's tip, and the
-            /// lower left and upper right corners of its body.
+            /// lower left and upper right corners of its body, followed by its layout angles in degrees.
             var indicators: [String: [Double]]
         }
 
@@ -599,7 +599,7 @@ final class VisionLayoutUITests: XCTestCase {
             try checkIndicators(name, count: 9, areInPlace: false)
             let place = try XCTUnwrap(places.all.last), limits = area.isEmpty ? [18, 18, 30] : area
             for (key, shown) in place.indicators {
-                let center = angles(of: Array(shown[0..<3]), in: place) * 180 / .pi
+                let center = SIMD2(shown[15], shown[16])
                 let past = [center.y - limits[0], -center.y - limits[1], abs(center.x) - limits[2]].max()!
                 // Nine do not all fit round the smallest, so there one may stand a line farther out.
                 XCTAssertLessThan(past, area == [8, 8, 15] ? 4.2 : 0.2, "\(name): \(key) is outside it")
