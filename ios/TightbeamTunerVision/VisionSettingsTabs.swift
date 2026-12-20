@@ -33,8 +33,8 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
 }
 
 /// Settings' tabs: a strip of icons beside its leading edge that widens over it to show their names
-/// while it is looked at, like the system's tab bar. The system draws none in the Immersive Space, and
-/// puts the one of a sheet beside the window behind it, where it reads as that window's.
+/// while it is looked at, like the system's tab bar. It sits inside the leading edge of the sheet
+/// in shared space and just outside the Settings window in Immersive.
 ///
 /// The view is as wide as the strip gets. Only the icons can be looked at and pinched, so the names'
 /// room, clear until then, leaves the settings under it to be used.
@@ -73,7 +73,7 @@ struct VisionSettingsTabStrip: View {
             ForEach(VisionSettingsTab.allCases) { tab in button(tab) }
         }
         .padding(Self.padding)
-        .frame(width: Self.openWidth, height: Self.height)
+        .frame(width: Self.openWidth, height: Self.height, alignment: .leading)
         .glassBackgroundEffect(in: .rect(cornerRadius: Self.width / 2, style: .continuous))
         .hoverEffect(in: HoverEffectGroup(look)) { effect, isActive, _ in
             effect.animation(Self.animation(isActive)) {
@@ -119,6 +119,7 @@ struct VisionSettingsTabStrip: View {
                     }
                 }
             }
+            .frame(width: Self.iconSize, alignment: .leading)
             .contentShape([.interaction, .hoverEffect], LeadingArea(width: Self.iconSize))
         }
         .buttonStyle(StillButtonStyle())

@@ -5,7 +5,7 @@ struct SettingsView: View {
     @Binding var showing: Bool
 #if os(visionOS)
     /// Whether the window Settings is in draws its tabs, as in the Immersive Space. Anywhere else they
-    /// are an ornament beside it.
+    /// sit along the leading edge of the sheet.
     var windowDrawsTabs = false
     @AppStorage(VisionSettingsTab.defaultsKey) private var tab = VisionSettingsTab.general
 #endif
@@ -19,17 +19,16 @@ struct SettingsView: View {
 
 #if os(visionOS)
     var body: some View {
-        ZStack {
+        HStack(spacing: VisionSettingsTabStrip.gap) {
+            if !windowDrawsTabs {
+                VisionSettingsTabStrip()
+                    .frame(width: VisionSettingsTabStrip.width, alignment: .leading)
+                    .padding(.leading, VisionSettingsTabStrip.gap)
+                    .zIndex(1)
+            }
             // Each tab opens at its top, with nothing left pushed from another.
             page(tab.title) { sections(of: tab) }
                 .id(tab)
-        }
-        .ornament(
-            visibility: windowDrawsTabs ? .hidden : .visible, attachmentAnchor: .parent(.leading), contentAlignment: .trailing
-        ) {
-            // The names open over Settings, past the edge the icons stand off.
-            VisionSettingsTabStrip()
-                .frame(width: VisionSettingsTabStrip.width + VisionSettingsTabStrip.gap, alignment: .leading)
         }
         .onAppear {
             startDraft()

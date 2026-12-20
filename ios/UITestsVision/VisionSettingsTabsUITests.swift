@@ -2,7 +2,7 @@ import XCTest
 import simd
 
 /// Settings' tabs on Vision Pro: every tab opens and holds its settings, outside the Immersive Space,
-/// where the strip of tabs stands beside the Settings sheet, and in it, and Settings opens on the tab
+/// where the strip of tabs sits along the leading edge of the Settings sheet, and in it, and Settings opens on the tab
 /// last used. In Immersive the strip stays just off the window's leading edge as the
 /// window pops in, turns, is pushed away and is resized, and other windows keep clear of it.
 ///
@@ -97,10 +97,10 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
     func testEveryTabOutsideImmersive() throws {
         launch()
         openSettingsOutside()
-        // Beside Settings' edge, one under the other, and not over the settings.
+        // Inside the leading edge of Settings, one under the other and clear of the form.
         let cancel = app.buttons["Cancel"].frame, icons = Self.tabs.map { tab($0.name).frame }
         print("The tabs are at \(icons) and Cancel at \(cancel)")
-        for icon in icons { XCTAssertLessThan(icon.minX, cancel.minX - 30, "A tab is not off Settings' edge") }
+        for icon in icons { XCTAssertLessThan(icon.maxX, cancel.minX, "A tab overlaps the Settings form") }
         for (upper, lower) in zip(icons, icons.dropFirst()) { XCTAssertLessThan(upper.maxY, lower.minY + 1, "The tabs are not one under the other") }
         for (name, holds) in Self.tabs {
             tab(name).tap()
