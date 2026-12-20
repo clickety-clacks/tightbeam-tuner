@@ -81,13 +81,19 @@ final class VisionSoundVolumeUITests: XCTestCase {
         let slider = app.sliders["safeArea.\(title.lowercased())"]
         let form = try XCTUnwrap(app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
             .allElementsBoundByIndex.last)
+        let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
+        // The title bar lies over the top of the form; a knob under it cannot be dragged.
+        let barBottom = app.navigationBars["Tightbeam Tuner"].frame.maxY
         func knobIsVisible() -> Bool {
-            guard slider.exists, slider.isHittable else { return false }
-            let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
-            return knob.exists && form.frame.insetBy(dx: 0, dy: 24).contains(knob.frame)
+            guard slider.exists, slider.isHittable, knob.exists else { return false }
+            return knob.frame.minY > barBottom && form.frame.insetBy(dx: 0, dy: 24).contains(knob.frame)
         }
         for _ in 0..<12 where !knobIsVisible() {
-            form.swipeUp(velocity: .slow)
+            if knob.exists, knob.frame.minY <= barBottom {
+                form.swipeDown(velocity: .slow)
+            } else {
+                form.swipeUp(velocity: .slow)
+            }
         }
         XCTAssertTrue(knobIsVisible(), "No visible slider knob for \(title). \(form.debugDescription)")
         return slider
