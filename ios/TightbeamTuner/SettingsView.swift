@@ -279,9 +279,9 @@ private enum VisionSettingsExport {
                 lines = ImmersiveEdgeSetting.allCases.map { setting in
                     let unit = switch setting {
                     case .sidewaysAmount, .upDownAmount: " (fraction of size)"
-                    case .sidewaysCurve, .upDownCurve: " (0–1)"
                     case .depth: " (fraction of distance)"
                     case .deadZone: "°"
+                    default: "" // Response curves are unitless coefficients on 0–1.
                     }
                     return "\(setting.title): \(setting.value(in: defaults))\(unit)"
                 }
