@@ -25,6 +25,7 @@ struct ImmersiveSpotlightHUD: View {
 
     @State private var query = ""
     @State private var isMenuShown = false
+    @AppStorage(CurveSettings.shownKey) private var isCurveShown = true
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
 
@@ -255,7 +256,8 @@ struct ImmersiveSpotlightHUD: View {
             .init(title: "Exit Immersive", systemImage: "arrow.down.right.and.arrow.up.left", action: onExitImmersive),
             .init(title: "Settings…", systemImage: "gearshape", action: onOpenSettings),
             .init(title: "Tile Row", systemImage: "rectangle.split.3x1", action: onTileRow),
-        ])
+            .init(title: isCurveShown ? "Hide Curve" : "Show Curve", systemImage: "scribble.variable") { isCurveShown.toggle() },
+        ] + model.playground.menuItems)
     }
 
     private var searchField: some View {
@@ -336,7 +338,7 @@ struct ImmersiveListBorder: View {
 }
 
 /// A small round button drawn as a white outline, to match the search field.
-private struct HUDIconButton: View {
+struct HUDIconButton: View {
     let systemImage: String
     let label: String
     let action: () -> Void

@@ -8,7 +8,11 @@ struct ImmersiveHUDMenu: View {
         let title: String
         let systemImage: String
         let action: () -> Void
-        var id: String { title }
+        /// Adds a button at the end of the row that takes the item away for good.
+        var onRemove: (() -> Void)?
+        /// Set where two items can have one title.
+        var key: String?
+        var id: String { key ?? title }
     }
 
     @Binding var isShown: Bool
@@ -45,26 +49,42 @@ struct ImmersiveHUDMenu: View {
     private var card: some View {
         VStack(spacing: 0) {
             ForEach(items) { item in
-                Button {
-                    isShown = false
-                    item.action()
-                } label: {
-                    Label(item.title, systemImage: item.systemImage)
-                        .font(.system(size: Self.textSize, weight: .medium))
-                        .padding(.horizontal, 12)
-                        .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
-                        .contentShape(.rect(cornerRadius: Self.cornerRadius - Self.padding, style: .continuous))
-                        .hoverEffect(.highlight)
-                }
-                .buttonStyle(.plain)
-                .pressedInUITests(as: item.title) {
-                    isShown = false
-                    item.action()
+                HStack(spacing: 0) {
+                    Button {
+                        isShown = false
+                        item.action()
+                    } label: {
+                        Label(item.title, systemImage: item.systemImage)
+                            .font(.system(size: Self.textSize, weight: .medium))
+                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+                            .contentShape(.rect(cornerRadius: Self.cornerRadius - Self.padding, style: .continuous))
+                            .hoverEffect(.highlight)
+                    }
+                    .buttonStyle(.plain)
+                    .pressedInUITests(as: item.title) {
+                        isShown = false
+                        item.action()
+                    }
+                    if let onRemove = item.onRemove { removeButton(item.title, onRemove) }
                 }
             }
         }
         .padding(Self.padding)
         .frame(width: Self.width)
         .glassBackgroundEffect(in: .rect(cornerRadius: Self.cornerRadius, style: .continuous))
+    }
+
+    private func removeButton(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "trash")
+                .font(.system(size: Self.textSize - 2, weight: .medium))
+                .frame(width: Self.rowHeight, height: Self.rowHeight)
+                .contentShape(.rect(cornerRadius: Self.cornerRadius - Self.padding, style: .continuous))
+                .hoverEffect(.highlight)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Remove \(title)")
+        .pressedInUITests(as: "Remove \(title)", action)
     }
 }

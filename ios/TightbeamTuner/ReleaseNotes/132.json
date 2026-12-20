@@ -1,0 +1,35 @@
+{
+  "version": "1.0",
+  "build": 132,
+  "date": "December 20, 2026",
+  "items": [
+    {
+      "symbol": "point.topleft.down.to.point.bottomright.curvepath",
+      "title": "Shape a curve in Immersive",
+      "detail": "Pinch a tangent endpoint to reshape the curve, or pinch its midpoint to move the whole tangent. The curve remembers its shape and can be hidden from the Immersive menu.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "cube",
+      "title": "Open Playground scenes from chat",
+      "detail": "Open a supported scene link in Immersive and move its handles. Scenes can draw lines, labels, icons, and text along curves, and remember changes made by hand.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "On Vision Pro, enter Immersive and move a curve handle. Try adding and removing a tangent, hiding and showing the curve, and changing thickness, glow, and softness in Settings. Reopen Tuner to check that the shape and lines return. Open a Playground scene link from chat, move a handle, and check that your changes survive reopening Tuner.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "The Tightbeam 0.1.18 and Chat v0.1.159 compatibility baseline is the same as build 131. This build adds the Immersive curve and Playground on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

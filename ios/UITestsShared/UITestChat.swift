@@ -39,7 +39,7 @@ enum UITestChat {
             "-releaseNotesLastSeenBuild", "1000000",
             // Each test starts with empty message fields.
             "-composerDrafts", plistData([String: String]()),
-        ] + (reopening ? [] : ["-openEnvironment.v1", ""])
+        ] + (reopening ? [] : ["-openEnvironment.v1", "", "-playgroundScenes.v2", ""])
     }
 
     /// What a Chat server answers Tuner: how it is set up, and its agents, named as in `seededDefaults`.

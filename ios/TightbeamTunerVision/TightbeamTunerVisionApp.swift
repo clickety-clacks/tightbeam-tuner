@@ -66,6 +66,12 @@ private struct VisionMainSceneView: View {
                 VisionMainWindow(model: model, onEnterImmersive: { enterImmersive() }, onSheetClosed: windowAppeared)
             }
         }
+        .onOpenURL { url in
+            if model.playground.open(url), !model.isImmersiveActive {
+                model.startIfNeeded()
+                enterImmersive()
+            }
+        }
         .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { windowAppeared() }
@@ -184,8 +190,15 @@ private struct VisionImmersiveSceneView: View {
 
     var body: some View {
         ImmersiveWorkspaceView(model: model, onExitImmersive: { Task { await exitImmersive() } })
-            .onAppear { visit = model.immersiveVisit }
-            .onDisappear(perform: returnToWindow)
+            .onAppear {
+                visit = model.immersiveVisit
+                model.playground.setActive(true)
+            }
+            .onOpenURL { model.playground.open($0) }
+            .onDisappear {
+                model.playground.setActive(false)
+                returnToWindow()
+            }
             // Settings can be open here too, where the window outside is not there to see it change.
             .onChange(of: model.store.connection) { old, new in model.connectionChanged(from: old, to: new) }
     }
