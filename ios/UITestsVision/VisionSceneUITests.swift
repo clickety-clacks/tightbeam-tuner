@@ -16,13 +16,13 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             linkTo("tuner://scene?url=" + url.absoluteString, text: name)
         }
 
-        func linkTo(_ href: String, text: String = "Scene command") {
+        func linkTo(_ href: String, text: String = "Scene command", follow: Bool = false) {
             lock.withLock {
                 delivery += 1
                 link = [
                     "messageId": "scene-message-\(delivery)", "index": 0,
-                    "createdAt": Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
-                    "href": href, "text": text, "delivery": delivery,
+                    "createdAt": (follow ? Date(timeIntervalSince1970: 0) : Date()).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                    "href": href, "text": text, "delivery": delivery, "follow": follow,
                 ]
             }
         }
@@ -71,6 +71,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
           anchor.textContent = link.text;
           document.body.append(anchor);
           host.onEvent({ ...seam, event: 'host-link', ...link });
+          if (link.follow) anchor.click();
           window.__TIGHTBEAM_CHAT_COMMAND__({ type: 'fixture-link' });
         }, 300);
         </script></body></html>
@@ -282,8 +283,8 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
 
         chat.linkTo("tuner://scene/close?\(encoded)")
         wait("the scene closed") { $0.scenes[name] == nil }
-        app.open(try XCTUnwrap(URL(string: "tuner://scene/show?\(encoded)")))
-        wait("the show link explicitly opened by the system") { $0.sceneRoomPoses[name] == left }
+        chat.linkTo("tuner://scene/show?\(encoded)", follow: true)
+        wait("the older show link explicitly followed in chat") { $0.sceneRoomPoses[name] == left }
         chat.linkTo("tuner://scene/hide?\(encoded)")
         wait("the scene hidden") { $0.scenes[name] == nil }
         chat.linkTo("tuner://scene/show?\(encoded)")
