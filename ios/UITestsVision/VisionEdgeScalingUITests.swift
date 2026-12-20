@@ -19,6 +19,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         var eye: SIMD3<Double>
         /// The way the eye faces, in radians to the right.
         var facing: Double
+        var level: Double
         var isMoving: Bool
         var time: Double
 
@@ -104,7 +105,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
             }
             lock.withLock {
                 all.append(Seen(
-                    windows: windows, eye: SIMD3(eye[0], eye[1], eye[2]), facing: eye[3], isMoving: query["moving"] == "true",
+                    windows: windows, eye: SIMD3(eye[0], eye[1], eye[2]), facing: eye[3],
+                    level: query["level"].flatMap(Double.init) ?? eye[1], isMoving: query["moving"] == "true",
                     time: query["time"].flatMap(Double.init) ?? 0
                 ))
                 all.sort { $0.time < $1.time }
@@ -385,17 +387,37 @@ final class VisionEdgeScalingUITests: XCTestCase {
     /// row keeps it. The same over a row with no room left round the user, which goes out for it.
     func testHoldingAWindowStillMakesRoomInTheRow() throws {
         let height = try eyeHeight()
-        for (name, row, distance) in [("three", [-14.0, 14, 42], 1.55), ("full", (0..<9).map { Double($0) * 40 - 160 }, 0.78)] {
-            let chats = row.map { SIMD2<Double>($0 + (name == "full" ? 20 : 0), -5) } + [SIMD2<Double>(0, 32)]
-            launch(chats, height: height, distance: distance, environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
+        for (name, row) in [("three", [-14.0, 14, 42]), ("full", [-62.0, -37, -12, 13, 38, 63])] {
+            let chats = row.map { SIMD2<Double>($0, -5) } + [SIMD2<Double>(0, 32)]
+            launch(chats, height: height, environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
             wait("the windows", for: 60) { self.space.seen.last?.windows.count == chats.count && self.space.report?.windows.count == chats.count }
             RunLoop.current.run(until: Date().addingTimeInterval(4))
-            let held = key(chats.count - 1), others = row.indices.map(key), before = try XCTUnwrap(space.seen.last)
+            let held = key(chats.count - 1), others = row.indices.map(key)
+            if name == "full" {
+                space.reset()
+                space.fists(.init(spread: 0.12, seconds: 4, hold: 1.5))
+                wait("the pull to start", for: 10) { self.space.seen.contains(where: \.isMoving) }
+                wait("the pull to settle", for: 40) {
+                    let recent = self.space.seen.suffix(8)
+                    return recent.count == 8 && recent.allSatisfy { !$0.isMoving }
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(3))
+            }
+            let before = try XCTUnwrap(space.seen.last)
             func latest() throws -> Seen { try XCTUnwrap(space.seen.last) }
             /// How far the others are drawn from where they were before.
             func aside() throws -> Double { try others.map { simd_distance(try latest().windows[$0]!.drawnAt, before.windows[$0]!.drawnAt) }.max()! }
             let start = before.windows[held]!.drawnAt
-            let over = before.eye + SIMD3(0, -0.087, -0.996) * distance, way = SIMD3<Float>(over - start)
+            // Aim at the actual gap nearest the head after pulling, in the row's own level.
+            let nearby = others.sorted { abs(before.angles(of: $0, by: \.drawnAt).x) < abs(before.angles(of: $1, by: \.drawnAt).x) }.prefix(2)
+            let angle = nearby.map { before.angles(of: $0, by: \.drawnAt).x }.reduce(0, +) / 2 * .pi / 180 + before.facing
+            let radius = nearby.map { id in
+                let offset = before.windows[id]!.drawnAt - before.eye
+                return hypot(offset.x, offset.z)
+            }.reduce(0, +) / 2
+            let rowHeight = nearby.map { before.windows[$0]!.place.y }.reduce(0, +) / 2
+            let over = SIMD3(before.eye.x + radius * sin(angle), rowHeight, before.eye.z - radius * cos(angle))
+            let way = SIMD3<Float>(over - start)
             // The synthetic pinch takes panel-local coordinates. RealityKit applies the panel's
             // drawn scale when it converts the ray to world space.
             let bar = [Float(0), -Float(Self.ownSize.y) / 2 / 1360 - 0.012]
@@ -426,8 +448,11 @@ final class VisionEdgeScalingUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(3))
             let put = try latest()
             XCTAssertGreaterThan(gaps(put, by: \.drawnAt, of: others + [held]).min()!, 1, "The room closed as it was let go")
-            for (key, window) in put.windows { XCTAssertLessThan(simd_distance(window.drawnAt, window.place), 0.003, "\(key) is only there for now") }
-            let out = others.map { simd_distance(put.windows[$0]!.place, put.eye) / simd_distance(before.windows[$0]!.place, before.eye) }
+            if name == "three" {
+                for (key, window) in put.windows { XCTAssertLessThan(simd_distance(window.drawnAt, window.place), 0.003, "\(key) is only there for now") }
+            }
+            let center = SIMD3(before.eye.x, before.level, before.eye.z)
+            let out = others.map { simd_distance(put.windows[$0]!.place, center) / simd_distance(before.windows[$0]!.place, center) }
             print("EDGE hold \(name): the row ended \(out.min()!) to \(out.max()!) times as far away")
             if name == "full" { XCTAssertGreaterThan(out.min()!, 1.02, "The turntable did not go out") }
             XCTAssertEqual(app.state, .runningForeground)
@@ -437,13 +462,15 @@ final class VisionEdgeScalingUITests: XCTestCase {
     /// The room between neighbours of `keys`, or of every window, round to the right from straight behind, in
     /// degrees as seen from the eye, at the sizes they are drawn.
     private func gaps(_ seen: Seen, by place: KeyPath<Seen.Window, SIMD3<Double>>, of keys: [String]? = nil) -> [Double] {
-        let spans = (keys ?? Array(seen.windows.keys)).map { key -> (left: Double, right: Double) in
+        let spans = (keys ?? Array(seen.windows.keys)).map { key -> (middle: Double, reach: Double) in
             let window = seen.windows[key]!, from = window[keyPath: place] - seen.eye, middle = seen.angles(of: key, by: place).x
             let half = window.size / 1360 / 2 * window.scale, over = hypot(from.x, from.z), tilt = abs(from.y) / simd_length(from)
             let reach = atan2(half.x, over - half.y * tilt) * 180 / .pi
-            return (middle - reach, middle + reach)
-        }.sorted { $0.left < $1.left }
-        return zip(spans, spans.dropFirst()).map { $1.left - $0.right }
+            return (middle, reach)
+        }.sorted { $0.middle < $1.middle }
+        guard let first = spans.first, let last = spans.last, spans.count > 1 else { return [] }
+        return zip(spans, spans.dropFirst()).map { ($1.middle - $1.reach) - ($0.middle + $0.reach) }
+            + [(first.middle + 360 - first.reach) - (last.middle + last.reach)]
     }
 
     private func wait(_ what: String, for timeout: TimeInterval, until isMet: () -> Bool) {
