@@ -30,7 +30,7 @@
     {
       "symbol": "rectangle.split.3x1",
       "title": "More room in Tile Row",
-      "detail": "Tile Row leaves 5° between windows, twice as much as before.",
+      "detail": "Tile Row leaves 5° between windows, twice as much as before, and closes that up only when the row would not fit otherwise.",
       "platforms": [
         "vision"
       ]
