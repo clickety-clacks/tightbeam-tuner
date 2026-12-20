@@ -105,10 +105,19 @@ final class VisionCurveUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 60))
         settings.tap()
         XCTAssertTrue(app.staticTexts["Sound"].waitForExistence(timeout: 10))
-        for (name, position) in [("Thickness", 1.0), ("Glow", 0.0), ("Softness", 1.0)] {
+        let settingsList = app.collectionViews
+            .matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+            .allElementsBoundByIndex.last
+        let adjustments: [(String, CGFloat)] = [("Thickness", 0.95), ("Glow", 0.05), ("Softness", 0.95)]
+        for (name, position) in adjustments {
             let slider = app.sliders[name]
-            for _ in 0..<8 where !(slider.exists && slider.isHittable) { app.swipeUp() }
-            slider.adjust(toNormalizedSliderPosition: position)
+            for _ in 0..<12 where !(slider.exists && slider.isHittable) {
+                settingsList?.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(slider.exists && slider.isHittable, "Could not reach the \(name) slider")
+            let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
+            knob.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: position, dy: 0.5)))
         }
         app.buttons["Cancel"].tap()
         try enterImmersive(launching: false)
