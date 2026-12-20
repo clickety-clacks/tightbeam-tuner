@@ -72,13 +72,10 @@ final class VisionSoundVolumeUITests: XCTestCase {
         let slider = app.sliders["safeArea.\(title.lowercased())"]
         let form = try XCTUnwrap(app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
             .allElementsBoundByIndex.last)
-        for _ in 0..<20 where !(slider.exists && slider.isHittable) {
-            // Move less than a screen so a single row cannot skip over the visible form.
-            form.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.72))
-                .press(forDuration: 0.05, thenDragTo: form.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.35)),
-                       withVelocity: .slow, thenHoldForDuration: 0.2)
+        for _ in 0..<12 where !(slider.exists && slider.isHittable) {
+            form.swipeUp(velocity: .slow)
         }
-        XCTAssertTrue(slider.exists && slider.isHittable, "No visible slider for \(title)")
+        XCTAssertTrue(slider.exists && slider.isHittable, "No visible slider for \(title). \(form.debugDescription)")
         return slider
     }
 
