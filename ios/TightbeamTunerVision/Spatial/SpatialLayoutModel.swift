@@ -514,6 +514,7 @@ extension SpatialTurntableController {
         makePermanent(room)
         windows[index].hasCustomPlacement = true
         setPlace(index, to: position)
+        overlaps = overlaps.filter { !$0.key.contains(agentID) }
         putDown[agentID] = .resolved
     }
 
@@ -546,7 +547,9 @@ extension SpatialTurntableController {
             }
             windows[index].hasCustomPlacement = true
             setPlace(index, to: position)
-            putDown[agentID] = .resolved
+            // The eye-facing plane can clear windows that still span the same yaw from the
+            // turntable's level. Remember their completed placement in that level's geometry.
+            if plane != nil { putDown[agentID] = .opened }
             moved.append(agentID)
         }
         rebaseGrab(moved)
@@ -565,7 +568,7 @@ extension SpatialTurntableController {
             if let room = room(for: pinned, among: resting, rows: standingRows(resting), gap: Self.tileRowGap, acrossRows: true) {
                 makePermanent(room)
             }
-            putDown[agentID] = .resolved
+            putDown[agentID] = .opened
             settlePutDown()
         }
     }
@@ -628,20 +631,23 @@ extension SpatialTurntableController {
         let placements = putDown
         putDown = [:]
         let put = Set(resting.map(\.agentID).filter { placements[$0] != nil })
-        let unresolved = put.filter { placements[$0] == .released }
         guard !put.isEmpty else { return }
-        overlaps = overlaps.filter { pair, _ in !put.contains(pair.first) && !put.contains(pair.second) }
-        let shown = spread(standingRows(resting.filter { !put.contains($0.agentID) }))
+        let unresolved = put.filter { placements[$0] == .released }
+        let countAsAuthored = put.filter { placements[$0] != .resolved }
+        overlaps = overlaps.filter { pair, _ in !countAsAuthored.contains(pair.first) && !countAsAuthored.contains(pair.second) }
+        let shown = spread(standingRows(resting.filter { !countAsAuthored.contains($0.agentID) }))
 
         let places = resting.map { shown[$0.agentID] ?? $0 }
-        for row in rows(of: resting) where !row.agentIDs.isDisjoint(with: put) {
+        for row in rows(of: resting) where !row.agentIDs.isDisjoint(with: countAsAuthored) {
             let standing = places.filter { row.agentIDs.contains($0.agentID) }
-            recordOverlaps(of: put, among: standing)
+            recordOverlaps(of: countAsAuthored, among: standing)
             guard !row.agentIDs.isDisjoint(with: unresolved) else { continue }
             let others = circle(resting.filter { row.agentIDs.contains($0.agentID) && !unresolved.contains($0.agentID) })
             let own = circle(standing.filter { unresolved.contains($0.agentID) }).windows.map { window in
                 var window = window
-                window.offset = self.own(window.offset, among: others, shown: shown)
+                if others.windows.contains(where: { overlaps[WindowPair(window.agentID, $0.agentID)] != nil }) {
+                    window.offset = self.own(window.offset, among: others, shown: shown)
+                }
                 window.isFixed = true
                 return window
             }

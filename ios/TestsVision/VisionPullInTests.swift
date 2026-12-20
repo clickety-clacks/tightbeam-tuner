@@ -267,18 +267,23 @@ final class VisionPullInTests: XCTestCase {
 
     /// Full round the user, the row keeps its distance wherever the head turns, and nothing bumps.
     func testAFullRowIsSteadyAsTheHeadTurns() {
-        let controller = workspace(six)
+        // The two-row test separately checks cross-row peeking during a pull. Here every
+        // measured panel stands in the full row, without a second row to peek around.
+        let controller = workspace(six.filter { row.contains($0.key) })
         controller.beginTwoHandGrab(headTransform: head())
         pull(controller, to: 0.2)
         controller.endTwoHandGrab()
         settle(controller)
         let distance = away(controller, "a2"), homes = controller.windows.map(\.localPosition)
         var covered: Set<String> = []
+        var distanceRange = distance...distance
         for frame in 0..<720 {
             controller.step(deltaTime: 1.0 / 90, headTransform: head(turned: Float(frame) / 2))
             covered.formUnion(covering(controller, row))
-            XCTAssertEqual(away(controller, "a2"), distance, accuracy: 1e-3)
+            let radius = away(controller, "a2")
+            distanceRange = min(distanceRange.lowerBound, radius)...max(distanceRange.upperBound, radius)
         }
+        XCTAssertEqual(distanceRange.upperBound - distanceRange.lowerBound, 0, accuracy: 1e-3)
         XCTAssertEqual(covered, [])
         XCTAssertEqual(controller.windows.map(\.localPosition), homes)
 
