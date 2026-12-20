@@ -79,13 +79,13 @@ final class ImmersiveCurve {
         #endif
     }
 
-    /// Within reach straight ahead, and low enough to be clear of the windows and the search field,
-    /// tilted up to face the user.
+    /// Beside the first chat window, a little below eye level.
     private static func place(head: simd_float4x4) -> Transform {
         let yaw = atan2(head.columns.2.x, head.columns.2.z)
-        let turn = simd_quatf(angle: yaw, axis: [0, 1, 0]) * simd_quatf(angle: -35 * .pi / 180, axis: [1, 0, 0])
+        let facing = simd_quatf(angle: yaw, axis: [0, 1, 0])
+        let tilt = simd_quatf(angle: -10 * .pi / 180, axis: [1, 0, 0])
         let eye = SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)
-        return Transform(rotation: turn, translation: eye + turn.act([0, 0, -0.58]))
+        return Transform(rotation: facing * tilt, translation: eye + facing.act([0.34, -0.15, -0.72]))
     }
 
     // MARK: - Dragging
