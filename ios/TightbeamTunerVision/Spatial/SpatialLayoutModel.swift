@@ -533,13 +533,16 @@ extension SpatialTurntableController {
             let coupled = room.roomMembers.contains(agentID)
             let turn = coupled ? Self.shortestAngleDelta(from: azimuth(was.localPosition), to: azimuth(now.localPosition)) : 0
             guard abs(turn) > 1e-4 || room.expansion != 1 else { continue }
-            let position: SIMD3<Float>
-            if room.expansion != 1, coupled {
-                position = now.localPosition
-            } else if abs(turn) > 1e-4 {
-                position = Self.turned(window.localPosition, by: -turn, about: pivot, axis: axis)
-            } else {
-                position = Self.pushed(window.localPosition, by: room.expansion, about: middle)
+            var position = Self.turned(window.localPosition, by: -turn, about: pivot, axis: axis)
+            if room.expansion != 1 {
+                if coupled {
+                    // The room's outward move is real. Carry over its angular change without
+                    // saving any displacement that was already there because of the pull.
+                    let direction = simd_normalize(position - pivot)
+                    position = pivot + direction * simd_length(now.localPosition - pivot)
+                } else {
+                    position = Self.pushed(window.localPosition, by: room.expansion, about: middle)
+                }
             }
             windows[index].hasCustomPlacement = true
             setPlace(index, to: position)
@@ -756,12 +759,20 @@ extension SpatialTurntableController {
         let resting = peekOrder.compactMap { byID[$0] }
         let homes = resting.map(Self.quad(of:))
 
+        let rowMates = rows.reduce(into: [String: [String]]()) { peers, row in
+            let ids = row.circle.windows.map(\.agentID)
+            for id in ids { peers[id] = ids.filter { $0 != id } }
+        }
+        let homeQuads = Dictionary(uniqueKeysWithValues: zip(resting.map(\.agentID), homes))
+        var placedByID: [String: WindowQuad] = [:]
+
         var placed: [WindowQuad] = []
         var found: [String: TemporaryPlace] = [:]
         for (index, window) in resting.enumerated() {
             let agentID = window.agentID
             let now = PeekScene(
-                eye: eye, places: places, held: held, before: placed, after: Array(homes[(index + 1)...]), window: window
+                eye: eye, places: places, held: held, before: placed, after: Array(homes[(index + 1)...]), window: window,
+                rowMates: (rowMates[agentID] ?? []).compactMap { placedByID[$0] ?? homeQuads[$0] }
             )
             peekScenes[agentID]?.removeAll { !$0.isAbout(now) }
             let home = WindowPeek(way: .right, angle: 0), lastPeek = last[agentID]?.peek
@@ -782,7 +793,9 @@ extension SpatialTurntableController {
                 place.peek = peek
                 place.position = Self.aside(window, peek.way, by: peek.angle, around: eye).localPosition
             }
-            placed.append(place.peek.map(now.quad(at:)) ?? homes[index])
+            let quad = place.peek.map(now.quad(at:)) ?? homes[index]
+            placed.append(quad)
+            placedByID[agentID] = quad
             found[agentID] = place
         }
         temporaryPlaces = found
@@ -829,10 +842,11 @@ extension SpatialTurntableController {
     private func smallestPeek(in now: PeekScene) -> WindowPeek? {
         let window = now.window, agentID = window.agentID
         let kept = peekMemory[agentID]
-        if let kept, now.allowsStaying(at: kept) {
+        if let kept, now.allowsStaying(at: kept), now.preservesRowClearance(at: kept) {
             guard canMove(to: kept, in: now) else { return kept }
             return WindowPeek(way: kept.way, angle: WindowOcclusion.lowestAngle(below: kept.angle) {
-                canMove(to: WindowPeek(way: kept.way, angle: $0), in: now)
+                let candidate = WindowPeek(way: kept.way, angle: $0)
+                return now.preservesRowClearance(at: candidate) && canMove(to: candidate, in: now)
             })
         }
 
@@ -862,7 +876,11 @@ extension SpatialTurntableController {
             return best
         }
         // Where there is no room for a whole strip, half of one is still in sight.
-        return smallest { canMove(to: $0, in: now) } ?? smallest(now.allowsStaying(at:))
+        return smallest { now.preservesRowClearance(at: $0) && canMove(to: $0, in: now) }
+            ?? smallest { now.preservesRowClearance(at: $0) && now.allowsMoving(to: $0) }
+            ?? smallest { canMove(to: $0, in: now) }
+            ?? smallest(now.allowsMoving(to:))
+            ?? smallest(now.allowsStaying(at:))
     }
 
     // MARK: - Rows

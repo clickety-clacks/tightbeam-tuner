@@ -27,6 +27,17 @@ struct PeekScene: Sendable {
     var after: [WindowQuad]
     /// The window itself, in its own place.
     var window: SpatialChatWindow
+    var rowMates: [WindowQuad] = []
+
+    /// A peek should preserve any clearance its standing place had within its row.
+    func preservesRowClearance(at peek: WindowPeek) -> Bool {
+        let home = SpatialTurntableController.quad(of: window)
+        let moved = quad(at: peek)
+        return rowMates.allSatisfy {
+            SpatialTurntableController.overlap(home, $0, from: eye)
+                || !SpatialTurntableController.overlap(moved, $0, from: eye)
+        }
+    }
 
     /// Whether everything is about where it is in `other`, and the same windows are held.
     func isAbout(_ other: PeekScene) -> Bool {
