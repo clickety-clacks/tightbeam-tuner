@@ -10,39 +10,44 @@ final class VisionIndicatorCarryTests: XCTestCase {
 
     // MARK: - Short and long pinches
 
-    func testShortPinchIsATap() {
-        var hold = IndicatorPinchHold()
-        hold.press(at: 10)
-        XCTAssertEqual(hold.update(at: 10.2), .none)
-        XCTAssertEqual(hold.update(at: 10.49), .none)
-        XCTAssertEqual(hold.release(at: 10.49), .tap)
-        XCTAssertEqual(hold.phase, .idle)
+    func testRepeatedShortPinchesAreTaps() {
+        for start in [10.0, 10.5, 11.0] {
+            var hold = IndicatorPinchHold(id: UUID(), since: start)
+            XCTAssertEqual(hold.update(at: start + 0.2), .none)
+            XCTAssertEqual(hold.update(at: start + 0.49), .none)
+            XCTAssertEqual(hold.release(), .tap)
+            XCTAssertEqual(hold.phase, .idle)
+        }
     }
 
     func testHeldPinchPicksTheWindowUpOnTimeEvenWithAStillHandAndPlacesItOnRelease() {
-        var hold = IndicatorPinchHold()
-        hold.press(at: 10)
-        // Further presses while held (each movement reports one) do not restart the clock.
-        hold.press(at: 10.3)
+        var hold = IndicatorPinchHold(id: UUID(), since: 10)
         XCTAssertEqual(hold.update(at: 10.5), .carryBegan)
         XCTAssertEqual(hold.update(at: 10.6), .none, "It begins once")
         XCTAssertEqual(hold.phase, .carrying)
-        XCTAssertEqual(hold.release(at: 12), .place)
+        XCTAssertEqual(hold.release(), .place)
         XCTAssertEqual(hold.phase, .idle)
     }
 
-    func testReleasingAfterTheHoldBeforeAnyFrameStillPlaces() {
-        var hold = IndicatorPinchHold()
-        hold.press(at: 10)
-        XCTAssertEqual(hold.release(at: 10.55), .place)
+    func testReleaseCannotStartACarryBeforeAFrameConfirmsTheHold() {
+        var hold = IndicatorPinchHold(id: UUID(), since: 10)
+        XCTAssertEqual(hold.update(at: 10.49), .none)
+        XCTAssertEqual(hold.release(), .tap)
+        XCTAssertEqual(hold.update(at: 10.55), .none)
     }
 
-    func testCancelledPinchPutsACarriedWindowBackAndIgnoresAShortOne() {
-        var hold = IndicatorPinchHold()
-        hold.press(at: 0)
-        XCTAssertEqual(hold.cancel(), .none, "Nothing was picked up yet")
-        hold.press(at: 1)
-        _ = hold.update(at: 1.6)
+    func testCancelledPressCannotCarryAndReacquisitionStartsItsOwnHold() {
+        var first = IndicatorPinchHold(id: UUID(), since: 10)
+        XCTAssertEqual(first.cancel(), .none)
+        XCTAssertEqual(first.update(at: 10.5), .none)
+        var second = IndicatorPinchHold(id: UUID(), since: 10.4)
+        XCTAssertEqual(second.update(at: 10.5), .none)
+        XCTAssertEqual(second.release(), .tap)
+    }
+
+    func testCancelledCarryGoesBack() {
+        var hold = IndicatorPinchHold(id: UUID(), since: 10)
+        XCTAssertEqual(hold.update(at: 10.5), .carryBegan)
         XCTAssertEqual(hold.cancel(), .cancel)
         XCTAssertEqual(hold.phase, .idle)
     }
