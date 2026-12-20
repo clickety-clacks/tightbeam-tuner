@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 137,
+  "date": "December 20, 2026",
+  "items": [
+    {
+      "symbol": "hand.draw",
+      "title": "Move a whole playground scene",
+      "detail": "Pinch the scene's grab bar in Immersive and move it where you want it. The scene remembers that spot, and you can still use its own handles to move individual parts.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open the orrery and drag it by its bar. Open the playground Bezier, move the whole scene, then drag one of its tangent points. Reopen Tuner and check that the scene is where you left it.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains the previous build's compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening scene links from chat replies requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
