@@ -39,5 +39,6 @@ private struct EdgeSettingSlider: View {
             .accessibilityValue(Text(String(format: "%.0f%%", value * 100)))
             .accessibilityIdentifier(setting.defaultsKey)
         }
+        .id(setting.defaultsKey)
     }
 }

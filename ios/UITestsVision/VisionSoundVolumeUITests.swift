@@ -42,7 +42,8 @@ final class VisionSoundVolumeUITests: XCTestCase {
     }
 
     private func checkSliders(_ titles: [String]) throws {
-        try openSettings()
+        let first = try XCTUnwrap(titles.first)
+        try openSettings(at: first)
         var left: [String: String] = [:]
         for (index, title) in titles.enumerated() {
             let slider = try slider(title)
@@ -57,41 +58,31 @@ final class VisionSoundVolumeUITests: XCTestCase {
         }
         app.terminate()
 
-        try openSettings()
+        try openSettings(at: first)
         for title in titles {
             XCTAssertEqual(try slider(title).value as? String, left[title], "\(title) was not remembered")
         }
     }
 
-    private func openSettings() throws {
+    private func openSettings(at first: String) throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        if !Self.sliders.contains(first) { app.launchEnvironment["TUNER_UITEST_SETTINGS_SLIDER"] = first }
         app.launchArguments += UITestChat.seededDefaults()
         app.launch()
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 30))
         settings.tap()
-        XCTAssertTrue(app.sliders["Master"].waitForExistence(timeout: 10), "Settings has no sound volumes")
+        XCTAssertTrue(app.sliders[first].waitForExistence(timeout: 10), "Settings has no slider for \(first)")
     }
 
     private func slider(_ title: String) throws -> XCUIElement {
         let slider = app.sliders[title]
-        let forms = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
-        let form = try XCTUnwrap(forms.allElementsBoundByIndex.last, "No Settings form")
-        let isSound = Self.sliders.contains(title)
-        for _ in 0..<24 {
-            let visible = form.frame.insetBy(dx: 0, dy: 42)
-            if slider.exists && slider.isHittable && (isSound || visible.contains(slider.frame)) { return slider }
-            if isSound {
-                form.swipeUp(velocity: .slow)
-            } else {
-                // Keep the gesture in the form's content. A short, slow scroll exposes lazy rows
-                // one group at a time, and moves a clipped knob away from the toolbar.
-                let up = !slider.exists || slider.frame.midY > visible.midY
-                let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.65 : 0.35))
-                let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.35 : 0.65))
-                start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
-            }
+        for _ in 0..<12 {
+            if slider.exists && slider.isHittable { return slider }
+            let list = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+                .allElementsBoundByIndex.last
+            try XCTUnwrap(list, "No Settings form").swipeUp(velocity: .slow)
         }
         XCTAssertTrue(slider.exists && slider.isHittable, "No visible slider for \(title). Settings: \(app.sliders.debugDescription)")
         return slider

@@ -13,32 +13,7 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Group {
-#if os(visionOS)
-                    // Once Tuner is connected, what is changed often comes before the connection.
-                    if store.connection.isComplete {
-                        preferences
-                        connectionSettings
-                    } else {
-                        connectionSettings
-                        preferences
-                    }
-#else
-                    connectionSettings
-                    preferences
-#endif
-                    Section("About") {
-                        LabeledContent("Version", value: ReleaseNotes.currentVersion)
-                        if let compatibility = ReleaseNotes.currentCompatibilityStatement {
-                            LabeledContent("Compatibility", value: compatibility)
-                        }
-                        NavigationLink("Release Notes") { ReleaseNotesView() }
-                    }
-                }
-                .listRowBackground(Color.nordicSurface)
-            }
-            .nordicListStyle()
+            settingsForm
             .navigationTitle("Tightbeam Tuner")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -73,6 +48,53 @@ struct SettingsView: View {
 #if os(visionOS)
         .playsSoundPreviews()
 #endif
+    }
+
+    @ViewBuilder
+    private var settingsForm: some View {
+#if DEBUG && os(visionOS)
+        if let slider = ProcessInfo.processInfo.environment["TUNER_UITEST_SETTINGS_SLIDER"] {
+            ScrollViewReader { proxy in
+                form.task {
+                    await Task.yield()
+                    proxy.scrollTo(slider, anchor: .top)
+                }
+            }
+        } else {
+            form
+        }
+#else
+        form
+#endif
+    }
+
+    private var form: some View {
+        Form {
+            Group {
+#if os(visionOS)
+                // Once Tuner is connected, what is changed often comes before the connection.
+                if store.connection.isComplete {
+                    preferences
+                    connectionSettings
+                } else {
+                    connectionSettings
+                    preferences
+                }
+#else
+                connectionSettings
+                preferences
+#endif
+                Section("About") {
+                    LabeledContent("Version", value: ReleaseNotes.currentVersion)
+                    if let compatibility = ReleaseNotes.currentCompatibilityStatement {
+                        LabeledContent("Compatibility", value: compatibility)
+                    }
+                    NavigationLink("Release Notes") { ReleaseNotesView() }
+                }
+            }
+            .listRowBackground(Color.nordicSurface)
+        }
+        .nordicListStyle()
     }
 
     private var connectionSettings: some View {
