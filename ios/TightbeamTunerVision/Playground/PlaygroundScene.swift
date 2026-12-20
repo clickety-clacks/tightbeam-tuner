@@ -22,6 +22,7 @@ final class PlaygroundScene {
     @ObservationIgnored private var positions: [String: SIMD3<Double>] = [:]
     @ObservationIgnored private var script: SceneScript?
     @ObservationIgnored private var candidate: SceneScript?
+    @ObservationIgnored private var restoring: SceneScript?
     @ObservationIgnored private var ready: (script: SceneScript, frame: SceneScript.Frame, base: [SceneScript.Move], text: String, preserveError: Bool)?
     private struct Hold {
         let id: UUID
@@ -95,15 +96,34 @@ final class PlaygroundScene {
             poll = nil
             return
         }
-        if script == nil, candidate == nil, let text = record.block.content {
-            lastText = text
-            load(text, preserveError: true)
+        if script == nil, restoring == nil, let text = record.block.content {
+            if lastText == nil { lastText = text }
+            restore(text)
         }
         guard poll == nil else { return }
         poll = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.fetch()
                 try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// A saved working file can fill the room independently of a fresh fetch.
+    /// A broken first response after relaunch must leave that cached picture intact.
+    private func restore(_ text: String) {
+        let cached = SceneScript()
+        restoring = cached
+        cached.load(text, moves: record.moves) { [weak self, weak cached] result in
+            guard let self, let cached, restoring === cached else { return }
+            restoring = nil
+            guard script == nil else { return }
+            switch result {
+            case .success(let frame):
+                script = cached
+                apply(frame)
+            case .failure(let failure):
+                if candidate == nil, error == nil { setError(failure.message) }
             }
         }
     }
@@ -165,6 +185,7 @@ final class PlaygroundScene {
         setActive(false)
         script = nil
         candidate = nil
+        restoring = nil
         ready = nil
         waiting.removeAll()
         drawing.releaseHandles()
@@ -233,6 +254,7 @@ final class PlaygroundScene {
     private func install(_ next: SceneScript, frame: SceneScript.Frame, text: String) {
         script = next
         candidate = nil
+        restoring = nil
         record.block.content = text
         apply(frame)
         onChange()
