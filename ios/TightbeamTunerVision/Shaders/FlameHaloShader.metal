@@ -259,9 +259,8 @@ inline float perimeterCoordinate(float2 p, float2 innerHalf, float radius) {
 }
 
 /// Loose, licking flames around a chat window: separate tongues of flame that rise out of the
-/// edge, lean and sway, and break off into wisps at their tips. They are uneven around the
-/// window: a slowly drifting envelope makes them tall in some stretches and small or gone in
-/// others. Everything is in points, so the look holds at any window size.
+/// edge, lean and sway, and break off into wisps at their tips. A slowly drifting envelope
+/// varies the height above a continuous bed of flame. Everything is in points.
 inline half4 evaluateLickingFlames(
     float2 position,
     float2 size,
@@ -288,7 +287,8 @@ inline half4 evaluateLickingFlames(
 
     // Which way is out, and how much of that is up (-Y): flames reach higher off the top and
     // sides than they hang below the bottom.
-    float2 clamped = clamp(p, -innerHalf, innerHalf);
+    float2 core = innerHalf - innerRadius;
+    float2 clamped = clamp(p, -core, core);
     float2 outward = p - clamped;
     float outLen = length(outward);
     float2 normalDir = outLen > 1e-4 ? (outward / outLen) : normalize(p + float2(1e-4));
@@ -299,11 +299,10 @@ inline half4 evaluateLickingFlames(
     float along = perimeterCoordinate(p, innerHalf, innerRadius);
     float outDist = max(sd, 0.0);
 
-    // Envelope: where the fire is big and where it is small or out. Sampled on a circle around
+    // Envelope: where the tongues grow tall above the base. Sampled on a circle around
     // the outline so it has no seam, and drifted through the noise field so the big stretches
     // wander around the window over several seconds. The circle is always at least four noise
-    // cells across, and wider on bigger windows, so it never sits in one quiet patch of noise:
-    // some stretch of a burning window is always alight, at every window size.
+    // cells across, and wider on bigger windows.
     float angle = along / perimeter * 6.2831853;
     float envelopeRadius = max(perimeter / 6.2831853 / 300.0, 2.0);
     float2 envelopeCoord = float2(cos(angle), sin(angle)) * envelopeRadius
@@ -316,7 +315,8 @@ inline half4 evaluateLickingFlames(
     float tongueWidth = 34.0 * look.size;
     float2 aroundOutline = float2(cos(angle), sin(angle)) * (perimeter / 6.2831853);
     float tongueHeight = valueNoise(aroundOutline / tongueWidth + float2(look.flickering * 1.7, look.flickering * 1.1));
-    float reach = band * envelope * mix(0.55, 1.0, tongueHeight) * mix(0.6, 1.0, upwardBias);
+    float reach = band * mix(0.28, 1.0, envelope * mix(0.6, 1.0, upwardBias))
+        * mix(0.55, 1.0, tongueHeight);
 
     // Past the last wisp and the rim nothing can burn, unless the window is catching fire. Saves
     // working out the tongues over most of a wide band.
@@ -344,11 +344,13 @@ inline half4 evaluateLickingFlames(
     // noise survives, as wisps breaking away.
     float heightFraction = outDist / max(reach, 2.0);
     float body = smoothstep(0.36, 0.6, columns + (1.0 - heightFraction) * 0.7 - 0.25);
-    body *= 1.0 - smoothstep(0.9, 1.0, normDist);
-    body *= smoothstep(0.0, 0.08, envelope);
+    // Keep a visibly burning base on all four sides and through the corners. The same
+    // moving columns vary its height and brightness, including in the quiet stretches.
+    float base = (1.0 - smoothstep(0.0, mix(0.23, 0.35, columns), normDist)) * mix(0.44, 0.64, columns);
+    body = max(body, base) * (1.0 - smoothstep(0.9, 1.0, normDist));
 
-    // A thin rim on the edge where the fire is big, all but gone where it is out.
-    float rimGlow = exp(-abs(sd) / 6.333) * mix(0.05, 0.9, envelope * envelope) * (0.8 + 0.2 * columns);
+    // A hot rim beneath the moving tongues.
+    float rimGlow = exp(-abs(sd) / 6.333) * mix(0.18, 0.9, envelope * envelope) * (0.8 + 0.2 * columns);
     float innerMask = smoothstep(-18.24, 1.52, sd);
     float flicker = 0.9 + 0.1 * look.flicker * sin(look.flickering * 6.1 + columns * 6.2831);
     float rawDensity = (body * 0.95 + rimGlow * 0.8) * innerMask * flicker;
