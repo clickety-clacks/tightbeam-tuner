@@ -989,6 +989,52 @@ final class VisionLayoutModelTests: XCTestCase {
         }
     }
 
+    /// Between two rows the nearer one turns, with nothing near where the head points still the nearest,
+    /// and a row of one window like any other. Another row's coast stops as the fists close.
+    func testTheNearestRowToTheHeadsDirectionTurnsWhereverItPoints() throws {
+        func looking(_ tilt: Float) -> simd_float4x4 {
+            var matrix = simd_float4x4(simd_quatf(angle: tilt, axis: SIMD3(1, 0, 0)))
+            matrix.columns.3 = SIMD4(0, 1.4, 0, 1)
+            return matrix
+        }
+        let level = looking(0), ids = ["one", "middle", "middleToo"]
+        let controller = workspace(ids, head: level), center = self.level(controller, level)
+        for (id, azimuth, height) in [("one", Float(2), Float(0.7)), ("middle", -0.4, 0), ("middleToo", 0.4, 0)] {
+            controller.moveWindow(agentID: id, toLocalPosition: center + SpatialTurntableController.arcPosition(azimuth: azimuth, radius: 1.55, height: height), headTransform: level)
+        }
+        // Halfway between them, as seen from the eyes, is about 7° up.
+        let halfway = (atan2(Float(0.55), 1.55) + atan2(Float(-0.15), 1.55)) / 2
+        for (tilt, row) in [(halfway + 0.01, ["one"]), (halfway - 0.01, ["middle", "middleToo"]), (1.5, ["one"]), (-1.5, ["middle", "middleToo"])] {
+            let head = looking(tilt)
+            // Both rows first, one after the other, so that the last still coasts as the fists close.
+            for other in [looking(0.35), level] {
+                controller.beginTwoHandGrab(headTransform: other)
+                for frame in 1...20 {
+                    controller.updateTwoHandGrab(rotation: -Float(frame) / 45, separationScale: 1, headTransform: other)
+                    controller.step(deltaTime: 1.0 / 90, headTransform: other)
+                }
+                controller.endTwoHandGrab()
+                controller.step(deltaTime: 1.0 / 90, headTransform: other)
+            }
+            XCTAssertNotEqual(controller.coastAngularVelocity, 0)
+            let before = Dictionary(uniqueKeysWithValues: ids.map { ($0, controller.bearing($0, from: head)) })
+            controller.beginTwoHandGrab(headTransform: head)
+            // The head goes on moving as they close.
+            for frame in 1...90 {
+                let moving = looking(tilt - 0.6 * Float(frame) / 90)
+                controller.updateTwoHandGrab(rotation: 0.5, separationScale: 1, headTransform: moving)
+                controller.step(deltaTime: 1.0 / 90, headTransform: moving)
+            }
+            settle(controller, head: head)
+            controller.endTwoHandGrab()
+            settle(controller, head: head)
+            for id in ids {
+                let turned = SpatialTurntableController.shortestAngleDelta(from: controller.bearing(id, from: head), to: before[id]!)
+                XCTAssertEqual(turned, row.contains(id) ? 0.5 : 0, accuracy: 1e-3, "\(id), looking \(tilt) up")
+            }
+        }
+    }
+
     func testTheGestureLiftsAThirdFartherThanBothFistsRise() {
         func fist(_ at: SIMD3<Float>) -> HandJointSample {
             let knuckle = at + SIMD3(0, 0, -0.05)
