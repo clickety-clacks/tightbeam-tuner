@@ -52,6 +52,18 @@ private enum ImmersiveChatLayoutStore {
 
     static let chatKey = "immersiveChatLayout.v1"
     static let browserKey = "immersiveBrowserLayout.v1"
+    /// How far round the windows that were open are over one another because the user put them so, by
+    /// window (`SpatialTurntableController.savedOverlaps`).
+    static let overlapsKey = "immersiveWindowOverlaps.v1"
+
+    static func loadOverlaps() -> [String: [String: Float]] {
+        let stored = UserDefaults.standard.dictionary(forKey: overlapsKey) as? [String: [String: Double]] ?? [:]
+        return stored.mapValues { $0.mapValues { Float($0) } }
+    }
+
+    static func saveOverlaps(_ overlaps: [String: [String: Float]]) {
+        UserDefaults.standard.set(overlaps.mapValues { $0.mapValues { Double($0) } }, forKey: overlapsKey)
+    }
 
     static func load(_ key: String) -> [String: Placement] {
         let stored = UserDefaults.standard.dictionary(forKey: key) as? [String: [Double]] ?? [:]
@@ -576,6 +588,7 @@ struct ImmersiveWorkspaceView: View {
         model.pendingFocusAgentID = nil
         rig.hasArrangedWindows = true
         syncChatPanelEntities()
+        turntableController.restoreOverlaps(ImmersiveChatLayoutStore.loadOverlaps())
         // Windows that had no saved place keep the one they were just given.
         saveChatLayout()
     }
@@ -638,6 +651,7 @@ struct ImmersiveWorkspaceView: View {
         }
         ImmersiveChatLayoutStore.save(rig.chatLayout, as: ImmersiveChatLayoutStore.chatKey)
         ImmersiveChatLayoutStore.save(rig.browserLayout, as: ImmersiveChatLayoutStore.browserKey)
+        ImmersiveChatLayoutStore.saveOverlaps(turntableController.savedOverlaps)
     }
 
     // MARK: - Off-Screen Indicators

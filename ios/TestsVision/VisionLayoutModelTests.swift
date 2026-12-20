@@ -34,6 +34,14 @@ final class VisionLayoutModelTests: XCTestCase {
         controller.drawnWindow(try home(controller, id))
     }
 
+    /// The panel of `window`, which is where it is drawn or elsewhere, as large as it is drawn.
+    private func seen(_ controller: SpatialTurntableController, _ window: SpatialChatWindow) -> WindowQuad {
+        var window = window
+        let scale = CGFloat(controller.drawnScale(window.agentID))
+        window.size = CGSize(width: window.size.width * scale, height: window.size.height * scale)
+        return SpatialTurntableController.quad(of: window)
+    }
+
     /// Puts `id` where it is held by its bar, as a drag does.
     private func drag(_ controller: SpatialTurntableController, _ id: String, to position: SIMD3<Float>, head: simd_float4x4) {
         controller.beginDrag(agentID: id)
@@ -110,9 +118,9 @@ final class VisionLayoutModelTests: XCTestCase {
         settle(controller, head: head)
         let peeking = try drawn(controller, "b")
         let eye = self.eye(controller, head)
-        let quad = SpatialTurntableController.quad(of: peeking)
+        let quad = seen(controller, peeking)
         XCTAssertEqual(
-            WindowOcclusion.visibleArea(of: quad, past: [SpatialTurntableController.quad(of: try home(controller, "a"))], from: eye),
+            WindowOcclusion.visibleArea(of: quad, past: [seen(controller, try home(controller, "a"))], from: eye),
             WindowOcclusion.peekArea(of: quad, from: eye), accuracy: 0.01 * WindowOcclusion.peekArea(of: quad, from: eye),
             "a strip of it shows past the dragged window, and no more than that"
         )
@@ -134,9 +142,9 @@ final class VisionLayoutModelTests: XCTestCase {
         // a is dragged behind b, seen partly past it.
         drag(controller, "a", to: eye + (front - eye) * 1.6, head: head)
         settle(controller, head: head)
-        let dragged = SpatialTurntableController.quad(of: try home(controller, "a"))
+        let dragged = seen(controller, try home(controller, "a"))
         XCTAssertNotNil(controller.peeks["b"])
-        XCTAssertFalse(WindowOcclusion.covers(SpatialTurntableController.quad(of: try drawn(controller, "b")), dragged, from: eye),
+        XCTAssertFalse(WindowOcclusion.covers(seen(controller, try drawn(controller, "b")), dragged, from: eye),
                        "the window in the hand is in full view")
     }
 
@@ -159,7 +167,7 @@ final class VisionLayoutModelTests: XCTestCase {
     ) -> [String: (strips: Float, share: Float)] {
         let eye = self.eye(controller, head)
         let quads = controller.windows.map { window in
-            SpatialTurntableController.quad(of: homes.contains(window.agentID) ? window : controller.drawnWindow(window))
+            seen(controller, homes.contains(window.agentID) ? window : controller.drawnWindow(window))
         }
         var shown: [String: (strips: Float, share: Float)] = [:]
         for (index, window) in controller.windows.enumerated() {
@@ -597,16 +605,16 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(controller.drawnOpacity("new"), 1)
         XCTAssertEqual(controller.drawnScale("new"), 1)
 
-        let new = SpatialTurntableController.quad(of: try home(controller, "new"))
+        let new = seen(controller, try home(controller, "new"))
         // Windows moved aside, by the new window or by one it moved: nothing else moves.
         let movedQuads = try ["a", "b", "c"].filter {
             simd_distance(try home(controller, $0).localPosition, before[$0]!.localPosition) > 1e-4
-        }.reduce(into: [String: WindowQuad]()) { $0[$1] = SpatialTurntableController.quad(of: try home(controller, $1)) }
+        }.reduce(into: [String: WindowQuad]()) { $0[$1] = seen(controller, try home(controller, $1)) }
         XCTAssertLessThan(movedQuads.count, 3, "a window out of the way stays put")
         for id in ["a", "b", "c"] {
             let now = try home(controller, id)
-            XCTAssertFalse(SpatialTurntableController.overlap(SpatialTurntableController.quad(of: now), new, from: eye), "\(id) is clear of the new window")
-            let old = SpatialTurntableController.quad(of: before[id]!)
+            XCTAssertFalse(SpatialTurntableController.overlap(seen(controller, now), new, from: eye), "\(id) is clear of the new window")
+            let old = seen(controller, before[id]!)
             let wasInTheWay = ([new] + movedQuads.filter { $0.key != id }.map(\.value)).contains {
                 SpatialTurntableController.overlap(old, $0, from: eye)
             }
@@ -617,7 +625,7 @@ final class VisionLayoutModelTests: XCTestCase {
         // No new overlaps among the others.
         for (x, y) in [("a", "b"), ("a", "c"), ("b", "c")] {
             XCTAssertFalse(SpatialTurntableController.overlap(
-                SpatialTurntableController.quad(of: try home(controller, x)), SpatialTurntableController.quad(of: try home(controller, y)), from: eye
+                seen(controller, try home(controller, x)), seen(controller, try home(controller, y)), from: eye
             ), "\(x) and \(y)")
         }
     }
@@ -1037,8 +1045,8 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(try home(controller, "p").localPosition, before.0)
         XCTAssertEqual(try home(controller, "q").localPosition, before.1)
         XCTAssertFalse(SpatialTurntableController.overlap(
-            SpatialTurntableController.quad(of: try home(controller, "front")),
-            SpatialTurntableController.quad(of: try home(controller, "new")), from: eye
+            seen(controller, try home(controller, "front")),
+            seen(controller, try home(controller, "new")), from: eye
         ))
     }
 
@@ -1161,7 +1169,7 @@ final class VisionLayoutModelTests: XCTestCase {
             let distance = away(tiled[0])
             var edges: [(left: Float, right: Float)] = []
             for window in tiled {
-                let quad = SpatialTurntableController.quad(of: window), middle = aside(quad.center)
+                let quad = seen(controller, window), middle = aside(quad.center)
                 let corners = quad.corners.map { SpatialTurntableController.shortestAngleDelta(from: middle, to: aside($0)) }
                 edges.append((middle + corners.min()!, middle + corners.max()!))
                 XCTAssertEqual(away(window), distance, accuracy: 0.001, name)
@@ -1177,8 +1185,9 @@ final class VisionLayoutModelTests: XCTestCase {
             XCTAssertEqual(edges[0].left, -edges[count - 1].right, accuracy: 0.001, "\(name): not centered ahead")
             let middleDistance = (distances.sorted()[(count - 1) / 2] + distances.sorted()[count / 2]) / 2
             if distance > middleDistance + 0.001 {
-                XCTAssertEqual(width + gap * Float(count), 2 * .pi, accuracy: 0.001, "\(name): moved out with room left")
-                XCTAssertEqual(gap, smallest, accuracy: 0.001, "\(name): moved out before the gap shrank")
+                // Just far enough to fit at the smallest gap wherever the head turns.
+                let circle = try XCTUnwrap(controller.standingRows(tiled).first).circle
+                XCTAssertEqual(controller.leastMultiplier(circle, from: 0.5), 1, accuracy: 0.002, "\(name): moved out with room left")
             } else {
                 XCTAssertEqual(distance, middleDistance, accuracy: 0.001, name)
             }

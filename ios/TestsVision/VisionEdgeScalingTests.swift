@@ -37,6 +37,14 @@ final class VisionEdgeScalingTests: XCTestCase {
         for _ in 0..<Int(seconds * 90) { controller.step(deltaTime: 1.0 / 90, headTransform: head) }
     }
 
+    /// The panel of a window where and as large as it is drawn.
+    private func seen(_ window: SpatialChatWindow, in controller: SpatialTurntableController) -> WindowQuad {
+        var shown = controller.drawnWindow(window)
+        let scale = CGFloat(controller.drawnScale(window.agentID))
+        shown.size = CGSize(width: window.size.width * scale, height: window.size.height * scale)
+        return SpatialTurntableController.quad(of: shown)
+    }
+
     /// Where a spot of a window, in its own space at its full size, is drawn.
     private func drawn(_ spot: SIMD3<Float>, of id: String, in controller: SpatialTurntableController) throws -> SIMD3<Float> {
         let window = try XCTUnwrap(controller.window(for: id)), shown = controller.drawnWindow(window)
@@ -143,28 +151,105 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertLessThan(beside.upperBound - beside.lowerBound, 0.08)
     }
 
-    /// Peeking, Tile Row and the room for a new window are the same with and without scaling.
-    func testPeekingTilingAndMakingRoomGoByFullSizes() {
-        func run(_ scaling: EdgeScaling) -> [[SpatialChatWindow]] {
-            let controller = SpatialTurntableController()
-            controller.edgeScaling = scaling
-            controller.arrangeAroundHead(agentIDs: ["a", "b", "c", "d"], headTransform: head())
-            for (id, place) in ["a": place(60, distance: 1.2), "b": place(62), "c": place(-50), "d": place(-30, 30)] {
-                controller.moveWindow(agentID: id, toLocalPosition: place, headTransform: head())
+    /// A row tiled by the sizes it has from its middle fits more in front. As the head turns along it, a
+    /// window that grows pushes its neighbours aside only once the room between them is used up, all in
+    /// one pass: what is drawn aside is as large as its own place says. Then they settle back.
+    func testATiledRowMakesRoomForTheWindowsTheHeadTurnsTo() throws {
+        let ids = (0..<6).map { "w\($0)" }
+        let controller = workspace(Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, place(Float($0) * 30 - 75, -5)) }), head: head())
+        controller.tileRow(headTransform: head())
+        settle(controller, head: head())
+        let homes = controller.windows, gap = SpatialTurntableController.tileRowSmallestGap
+        func edges(_ controller: SpatialTurntableController) -> [(left: Float, right: Float)] {
+            controller.windows.map { window in
+                let quad = seen(window, in: controller), middle = SpatialTurntableController.horizontalAzimuth(of: quad.center - eye)
+                let corners = quad.corners.map {
+                    SpatialTurntableController.shortestAngleDelta(from: middle, to: SpatialTurntableController.horizontalAzimuth(of: $0 - eye))
+                }
+                return (middle + corners.min()!, middle + corners.max()!)
             }
-            settle(controller, head: head())
-            var seen = [controller.windows.map(controller.drawnWindow)]
-            controller.syncOpenWindows(agentIDs: ["a", "b", "c", "d", "new"], headTransform: head(turned: -50))
-            settle(controller, head: head())
-            seen.append(controller.windows.map(controller.drawnWindow))
-            controller.tileRow(headTransform: head())
-            settle(controller, head: head())
-            seen.append(controller.windows.map(controller.drawnWindow))
-            return seen
         }
-        var off = EdgeScaling()
-        (off.sideways.amount, off.upDown.amount) = (0, 0)
-        XCTAssertEqual(run(EdgeScaling()), run(off))
+        func gaps() -> [Float] { let edges = edges(controller); return zip(edges, edges.dropFirst()).map { $1.left - $0.right } }
+        let tiled = gaps()
+        XCTAssertLessThan(tiled.max()! - tiled.min()!, 0.002, "Not evenly tiled at the sizes seen: \(tiled)")
+        XCTAssertTrue(controller.windows.map(controller.drawnWindow) == homes, "Tiled, a window is aside already")
+        let flat = SpatialTurntableController()
+        (flat.edgeScaling.sideways.amount, flat.edgeScaling.upDown.amount) = (0, 0)
+        flat.arrangeAroundHead(agentIDs: ids, headTransform: head())
+        for window in homes { flat.moveWindow(agentID: window.agentID, toLocalPosition: window.localPosition, headTransform: head()) }
+        flat.tileRow(headTransform: head())
+        settle(flat, head: head())
+        XCTAssertGreaterThan(edges(controller)[0].left, edges(flat)[0].left + 0.05, "It takes no less room than at full sizes")
+
+        // Along the row and back, quickly, stopping at each end.
+        var narrowest = Float.infinity, farthest: Float = 0, last = controller.windows.map(controller.drawnWindow), fastest: Float = 0
+        for frame in 0..<900 {
+            let turned: Float = switch frame {
+            case ..<120: -60 * Float(frame) / 120
+            case ..<300: -60
+            case ..<540: -60 + 120 * Float(frame - 300) / 240
+            case ..<700: 60
+            case ..<820: 60 * Float(820 - frame) / 120
+            default: 0
+            }
+            controller.step(deltaTime: 1.0 / 90, headTransform: head(turned: turned))
+            narrowest = min(narrowest, gaps().min()!)
+            let drawn = controller.windows.map(controller.drawnWindow)
+            for (now, (was, home)) in zip(drawn, zip(last, homes)) {
+                farthest = max(farthest, simd_distance(now.localPosition, home.localPosition))
+                fastest = max(fastest, simd_distance(now.localPosition, was.localPosition) * 90)
+            }
+            last = drawn
+            if frame == 299 || frame == 699 {
+                for window in controller.windows {
+                    let own = EdgeScaling().scale(ofWindowAt: window.localPosition, from: eye, head: head(turned: turned))
+                    XCTAssertEqual(controller.drawnScale(window.agentID), own, accuracy: 1e-3, "\(window.agentID) is sized by where it was moved aside to")
+                }
+            }
+        }
+        print("Tiled with gaps of \(tiled[0] / degree) degrees; as the head turned, \(narrowest / degree) at least, and at most \(farthest) m aside, \(fastest) m/s")
+        XCTAssertGreaterThan(narrowest, gap - 0.25 * degree, "A window grew over its neighbour")
+        XCTAssertGreaterThan(farthest, 0.02, "Nothing made room")
+        XCTAssertLessThan(fastest, 0.6, "They jostle")
+        XCTAssertEqual(controller.windows.map(\.localPosition), homes.map(\.localPosition), "An own place changed")
+        settle(controller, head: head())
+        for (now, home) in zip(controller.windows.map(controller.drawnWindow), homes) {
+            XCTAssertLessThan(simd_distance(now.localPosition, home.localPosition), 1e-4, "\(now.agentID) did not settle back")
+        }
+
+        // Reading the window at one end, the head is never quite still.
+        settle(controller, head: head(turned: -50))
+        let resting = controller.windows.map(controller.drawnWindow)
+        var jostle: Float = 0
+        for frame in 0..<900 {
+            let time = Float(frame) / 90
+            controller.step(deltaTime: 1.0 / 90, headTransform: head(turned: -50 + 2 * sin(1.5 * time) + 0.5 * sin(9 * time), up: 2 * sin(2 * time)))
+            for (now, was) in zip(controller.windows.map(controller.drawnWindow), resting) {
+                jostle = max(jostle, simd_distance(now.localPosition, was.localPosition))
+            }
+        }
+        print("While reading at one end, the farthest a window strayed was \(jostle) m")
+        XCTAssertLessThan(jostle, 0.012)
+    }
+
+    /// Room for a new window is what the others need at the sizes they are drawn.
+    func testANewWindowMovesTheOthersOnlyAsFarAsTheirSizesNeed() throws {
+        func moved(_ amount: Float) throws -> Float {
+            let controller = SpatialTurntableController()
+            controller.edgeScaling.sideways.amount = amount
+            controller.arrangeAroundHead(agentIDs: ["a"], headTransform: head())
+            controller.moveWindow(agentID: "a", toLocalPosition: place(17, -5), headTransform: head())
+            controller.setSize(CGSize(width: 1000, height: 760), for: "a")
+            settle(controller, head: head())
+            controller.syncOpenWindows(agentIDs: ["a", "new"], headTransform: head())
+            settle(controller, head: head())
+            let a = try XCTUnwrap(controller.window(for: "a")), new = try XCTUnwrap(controller.window(for: "new"))
+            XCTAssertFalse(SpatialTurntableController.overlap(seen(a, in: controller), seen(new, in: controller), from: eye))
+            return simd_distance(a.localPosition, place(17, -5))
+        }
+        let scaled = try moved(0.8), full = try moved(0)
+        XCTAssertGreaterThan(full, 0.05)
+        XCTAssertLessThan(scaled, full - 0.005)
     }
 
     /// V1 at the size windows are drawn, wherever the head turns, as much as Settings allows.
@@ -178,13 +263,7 @@ final class VisionEdgeScalingTests: XCTestCase {
             for turned in stride(from: Float(-180), to: 180, by: 15) {
                 let head = head(turned: turned, up: 15)
                 settle(controller, seconds: 2, head: head)
-                let quads = controller.windows.map { window in
-                    let scale = CGFloat(controller.drawnScale(window.agentID)), shown = controller.drawnWindow(window)
-                    return (window.agentID, WindowQuad(
-                        position: shown.localPosition, orientation: controller.drawnOrientation(window),
-                        size: CGSize(width: window.size.width * scale, height: window.size.height * scale)
-                    ))
-                }
+                let quads = controller.windows.map { ($0.agentID, seen($0, in: controller)) }
                 for (id, quad) in quads {
                     let seen = WindowOcclusion.visibleArea(of: quad, past: quads.filter { $0.0 != id }.map(\.1), from: eye)
                     XCTAssertGreaterThan(

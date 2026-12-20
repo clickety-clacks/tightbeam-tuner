@@ -126,7 +126,12 @@ struct UITestLayoutScript {
 
     @MainActor
     private func quad(_ id: String, in turntable: SpatialTurntableController) -> WindowQuad? {
-        turntable.window(for: id).map { SpatialTurntableController.quad(of: turntable.drawnWindow($0)) }
+        turntable.window(for: id).map { window in
+            var drawn = turntable.drawnWindow(window)
+            let scale = CGFloat(turntable.drawnScale(id))
+            drawn.size = CGSize(width: drawn.size.width * scale, height: drawn.size.height * scale)
+            return SpatialTurntableController.quad(of: drawn)
+        }
     }
 
     /// Notes what the neighbour does while the page is over it.

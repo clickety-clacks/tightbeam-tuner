@@ -291,9 +291,13 @@ final class VisionSpatialTests: XCTestCase {
             XCTAssertEqual(simd_distance(controller.worldPosition(for: window), try XCTUnwrap(before[window.agentID])), 0, accuracy: 1e-4)
         }
 
-        // Pulling in hard stops each window at the head clearance, and spreading again restores
-        // the proportions from the grab.
+        // Pulling in hard stops each window at the head clearance, giving a little while the fists hold
+        // it there, and spreading again from there restores the proportions from the grab at once.
         controller.updateTwoHandGrab(rotation: 0, separationScale: 0.05, headTransform: head)
+        settle(controller)
+        let given = controller.windows.map { simd_distance(controller.worldPosition(for: $0), level) }
+        XCTAssertGreaterThan(given.min()!, 0.95 * SpatialTurntableController.headClearance)
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 0.05 * exp(SpatialTurntableController.longestOverpull), headTransform: head)
         settle(controller)
         for window in controller.windows {
             XCTAssertEqual(
@@ -302,15 +306,12 @@ final class VisionSpatialTests: XCTestCase {
                 accuracy: 1e-4
             )
         }
-        controller.updateTwoHandGrab(rotation: 0, separationScale: 0.8, headTransform: head)
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 0.05 * exp(SpatialTurntableController.longestOverpull) * 2, headTransform: head)
         settle(controller)
         for window in controller.windows {
             let start = try XCTUnwrap(before[window.agentID])
-            XCTAssertEqual(
-                simd_distance(controller.worldPosition(for: window), level),
-                simd_distance(start, level) * 0.8,
-                accuracy: 1e-4
-            )
+            let out = 2 * SpatialTurntableController.headClearance / simd_distance(start, level)
+            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), level + (start - level) * out), 0, accuracy: 1e-4)
         }
 
         // Letting go leaves everything where it is; a later grab starts from there.

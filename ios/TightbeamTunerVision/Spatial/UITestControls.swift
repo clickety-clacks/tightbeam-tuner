@@ -17,7 +17,7 @@ extension View {
 /// Lets a UI test use the Immersive Space's panels, which the simulator does not expose to it. With
 /// `TUNER_UITEST_CONTROLS` set to an address, the app asks for it twice a second with a `Report` in
 /// the query's `state`, and does what the answer says once for each new number: runs a control's
-/// action (`pressedInUITests`), moves two fists, taps a window's off-screen indicator, or puts the keyboard in a text field, as a pinch on it does. The keys
+/// action (`pressedInUITests`), moves two fists, turns the head, taps a window's off-screen indicator, or puts the keyboard in a text field, as a pinch on it does. The keys
 /// the test then types are real. That a pinch lands on the control is for the headset to show.
 @MainActor
 final class UITestControls {
@@ -29,6 +29,8 @@ final class UITestControls {
         var fists: UITestLayoutScript.Move?
         /// The window key of the indicator to tap.
         var tap: String?
+        /// The ways the head turns, one after another (`UITestHeadTurn`).
+        var look: [Float]?
     }
 
     struct Report: Codable {
@@ -78,6 +80,10 @@ final class UITestControls {
             }
             if let move = step.fists {
                 UITestLayoutScript.asked = move
+                report.found = true
+            }
+            if let look = step.look {
+                UITestHeadTurn.looks = look
                 report.found = true
             }
             if let window = step.tap {

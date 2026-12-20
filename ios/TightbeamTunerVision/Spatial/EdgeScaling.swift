@@ -2,8 +2,9 @@ import Foundation
 import simd
 
 /// How much smaller windows are drawn the further they are from the way the head points: one falloff
-/// sideways and one up and down, multiplied together. It is only how a window is drawn. Its real size
-/// and place stay as they are, and Tile Row, the room made for a new window and peeking go by those.
+/// sideways and one up and down, multiplied together. It is only how a window is drawn: its real size
+/// stays as it is. It goes by the window's own place, and peeking, spreading, Tile Row and the room made
+/// for a new window go by the size it gives, so nothing they do changes it.
 struct EdgeScaling: Equatable, Sendable {
     /// How far off the head's direction, either way, a window is still full size, in radians: about
     /// half the width of a chat at its usual distance, so reading one does not change it.
@@ -45,6 +46,14 @@ struct EdgeScaling: Equatable, Sendable {
         let seen = turned.inverse * SIMD4(middle - eye, 0)
         let angles = HeadSpace.angles(of: SIMD3(seen.x, seen.y, seen.z))
         return sideways.scale(at: angles.x) * upDown.scale(at: angles.y)
+    }
+
+    /// The same for a head pointing in `direction`.
+    func scale(ofWindowAt middle: SIMD3<Float>, from eye: SIMD3<Float>, facing direction: SIMD3<Float>) -> Float {
+        let ahead = simd_normalize(direction)
+        return scale(ofWindowAt: middle, from: eye, head: simd_float4x4(
+            simd_quatf(angle: atan2(-ahead.x, -ahead.z), axis: SIMD3(0, 1, 0)) * simd_quatf(angle: asin(min(max(ahead.y, -1), 1)), axis: SIMD3(1, 0, 0))
+        ))
     }
 
     /// As Settings has it.

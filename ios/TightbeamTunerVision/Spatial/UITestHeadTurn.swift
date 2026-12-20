@@ -9,20 +9,37 @@ import simd
 /// the app follows turns all the way round once, level with the floor, from `start` seconds after the
 /// windows are arranged. The simulator goes on showing what is straight ahead of the real head, so
 /// everything in the space turns the other way round the eye: the view is what the turned head sees,
-/// but for the simulator's own room.
+/// but for the simulator's own room. With the speed in `TUNER_UITEST_HEAD_LOOK` instead, the head turns
+/// when the test asks, to each of the ways it names in turn (`UITestControls`).
 struct UITestHeadTurn {
     static let start: Float = 8
-    private static let speed = ProcessInfo.processInfo.environment["TUNER_UITEST_HEAD_TURN"].flatMap(Float.init) ?? 0
+    private static let speed = ["TUNER_UITEST_HEAD_TURN", "TUNER_UITEST_HEAD_LOOK"].lazy
+        .compactMap { ProcessInfo.processInfo.environment[$0].flatMap(Float.init) }.first ?? 0
+    private static let turnsWhenAsked = ProcessInfo.processInfo.environment["TUNER_UITEST_HEAD_LOOK"] != nil
+    /// The ways still to look, in degrees to the left of where the real head faces.
+    @MainActor static var looks: [Float] = []
     @MainActor private static let room = Entity()
 
     private var time: Float = 0
+    /// How far to the left the head is turned.
+    private var degrees: Float = 0
 
-    mutating func step(deltaTime: Float) { time += deltaTime }
+    @MainActor
+    mutating func step(deltaTime: Float) {
+        time += deltaTime
+        guard Self.turnsWhenAsked else {
+            degrees = min(max(time - Self.start, 0) * Self.speed, 360)
+            return
+        }
+        guard let way = Self.looks.first else { return }
+        let most = Self.speed * deltaTime
+        degrees += min(max(way - degrees, -most), most)
+        if degrees == way { Self.looks.removeFirst() }
+    }
 
     @MainActor
     func turned(_ head: simd_float4x4) -> simd_float4x4 {
         guard Self.speed != 0 else { return head }
-        let degrees = min(max(time - Self.start, 0) * Self.speed, 360)
         var eye = matrix_identity_float4x4
         eye.columns.3 = head.columns.3
         let turn = eye * simd_float4x4(simd_quatf(angle: degrees * .pi / 180, axis: SIMD3(0, 1, 0))) * eye.inverse
