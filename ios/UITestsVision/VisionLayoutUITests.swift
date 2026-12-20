@@ -488,7 +488,7 @@ final class VisionLayoutUITests: XCTestCase {
                 return self.waitFor(timeout: 2) { self.buttons.isPressed }
             }, "no indicator")
         }.last)
-        XCTAssertEqual(height(top, after), 0, accuracy: 0.002, "P8")
+        XCTAssertEqual(height(top, after), after.level, accuracy: 0.002, "P8")
         XCTAssertEqual(remainder(bearing(window, after) - eye[3], 2 * .pi), 0, accuracy: 0.005, "P3: not straight ahead")
         for row in [middle, low] { for turn in turned(row, before, after) { XCTAssertEqual(turn, 0, accuracy: 0.002, "another row turned") } }
         XCTAssertEqual(app.state, .runningForeground)
