@@ -1011,7 +1011,7 @@ final class SpatialTurntableController {
         faceLiveEye()
         stepCarries(deltaTime: clampedDt)
         settlePutDown()
-        stepEdgeScales(deltaTime: clampedDt)
+        stepViewEffects(deltaTime: clampedDt)
         followHand()
         makeRoomForOpenedWindows()
         stepHold(deltaTime: clampedDt)

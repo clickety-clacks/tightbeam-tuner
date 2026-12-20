@@ -9,8 +9,9 @@ struct VisionEdgeScalingSection: View {
             EdgeSettingSlider(setting: .sidewaysCurve)
             EdgeSettingSlider(setting: .upDownAmount)
             EdgeSettingSlider(setting: .upDownCurve)
+            EdgeSettingSlider(setting: .depth)
         } footer: {
-            Text("In Immersive, windows are drawn smaller the further they are from where your head points. The amount is how small they get at the far edge. The curve goes from shrinking steadily from the center to staying near full size until close to the edge. Their real sizes stay the same.")
+            Text("In Immersive, windows are drawn smaller the further they are from where your head points. The amount is how small they get at the far edge. The curve goes from shrinking steadily from the center to staying near full size until close to the edge. Depth brings the window you face closer and moves peripheral windows farther away. Your saved window positions and sizes stay the same.")
         }
     }
 }
@@ -31,9 +32,9 @@ private struct EdgeSettingSlider: View {
             Slider(value: $value, in: range) {
                 Text(setting.title)
             } minimumValueLabel: {
-                Text(setting.isAmount ? "Off" : "Steady").font(.caption).fixedSize()
+                Text((setting.isAmount || setting == .depth) ? "Off" : "Steady").font(.caption).fixedSize()
             } maximumValueLabel: {
-                Text(setting.isAmount ? "Small" : "Late").font(.caption).fixedSize()
+                Text(setting == .depth ? "Strong" : (setting.isAmount ? "Small" : "Late")).font(.caption).fixedSize()
             }
             .accessibilityValue(Text(String(format: "%.0f%%", value * 100)))
             .accessibilityIdentifier(setting.defaultsKey)
