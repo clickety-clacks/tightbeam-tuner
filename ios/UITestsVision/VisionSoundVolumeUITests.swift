@@ -35,7 +35,10 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
     /// The sliders for how windows in Immersive shrink toward the edges of view, set from outside it.
     func testTheWindowScalingSlidersMoveAndAreRemembered() throws {
-        try checkSliders(["Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve"])
+        try checkSliders([
+            "immersiveEdgeScaling.sidewaysAmount", "immersiveEdgeScaling.sidewaysCurve",
+            "immersiveEdgeScaling.upDownAmount", "immersiveEdgeScaling.upDownCurve",
+        ])
     }
 
     private func checkSliders(_ titles: [String]) throws {
@@ -73,11 +76,17 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
     private func slider(_ title: String) throws -> XCUIElement {
         let slider = app.sliders[title]
-        for _ in 0..<12 {
-            if slider.exists && slider.isHittable { return slider }
-            let list = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
-                .allElementsBoundByIndex.last
-            try XCTUnwrap(list, "No Settings form").swipeUp(velocity: .slow)
+        let forms = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+        let form = try XCTUnwrap(forms.allElementsBoundByIndex.last, "No Settings form")
+        for _ in 0..<24 {
+            let visible = form.frame
+            if slider.exists && slider.isHittable && visible.contains(slider.frame) { return slider }
+            // Move half a page so a lazily loaded control cannot scroll past the window
+            // between snapshots. A slider can be hittable while its knob is clipped.
+            let up = !slider.exists || slider.frame.midY > visible.midY
+            let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: up ? 0.75 : 0.25))
+            let end = form.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: up ? 0.25 : 0.75))
+            start.press(forDuration: 0.1, thenDragTo: end)
         }
         XCTAssertTrue(slider.exists && slider.isHittable, "No visible slider for \(title). Settings: \(app.sliders.debugDescription)")
         return slider

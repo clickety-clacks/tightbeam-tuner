@@ -37,6 +37,7 @@ private struct EdgeSettingSlider: View {
                 Text(setting.isAmount ? "Small" : "Late").font(.caption).fixedSize()
             }
             .accessibilityValue(Text(String(format: "%.0f%%", value * 100)))
+            .accessibilityIdentifier(setting.defaultsKey)
         }
     }
 }
