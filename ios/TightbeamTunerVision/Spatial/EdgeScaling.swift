@@ -47,14 +47,20 @@ struct EdgeScaling: Equatable, Sendable {
         let angle = atan2(hypot(ray.x, ray.y), -ray.z)
         let deadAngle = deadZone * .pi / 180
         let beyond = max(angle - deadAngle, 0)
-        // The shared cone removes the same fraction of the off-axis angle from either size
-        // gradient. On each axis the existing far edge and falloff curve still apply.
+        // Leave the cone together, then recover each axis's own falloff as the other axis
+        // approaches its far edge. A far sideways window should not amplify a small elevation.
         let fraction = angle > 0 ? beyond / angle : 0
         let angles = HeadSpace.angles(of: ray)
+        let azimuth = abs(angles.x), elevation = abs(angles.y)
+        func outward(_ axis: Float, across crossFraction: Float) -> Float {
+            let radial = axis * fraction
+            let axial = max(axis - deadAngle, 0)
+            return radial + (axial - radial) * min(crossFraction, 1)
+        }
         // Bearing is undefined at the poles. Fade sideways shrinkage out as the projection vanishes.
-        let projection = min(max(cos(angles.y) / cos(upDown.edge), 0), 1)
-        let horizontal = 1 - (1 - sideways.scale(at: abs(angles.x) * fraction, deadZone: deadAngle)) * projection
-        let scale = horizontal * upDown.scale(at: abs(angles.y) * fraction, deadZone: deadAngle)
+        let projection = min(max(cos(elevation) / cos(upDown.edge), 0), 1)
+        let horizontal = 1 - (1 - sideways.scale(at: outward(azimuth, across: elevation / upDown.edge), deadZone: deadAngle)) * projection
+        let scale = horizontal * upDown.scale(at: outward(elevation, across: azimuth / sideways.edge), deadZone: deadAngle)
 
         guard depth != 0 else { return SIMD2(scale, 1) }
         // Ease from the cone to neutral at 90 degrees. Past that, the amount of push
