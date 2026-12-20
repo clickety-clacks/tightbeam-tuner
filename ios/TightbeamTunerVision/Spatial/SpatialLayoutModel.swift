@@ -464,7 +464,9 @@ extension SpatialTurntableController {
             let coversRow = acrossRows && row.circle.windows.contains { member in
                 shown[member.agentID].map { Self.overlap(layoutFootprint($0), pinnedFootprint, from: eye) } ?? false
             }
-            guard index == joinedRow || coversRow else { continue }
+            // When Settings opens, use the body and strip to select the affected rows.
+            let joins = index == joinedRow && (!acrossRows || !pinned.hasSettingsTabs)
+            guard joins || coversRow else { continue }
             let ids = row.circle.windows.map(\.agentID)
             roomMembers.formUnion(ids)
             let neighboursAtRest = row.circle.windows.compactMap { shown[$0.agentID] }
