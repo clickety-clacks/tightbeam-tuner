@@ -85,10 +85,13 @@ private enum WindowResponse: Equatable {
         return deadZone + (handleEndAngle - deadZone) * fraction
     }
 
+    func handleRange(deadZone: Float) -> ClosedRange<Float> {
+        handleAngle(for: shape.range.lowerBound, deadZone: deadZone)...handleAngle(for: shape.range.upperBound, deadZone: deadZone)
+    }
+
     func shape(for angle: Float, deadZone: Float) -> Double {
-        let first = handleAngle(for: shape.range.lowerBound, deadZone: deadZone)
-        let last = handleAngle(for: shape.range.upperBound, deadZone: deadZone)
-        let fraction = (min(max(angle, first), last) - deadZone) / (handleEndAngle - deadZone)
+        let range = handleRange(deadZone: deadZone)
+        let fraction = (min(max(angle, range.lowerBound), range.upperBound) - deadZone) / (handleEndAngle - deadZone)
         let value = self == .depth
             ? WindowDepthResponse.curve(halfEffectInput: cos(fraction * .pi / 2))
             : WindowResponsePower.curve(halfEffectInput: fraction)
@@ -178,30 +181,22 @@ private struct WindowResponseEditor: View {
                 tick("\(Int(angle))°")
                     .position(x: x(angle), y: frame.maxY + 13)
             }
-            CurveHandlePan(angle: angle, degreesPerPoint: response.endAngle / Float(frame.width), move: moveHandle)
-                .frame(width: 44, height: 44)
-                .background {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 15, height: 15)
-                        .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-                }
-                .accessibilityElement()
-                .accessibilityLabel(response.shape.title)
-                .accessibilityValue(Text("Half effect at \(angle, specifier: "%.1f") degrees"))
-                .accessibilityHint("Adjusts the head angle where the curve reaches half strength.")
-                .accessibilityAdjustableAction { direction in
-                    switch direction {
-                    case .increment:
-                        shape = min(shape + 0.05, Double(response.shape.range.upperBound))
-                    case .decrement:
-                        shape = max(shape - 0.05, Double(response.shape.range.lowerBound))
-                    @unknown default: break
-                    }
-                }
-                .accessibilityIdentifier(response.shape.defaultsKey)
+            let limits = response.handleRange(deadZone: settings.deadZone)
+            let travel = x(limits.upperBound) - x(limits.lowerBound)
+            CurveHandleControl(angle: angle, limits: limits, label: response.shape.title,
+                               identifier: response.shape.defaultsKey, move: moveHandle)
+                .frame(width: travel + 44, height: 44)
                 .pressedInUITests(as: "Earlier \(response.shape.title)") { moveHandle(to: angle - 12) }
+                .position(x: x(limits.lowerBound) + travel / 2, y: point(angle).y)
+
+            Circle()
+                .fill(Color.accentColor)
+                .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                .frame(width: 15, height: 15)
                 .position(point(angle))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
         }
     }
 
@@ -214,48 +209,63 @@ private struct WindowResponseEditor: View {
     }
 }
 
-/// Recognize the pan on the handle's own view, inside the Settings form's scroll view.
-private struct CurveHandlePan: UIViewRepresentable {
+/// Draw the handle with the chart and give it the system's continuous tracking and adjustable action.
+private struct CurveHandleControl: UIViewRepresentable {
     let angle: Float
-    let degreesPerPoint: Float
+    let limits: ClosedRange<Float>
+    let label: String
+    let identifier: String
     let move: (Float) -> Void
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pan(_:)))
-        pan.delegate = context.coordinator
-        view.addGestureRecognizer(pan)
-        return view
+    func makeUIView(context: Context) -> HandleSlider {
+        let slider = HandleSlider()
+        let clearThumb = UIGraphicsImageRenderer(size: CGSize(width: 15, height: 15)).image { _ in }
+        slider.setThumbImage(clearThumb, for: .normal)
+        slider.minimumTrackTintColor = .clear
+        slider.maximumTrackTintColor = .clear
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.move(_:)), for: .valueChanged)
+        return slider
     }
 
-    func updateUIView(_ view: UIView, context: Context) {
-        context.coordinator.handle = self
+    func updateUIView(_ slider: HandleSlider, context: Context) {
+        context.coordinator.action = move
+        slider.minimumValue = limits.lowerBound
+        slider.maximumValue = limits.upperBound
+        if !slider.isTracking { slider.value = angle }
+        slider.accessibilityIdentifier = identifier
+        slider.accessibilityLabel = label
+        slider.accessibilityValue = String(format: "Half effect at %.1f degrees", angle)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(handle: self) }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     @MainActor
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var handle: CurveHandlePan
-        private var startAngle: Float = 0
+    final class Coordinator: NSObject {
+        var action: ((Float) -> Void)?
+        @objc func move(_ slider: UISlider) { action?(slider.value) }
+    }
 
-        init(handle: CurveHandlePan) { self.handle = handle }
-
-        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            guard let pan = gesture as? UIPanGestureRecognizer else { return false }
-            let velocity = pan.velocity(in: nil)
-            return abs(velocity.x) > abs(velocity.y)
+    final class HandleSlider: UISlider {
+        override func trackRect(forBounds bounds: CGRect) -> CGRect {
+            CGRect(x: bounds.minX + 22, y: bounds.midY - 1, width: max(bounds.width - 44, 1), height: 2)
         }
 
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            other.view is UIScrollView
+        override func thumbRect(forBounds bounds: CGRect, trackRect rect: CGRect, value: Float) -> CGRect {
+            let fraction = CGFloat((value - minimumValue) / (maximumValue - minimumValue))
+            return CGRect(x: rect.minX + rect.width * fraction - 7.5, y: bounds.midY - 7.5, width: 15, height: 15)
         }
 
-        @objc func pan(_ gesture: UIPanGestureRecognizer) {
-            if gesture.state == .began { startAngle = handle.angle }
-            guard gesture.state == .began || gesture.state == .changed || gesture.state == .ended else { return }
-            let movement = Float(gesture.translation(in: nil).x) * handle.degreesPerPoint
-            handle.move(startAngle + movement)
+        private var handleBounds: CGRect {
+            thumbRect(forBounds: bounds, trackRect: trackRect(forBounds: bounds), value: value).insetBy(dx: -14.5, dy: -14.5)
+        }
+
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            handleBounds.contains(point)
+        }
+
+        override var accessibilityFrame: CGRect {
+            get { UIAccessibility.convertToScreenCoordinates(handleBounds, in: self) }
+            set { super.accessibilityFrame = newValue }
         }
     }
 }
