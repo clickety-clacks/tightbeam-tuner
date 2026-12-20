@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import Lines3D
 import RealityKit
 import simd
 
@@ -35,6 +36,7 @@ final class UITestCurve {
         var style: [Float]
         /// How many hands hold a handle.
         var held: Int
+        var configuredLineCount: Int
         var placementPose: ViewPose?
         var settledPose: ViewPose?
     }
@@ -114,6 +116,7 @@ final class UITestCurve {
             spans: curve.spans.map { array($0.p0, $0.c1, $0.c2, $0.p1) },
             style: [curve.thickness, curve.style.glow, curve.style.softness],
             held: landed.count,
+            configuredLineCount: configuredLineCount(curve),
             placementPose: placementPose,
             settledPose: settledPose
         )
@@ -127,6 +130,16 @@ final class UITestCurve {
             self.orders = orders
             for (key, value) in orders.settings { UserDefaults.standard.set(value, forKey: key) }
         }
+    }
+
+    private func configuredLineCount(_ curve: ImmersiveCurve) -> Int {
+        let entities = Array(curve.root.children) + curve.tangents.flatMap { Array($0.children) }
+        return entities.compactMap { $0 as? LineEntity }.filter { line in
+            line.children.contains { child in
+                guard let model = child.components[ModelComponent.self] else { return false }
+                return simd_length_squared(model.mesh.bounds.extents) > 0
+            }
+        }.count
     }
 
     /// Where a look and pinch at `handle` lands on it, or nil if something is in front of it.

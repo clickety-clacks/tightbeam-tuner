@@ -95,7 +95,13 @@ final class VisionCurveUITests: ImmersiveControlsTestCase {
         curve.startOver()
         controls.startOver()
         try enterImmersive()
-        XCTAssertEqual(try report().tangents, kept, "The shape was not kept")
+        // Keep this visit still so the simulator video can show the restored lines after relaunch.
+        let afterRelaunch = Date().addingTimeInterval(12)
+        RunLoop.current.run(until: afterRelaunch)
+        let restored = try report()
+        XCTAssertTrue(restored.isShown)
+        XCTAssertEqual(restored.tangents, kept, "The shape was not kept")
+        XCTAssertEqual(restored.configuredLineCount, kept.count + 1, "Restored curve or tangent mesh is missing")
     }
 
     /// Moves the real sliders in Settings, outside the Immersive Space, where a test can reach them.
@@ -218,6 +224,7 @@ private final class CurveHands: @unchecked Sendable {
         var spans: [[Float]]
         var style: [Float]
         var held: Int
+        var configuredLineCount: Int
         var placementPose: ViewPose?
         var settledPose: ViewPose?
     }

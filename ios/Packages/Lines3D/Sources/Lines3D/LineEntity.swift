@@ -57,9 +57,9 @@ public final class LineEntity: Entity {
 
     private func rebuildMesh() {
         let oldMesh = canvas.resource
+        let radius = radii
         do {
-            try canvas.update(curve.runs())
-            updateBounds()
+            try canvas.update(curve.runs(), radius: radius.meters, angleRadius: radius.angle, hasGlow: style.glow > 0)
             if oldMesh !== canvas.resource { applyStyle() }
         } catch {
             Self.logger.error("Could not update line mesh: \(error, privacy: .public)")

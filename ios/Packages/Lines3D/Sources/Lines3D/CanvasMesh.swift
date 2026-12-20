@@ -19,7 +19,7 @@ struct CanvasMesh {
     private var pieceCount = 0
     private var curveBounds = BoundingBox()
 
-    mutating func update(_ runs: [Run]) throws {
+    mutating func update(_ runs: [Run], radius: Float, angleRadius: Float, hasGlow: Bool) throws {
         let count = runs.reduce(0) { $0 + $1.points.count - ($1.closed ? 0 : 1) }
         if count > capacity {
             let capacity = max(count * 2, 128)
@@ -50,14 +50,16 @@ struct CanvasMesh {
                     indices[i + 5] = v + 3
                 }
             }
-            let resource = try MeshResource(from: mesh)
             self.mesh = mesh
-            self.resource = resource
             self.capacity = capacity
+            resource = nil
         }
 
         pieceCount = count
-        guard count > 0, let mesh else { return }
+        guard count > 0, let mesh else {
+            mesh?.parts.replaceAll([])
+            return
+        }
         var low = SIMD3<Float>(repeating: .infinity)
         var high = SIMD3<Float>(repeating: -.infinity)
         mesh.withUnsafeMutableBytes(bufferIndex: 0) { raw in
@@ -83,6 +85,9 @@ struct CanvasMesh {
             }
         }
         curveBounds = BoundingBox(min: low, max: high)
+        updateBounds(radius: radius, angleRadius: angleRadius, hasGlow: hasGlow)
+        // Publish a new resource only after it has vertices, indices, and a bounded part.
+        if resource == nil { resource = try MeshResource(from: mesh) }
     }
 
     mutating func updateBounds(radius: Float, angleRadius: Float, hasGlow: Bool) {
