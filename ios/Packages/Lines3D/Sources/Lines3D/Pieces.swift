@@ -105,7 +105,7 @@ extension LineCurve {
         let a = (c.c1 - c.p0) * 3 - chord
         let b = (c.c2 - c.p1) * 3 + chord
         let limit = 4 * Tuning.flatness
-        if depth >= 16 || max(simd_length_squared(a), simd_length_squared(b)) <= limit * limit {
+        guard depth < 16, max(simd_length_squared(a), simd_length_squared(b)) > limit * limit else {
             points.append(c.p1)
             return
         }

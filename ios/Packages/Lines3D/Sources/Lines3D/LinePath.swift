@@ -8,17 +8,13 @@ public struct LinePath: Sendable {
     private let points: [SIMD3<Float>]
     /// Distance along the path at each point.
     private let distances: [Float]
-    /// Pieces that are gaps between separate runs, by index of their first point.
-    private let gaps: Set<Int>
     private let closed: Bool
 
     init(runs: [Run]) {
         var points: [SIMD3<Float>] = []
         var distances: [Float] = []
-        var gaps: Set<Int> = []
         var total: Float = 0
         for run in runs {
-            if !points.isEmpty { gaps.insert(points.count - 1) }
             for (i, p) in (run.closed ? run.points + [run.points[0]] : run.points).enumerated() {
                 if i > 0, let last = points.last { total += simd_length(p - last) }
                 points.append(p)
@@ -27,7 +23,6 @@ public struct LinePath: Sendable {
         }
         self.points = points
         self.distances = distances
-        self.gaps = gaps
         length = total
         closed = runs.count == 1 && runs[0].closed
     }
@@ -42,14 +37,13 @@ public struct LinePath: Sendable {
             d = d.truncatingRemainder(dividingBy: length)
             if d < 0 { d += length }
         }
-        // The piece from points[low] to points[low + 1] that contains d.
+        // The rightmost start at or before d selects the new run at a discontinuity.
+        // The last point itself is never selected, leaving a direction for extrapolation.
         var low = 0, high = points.count - 1
         while high - low > 1 {
             let mid = (low + high) / 2
             if distances[mid] <= d { low = mid } else { high = mid }
         }
-        if gaps.contains(low) { low += d > distances[low] || low == 0 ? 1 : -1 }
-        low = min(max(low, 0), points.count - 2)
         let direction = simd_normalize(points[low + 1] - points[low])
         return (points[low] + direction * (d - distances[low]), direction)
     }
