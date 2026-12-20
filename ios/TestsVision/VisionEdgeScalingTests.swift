@@ -293,6 +293,8 @@ final class VisionEdgeScalingTests: XCTestCase {
 
         defaults.set(20, forKey: ImmersiveEdgeSetting.deadZone.defaultsKey)
         controller.edgeScaling = .current(in: defaults)
+        let rear = controller.edgeScaling.effects(ofWindowAt: place(180), from: eye, head: head())
+        XCTAssertEqual(rear.y, factors(180).y, accuracy: 1e-5)
         settle(controller, head: head())
         XCTAssertEqual(controller.drawnScale("window"), 1, accuracy: 1e-5)
         XCTAssertEqual(simd_distance(seen(window, in: controller).center, eye), 1.55 * 0.75, accuracy: 1e-4)

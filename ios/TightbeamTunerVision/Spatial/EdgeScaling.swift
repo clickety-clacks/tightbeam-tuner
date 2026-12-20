@@ -57,8 +57,12 @@ struct EdgeScaling: Equatable, Sendable {
         let scale = horizontal * upDown.scale(at: abs(angles.y) * fraction, deadZone: deadAngle)
 
         guard depth != 0 else { return SIMD2(scale, 1) }
-        // Flat within the cone, neutral at 90 degrees and farther away beyond that.
-        let cosine = cos(deadAngle + beyond) / cos(deadAngle)
+        // Ease from the cone to neutral at 90 degrees. Past that, the amount of push
+        // depends on Depth alone, so widening the cone keeps the two endpoints the same.
+        let sidewaysAngle = Float.pi / 2
+        let cosine = angle < sidewaysAngle
+            ? cos(beyond * sidewaysAngle / (sidewaysAngle - deadAngle))
+            : cos(angle)
         let nearest = min(1, SpatialTurntableController.headClearance / length)
         return SIMD2(scale, max(1 - depth * cosine, nearest))
     }
