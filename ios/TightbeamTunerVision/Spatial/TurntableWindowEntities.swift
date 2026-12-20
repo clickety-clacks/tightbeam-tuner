@@ -114,3 +114,82 @@ final class TurntableWindowEntities {
         return handle
     }
 }
+
+struct GapCloserTarget: Component {
+    let pair: WindowPair
+}
+
+/// Puts the layout model's gap markers on the turntable with their windows.
+@MainActor
+final class GapCloserEntities {
+    let root = Entity()
+    private var markers: [WindowPair: (entity: ModelEntity, gap: SpatialTurntableController.GapCloser)] = [:]
+
+    func apply(_ gaps: [SpatialTurntableController.GapCloser]) {
+        let pairs = Set(gaps.map(\.pair))
+        for pair in Array(markers.keys) where !pairs.contains(pair) {
+            markers.removeValue(forKey: pair)?.entity.removeFromParent()
+        }
+        for gap in gaps {
+            let entity: ModelEntity
+            if let old = markers[gap.pair], abs(old.gap.radius - gap.radius) < 0.002,
+               abs(old.gap.gap.width - gap.gap.width) < 0.002,
+               abs(old.gap.halfHeight - gap.halfHeight) < 0.002,
+               old.gap.moving.isEmpty == gap.moving.isEmpty {
+                entity = old.entity
+            } else {
+                guard let replacement = Self.makeMarker(gap) else { continue }
+                markers.removeValue(forKey: gap.pair)?.entity.removeFromParent()
+                root.addChild(replacement)
+                markers[gap.pair] = (replacement, gap)
+                entity = replacement
+            }
+            entity.position = gap.center
+            entity.orientation = simd_quatf(angle: -(gap.gap.start + gap.gap.end) / 2, axis: SIMD3(0, 1, 0))
+        }
+    }
+
+    private static func makeMarker(_ marker: SpatialTurntableController.GapCloser) -> ModelEntity? {
+        let span = marker.gap.width, radius = marker.radius, halfHeight = marker.halfHeight
+        let corner = min(0.08, span * radius / 4, halfHeight / 2)
+        let segments = max(12, Int(ceil(span / 0.05)))
+        var positions: [SIMD3<Float>] = [], triangles: [UInt32] = []
+        for index in 0...segments {
+            let along = Float(index) / Float(segments)
+            let angle = span * (along - 0.5)
+            let inset = max(0, corner - min(along, 1 - along) * span * radius)
+            let y = halfHeight - corner + sqrt(max(0, corner * corner - inset * inset))
+            positions.append(SpatialTurntableController.arcPosition(azimuth: angle, radius: radius, height: -y))
+            positions.append(SpatialTurntableController.arcPosition(azimuth: angle, radius: radius, height: y))
+            if index > 0 {
+                let i = UInt32(2 * index)
+                triangles += [i - 2, i, i - 1, i - 1, i, i + 1]
+            }
+        }
+        var descriptor = MeshDescriptor(name: "Row gap")
+        descriptor.positions = MeshBuffers.Positions(positions)
+        descriptor.primitives = .triangles(triangles)
+        guard let mesh = try? MeshResource.generate(from: [descriptor]) else { return nil }
+        var material = UnlitMaterial(color: .cyan)
+        material.faceCulling = .none
+        material.blending = .transparent(opacity: .init(scale: 0.24))
+        let entity = ModelEntity(mesh: mesh, materials: [material])
+        if !marker.moving.isEmpty {
+            // Narrow tangent boxes follow the curved hit area without reaching across the chord.
+            let slices = max(1, Int(ceil(span / 0.15)))
+            for slice in 0..<slices {
+                let angle = span * ((Float(slice) + 0.5) / Float(slices) - 0.5)
+                let target = Entity()
+                target.position = SpatialTurntableController.arcPosition(azimuth: angle, radius: radius, height: 0)
+                target.orientation = simd_quatf(angle: -angle, axis: SIMD3(0, 1, 0))
+                target.components.set(CollisionComponent(shapes: [
+                    .generateBox(size: SIMD3(radius * span / Float(slices), 2 * halfHeight, 0.025))
+                ]))
+                target.components.set(InputTargetComponent(allowedInputTypes: .all))
+                target.components.set(GapCloserTarget(pair: marker.pair))
+                entity.addChild(target)
+            }
+        }
+        return entity
+    }
+}

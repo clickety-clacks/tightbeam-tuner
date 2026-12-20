@@ -1159,6 +1159,74 @@ extension SpatialTurntableController {
         return rows.min { off($0) < off($1) }
     }
 
+    // MARK: - Gap Closers
+
+    struct GapCloser: Equatable {
+        let pair: WindowPair
+        let gap: RowCircle.Gap
+        let center: SIMD3<Float>
+        let radius: Float
+        let halfHeight: Float
+        let typical: Float
+        /// Windows following the gap, through the near edge of the open sector.
+        /// An empty list leaves a marker visible without committing a full-row redistribution.
+        let moving: [String]
+    }
+
+    func gapClosers() -> [GapCloser] {
+        let center = levelMiddle
+        return rows().flatMap { row -> [GapCloser] in
+            guard row.agentIDs.count >= 3 else { return [] }
+            let order = circle(windows.filter { row.agentIDs.contains($0.agentID) })
+            let footprints = order.windows.compactMap { window(for: $0.agentID) }.map(heldFootprint)
+            let radii = footprints.map { hypot($0.panel.center.x - center.x, $0.panel.center.z - center.z) }
+            let radius = radii.reduce(0, +) / Float(radii.count)
+            let height = footprints.reduce(0) { $0 + $1.panel.center.y } / Float(footprints.count)
+            let edges = zip(order.windows, footprints).map { item, footprint in
+                let middle = Self.horizontalAzimuth(of: item.offset)
+                let angles = footprint.quads.flatMap(\.corners).map {
+                    Self.shortestAngleDelta(from: middle, to: Self.horizontalAzimuth(of: $0 - center))
+                }
+                return (left: angles.min()!, right: angles.max()!)
+            }
+            let gaps = order.gaps(edges: edges)
+            guard let padding = RowCircle.gapPadding(gaps) else { return [] }
+            return gaps.indices.compactMap { index in
+                let gap = gaps[index]
+                guard index != padding.openSector, gap.width > padding.typical + RowCircle.gapMarkerMargin else { return nil }
+                let next = (index + 1) % gaps.count
+                let moving = padding.openSector.map { open in
+                    let count = (open - index + gaps.count) % gaps.count
+                    return (0..<count).map { order.windows[(next + $0) % gaps.count].agentID }
+                } ?? []
+                return GapCloser(
+                    pair: WindowPair(order.windows[index].agentID, order.windows[next].agentID),
+                    gap: gap, center: SIMD3(center.x, height, center.z), radius: radius,
+                    halfHeight: min(footprints[index].panel.halfHeight, footprints[next].panel.halfHeight),
+                    typical: padding.typical, moving: moving
+                )
+            }
+        }
+    }
+
+    @discardableResult
+    func closeGap(_ pair: WindowPair) -> Bool {
+        guard !isTurntableManipulated, let closer = gapClosers().first(where: { $0.pair == pair }),
+              !closer.moving.isEmpty else { return false }
+        let removed = closer.gap.width - closer.typical
+        // Rotate the saved anchors, not the drawn (scaled, sprung or peeking) centers. An equal
+        // turn preserves interior spacing of the moved run and puts the difference in the sector.
+        let center = levelMiddle
+        let positions = closer.moving.compactMap { id -> (String, SIMD3<Float>)? in
+            guard let window = window(for: id) else { return nil }
+            let offset = window.localPosition - center
+            return (id, center + Self.arcPosition(azimuth: Self.horizontalAzimuth(of: offset) - removed,
+                                                  radius: hypot(offset.x, offset.z), height: offset.y))
+        }
+        makePermanent(Dictionary(uniqueKeysWithValues: positions))
+        return true
+    }
+
     // MARK: - Tile Row
 
     /// The room between neighbors in the row, seen from the eye.
