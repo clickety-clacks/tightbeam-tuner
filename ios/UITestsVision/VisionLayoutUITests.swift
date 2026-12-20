@@ -39,10 +39,12 @@ final class VisionLayoutUITests: XCTestCase {
             var isMoving: Bool
             /// In seconds, on the app's clock.
             var time: Double
+            /// The height of the level rows rest at.
+            var level: Double
             /// The middle of the agent bar's field.
             var bar: [Double]
             /// Each indicator in sight: its center, where its point grows from, the point's tip, and the
-            /// lower left and upper right corners of its body.
+            /// lower left and upper right corners of its body, followed by its layout angles in degrees.
             var indicators: [String: [Double]]
         }
 
@@ -56,10 +58,10 @@ final class VisionLayoutUITests: XCTestCase {
             }
             guard let windows = read("windows"), let drawn = read("drawn"), let eye = read("eye")?["eye"] else { return }
             let rows = (query["rows"] ?? "").split(separator: ",").map { Set($0.split(separator: " ").map(String.init)) }
-            let time = query["time"].flatMap(Double.init) ?? 0
+            let time = query["time"].flatMap(Double.init) ?? 0, level = query["level"].flatMap(Double.init) ?? 0
             lock.withLock {
                 places.append(Place(
-                    windows: windows, drawn: drawn, eye: eye, rows: rows, isMoving: query["moving"] == "true", time: time,
+                    windows: windows, drawn: drawn, eye: eye, rows: rows, isMoving: query["moving"] == "true", time: time, level: level,
                     bar: read("bar")?["bar"] ?? [], indicators: read("indicators") ?? [:]
                 ))
                 places.sort { $0.time < $1.time }
@@ -85,6 +87,7 @@ final class VisionLayoutUITests: XCTestCase {
             var press: String?
             var fists: Fists?
             var tap: String?
+            var safeArea: [Double]?
         }
 
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
@@ -109,6 +112,8 @@ final class VisionLayoutUITests: XCTestCase {
         func move(_ fists: Fists) { lock.withLock { step = Step(number: step.number + 1, fists: fists) } }
         /// Taps a window's off-screen indicator.
         func tap(_ window: String) { lock.withLock { step = Step(number: step.number + 1, tap: window) } }
+        /// Sets how far out the indicators stand, as Settings does: top, bottom and sides in degrees.
+        func setSafeArea(_ angles: [Double]) { lock.withLock { step = Step(number: step.number + 1, safeArea: angles) } }
         var isPressed: Bool { lock.withLock { report.map { $0.done == step.number && $0.found } ?? false } }
 
         func answer(_ state: String) -> String {
@@ -159,7 +164,7 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: Self.agents)
         // Not where earlier tests left these agents' windows: they open around the user.
-        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"] + Self.usualRowSettings
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
@@ -183,7 +188,7 @@ final class VisionLayoutUITests: XCTestCase {
         print("The fists went \(hands) m up and the windows \(windows) m")
         XCTAssertEqual(windows, hands * 16 / 9, accuracy: 0.005, "T7: the windows do not go 16/9 as far up as the fists")
         // The turntable has been turned, raised and pushed out to three times as far. The chats are
-        // still a row, at head height, and the page, once a little above them, is now well above.
+        // still a row, at the level, and the page, once a little above them, is now well above.
         try checkTileRow("after the fists", inRow: 3)
         XCTAssertEqual(app.state, .runningForeground)
     }
@@ -217,6 +222,14 @@ final class VisionLayoutUITests: XCTestCase {
             Left(azimuth: 27, elevation: 3, distance: 1.6),
         ], around: eye)
         try checkTileRow("three scattered in front", inRow: 3)
+
+        // At the usual distance four fit in front with the full gap; a little nearer they need a smaller one.
+        launchTileRow(chats: (0..<4).map { Left(Double($0) * 28 - 45, up: 0) }, around: eye)
+        try checkTileRow("four", inRow: 4)
+        launchTileRow(chats: (0..<4).map { Left(Double($0) * 28 - 45, up: 0, away: 1.4) }, around: eye)
+        try checkTileRow("four nearer", inRow: 4, gap: 3)
+        launchTileRow(chats: (0..<6).map { Left(Double($0) * 28 - 70, up: 0) }, around: eye)
+        try checkTileRow("six", inRow: 6)
 
         launchTileRow(
             chats: [Left(azimuth: -25, elevation: 2, distance: 1.5, size: [480, 700]), Left(azimuth: 172, elevation: 0, distance: 1.7)],
@@ -256,15 +269,20 @@ final class VisionLayoutUITests: XCTestCase {
         try checkTileRow("one high and one low", inRow: 3)
 
         launchTileRow(chats: (0..<20).map { Left(azimuth: Double($0) * 17 - 160, elevation: 0, distance: 1.5) }, around: eye)
-        try checkTileRow("too many for the full circle", inRow: 20)
+        try checkTileRow("too many for the full circle", inRow: 20, gap: 2.5)
         XCTAssertEqual(app.state, .runningForeground)
     }
+
+    /// As the row sliders start out, whatever an earlier test left them at.
+    private static let usualRowSettings = [
+        "-immersiveRows.height", "<plist version=\"1.0\"><real>-0.15</real></plist>", "-immersiveRows.force", "1.5",
+    ]
 
     /// Opens Immersive with windows left at these places around `eye` in an earlier visit, or, with
     /// none, as it was when it quit.
     private func launchTileRow(
         chats: [Left]?, names: [String] = [], pages: [Left] = [], around eye: [Double], every interval: Double = 1,
-        environment: [String: String] = [:]
+        environment: [String: String] = [:], rowSettings: [String] = usualRowSettings
     ) {
         app?.terminate()
         places.reset()
@@ -275,6 +293,7 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_WINDOW_REPORT_EVERY"] = "\(interval)"
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchEnvironment.merge(environment) { $1 }
+        app.launchArguments += rowSettings
         guard let chats else {
             app.launchArguments += UITestChat.seededDefaults(reopening: true)
             app.launch()
@@ -305,9 +324,9 @@ final class VisionLayoutUITests: XCTestCase {
     }
 
     /// Chooses Tile Row in the space's menu and checks what it did: the windows of the row at
-    /// head height, and no others, now stand next to each other at one distance and height, in the order they
+    /// the level, and no others, now stand next to each other at one distance and height, in the order they
     /// were in, centered ahead, and behind only as far as they need.
-    private func checkTileRow(_ name: String, inRow count: Int) throws {
+    private func checkTileRow(_ name: String, inRow count: Int, gap: Double = 5) throws {
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
         let before = try XCTUnwrap(places.resting, name)
         for button in ["Menu", "Tile Row"] {
@@ -355,13 +374,13 @@ final class VisionLayoutUITests: XCTestCase {
         let gaps = zip(edges, edges.dropFirst()).map { ($1.left - $0.right) * degrees }
         let reach = (edges[last].right - edges[0].left) * degrees
         print("Tile Row, \(name): \(count) windows \(distance(after.windows[tiled[0]]!)) m away, gaps \(gaps), \(reach) degrees from end to end")
-        for gap in gaps { XCTAssertEqual(gap, 2.5, accuracy: 0.1, "\(name): not next to each other") }
-        XCTAssertLessThan(reach + 2.5, 360.2, name)
+        for shown in gaps { XCTAssertEqual(shown, gap, accuracy: 0.1, "\(name): not next to each other") }
+        XCTAssertLessThan(reach + gap, 360.2, name)
     }
 
     // MARK: - Rows
 
-    /// Windows left in three rows, the middle one at head height and a little uneven, one of them
+    /// Windows left in three rows, the middle one at eye height and a little uneven, one of them
     /// behind the user. Two fists page them and turn each on its own, and an indicator brings its row.
     func testTwoFistsPageTheRowsAndTurnEachOnItsOwn() throws {
         // Where the eye is in the simulator, to leave the windows around it.
@@ -382,16 +401,16 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertEqual(start.windows["s_uitest"]![1], eye[1] + 0.05, accuracy: 0.002, "nothing moves until the fists do")
 
         func height(_ row: Set<String>, _ place: Places.Place) -> Double {
-            row.reduce(0) { $0 + place.windows[$1]![1] } / Double(row.count) - eye[1]
+            row.reduce(0) { $0 + place.windows[$1]![1] } / Double(row.count)
         }
         /// Makes a move, checks that all the rows rose or sank as one and came to rest with `row` at
-        /// head height, and returns how far from there it was before, at most and at the end.
+        /// the level, and checks how far from there it was before, at most and at the end.
         func page(_ name: String, _ fists: Buttons.Fists, to row: Set<String>) throws {
             let before = try XCTUnwrap(places.resting), trace = try move(name) { buttons.move(fists) }
             let after = try XCTUnwrap(trace.last), rise = height(row, after) - height(row, before)
             let furthest = trace.map { (height(row, $0) - height(row, before)) * (fists.lift < 0 ? -1 : 1) }.max()!
             print("\(name): \(abs(rise)) m, \(furthest) m at most, in \(after.time - trace[0].time) s")
-            XCTAssertEqual(height(row, after), 0, accuracy: 0.002, "\(name), T5: the row is not at head height")
+            XCTAssertEqual(height(row, after), after.level, accuracy: 0.002, "\(name), T5: the row is not at the level")
             XCTAssertEqual(after.rows, before.rows, "\(name): the rows changed")
             for (key, place) in before.windows {
                 XCTAssertEqual(after.windows[key]![1] - place[1], rise, accuracy: 0.002, "\(name): \(key) did not go along")
@@ -414,14 +433,16 @@ final class VisionLayoutUITests: XCTestCase {
             return turns[0]
         }
 
-        try page("A weak flick", .init(lift: 0.1, seconds: 0.25), to: middle)
-        try page("A medium flick", .init(lift: 0.25, seconds: 0.25), to: low)
-        try page("A hard flick", .init(lift: -0.45, seconds: 0.25), to: top)
-        try page("Past the last row", .init(lift: -0.3, seconds: 0.25), to: top)
+        try page("From eye height to the level", .init(lift: -0.02, seconds: 0.25), to: middle)
+        XCTAssertEqual(try XCTUnwrap(places.resting).level, eye[1] - 0.15, accuracy: 0.001, "T9")
+        try page("A weak flick", .init(lift: 0.05, seconds: 0.25), to: middle)
+        try page("A medium flick", .init(lift: 0.125, seconds: 0.25), to: low)
+        try page("A hard flick", .init(lift: -0.225, seconds: 0.25), to: top)
+        try page("Past the last row", .init(lift: -0.15, seconds: 0.25), to: top)
 
         // Each row on its own, and at its own speed.
         XCTAssertEqual(try turn("Turning the top row", .init(turn: 0.6, seconds: 0.8, hold: 1.5), top), 0.6, accuracy: 0.01)
-        try page("Down to the middle row", .init(lift: 0.25, seconds: 0.25), to: middle)
+        try page("Down to the middle row", .init(lift: 0.125, seconds: 0.25), to: middle)
         XCTAssertLessThan(try turn("Flicking the middle row round", .init(turn: -0.5, seconds: 0.3), middle), -0.7, "T3: it did not coast on")
 
         // Pushed out: every row, and all the rows as they were.
@@ -470,9 +491,70 @@ final class VisionLayoutUITests: XCTestCase {
                 return self.waitFor(timeout: 2) { self.buttons.isPressed }
             }, "no indicator")
         }.last)
-        XCTAssertEqual(height(top, after), 0, accuracy: 0.002, "P8")
+        XCTAssertEqual(height(top, after), after.level, accuracy: 0.002, "P8")
         XCTAssertEqual(remainder(bearing(window, after) - eye[3], 2 * .pi), 0, accuracy: 0.005, "P3: not straight ahead")
         for row in [middle, low] { for turn in turned(row, before, after) { XCTAssertEqual(turn, 0, accuracy: 0.002, "another row turned") } }
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// The row sliders in Settings, opened in Immersive: every window goes up and down with the height
+    /// slider as it moves, with no two-fist move, and the force slider sets what it takes to switch rows.
+    func testTheRowSlidersMoveTheRowsAndSetTheForceToSwitchThem() throws {
+        launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0])
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the window never came to rest")
+        let eye = try XCTUnwrap(places.resting).eye
+        // Left where earlier builds did, with a row at eye height. Nothing overrides the sliders here.
+        launchTileRow(chats: [
+            Left(-30, up: 0.03), Left(30, up: -0.03), Left(-25, up: 0.75), Left(25, up: 0.75), Left(-25, up: -0.75), Left(25, up: -0.75),
+        ], around: eye, every: 0.1, rowSettings: [])
+        func press(_ name: String) {
+            buttons.press(name)
+            XCTAssertTrue(waitFor(timeout: 20) { self.buttons.isPressed }, "no \(name)")
+        }
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the windows never came to rest")
+        for button in ["Menu", "Settings…"] {
+            XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "no \(button)")
+            press(button)
+        }
+        places.reset()
+        XCTAssertTrue(waitFor(timeout: 30) { self.places.resting?.windows["settings"] != nil }, "Settings did not open")
+
+        let middle: Set = ["s_uitest", "s_uitest2"]
+        func current(_ place: Places.Place) throws -> Set<String> { try XCTUnwrap(place.rows.first { $0.isSuperset(of: middle) }) }
+        func height(_ row: Set<String>, _ place: Places.Place) -> Double {
+            row.reduce(0) { $0 + place.windows[$1]![1] } / Double(row.count) - place.level
+        }
+        // To either end and back, the same row at the level each time, the others along with it.
+        for (position, level) in [("0%", -0.5), ("100%", 0.1), ("50%", -0.2)] {
+            let before = try XCTUnwrap(places.resting), name = "Row height \(position)"
+            let after = try XCTUnwrap(try move(name) { press(name) }.last)
+            XCTAssertEqual(after.level, eye[1] + level, accuracy: 0.002, name)
+            XCTAssertEqual(height(try current(after), after), 0, accuracy: 0.002, "\(name), T9")
+            XCTAssertEqual(after.rows, before.rows, "\(name): the rows changed")
+            let rise = after.windows["s_uitest"]![1] - before.windows["s_uitest"]![1]
+            for (key, place) in before.windows {
+                XCTAssertEqual(after.windows[key]![1] - place[1], rise, accuracy: 0.002, "\(name): \(key) did not go along")
+            }
+            sleep(3) // For captures.
+        }
+        // The same pull falls back when switching is firm, and switches when it is light.
+        for (position, switches) in [("100%", false), ("0%", true)] {
+            press("Force to switch rows \(position)")
+            let after = try XCTUnwrap(try move("A pull at \(position)") { buttons.move(.init(lift: 0.1, seconds: 0.25)) }.last)
+            XCTAssertEqual(abs(height(try current(after), after)) < 0.002, !switches, "\(position), T8")
+            XCTAssertTrue(after.rows.contains { abs(height($0, after)) < 0.002 }, "\(position), T5")
+        }
+        // Both are remembered, and the windows stay as they were.
+        let left = try XCTUnwrap(places.resting)
+        press("Force to switch rows 50%")
+        app.terminate()
+        launchTileRow(chats: nil, around: eye, rowSettings: [])
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the windows never came to rest")
+        let now = try XCTUnwrap(places.resting)
+        XCTAssertEqual(now.level, eye[1] - 0.2, accuracy: 0.002)
+        for key in ["s_uitest", "s_uitest4", "s_uitest6"] {
+            for (was, place) in zip(left.windows[key]!, now.windows[key] ?? []) { XCTAssertEqual(was, place, accuracy: 0.005, "\(key) moved") }
+        }
         XCTAssertEqual(app.state, .runningForeground)
     }
 
@@ -498,7 +580,7 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertEqual(before.rows, rows.map(windows), "\(name), T4")
             let after = try XCTUnwrap(try move(name) { buttons.move(fists) }.last)
             let row = after.rows[ending], height = row.reduce(0) { $0 + after.windows[$1]![1] } / Double(row.count)
-            XCTAssertEqual(height, eye[1], accuracy: 0.002, "\(name), T5")
+            XCTAssertEqual(height, after.level, accuracy: 0.002, "\(name), T5")
             // Tile Row tiles the same row, and no other.
             for button in ["Menu", "Tile Row"] {
                 XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "\(name): no \(button)")
@@ -574,6 +656,38 @@ final class VisionLayoutUITests: XCTestCase {
         // Gathered, each still points at its window from where it stands round the fist.
         launchTileRow(chats: Self.allRound.chats, pages: Self.allRound.pages, around: eye, environment: ["TUNER_UITEST_FORCE_GATHER": "1"])
         try checkIndicators("gathered", count: 9, areInPlace: false)
+    }
+
+    /// With nine windows out of view and the safe area set to its default, smallest, largest and
+    /// lopsided while the space is open, the indicators go to its edge at once, each clear of the others
+    /// and the agent bar and pointing at its window, and the agent bar stays where it is.
+    func testIndicatorsFollowTheSafeAreaAsItIsSet() throws {
+        launchTileRow(chats: [Left(azimuth: 0, elevation: 0, distance: 1.5)], around: [0, 1.4, 0, 0])
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the window never came to rest")
+        let eye = try XCTUnwrap(places.resting).eye
+        launchTileRow(chats: Self.allRound.chats, pages: Self.allRound.pages, around: eye)
+        try checkIndicators("the default safe area", count: 9, areInPlace: false)
+        let bar = try XCTUnwrap(places.all.last).bar
+        for (name, area) in [
+            ("the default safe area", []), ("the smallest safe area", [8, 8, 15]), ("the largest safe area", [30, 30, 45]),
+            ("a low safe area", [8, 30, 30]), ("a high safe area", [30, 8, 20]), ("the default safe area again", []),
+        ] as [(String, [Double])] {
+            buttons.setSafeArea(area)
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, name)
+            places.reset()
+            try checkIndicators(name, count: 9, areInPlace: false)
+            let place = try XCTUnwrap(places.all.last), limits = area.isEmpty ? [18, 18, 30] : area
+            for (key, shown) in place.indicators {
+                let center = SIMD2(shown[15], shown[16])
+                let past = [center.y - limits[0], -center.y - limits[1], abs(center.x) - limits[2]].max()!
+                // Nine do not all fit round the smallest, so there one may stand a line farther out.
+                XCTAssertLessThan(past, area == [8, 8, 15] ? 4.2 : 0.2, "\(name): \(key) is outside it")
+                // At the edge, or in a corner, which is rounded.
+                XCTAssertGreaterThan(past, -2.6, "\(name): \(key) is not at its edge")
+            }
+            for (was, now) in zip(bar, place.bar) { XCTAssertEqual(was, now, accuracy: 0.001, "\(name): the agent bar moved") }
+        }
+        XCTAssertEqual(app.state, .runningForeground)
     }
 
     /// The head turns all the way round, past a chat up and behind and a page down and behind: their

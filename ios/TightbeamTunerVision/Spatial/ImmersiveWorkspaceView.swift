@@ -432,6 +432,8 @@ struct ImmersiveWorkspaceView: View {
             }
         }
         #endif
+        turntableController.setRowLevel(ImmersiveRowSetting.height.value())
+        turntableController.rowPull = ImmersiveRowSetting.force.value()
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand
         trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
 
@@ -709,6 +711,7 @@ struct ImmersiveWorkspaceView: View {
             deltaTime: deltaTime,
             head: leveledHead,
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
+            safeArea: ViewSafeArea(),
             windows: windows,
             agentList: agentBar,
             flags: flags,

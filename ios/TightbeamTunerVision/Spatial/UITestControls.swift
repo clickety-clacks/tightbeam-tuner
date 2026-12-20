@@ -17,7 +17,7 @@ extension View {
 /// Lets a UI test use the Immersive Space's panels, which the simulator does not expose to it. With
 /// `TUNER_UITEST_CONTROLS` set to an address, the app asks for it twice a second with a `Report` in
 /// the query's `state`, and does what the answer says once for each new number: runs a control's
-/// action (`pressedInUITests`), moves two fists, taps a window's off-screen indicator, or puts the keyboard in a text field, as a pinch on it does. The keys
+/// action (`pressedInUITests`), moves two fists, taps a window's off-screen indicator, sets the safe area, or puts the keyboard in a text field, as a pinch on it does. The keys
 /// the test then types are real. That a pinch lands on the control is for the headset to show.
 @MainActor
 final class UITestControls {
@@ -29,6 +29,9 @@ final class UITestControls {
         var fists: UITestLayoutScript.Move?
         /// The window key of the indicator to tap.
         var tap: String?
+        /// Saves the safe area as its sliders in Settings do, in degrees: top, bottom and sides. Empty
+        /// for one never set.
+        var safeArea: [Double]?
     }
 
     struct Report: Codable {
@@ -69,7 +72,7 @@ final class UITestControls {
             guard let (data, _) = try? await URLSession.shared.data(from: ask),
                   let step = try? JSONDecoder().decode(Step.self, from: data), step.number > report.done else { return }
             if let label = step.press {
-                let action = Self.actions[label]
+                let action = await Self.scrollDown { Self.actions[label] }
                 action?()
                 report.found = action != nil
             }
@@ -85,6 +88,12 @@ final class UITestControls {
                 tap?()
                 report.found = tap != nil
             }
+            if let angles = step.safeArea {
+                for (index, edge) in ViewSafeArea.Edge.allCases.enumerated() {
+                    UserDefaults.standard.set(angles.isEmpty ? nil : angles[index], forKey: edge.defaultsKey)
+                }
+                report.found = true
+            }
             report.done = step.number
         }
     }
@@ -92,9 +101,13 @@ final class UITestControls {
     /// The text field `name`, scrolling the list in front down to it, since a list makes only the
     /// rows near those in sight.
     private static func field(_ name: String) async -> UIView? {
+        await scrollDown { views.first { text(of: $0) != nil && self.name(of: $0) == name } }
+    }
+
+    /// What `find` finds, scrolling the list in front down until it does.
+    private static func scrollDown<Found>(to find: () -> Found?) async -> Found? {
         while true {
-            let views = views
-            if let field = views.first(where: { text(of: $0) != nil && self.name(of: $0) == name }) { return field }
+            if let found = find() { return found }
             guard let list = views.last(where: { $0 is UICollectionView }) as? UICollectionView,
                   list.contentOffset.y + list.bounds.height < list.contentSize.height else { return nil }
             list.contentOffset.y += list.bounds.height / 2
