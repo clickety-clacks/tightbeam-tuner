@@ -34,11 +34,11 @@ extension LineCurve {
             let along = n * simd_dot(n, arm)
             let out = arm - along
             let radius = simd_length(out)
-            guard radius > 0, angle != 0, n.x.isFinite else { return [] }
+            guard radius.isFinite, radius > 0, angle.isFinite, angle != 0 else { return [] }
             let full = abs(angle) >= 2 * .pi - 1e-5
             let sweep = full ? (angle < 0 ? -2 * Float.pi : 2 * .pi) : angle
             // A chord that turns by `step` strays radius * (1 - cos(step / 2)) from the circle.
-            let step = 2 * acos(max(1 - Tuning.flatness / radius, cos(.pi / 8)))
+            let step = 4 * asin(min(sqrt(Tuning.flatness / (2 * radius)), sin(.pi / 16)))
             let count = max(1, Int((abs(sweep) / step).rounded(.up)))
             var points: [SIMD3<Float>] = []
             for i in 0..<(full ? count : count + 1) {
@@ -84,7 +84,9 @@ extension LineCurve {
     /// Appends points along the span after its start, splitting until each piece is flat.
     private func flatten(_ c: CubicBezier, depth: Int, into points: inout [SIMD3<Float>]) {
         // A cubic strays from its chord by at most a quarter of the larger of these.
-        let a = c.c1 * 3 - c.p0 * 2 - c.p1, b = c.c2 * 3 - c.p0 - c.p1 * 2
+        let chord = c.p1 - c.p0
+        let a = (c.c1 - c.p0) * 3 - chord
+        let b = (c.c2 - c.p1) * 3 + chord
         let limit = 4 * Tuning.flatness
         if depth >= 16 || max(simd_length_squared(a), simd_length_squared(b)) <= limit * limit {
             points.append(c.p1)

@@ -278,3 +278,5 @@ func ddy(_ a: SG) -> SG { a.g.node("ND_MTL_dfdy_\(a.kind.rawValue)", a.kind, [("
 func safeNormalize(_ a: SG, floor: Float = 1e-20) -> SG {
     a / sqrt(max(dot(a, a), floor))
 }
+
+func exp(_ a: SG) -> SG { a.g.node("ND_exp_float", .float, [("in", a)]) }
