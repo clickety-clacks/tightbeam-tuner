@@ -1,14 +1,15 @@
 import XCTest
 
-/// The sound volumes in Settings, outside the Immersive Space: a master slider and one for each
-/// sound, each of which moves and is where it was left when Tuner is opened again.
+/// The sound volumes and the flames in Settings, outside the Immersive Space: a master volume and
+/// one for each sound, and a slider for each way the flames can look, each of which moves and is
+/// where it was left when Tuner is opened again.
 ///
 /// A UI test hears nothing. The app logs each take it plays and its level (subsystem
 /// `co.clicketyclacks.tightbeam-tuner`, category `SoundEngine`): to see the takes the moving
 /// sliders play, read that log from the simulator while this test runs.
 @MainActor
 final class VisionSoundVolumeUITests: XCTestCase {
-    private static let sliders = ["Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out"]
+    private static let volumes = ["Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out"]
 
     private var server: PageServer!
     private var app: XCUIApplication!
@@ -24,9 +25,17 @@ final class VisionSoundVolumeUITests: XCTestCase {
     }
 
     func testEachSoundHasAVolumeSliderThatMovesAndIsRemembered() throws {
+        try moveAndReopen(Self.volumes)
+    }
+
+    func testEachFlameSliderMovesAndIsRemembered() throws {
+        try moveAndReopen(["Distance", "Speed", "Size", "Flicker", "Brightness"])
+    }
+
+    private func moveAndReopen(_ sliders: [String]) throws {
         try openSettings()
         var left: [String: String] = [:]
-        for (index, title) in Self.sliders.enumerated() {
+        for (index, title) in sliders.enumerated() {
             let slider = try slider(title)
             drag(slider, to: 0.9)
             let high = try XCTUnwrap(slider.value as? String)
@@ -40,7 +49,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
         app.terminate()
 
         try openSettings()
-        for title in Self.sliders {
+        for title in sliders {
             XCTAssertEqual(try slider(title).value as? String, left[title], "\(title) was not remembered")
         }
     }

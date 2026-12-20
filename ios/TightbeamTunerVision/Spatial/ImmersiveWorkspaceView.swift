@@ -227,6 +227,7 @@ struct ImmersiveWorkspaceView: View {
     private static let settingsWindowSize = CGSize(width: 720, height: 820)
     /// Smallest a chat window can be resized to, still wide enough for the message field.
     private static let minimumChatWindowSize = CGSize(width: 360, height: 420)
+    /// The room round a chat window that counts as covered by it, however far its flame reaches.
     private static let chatHaloWidth: CGFloat = 76
     private static let chatCornerRadius: CGFloat = 28
     /// Attachment points in a meter.
@@ -1134,9 +1135,9 @@ struct ImmersiveWorkspaceView: View {
         setChromeOpacity(IndicatorWindowMorph.chromeOpacity(carry.morph.progress), in: entity, agentID: agentID)
     }
 
-    /// The window's title and the controls under it.
+    /// The window's flame, its title and the controls under it.
     private func setChromeOpacity(_ opacity: Float, in entity: Entity, agentID: String) {
-        for name in ["chat-title-", "chat-grab-handle-", "chat-close-", "chat-reload-", "chat-resize-leading-", "chat-resize-trailing-"] {
+        for name in ["chat-flame-", "chat-title-", "chat-grab-handle-", "chat-close-", "chat-reload-", "chat-resize-leading-", "chat-resize-trailing-"] {
             entity.findEntity(named: name + agentID)?.components.set(OpacityComponent(opacity: opacity))
         }
     }
@@ -1202,6 +1203,18 @@ struct ImmersiveWorkspaceView: View {
             dismiss: { [state] in state.popover = nil }
         )
 
+        let flame = Entity()
+        flame.name = "chat-flame-\(agentID)"
+        flame.components.set(
+            ViewAttachmentComponent(
+                rootView: ImmersiveChatFlameAttachment(
+                    model: model, agentID: agentID, state: state, cornerRadius: Self.chatCornerRadius
+                )
+            )
+        )
+        flame.position.z = -ChatWindowControlLayout.flameBackOffset
+        container.addChild(flame)
+
         let webPages = PanelWebPages()
         let panelAttachment = Entity()
         panelAttachment.name = "chat-attachment-\(agentID)"
@@ -1213,7 +1226,6 @@ struct ImmersiveWorkspaceView: View {
                     agentID: agentID,
                     state: state,
                     popoverHost: popoverHost,
-                    haloWidth: Self.chatHaloWidth,
                     cornerRadius: Self.chatCornerRadius
                 )
                 .environment(\.panelWebPages, webPages)
@@ -1676,8 +1688,10 @@ private enum ChatWindowControlLayout {
     static let controlGap: Float = 0.012
     /// From the end of the bar to the middle of a button dot.
     static let buttonOffset: Float = 0.022
-    /// In front of the window's halo, so the controls are what the eyes and hands reach.
+    /// In front of the window, so the controls are what the eyes and hands reach.
     static let frontOffset: Float = 0.008
+    /// The flame burns just behind the window.
+    static let flameBackOffset: Float = 0.001
     /// From the window's top edge to the bottom of its floating title.
     static let titleGap: Float = 0.006
     /// The title's two lines, in points.
@@ -1686,54 +1700,59 @@ private enum ChatWindowControlLayout {
     static let titleTop = titleGap + Float(titleHeight) / 1360
 }
 
+/// A chat window's flame, mounted behind its panel.
+private struct ImmersiveChatFlameAttachment: View {
+    let model: VisionAppModel
+    let agentID: String
+    let state: ImmersiveChatPanelState
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        ChatWindowFlame(state: model.flameState(for: agentID), windowSize: state.size, cornerRadius: cornerRadius)
+    }
+}
+
 /// Chat panel view mounted on each 3D window entity in `turntableRoot`.
 private struct ImmersiveChatPanelAttachment: View {
     let model: VisionAppModel
     let agentID: String
     let state: ImmersiveChatPanelState
     let popoverHost: ComposerPopoverHost
-    let haloWidth: CGFloat
     let cornerRadius: CGFloat
 
     var body: some View {
-        FlameHaloFrameView(
-            state: model.flameState(for: agentID),
+        // Coming out of its indicator, the window grows out of the indicator's flag.
+        IndicatorMorphFrame(
+            progress: state.morph,
+            flagSize: state.morphFlagSize,
+            windowSize: state.size,
+            direction: state.morphDirection,
+            name: model.displayName(for: agentID),
+            accent: PeripheralIndicatorBubble.accentColor(for: model.flameState(for: agentID)),
             cornerRadius: cornerRadius,
-            haloWidth: haloWidth,
-            haloOpacity: Double(IndicatorWindowMorph.chromeOpacity(state.morph))
+            isMorphing: state.morph < 1
         ) {
-            // Coming out of its indicator, the window grows out of the indicator's flag.
-            IndicatorMorphFrame(
-                progress: state.morph,
-                flagSize: state.morphFlagSize,
-                windowSize: state.size,
-                direction: state.morphDirection,
-                name: model.displayName(for: agentID),
-                accent: PeripheralIndicatorBubble.accentColor(for: model.flameState(for: agentID)),
-                cornerRadius: cornerRadius,
-                isMorphing: state.morph < 1
-            ) {
-                VisionAgentChatContentView(
-                    model: model,
-                    agentID: agentID,
-                    reloadRequests: state.reloadRequests
-                )
-                .frame(width: state.size.width, height: state.size.height)
-                .coordinateSpace(.named(ComposerPopoverHost.coordinateSpace))
-                .environment(\.composerPopoverHost, popoverHost)
-                .glassBackgroundEffect()
-                .overlay(alignment: .topLeading) {
-                    if let popover = state.popover {
-                        ImmersiveChatPopoverCard(popover: popover, windowSize: state.size) {
-                            state.popover = nil
-                        }
-                        .id(popover.id)
-                        // It stands in front of the surface the window is dragged by.
-                        .allowsHitTesting(!state.isGathering)
+            VisionAgentChatContentView(
+                model: model,
+                agentID: agentID,
+                reloadRequests: state.reloadRequests
+            )
+            .frame(width: state.size.width, height: state.size.height)
+            .coordinateSpace(.named(ComposerPopoverHost.coordinateSpace))
+            .environment(\.composerPopoverHost, popoverHost)
+            .glassBackgroundEffect()
+            .overlay(alignment: .topLeading) {
+                if let popover = state.popover {
+                    ImmersiveChatPopoverCard(popover: popover, windowSize: state.size) {
+                        state.popover = nil
                     }
+                    .id(popover.id)
+                    // It stands in front of the surface the window is dragged by.
+                    .allowsHitTesting(!state.isGathering)
                 }
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .simultaneousGesture(
             TapGesture().onEnded {
                 model.recordWindowInteraction(for: agentID)

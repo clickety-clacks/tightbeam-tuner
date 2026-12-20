@@ -83,6 +83,7 @@ struct SettingsView: View {
     private var preferences: some View {
 #if os(visionOS)
         SoundVolumeSection()
+        FlameSettingsSection()
 #endif
         Section("Appearance") {
             Picker("Theme", selection: $appearance) {
