@@ -6,7 +6,7 @@
     {
       "symbol": "arrow.down.right.and.arrow.up.left",
       "title": "Windows shrink toward the edge of view",
-      "detail": "In Immersive, windows get smaller as they move to your side or up and down: to start with 60% at 90° to the side and 75% at 45° up or down. Settings → Following → Window scaling sets the amount and curve for each.",
+      "detail": "In Immersive, windows get smaller as they move to your side or up and down: to start with 60% at 90° to the side and 75% at 45° up or down. Settings → Window Scaling sets the amount and curve for each.",
       "platforms": [
         "vision"
       ]

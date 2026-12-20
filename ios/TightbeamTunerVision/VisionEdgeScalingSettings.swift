@@ -9,8 +9,6 @@ struct VisionEdgeScalingSection: View {
             EdgeSettingSlider(setting: .sidewaysCurve)
             EdgeSettingSlider(setting: .upDownAmount)
             EdgeSettingSlider(setting: .upDownCurve)
-        } header: {
-            Text("Window scaling")
         } footer: {
             Text("In Immersive, windows are drawn smaller the further they are from where your head points. The amount is how small they get at the far edge. The curve goes from shrinking steadily from the center to staying near full size until close to the edge. Their real sizes stay the same.")
         }

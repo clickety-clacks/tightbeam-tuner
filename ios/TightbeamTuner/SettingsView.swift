@@ -65,6 +65,7 @@ struct SettingsView: View {
             SafeAreaSettingsSection()
         case .following:
             VisionFollowSettingsSection()
+        case .windowScaling:
             VisionEdgeScalingSection()
         }
     }

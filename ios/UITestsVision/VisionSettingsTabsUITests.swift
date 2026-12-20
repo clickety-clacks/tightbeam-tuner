@@ -24,6 +24,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
         ("Safe Area", ["Top", "Bottom", "Sides"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
+        ("Window Scaling", ["Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve"]),
     ]
     private static let fields = ["Chat server URL", "Gateway URL", "Tightbeam user"]
 
@@ -128,10 +129,10 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
 
         // On the tab last used, also after quitting.
         openSettingsOutside()
-        XCTAssertTrue(element("Arm list").waitForExistence(timeout: 10), "Settings did not open on the tab last used")
+        XCTAssertTrue(element("Sideways amount").waitForExistence(timeout: 10), "Settings did not open on the tab last used")
         launch()
         openSettingsOutside()
-        XCTAssertTrue(element("Arm list").waitForExistence(timeout: 10), "Settings did not open on the tab last used after quitting")
+        XCTAssertTrue(element("Sideways amount").waitForExistence(timeout: 10), "Settings did not open on the tab last used after quitting")
 
         // What is typed stays while another tab is open, and a connection that fails says so, whichever
         // tab it was saved from.
@@ -171,14 +172,14 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         try press("Close Settings")
         wait("Settings to close") { $0.windowsOpen["settings"] == nil && !$0.buttons.contains("Following tab") }
         try openSettingsInImmersive()
-        wait("the tab last used") { $0.list.contains { $0.contains("Arm list") } }
+        wait("the tab last used") { $0.list.contains { $0.contains("Sideways amount") } }
 
         // The same outside.
         try press("Menu")
         wait("the menu") { $0.buttons.contains("Exit Immersive") }
         _ = controls.next(press: "Exit Immersive")
         openSettingsOutside()
-        XCTAssertTrue(element("Arm list").waitForExistence(timeout: 10), "Settings did not open on the tab last used in Immersive")
+        XCTAssertTrue(element("Sideways amount").waitForExistence(timeout: 10), "Settings did not open on the tab last used in Immersive")
 
         // For a picture of the names, which show on a look.
         launch(floating: true, showingNames: true)
