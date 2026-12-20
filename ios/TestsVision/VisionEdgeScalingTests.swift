@@ -343,10 +343,10 @@ final class VisionEdgeScalingTests: XCTestCase {
             let controller = workspace(["a": place(70, 25), "b": place(-60)], head: head())
             let start = try XCTUnwrap(controller.window(for: "a")), scale = controller.drawnScale("a")
             XCTAssertLessThan(scale, 0.75)
-            func corner(of size: CGSize) -> SIMD3<Float> {
+            func cornerOffset(of size: CGSize) -> SIMD3<Float> {
                 SIMD3(corner.outward * Float(size.width), -Float(size.height), 0) / 2 / WindowOcclusion.pointsPerMeter
             }
-            let taken = try drawn(corner(of: start.size), of: "a", in: controller)
+            let taken = try drawn(cornerOffset(of: start.size), of: "a", in: controller)
             XCTAssertTrue(controller.beginResize(agentID: "a", corner: corner, at: taken))
             XCTAssertEqual(try XCTUnwrap(controller.sizeInHand).size.width, start.size.width, accuracy: 0.1)
 
@@ -360,7 +360,7 @@ final class VisionEdgeScalingTests: XCTestCase {
                 controller.step(deltaTime: 1.0 / 90, headTransform: head(turned: -Float(min(frame, 90)) * 70 / 90))
                 size = try XCTUnwrap(controller.sizeInHand).size
                 controller.setSize(size, for: "a")
-                XCTAssertLessThan(simd_distance(try drawn(corner(of: size), of: "a", in: controller), hand), 1e-4)
+                XCTAssertLessThan(simd_distance(try drawn(cornerOffset(of: size), of: "a", in: controller), hand), 1e-4)
             }
             controller.endHandMoves()
             XCTAssertNil(controller.sizeInHand)

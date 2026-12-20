@@ -909,6 +909,20 @@ extension SpatialTurntableController {
         return rows(around: eye).min { abs($0.height - level) < abs($1.height - level) }
     }
 
+    /// The row the user looks at, as near as the head can tell, since visionOS gives apps no eye
+    /// direction: the one that looks nearest in height to where the head points, whichever way round it
+    /// points. This is the row two fists turn.
+    func rowLookedAt(from headTransform: simd_float4x4) -> SpatialRow? {
+        let eye = localEyePoint(from: headTransform), ahead = -headTransform.columns.2
+        let tilt = atan2(ahead.y, hypot(ahead.x, ahead.z))
+        func off(_ row: SpatialRow) -> Float {
+            let distances = windows.filter { row.agentIDs.contains($0.agentID) }
+                .map { hypot($0.localPosition.x - eye.x, $0.localPosition.z - eye.z) }
+            return abs(atan2(row.height - eye.y, Self.median(distances)) - tilt)
+        }
+        return rows(around: eye).min { off($0) < off($1) }
+    }
+
     // MARK: - Tile Row
 
     /// The room between neighbors in the row, seen from the eye.

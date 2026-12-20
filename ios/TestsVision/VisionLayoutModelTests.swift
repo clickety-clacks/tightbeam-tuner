@@ -848,8 +848,8 @@ final class VisionLayoutModelTests: XCTestCase {
 
         // All the way up and down the slider, as a hand drags it.
         var controller = rows()
-        var last = try home(controller, "middle").localPosition.y
         for (from, to) in [(controller.rowLevel, lowest()), (lowest(), highest())] {
+            var last = try home(controller, "middle").localPosition.y
             for frame in 1...60 {
                 controller.setRowLevel(from + (to - from) * Float(frame) / 60)
                 controller.step(deltaTime: 1.0 / 90, headTransform: head)
@@ -951,6 +951,96 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(controller.bearing("a", from: head), a, accuracy: 1e-5)
         XCTAssertEqual(try XCTUnwrap(controller.currentRow(eye: eye)).height, level(controller, head).y, accuracy: 1e-3)
         XCTAssertEqual(try XCTUnwrap(controller.currentRow(eye: eye)).agentIDs, ["b", "up", "upToo"])
+    }
+
+    /// Two fists turn the row the head points at as they close, for as long as they hold and as it coasts,
+    /// whichever row is at the level. Up and down, and the rotate buttons, go by the row at the level.
+    func testTwoFistsTurnTheRowTheHeadPointsAt() throws {
+        func looking(_ tilt: Float, yaw: Float = 0) -> simd_float4x4 {
+            var matrix = simd_float4x4(simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: tilt, axis: SIMD3(1, 0, 0)))
+            matrix.columns.3 = SIMD4(0, 1.4, 0, 1)
+            return matrix
+        }
+        // Up at the top row, also facing away from its windows, a little up, level, and down.
+        for (tilt, yaw, turning) in [(Float(0.4), Float(0), "top"), (0.4, 2, "top"), (0.1, 0, "middle"), (0, 0, "middle"), (-0.5, 0, "low")] {
+            let head = looking(tilt, yaw: yaw), ids = ["top", "topToo", "middle", "middleToo", "low", "lowToo"]
+            let controller = workspace(ids, head: head), level = self.level(controller, head)
+            for (index, id) in ids.enumerated() {
+                let place = SpatialTurntableController.arcPosition(azimuth: Float(index % 2) * 0.8 - 0.4, radius: 1.55, height: 0.7 * Float(1 - index / 2))
+                controller.moveWindow(agentID: id, toLocalPosition: level + place, headTransform: head)
+            }
+            let before = Dictionary(uniqueKeysWithValues: ids.map { ($0, controller.bearing($0, from: head)) })
+            func turned(_ id: String) -> Float { SpatialTurntableController.shortestAngleDelta(from: controller.bearing(id, from: head), to: before[id]!) }
+            // The head tips the other way once the fists hold, and they lift a little too.
+            controller.beginTwoHandGrab(headTransform: head)
+            let away = looking(-tilt, yaw: yaw)
+            for frame in 1...45 {
+                controller.updateTwoHandGrab(rotation: Float(frame) / 45, separationScale: 1, lift: 0.1 * Float(frame) / 45, headTransform: away)
+                controller.step(deltaTime: 1.0 / 90, headTransform: away)
+            }
+            let held = turned(turning)
+            XCTAssertGreaterThan(held, 0.5)
+            controller.endTwoHandGrab()
+            settle(controller, seconds: 6, head: away)
+            XCTAssertFalse(controller.isTurntableManipulated)
+            XCTAssertGreaterThan(turned(turning), held + 0.4, "\(turning) did not coast on")
+            for id in ids {
+                XCTAssertEqual(turned(id), id.hasPrefix(turning) ? turned(turning) : 0, accuracy: 1e-3, "\(id), looking \(tilt) up")
+                XCTAssertEqual(try home(controller, id).localPosition.y, level.y + 0.7 * Float(1 - ids.firstIndex(of: id)! / 2), accuracy: 1e-3, id)
+            }
+            // The rotate buttons turn the row at the level, wherever the user looks.
+            let middle = turned("middle"), top = turned("top")
+            controller.applyManualTurntableDelta(0.3, headTransform: head)
+            settle(controller, head: head)
+            XCTAssertEqual(turned("middle"), middle + 0.3, accuracy: 1e-3)
+            XCTAssertEqual(turned("top"), top, accuracy: 1e-3)
+        }
+    }
+
+    /// Between two rows the nearer one turns, with nothing near where the head points still the nearest,
+    /// and a row of one window like any other. Another row's coast stops as the fists close.
+    func testTheNearestRowToTheHeadsDirectionTurnsWhereverItPoints() throws {
+        func looking(_ tilt: Float) -> simd_float4x4 {
+            var matrix = simd_float4x4(simd_quatf(angle: tilt, axis: SIMD3(1, 0, 0)))
+            matrix.columns.3 = SIMD4(0, 1.4, 0, 1)
+            return matrix
+        }
+        let level = looking(0), ids = ["one", "middle", "middleToo"]
+        let controller = workspace(ids, head: level), center = self.level(controller, level)
+        for (id, azimuth, height) in [("one", Float(2), Float(0.7)), ("middle", -0.4, 0), ("middleToo", 0.4, 0)] {
+            controller.moveWindow(agentID: id, toLocalPosition: center + SpatialTurntableController.arcPosition(azimuth: azimuth, radius: 1.55, height: height), headTransform: level)
+        }
+        // Halfway between them, as seen from the eyes, is about 7° up.
+        let halfway = (atan2(Float(0.55), 1.55) + atan2(Float(-0.15), 1.55)) / 2
+        for (tilt, row) in [(halfway + 0.01, ["one"]), (halfway - 0.01, ["middle", "middleToo"]), (1.5, ["one"]), (-1.5, ["middle", "middleToo"])] {
+            let head = looking(tilt)
+            // Both rows first, one after the other, so that the last still coasts as the fists close.
+            for other in [looking(0.35), level] {
+                controller.beginTwoHandGrab(headTransform: other)
+                for frame in 1...20 {
+                    controller.updateTwoHandGrab(rotation: -Float(frame) / 45, separationScale: 1, headTransform: other)
+                    controller.step(deltaTime: 1.0 / 90, headTransform: other)
+                }
+                controller.endTwoHandGrab()
+                controller.step(deltaTime: 1.0 / 90, headTransform: other)
+            }
+            XCTAssertNotEqual(controller.coastAngularVelocity, 0)
+            let before = Dictionary(uniqueKeysWithValues: ids.map { ($0, controller.bearing($0, from: head)) })
+            controller.beginTwoHandGrab(headTransform: head)
+            // The head goes on moving as they close.
+            for frame in 1...90 {
+                let moving = looking(tilt - 0.6 * Float(frame) / 90)
+                controller.updateTwoHandGrab(rotation: 0.5, separationScale: 1, headTransform: moving)
+                controller.step(deltaTime: 1.0 / 90, headTransform: moving)
+            }
+            settle(controller, head: head)
+            controller.endTwoHandGrab()
+            settle(controller, head: head)
+            for id in ids {
+                let turned = SpatialTurntableController.shortestAngleDelta(from: controller.bearing(id, from: head), to: before[id]!)
+                XCTAssertEqual(turned, row.contains(id) ? 0.5 : 0, accuracy: 1e-3, "\(id), looking \(tilt) up")
+            }
+        }
     }
 
     func testTheGestureLiftsAThirdFartherThanBothFistsRise() {
