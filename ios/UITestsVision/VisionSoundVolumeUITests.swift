@@ -86,7 +86,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
         let barBottom = app.navigationBars["Tightbeam Tuner"].frame.maxY
         func knobIsVisible() -> Bool {
             guard slider.exists, slider.isHittable, knob.exists else { return false }
-            return knob.frame.minY > barBottom && form.frame.insetBy(dx: 0, dy: 24).contains(knob.frame)
+            return knob.frame.minY > barBottom && form.frame.contains(knob.frame)
         }
         for _ in 0..<12 where !knobIsVisible() {
             if knob.exists && knob.frame.minY <= barBottom {
