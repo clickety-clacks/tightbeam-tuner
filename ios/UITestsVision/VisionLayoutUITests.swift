@@ -273,7 +273,9 @@ final class VisionLayoutUITests: XCTestCase {
     }
 
     /// As the row sliders start out, whatever an earlier test left them at.
-    private static let usualRowSettings = ["-immersiveRows.height", "-0.15", "-immersiveRows.force", "1.5"]
+    private static let usualRowSettings = [
+        "-immersiveRows.height", "<plist version=\"1.0\"><real>-0.15</real></plist>", "-immersiveRows.force", "1.5",
+    ]
 
     /// Opens Immersive with windows left at these places around `eye` in an earlier visit, or, with
     /// none, as it was when it quit.
@@ -400,7 +402,7 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertEqual(start.windows["s_uitest"]![1], eye[1] + 0.05, accuracy: 0.002, "nothing moves until the fists do")
 
         func height(_ row: Set<String>, _ place: Places.Place) -> Double {
-            row.reduce(0) { $0 + place.windows[$1]![1] } / Double(row.count) - place.level
+            row.reduce(0) { $0 + place.windows[$1]![1] } / Double(row.count)
         }
         /// Makes a move, checks that all the rows rose or sank as one and came to rest with `row` at
         /// the level, and checks how far from there it was before, at most and at the end.
@@ -409,7 +411,7 @@ final class VisionLayoutUITests: XCTestCase {
             let after = try XCTUnwrap(trace.last), rise = height(row, after) - height(row, before)
             let furthest = trace.map { (height(row, $0) - height(row, before)) * (fists.lift < 0 ? -1 : 1) }.max()!
             print("\(name): \(abs(rise)) m, \(furthest) m at most, in \(after.time - trace[0].time) s")
-            XCTAssertEqual(height(row, after), 0, accuracy: 0.002, "\(name), T5: the row is not at the level")
+            XCTAssertEqual(height(row, after), after.level, accuracy: 0.002, "\(name), T5: the row is not at the level")
             XCTAssertEqual(after.rows, before.rows, "\(name): the rows changed")
             for (key, place) in before.windows {
                 XCTAssertEqual(after.windows[key]![1] - place[1], rise, accuracy: 0.002, "\(name): \(key) did not go along")
@@ -432,8 +434,8 @@ final class VisionLayoutUITests: XCTestCase {
             return turns[0]
         }
 
-        XCTAssertEqual(start.level, eye[1] - 0.15, accuracy: 0.001, "T9")
         try page("From eye height to the level", .init(lift: -0.02, seconds: 0.25), to: middle)
+        XCTAssertEqual(try XCTUnwrap(places.resting).level, eye[1] - 0.15, accuracy: 0.001, "T9")
         try page("A weak flick", .init(lift: 0.05, seconds: 0.25), to: middle)
         try page("A medium flick", .init(lift: 0.125, seconds: 0.25), to: low)
         try page("A hard flick", .init(lift: -0.225, seconds: 0.25), to: top)
@@ -490,7 +492,7 @@ final class VisionLayoutUITests: XCTestCase {
                 return self.waitFor(timeout: 2) { self.buttons.isPressed }
             }, "no indicator")
         }.last)
-        XCTAssertEqual(height(top, after), 0, accuracy: 0.002, "P8")
+        XCTAssertEqual(height(top, after), after.level, accuracy: 0.002, "P8")
         XCTAssertEqual(remainder(bearing(window, after) - eye[3], 2 * .pi), 0, accuracy: 0.005, "P3: not straight ahead")
         for row in [middle, low] { for turn in turned(row, before, after) { XCTAssertEqual(turn, 0, accuracy: 0.002, "another row turned") } }
         XCTAssertEqual(app.state, .runningForeground)

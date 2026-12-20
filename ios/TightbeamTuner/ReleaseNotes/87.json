@@ -4,12 +4,6 @@
   "date": "November 28, 2026",
   "items": [
     {
-      "symbol": "iphone",
-      "title": "iOS feature changes",
-      "detail": "This build has no iOS feature changes.",
-      "platforms": ["iphone", "ipad"]
-    },
-    {
       "symbol": "info.circle",
       "title": "Compatibility",
       "detail": "No version-specific compatibility is verified for this build. It has not been verified with Tightbeam CLI 0.1.17 or Chat v0.1.104."

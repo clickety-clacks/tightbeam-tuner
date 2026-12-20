@@ -30,7 +30,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
     /// The sliders for the rows in Immersive, set from outside it.
     func testTheRowSlidersMoveAndAreRemembered() throws {
-        try checkSliders(["Row height", "Force to switch rows", "Hold to make room"])
+        try checkSliders(["immersiveRows.height", "immersiveRows.force", "immersiveRows.hold"])
     }
 
     /// The sliders for how windows in Immersive shrink toward the edges of view, set from outside it.
@@ -73,12 +73,13 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
     private func slider(_ title: String) throws -> XCUIElement {
         let slider = app.sliders[title]
-        for _ in 0..<12 where !(slider.exists && slider.isHittable) {
-            // The app has no one window to swipe on visionOS; the sheet's topmost list does.
-            app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
-                .allElementsBoundByIndex.last?.swipeUp(velocity: .slow)
+        for _ in 0..<12 {
+            if slider.exists && slider.isHittable { return slider }
+            let list = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+                .allElementsBoundByIndex.last
+            try XCTUnwrap(list, "No Settings form").swipeUp(velocity: .slow)
         }
-        XCTAssertTrue(slider.exists, "No slider for \(title)")
+        XCTAssertTrue(slider.exists && slider.isHittable, "No visible slider for \(title). Settings: \(app.sliders.debugDescription)")
         return slider
     }
 

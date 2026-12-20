@@ -1,0 +1,53 @@
+{
+  "version": "1.0",
+  "build": 129,
+  "date": "December 19, 2026",
+  "items": [
+    {
+      "symbol": "paperplane",
+      "title": "Send ignores a suggestion",
+      "detail": "When iOS shows a gray suggestion after what you typed, the Send button now sends only what you typed, as Return does."
+    },
+    {
+      "symbol": "line.3.horizontal.decrease",
+      "title": "Filtering agents no longer freezes Tuner",
+      "detail": "With text in Filter agents and the keyboard open at the bottom of the screen, Tuner could stop responding for good, also after waking the device. It now keeps running.",
+      "platforms": [
+        "iphone",
+        "ipad"
+      ]
+    },
+    {
+      "symbol": "sparkles",
+      "title": "What's New shows what changed here",
+      "detail": "After an update, What's New lists only what changed on this device, and doesn't open when nothing did. It and Release Notes in Settings no longer repeat Compatibility or “Breaking changes: None” for every build."
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Type an unfinished phrase such as “how are yo” until a gray suggestion appears, then tap Send. With an agent filter typed and the keyboard open, put the device to sleep, wake it and go on typing.",
+      "platforms": [
+        "iphone",
+        "ipad"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Type an unfinished phrase such as “how are yo” until a gray suggestion appears, then choose Send.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only the chat composer, What's New, and the agent list on iPhone and iPad."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
