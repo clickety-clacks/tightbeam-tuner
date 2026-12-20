@@ -377,7 +377,6 @@ final class VisionPullInTests: XCTestCase {
         XCTAssertEqual(order(controller, row), row)
         XCTAssertEqual(homes(controller, but: "held"), before, "Own places changed before it was let go")
         XCTAssertEqual(drawn(controller, "far"), before["far"], "One that was not in the way moved")
-        let opened = row.dropFirst(2).map { drawn(controller, $0) } + [drawn(controller, "a")]
 
         // On to somewhere else: the room closes and everything goes back.
         drag(controller, "held", to: place(0, 0.9, distance: 1.5), hold: 2)
@@ -387,6 +386,7 @@ final class VisionPullInTests: XCTestCase {
         // Again, and let go a little off.
         drag(controller, "held", to: between, hold: 5.5)
         XCTAssertNotNil(controller.hold?.openedAt)
+        let opened = row.dropFirst(2).map { drawn(controller, $0) } + [drawn(controller, "a")]
         let place = controller.hold!.openedAt!
         _ = controller.takeLayoutChange()
         drag(controller, "held", to: between + SIMD3(0.05, 0.02, 0), hold: 0)

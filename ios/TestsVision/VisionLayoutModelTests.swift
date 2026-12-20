@@ -19,8 +19,12 @@ final class VisionLayoutModelTests: XCTestCase {
     }
 
     /// A controller with `ids` open since before the visit, the first straight ahead.
-    private func workspace(_ ids: [String], head: simd_float4x4) -> SpatialTurntableController {
+    private func workspace(_ ids: [String], head: simd_float4x4, scaling: Bool = true) -> SpatialTurntableController {
         let controller = SpatialTurntableController()
+        if !scaling {
+            controller.edgeScaling.sideways.amount = 0
+            controller.edgeScaling.upDown.amount = 0
+        }
         // These fixtures isolate the ordinary peeking behaviour. VisionPullInTests exercises the
         // hold timer and the transition from peeking to an open space.
         controller.holdTime = .infinity
@@ -265,9 +269,7 @@ final class VisionLayoutModelTests: XCTestCase {
     func testAWindowWalledInOnBothSidesPeeksUpOrDown() throws {
         let head = self.head()
         let wall = (0..<8).map { "wall\($0)" }
-        let controller = workspace(wall + ["behind"], head: head)
-        controller.edgeScaling.sideways.amount = 0
-        controller.edgeScaling.upDown.amount = 0
+        let controller = workspace(wall + ["behind"], head: head, scaling: false)
         let eye = self.eye(controller, head)
         for (index, id) in wall.enumerated() {
             let azimuth = 2 * Float.pi * Float(index) / Float(wall.count)
@@ -639,9 +641,7 @@ final class VisionLayoutModelTests: XCTestCase {
         let head = self.head()
         // Enough wide windows around the user that nothing can turn aside far enough.
         let ids = (0..<9).map { "w\($0)" }
-        let controller = workspace(ids, head: head)
-        controller.edgeScaling.sideways.amount = 0
-        controller.edgeScaling.upDown.amount = 0
+        let controller = workspace(ids, head: head, scaling: false)
         let eye = self.eye(controller, head)
         for (index, id) in ids.enumerated() {
             controller.setSize(CGSize(width: 1500, height: 760), for: id)
