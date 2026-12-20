@@ -20,12 +20,15 @@ class ImmersiveControlsTestCase: XCTestCase {
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
         /// (`UITestLayoutScript.Move`): meters up, and radians round to the left.
         struct Fists: Codable {
-            var lift = 0.0, turn = 0.0, spread = 1.0, seconds: Double, hold = 0.0
+            var lift = 0.0, turn = 0.0, spread = 1.0
+            var seconds: Double
+            var hold = 0.0
         }
 
         /// A window's new size, in points.
         struct Resize: Codable {
-            var window: String, width: Double, height: Double
+            var window: String
+            var width: Double, height: Double
         }
 
         struct Report: Codable {
