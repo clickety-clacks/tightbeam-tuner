@@ -421,7 +421,7 @@ extension SpatialTurntableController {
     /// cover more than one row. The tightest row sets any outward push for the whole turntable.
     private func room(
         for pinned: SpatialChatWindow, among resting: [SpatialChatWindow], rows: [StandingRow],
-        gap: Float, acrossRows: Bool
+        gap: Float, acrossRows: Bool, fartherAside: Float = 0
     ) -> [String: SIMD3<Float>]? {
         let joined = self.rows(of: resting + [pinned]).first { $0.agentIDs.contains(pinned.agentID) }
         let members = joined?.agentIDs.subtracting([pinned.agentID]) ?? []
@@ -490,10 +490,12 @@ extension SpatialTurntableController {
             var position = window.localPosition
             if roomMembers.contains(id), let before = shown[id], let after = arranged[id] {
                 let original = azimuth(before.localPosition), destination = azimuth(after.localPosition)
-                let shift = Self.shortestAngleDelta(from: original, to: destination)
-                if abs(shift) > 1e-4 {
-                    position = Self.turned(position, by: -shift, about: pivot, axis: axis)
+                var shift = Self.shortestAngleDelta(from: original, to: destination)
+                if abs(shift) > 1e-4 || Self.overlap(layoutQuad(after), pinnedQuad, from: eye) {
+                    let side = Self.shortestAngleDelta(from: azimuth(pinned.localPosition), to: destination)
+                    shift += side < 0 ? -fartherAside : fartherAside
                 }
+                if abs(shift) > 1e-4 { position = Self.turned(position, by: -shift, about: pivot, axis: axis) }
             }
             if expansion != 1 { position = Self.pushed(position, by: expansion, about: levelMiddle) }
             if position != window.localPosition { positions[id] = position }
@@ -560,13 +562,15 @@ extension SpatialTurntableController {
         let middle = levelMiddle
         let key = pinned.agentID
 
-        func propose(expansion: Float) -> (positions: [String: SIMD3<Float>], cleared: Bool) {
+        func propose(expansion: Float, fartherAside: Float = 0) -> (positions: [String: SIMD3<Float>], cleared: Bool) {
             let expanded = resting.map { window in
                 var window = window
                 window.localPosition = Self.pushed(window.localPosition, by: expansion, about: middle)
                 return window
             }
-            let positions = room(for: pinned, among: expanded, rows: standingRows(expanded), gap: gap, acrossRows: true) ?? [:]
+            let positions = room(
+                for: pinned, among: expanded, rows: standingRows(expanded), gap: gap, acrossRows: true, fartherAside: fartherAside
+            ) ?? [:]
             let forecast = (expanded + [pinned]).map { window in
                 var window = window
                 window.localPosition = positions[window.agentID] ?? window.localPosition
@@ -588,6 +592,16 @@ extension SpatialTurntableController {
         let initial = propose(expansion: 1)
         guard !initial.cleared else { return initial.positions }
         var clear = initial.positions
+        // Finish the angular move first. Push the turntable out only when the row cannot
+        // make room by moving the windows beside the opening.
+        if WindowOcclusion.smallestAngle(upTo: .pi, { angle in
+            guard angle > 0 else { return false }
+            let candidate = propose(expansion: 1, fartherAside: angle)
+            if candidate.cleared { clear = candidate.positions }
+            return candidate.cleared
+        }) != nil {
+            return clear
+        }
         let scale = RowCircle.leastFittingMultiplier(from: 1) { scale in
             guard scale > 1 else { return false }
             let candidate = propose(expansion: scale)

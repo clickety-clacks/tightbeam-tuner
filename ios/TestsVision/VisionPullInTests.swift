@@ -524,6 +524,26 @@ final class VisionPullInTests: XCTestCase {
         }
     }
 
+    func testOpeningWhilePulledInUsesSpareRoomBeforePushingOut() {
+        let ids = ["left", "middle", "right"]
+        let controller = workspace(["left": place(-28), "middle": place(0), "right": place(28)])
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.5)
+        controller.endTwoHandGrab()
+        let gaze = head() * simd_float4x4(simd_quatf(angle: -15 * degree, axis: SIMD3(1, 0, 0)))
+        settle(controller, head: gaze)
+        let middle = place(0, distance: 0)
+        let radii = ids.map { simd_distance(home(controller, $0), middle) }
+
+        controller.syncOpenWindows(agentIDs: ids + ["new"], headTransform: gaze)
+        settle(controller, head: gaze)
+
+        for (id, radius) in zip(ids, radii) {
+            XCTAssertEqual(simd_distance(home(controller, id), middle), radius, accuracy: 1e-4, id)
+        }
+        XCTAssertEqual(covering(controller, ids + ["new"]).filter { $0.contains("new") }, [])
+    }
+
     func testOpeningInFrontOfAFullRowLeavesTheNewWindowClear() {
         for tilt: Float in [0, -15] {
             let controller = workspace(six)
