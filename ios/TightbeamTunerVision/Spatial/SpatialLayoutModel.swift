@@ -1195,7 +1195,7 @@ extension SpatialTurntableController {
                 let gap = gaps[index]
                 guard index != padding.openSector, gap.width > padding.typical + RowCircle.gapMarkerMargin else { return nil }
                 let next = (index + 1) % gaps.count
-                let moving = padding.openSector.map { open in
+                let moving: [String] = padding.openSector.map { open in
                     let count = (open - index + gaps.count) % gaps.count
                     return (0..<count).map { order.windows[(next + $0) % gaps.count].agentID }
                 } ?? []
