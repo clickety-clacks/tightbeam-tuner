@@ -466,6 +466,7 @@ final class VisionPullInTests: XCTestCase {
         settle(controller)
         let before = homes(controller, but: "b0"), ids = row + ["b1"]
         let were = Dictionary(uniqueKeysWithValues: ids.map { ($0, away(controller, $0)) })
+        let beforeStanding = controller.spread(controller.standingRows())
         let middle = (azimuth(drawn(controller, "a2")) + azimuth(drawn(controller, "a3"))) / 2 / degree
         let between = place(middle, distance: away(controller, "a2"))
         var jump: Float = 0, last = Dictionary(uniqueKeysWithValues: ids.map { ($0, drawn(controller, $0)) })
@@ -490,7 +491,17 @@ final class VisionPullInTests: XCTestCase {
         XCTAssertEqual(homes(controller, but: "b0"), before)
 
         drag(controller, "b0", to: place(middle, 0.9, distance: 0.9), hold: 2, watch)
-        for id in ids { XCTAssertEqual(away(controller, id), were[id]!, accuracy: 0.01, "\(id) did not go back") }
+        // The lifted panel changes what its neighbours can see, so peeks can differ from
+        // before the drag. The standing radii and real places must return exactly.
+        let restored = controller.spread(controller.standingRows())
+        let level = place(0, distance: 0)
+        for id in ids {
+            XCTAssertEqual(
+                simd_distance(restored[id]!.localPosition, level),
+                simd_distance(beforeStanding[id]!.localPosition, level), accuracy: 1e-3, "\(id) did not go back"
+            )
+        }
+        XCTAssertEqual(homes(controller, but: "b0"), before)
 
         drag(controller, "b0", to: between, hold: 6)
         controller.endHandMoves()
