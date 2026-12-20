@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 import simd
 
 struct VisionEdgeScalingSection: View {
@@ -183,11 +182,20 @@ private struct WindowResponseEditor: View {
             }
             let limits = response.handleRange(deadZone: settings.deadZone)
             let travel = x(limits.upperBound) - x(limits.lowerBound)
-            CurveHandleControl(angle: angle, limits: limits, label: response.shape.title,
-                               identifier: response.shape.defaultsKey, move: moveHandle)
-                .frame(width: travel + 44, height: 44)
-                .pressedInUITests(as: "Earlier \(response.shape.title)") { moveHandle(to: angle - 12) }
-                .position(x: x(limits.lowerBound) + travel / 2, y: point(angle).y)
+            // Keep native indirect input and accessibility, with the chart drawing the
+            // adjustable point in place of the slider's visual track.
+            Slider(value: Binding(get: { angle }, set: moveHandle), in: limits) {
+                Text(response.shape.title)
+            }
+            .labelsHidden()
+            .tint(.clear)
+            .opacity(0.02)
+            .frame(width: travel + 32, height: 44)
+            .contentShape(CurveHandleHitArea(centerX: x(angle) - x(limits.lowerBound) + 16))
+            .accessibilityValue(Text("Half effect at \(angle, specifier: "%.1f") degrees"))
+            .accessibilityIdentifier(response.shape.defaultsKey)
+            .pressedInUITests(as: "Earlier \(response.shape.title)") { moveHandle(to: angle - 12) }
+            .position(x: x(limits.lowerBound) + travel / 2, y: point(angle).y)
 
             Circle()
                 .fill(Color.accentColor)
@@ -209,64 +217,11 @@ private struct WindowResponseEditor: View {
     }
 }
 
-/// Draw the handle with the chart and give it the system's continuous tracking and adjustable action.
-private struct CurveHandleControl: UIViewRepresentable {
-    let angle: Float
-    let limits: ClosedRange<Float>
-    let label: String
-    let identifier: String
-    let move: (Float) -> Void
+private struct CurveHandleHitArea: Shape {
+    let centerX: CGFloat
 
-    func makeUIView(context: Context) -> HandleSlider {
-        let slider = HandleSlider()
-        let clearThumb = UIGraphicsImageRenderer(size: CGSize(width: 15, height: 15)).image { _ in }
-        slider.setThumbImage(clearThumb, for: .normal)
-        slider.minimumTrackTintColor = .clear
-        slider.maximumTrackTintColor = .clear
-        slider.addTarget(context.coordinator, action: #selector(Coordinator.move(_:)), for: .valueChanged)
-        return slider
-    }
-
-    func updateUIView(_ slider: HandleSlider, context: Context) {
-        context.coordinator.action = move
-        slider.minimumValue = limits.lowerBound
-        slider.maximumValue = limits.upperBound
-        if !slider.isTracking { slider.value = angle }
-        slider.accessibilityIdentifier = identifier
-        slider.accessibilityLabel = label
-        slider.accessibilityValue = String(format: "Half effect at %.1f degrees", angle)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        var action: ((Float) -> Void)?
-        @objc func move(_ slider: UISlider) { action?(slider.value) }
-    }
-
-    final class HandleSlider: UISlider {
-        override func trackRect(forBounds bounds: CGRect) -> CGRect {
-            CGRect(x: bounds.minX + 22, y: bounds.midY - 1, width: max(bounds.width - 44, 1), height: 2)
-        }
-
-        override func thumbRect(forBounds bounds: CGRect, trackRect rect: CGRect, value: Float) -> CGRect {
-            let fraction = CGFloat((value - minimumValue) / (maximumValue - minimumValue))
-            return CGRect(x: rect.minX + rect.width * fraction - 7.5, y: bounds.midY - 7.5, width: 15, height: 15)
-        }
-
-        private var handleBounds: CGRect {
-            thumbRect(forBounds: bounds, trackRect: trackRect(forBounds: bounds), value: value).insetBy(dx: -14.5, dy: -14.5)
-        }
-
-        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-            handleBounds.contains(point)
-        }
-
-        override var accessibilityFrame: CGRect {
-            get { UIAccessibility.convertToScreenCoordinates(handleBounds, in: self) }
-            set { super.accessibilityFrame = newValue }
-        }
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: centerX - 22, y: rect.midY - 22, width: 44, height: 44))
     }
 }
 

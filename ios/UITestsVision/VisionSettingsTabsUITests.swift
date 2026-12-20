@@ -198,9 +198,9 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
     func testResponseCurvesCanBeDraggedAndRemembered() throws {
         let settings = ["sidewaysCurve", "upDownCurve", "depthCurve"]
         func handle(_ setting: String) throws -> XCUIElement {
-            let handle = app.descendants(matching: .any)["immersiveEdgeScaling.\(setting)"].firstMatch
-            try bringScalingControlIntoView(handle)
-            return handle
+            let slider = app.sliders["immersiveEdgeScaling.\(setting)"]
+            try bringScalingControlIntoView(knob(of: slider))
+            return slider
         }
 
         openScalingSettings(depth: 0.2)
@@ -208,7 +208,8 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         for setting in settings {
             let handle = try handle(setting)
             let original = try XCTUnwrap(handle.value as? String)
-            let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let point = knob(of: handle)
+            let from = point.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 48, dy: 0)),
                        withVelocity: .slow, thenHoldForDuration: 0.3)
             let current = try XCTUnwrap(handle.value as? String)
@@ -221,14 +222,14 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             add(screenshot)
 
             if setting == "sidewaysCurve" {
-                let top = handle.frame.minY
-                let offHandle = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let top = point.frame.minY
+                let offHandle = point.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                     .withOffset(CGVector(dx: -64, dy: 0))
                 offHandle.press(forDuration: 0.1, thenDragTo: offHandle.withOffset(CGVector(dx: 0, dy: -100)))
-                XCTAssertTrue(!handle.exists || handle.frame.minY < top - 20, "A drag outside the handle should scroll the form")
-                if !handle.exists || !handle.isHittable {
+                XCTAssertTrue(!point.exists || point.frame.minY < top - 20, "A drag outside the handle should scroll the form")
+                if !point.exists || !point.isHittable {
                     try scalingForm().swipeDown(velocity: .slow)
-                    try bringScalingControlIntoView(handle)
+                    try bringScalingControlIntoView(point)
                 }
                 XCTAssertEqual(handle.value as? String, current, "Scrolling beside the handle should not edit the curve")
             }
@@ -238,6 +239,10 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         for setting in settings {
             XCTAssertEqual(try handle(setting).value as? String, edited[setting], "\(setting) was not remembered")
         }
+    }
+
+    private func knob(of slider: XCUIElement) -> XCUIElement {
+        slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
     }
 
     private func openScalingSettings(depth: Double? = nil) {
