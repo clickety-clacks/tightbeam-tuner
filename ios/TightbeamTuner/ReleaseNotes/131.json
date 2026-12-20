@@ -1,0 +1,65 @@
+{
+  "version": "1.0",
+  "build": 131,
+  "date": "December 20, 2026",
+  "items": [
+    {
+      "symbol": "arrow.up.and.down",
+      "title": "Set how high the rows sit",
+      "detail": "Settings has a new Row height slider. Rows now rest 15 cm below your eyes unless you set otherwise, and move as you drag the slider. Windows you had placed stay put until you next move them with two fists or change the height.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "hand.raised",
+      "title": "Rows switch with less force",
+      "detail": "Passing to another row with two fists takes half the speed it did. Force to switch rows in Settings makes it lighter or firmer.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "arrow.triangle.2.circlepath",
+      "title": "Turn the row you look at",
+      "detail": "Two fists turn the row your head points at as they close, and it stays that row until it comes to rest.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "rectangle.split.3x1",
+      "title": "More room in Tile Row",
+      "detail": "Tile Row leaves 5° between windows, twice as much as before.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "viewfinder",
+      "title": "Safe Area sliders",
+      "detail": "Settings → Safe Area sets how far out the off-screen indicators stand: Top, Bottom and Sides. Top and Bottom now start at 18°, closer in than before.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open windows in two rows and switch and turn them with two fists, looking at one row and then the other. In Settings, try the Row height, force and Safe Area sliders, then choose Tile Row.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only Immersive rows, Tile Row and off-screen indicators on Vision Pro, and their Settings."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
