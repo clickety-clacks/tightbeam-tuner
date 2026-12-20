@@ -68,7 +68,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
     private func slider(_ title: String) throws -> XCUIElement {
         let slider = app.sliders[title]
-        for _ in 0..<12 where !(slider.exists && slider.isHittable) {
+        for _ in 0..<24 where !(slider.exists && slider.isHittable) {
             // The app has no one window to swipe on visionOS; the sheet's topmost list does.
             // Half of it at a time, so that no slider goes by unseen.
             let list = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
