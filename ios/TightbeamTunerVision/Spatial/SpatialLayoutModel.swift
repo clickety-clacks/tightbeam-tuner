@@ -440,7 +440,6 @@ extension SpatialTurntableController {
         var expansion: Float = 1
         var adjusted: [(StandingRow, Float)] = []
         var roomMembers: Set<String> = []
-        var stoppedMembers: Set<String> = []
         var pinnedOffset = pinned.localPosition - levelMiddle
         var pinnedMultiplier: Float = 1
         for (index, row) in rows.enumerated() {
@@ -450,7 +449,6 @@ extension SpatialTurntableController {
             guard index == joinedRow || coversRow else { continue }
             let ids = row.circle.windows.map(\.agentID)
             roomMembers.formUnion(ids)
-            if row.multiplier > 1 { stoppedMembers.formUnion(ids) }
             let neighboursAtRest = row.circle.windows.compactMap { shown[$0.agentID] }
             let participants = openingPlane == nil
                 ? row.circle.windows
@@ -460,7 +458,7 @@ extension SpatialTurntableController {
             item.pinned = Self.horizontalAzimuth(of: item.offset)
             if openingPlane == nil { item.offset = own(item.offset, among: row.circle, shown: shown) }
             if index == joinedRow {
-                if openingPlane == nil, row.multiplier > 1 { pinnedOffset = item.offset }
+                if openingPlane == nil { pinnedOffset = item.offset }
                 pinnedMultiplier = row.multiplier
             }
             item.isFixed = true
@@ -494,12 +492,7 @@ extension SpatialTurntableController {
                 let original = azimuth(before.localPosition), destination = azimuth(after.localPosition)
                 let shift = Self.shortestAngleDelta(from: original, to: destination)
                 if abs(shift) > 1e-4 {
-                    // An already stopped row keeps its provisional spreading. Otherwise the
-                    // moved window can keep the new angle directly as its own.
-                    let turn = stoppedMembers.contains(id)
-                        ? shift
-                        : Self.shortestAngleDelta(from: azimuth(window.localPosition), to: destination)
-                    position = Self.turned(position, by: -turn, about: pivot, axis: axis)
+                    position = Self.turned(position, by: -shift, about: pivot, axis: axis)
                 }
             }
             if expansion != 1 { position = Self.pushed(position, by: expansion, about: levelMiddle) }
@@ -533,6 +526,7 @@ extension SpatialTurntableController {
     }
 
     private func makePermanent(_ positions: [String: SIMD3<Float>]) {
+        guard !positions.isEmpty else { return }
         for (id, position) in positions {
             guard let index = index(of: id) else { continue }
             windows[index].hasCustomPlacement = true
@@ -551,12 +545,56 @@ extension SpatialTurntableController {
         for agentID in windows.map(\.agentID) where opened.contains(agentID) {
             guard let pinned = window(for: agentID), pinned.activity == .resting else { continue }
             let resting = windows.filter { $0.activity == .resting && $0.agentID != agentID }
-            if let positions = room(for: pinned, among: resting, rows: standingRows(resting), gap: Self.tileRowGap, acrossRows: true) {
-                makePermanent(positions)
-            }
+            makePermanent(openingRoom(for: pinned, among: resting, gap: Self.tileRowGap))
             putDown[agentID] = .resolved
             settlePutDown()
         }
+    }
+
+    /// A window can open between levels. In that case the affected rows need enough room
+    /// to stay clear after the pin goes away and their ordinary layout takes over.
+    private func openingRoom(
+        for pinned: SpatialChatWindow, among resting: [SpatialChatWindow], gap: Float
+    ) -> [String: SIMD3<Float>] {
+        let eye = localEyePoint(from: latestHeadTransform)
+        let middle = levelMiddle
+        let key = pinned.agentID
+
+        func propose(expansion: Float) -> (positions: [String: SIMD3<Float>], cleared: Bool) {
+            let expanded = resting.map { window in
+                var window = window
+                window.localPosition = Self.pushed(window.localPosition, by: expansion, about: middle)
+                return window
+            }
+            let positions = room(for: pinned, among: expanded, rows: standingRows(expanded), gap: gap, acrossRows: true) ?? [:]
+            let forecast = (expanded + [pinned]).map { window in
+                var window = window
+                window.localPosition = positions[window.agentID] ?? window.localPosition
+                return window
+            }
+            let homes = Dictionary(uniqueKeysWithValues: forecast.map { ($0.agentID, $0) })
+            let rows = standingRows(forecast)
+            let ownRow = rows.first { $0.circle.windows.contains { $0.agentID == key } }
+            let rowIDs = Set(ownRow?.circle.windows.map(\.agentID) ?? [])
+            let shown = spread(rows, proposed: homes)
+            let target = layoutQuad(shown[key] ?? pinned)
+            let cleared = shown.allSatisfy { id, window in
+                rowIDs.contains(id) || !Self.overlap(layoutQuad(window), target, from: eye)
+            }
+            let real = (expansion == 1) ? positions : homes.mapValues(\.localPosition)
+            return (real, cleared)
+        }
+
+        let initial = propose(expansion: 1)
+        guard !initial.cleared else { return initial.positions }
+        var clear = initial.positions
+        let scale = RowCircle.leastFittingMultiplier(from: 1) { scale in
+            guard scale > 1 else { return false }
+            let candidate = propose(expansion: scale)
+            if candidate.cleared { clear = candidate.positions }
+            return candidate.cleared
+        }
+        return scale == nil ? initial.positions : clear
     }
 
     /// Which way round a window's own place is if it stands at `offset` from the middle among `others`, which

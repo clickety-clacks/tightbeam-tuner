@@ -473,7 +473,7 @@ final class VisionPullInTests: XCTestCase {
     }
 
     func testDroppingInAnOpenSpaceWhilePulledInKeepsItsPreview() {
-        let controller = workspace(six)
+        let controller = workspace(six, scaling: false)
         controller.beginTwoHandGrab(headTransform: head())
         pull(controller, to: 0.6)
         controller.endTwoHandGrab()
@@ -491,6 +491,54 @@ final class VisionPullInTests: XCTestCase {
             XCTAssertLessThan(simd_distance(drawn(controller, id), preview[id]!), 0.02, "\(id) shifted after the drop")
         }
         XCTAssertEqual(covering(controller, row + ["b0"]), [])
+    }
+
+    func testMakingRoomDoesNotSavePullInAngles() {
+        for opening in [false, true] {
+            let controller = workspace(six)
+            let ends = ["a0", "a5"]
+            let original = ends.map { azimuth(home(controller, $0)) }
+            controller.beginTwoHandGrab(headTransform: head())
+            pull(controller, to: 0.5)
+            controller.endTwoHandGrab()
+            settle(controller)
+
+            if opening {
+                controller.syncOpenWindows(agentIDs: six.keys.sorted() + ["new"], headTransform: head())
+            } else {
+                let middle = (azimuth(drawn(controller, "a2")) + azimuth(drawn(controller, "a3"))) / 2 / degree
+                drag(controller, "b0", to: place(middle, distance: away(controller, "a2")), hold: 6)
+                XCTAssertNotNil(controller.hold?.openedAt)
+                controller.endHandMoves()
+            }
+            settle(controller)
+            controller.beginTwoHandGrab(headTransform: head())
+            pull(controller, to: 2)
+            controller.endTwoHandGrab()
+            settle(controller)
+
+            for (id, angle) in zip(ends, original) {
+                XCTAssertLessThan(abs(azimuth(home(controller, id)) - angle), 30 * degree, "\(id) kept its pull-in angle")
+                XCTAssertLessThan(simd_distance(drawn(controller, id), home(controller, id)), 0.02)
+            }
+        }
+    }
+
+    func testOpeningInFrontOfAFullRowLeavesTheNewWindowClear() {
+        for tilt: Float in [0, -15] {
+            let controller = workspace(six)
+            controller.beginTwoHandGrab(headTransform: head())
+            pull(controller, to: 0.12)
+            controller.endTwoHandGrab()
+            let gaze = head() * simd_float4x4(simd_quatf(angle: tilt * degree, axis: SIMD3(1, 0, 0)))
+            settle(controller, head: gaze)
+
+            controller.syncOpenWindows(agentIDs: six.keys.sorted() + ["new"], headTransform: gaze)
+            settle(controller, head: gaze)
+
+            let overlapping = covering(controller, row + ["new"]).filter { $0.contains("new") }
+            XCTAssertEqual(overlapping, [], "\(tilt) degrees")
+        }
     }
 
     /// Over a row that is full round the user, the turntable goes out until one more fits, and back if the

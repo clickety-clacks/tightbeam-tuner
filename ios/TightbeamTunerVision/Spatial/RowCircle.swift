@@ -119,12 +119,17 @@ struct RowCircle: Sendable {
         func fits(_ multiplier: Float) -> Bool {
             sizes.allSatisfy { needed(reaches(times: multiplier, nearest: nearest, scales: $0)) <= 2 * .pi }
         }
+        return Self.leastFittingMultiplier(from: least, fits: fits) ?? max(least, 1)
+    }
+
+    /// Least outward scale that fits, when the starting layout needs more room.
+    static func leastFittingMultiplier(from least: Float, fits: (Float) -> Bool) -> Float? {
         if fits(least) { return least }
         var low = least, high = max(2 * least, 1)
         while !fits(high) {
             (low, high) = (high, 2 * high)
             // Nothing but what stays at its distance fills it.
-            guard high < 1024 else { return max(least, 1) }
+            guard high < 1024 else { return nil }
         }
         for _ in 0..<24 {
             let middle = (low + high) / 2
