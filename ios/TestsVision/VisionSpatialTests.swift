@@ -261,7 +261,8 @@ final class VisionSpatialTests: XCTestCase {
     func testGrabTurnsAndScalesEveryWindowAboutTheUser() throws {
         let controller = SpatialTurntableController()
         let head = makeHeadTransform(position: SIMD3(0.3, 1.4, -0.2), yawRadians: 0.5)
-        let headPoint = SIMD3<Float>(0.3, 1.4, -0.2)
+        // The middle of the level rows rest at.
+        let level = controller.levelPoint(around: SIMD3(0.3, 1.4, -0.2))
         controller.arrangeAroundHead(agentIDs: ["a", "b", "c"], headTransform: head)
         controller.applyManualTurntableDelta(0.7, headTransform: head)
         settle(controller)
@@ -277,10 +278,10 @@ final class VisionSpatialTests: XCTestCase {
         settle(controller)
         for window in controller.windows {
             let start = try XCTUnwrap(before[window.agentID])
-            let expected = headPoint + turn.act(start - headPoint) * 1.6
+            let expected = level + turn.act(start - level) * 1.6
             let now = controller.worldPosition(for: window)
             XCTAssertEqual(simd_distance(now, expected), 0, accuracy: 1e-4)
-            XCTAssertEqual(simd_distance(now, headPoint), simd_distance(start, headPoint) * 1.6, accuracy: 1e-4)
+            XCTAssertEqual(simd_distance(now, level), simd_distance(start, level) * 1.6, accuracy: 1e-4)
         }
 
         // Back to where the grab began puts every window back exactly.
@@ -296,7 +297,7 @@ final class VisionSpatialTests: XCTestCase {
         settle(controller)
         for window in controller.windows {
             XCTAssertEqual(
-                simd_distance(controller.worldPosition(for: window), headPoint),
+                simd_distance(controller.worldPosition(for: window), level),
                 SpatialTurntableController.headClearance,
                 accuracy: 1e-4
             )
@@ -306,8 +307,8 @@ final class VisionSpatialTests: XCTestCase {
         for window in controller.windows {
             let start = try XCTUnwrap(before[window.agentID])
             XCTAssertEqual(
-                simd_distance(controller.worldPosition(for: window), headPoint),
-                simd_distance(start, headPoint) * 0.8,
+                simd_distance(controller.worldPosition(for: window), level),
+                simd_distance(start, level) * 0.8,
                 accuracy: 1e-4
             )
         }
@@ -398,11 +399,11 @@ final class VisionSpatialTests: XCTestCase {
         let controller = SpatialTurntableController()
         XCTAssertEqual(controller.grabSpringStiffness, ImmersiveFollowSpring.turntable.defaultStiffness)
         let head = makeHeadTransform(position: SIMD3(0.2, 1.4, -0.1))
-        let headPoint = SIMD3<Float>(0.2, 1.4, -0.1)
+        let level = controller.levelPoint(around: SIMD3(0.2, 1.4, -0.1))
         controller.arrangeAroundHead(agentIDs: ["a", "b", "c"], headTransform: head)
         let startBearing = controller.bearing("a", from: head)
         func turned() -> Float { startBearing - controller.bearing("a", from: head) }
-        let startDistances = controller.windows.map { simd_distance(controller.worldPosition(for: $0), headPoint) }
+        let startDistances = controller.windows.map { simd_distance(controller.worldPosition(for: $0), level) }
 
         // The fists jump a quarter turn and twice as far apart: nothing moves until the spring steps,
         // then the turntable swings after them.
@@ -422,9 +423,9 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertGreaterThan(most, 0.5)
         XCTAssertLessThan(most, 0.5 * 1.08)
         XCTAssertEqual(turned(), 0.5, accuracy: 1e-4)
-        // Every window moved with it: twice as far from the head, turned about it together.
+        // Every window moved with it: twice as far out, turned about the head together.
         for (window, distance) in zip(controller.windows, startDistances) {
-            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), headPoint), distance * 2, accuracy: 1e-3)
+            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), level), distance * 2, accuracy: 1e-3)
         }
 
         // A tighter setting catches up sooner.
@@ -443,9 +444,10 @@ final class VisionSpatialTests: XCTestCase {
     func testReleasedTurnHandsTheSpringsSpeedToTheCoastWithoutAJump() throws {
         let controller = SpatialTurntableController()
         let head = makeHeadTransform(position: SIMD3(0.2, 1.4, -0.1))
-        let headPoint = SIMD3<Float>(0.2, 1.4, -0.1)
+        /// How far over the floor each window is from the user.
+        func distances() -> [Float] { controller.windows.map { hypot(controller.worldPosition(for: $0).x - 0.2, controller.worldPosition(for: $0).z + 0.1) } }
         controller.arrangeAroundHead(agentIDs: ["a", "b"], headTransform: head)
-        let startDistances = controller.windows.map { simd_distance(controller.worldPosition(for: $0), headPoint) }
+        let startDistances = distances()
         let startBearing = controller.bearing("a", from: head)
         func turned() -> Float { startBearing - controller.bearing("a", from: head) }
         controller.beginTwoHandGrab(headTransform: head)
@@ -484,7 +486,7 @@ final class VisionSpatialTests: XCTestCase {
         // The push had all but caught up with the still spread, so it hardly coasts, and the
         // windows kept moving together.
         XCTAssertFalse(controller.isTurntableManipulated)
-        let scales = zip(controller.windows, startDistances).map { simd_distance(controller.worldPosition(for: $0), headPoint) / $1 }
+        let scales = zip(distances(), startDistances).map { $0 / $1 }
         for scale in scales {
             XCTAssertEqual(scale, 1.4, accuracy: 0.02)
             XCTAssertEqual(scale, scales[0], accuracy: 1e-4)
@@ -593,7 +595,7 @@ final class VisionSpatialTests: XCTestCase {
             let radius = hypot(window.localPosition.x, window.localPosition.z)
 
             XCTAssertEqual(radius, SpatialTurntableController.defaultArcRadius, accuracy: 0.001)
-            XCTAssertEqual(window.localPosition.y, SpatialTurntableController.defaultEyeHeight, accuracy: 0.001)
+            XCTAssertEqual(window.localPosition.y, SpatialTurntableController.defaultEyeHeight - 0.15, accuracy: 0.001)
             XCTAssertEqual(actualAzimuth, expectedAzimuth, accuracy: 0.001)
 
             // Front face (+Z rotated by localYaw) must point directly back toward the head, here
@@ -611,7 +613,8 @@ final class VisionSpatialTests: XCTestCase {
         controller.arrangeAroundHead(agentIDs: ["alpha", "beta"], headTransform: matrix_identity_float4x4)
 
         let originalBeta = try XCTUnwrap(controller.window(for: "beta"))
-        let customPos = SIMD3<Float>(1.20, 1.62, -0.95)
+        // In one row with the others, so that they turn together.
+        let customPos = SIMD3<Float>(1.20, 1.47, -0.95)
         controller.moveWindow(agentID: "alpha", toLocalPosition: customPos, headTransform: makeHeadTransform(position: SIMD3(0, 1.35, 0)))
 
         // Sibling window stays untouched.
