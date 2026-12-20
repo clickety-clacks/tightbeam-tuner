@@ -67,8 +67,7 @@ struct EdgeScaling: Equatable, Sendable {
             : cos(angle)
         let nearest = min(1, SpatialTurntableController.headClearance / length)
         // The neutral point and both endpoints stay put as the response is reshaped.
-        let shaped = WindowResponsePower.apply(to: abs(cosine), curve: 0.5 - depthCurve)
-        let response = cosine < 0 ? -shaped : shaped
+        let response = WindowDepthResponse.apply(to: cosine, curve: depthCurve)
         return SIMD2(scale, max(1 - depth * response, nearest))
     }
 
@@ -112,6 +111,25 @@ enum WindowResponsePower {
 
     static func curve(halfEffectInput input: Float) -> Float {
         log(log(0.5) / log(input)) / log(4)
+    }
+}
+
+/// Bends the signed cosine smoothly without amplifying rounding error near neutral.
+enum WindowDepthResponse {
+    static func apply(to cosine: Float, curve: Float) -> Float {
+        let bend = 2 * curve - 1
+        return cosine * (1 + bend * (1 - abs(cosine)))
+    }
+
+    static func halfEffectInput(curve: Float) -> Float {
+        let bend = 2 * curve - 1
+        // Solve input * (1 + bend * (1 - input)) == 0.5 for the positive input.
+        return 1 / (1 + bend + hypot(1, bend))
+    }
+
+    static func curve(halfEffectInput input: Float) -> Float {
+        let bend = (0.5 - input) / (input * (1 - input))
+        return (bend + 1) / 2
     }
 }
 

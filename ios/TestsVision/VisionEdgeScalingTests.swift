@@ -289,6 +289,9 @@ final class VisionEdgeScalingTests: XCTestCase {
         for angle: Float in [0, 5, 10, 90, 180] {
             XCTAssertEqual(effects(angle, edited).y, effects(angle, baseline).y, accuracy: 1e-5)
         }
+        for angle: Float in [89.999, 90.001] {
+            XCTAssertEqual(effects(angle, edited).y, 1, accuracy: 1e-5)
+        }
         for angle: Float in [35, 60, 130] {
             XCTAssertEqual(effects(angle, edited).x, effects(angle, baseline).x, accuracy: 1e-5)
             XCTAssertGreaterThan(abs(effects(angle, edited).y - effects(angle, baseline).y), 0.01)
