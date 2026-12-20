@@ -1,3 +1,4 @@
+import os
 import XCTest
 
 /// With a hardware keyboard the message field behaves like Chat's own composer: Return sends,
@@ -6,10 +7,28 @@ import XCTest
 final class ComposerReturnKeyUITests: XCTestCase {
     private var server: PageServer!
     private var app: XCUIApplication!
+    private var acceptsFirstMessage: OSAllocatedUnfairLock<Bool>!
 
     override func setUp() async throws {
         continueAfterFailure = false
-        server = try await PageServer.start(pages: ["/chat": UITestChat.page])
+        let acceptsFirstMessage = OSAllocatedUnfairLock(initialState: false)
+        self.acceptsFirstMessage = acceptsFirstMessage
+        let page = UITestChat.page.replacingOccurrences(of: "document.body.appendChild(sent);", with: """
+            document.body.appendChild(sent);
+            if (command.content === 'One\\n\\nTwo') {
+              const timer = setInterval(async () => {
+                const response = await fetch('/accept-first-message');
+                if (await response.text() !== 'yes') return;
+                clearInterval(timer);
+                host.onEvent({ ...command, event: 'accepted', version: 1, attempt: 1 });
+              }, 200);
+            }
+            """)
+        server = try await PageServer.start(pages: ["/chat": page], routes: [
+            "/accept-first-message": { _ in
+                PageServer.Response(body: acceptsFirstMessage.withLock { $0 } ? "yes" : "no")
+            },
+        ])
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchArguments += UITestChat.seededDefaults()
@@ -84,6 +103,70 @@ final class ComposerReturnKeyUITests: XCTestCase {
         assertSent(text, from: field)
     }
 
+    func testUndoOfShiftReturnDoesNotSendAnInlineSuggestion() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "The iPad simulator offers no inline suggestions")
+        let field = try openComposer()
+        let text = try typeUntilSuggestion(in: field, after: "")
+
+        field.typeKey(returnKey, modifierFlags: .shift)
+        assertText(text + "\n", in: field)
+        field.typeKey(XCUIKeyboardKey(rawValue: "z"), modifierFlags: .command)
+        field.typeKey(returnKey, modifierFlags: [])
+
+        assertSent(text, from: field)
+    }
+
+    func testReturnWhileSendingPreservesPlainDraft() throws {
+        try assertReturnWhileSending(withSuggestion: false)
+    }
+
+    func testReturnWhileSendingPreservesDraftWithAnInlineSuggestion() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "The iPad simulator offers no inline suggestions")
+        try assertReturnWhileSending(withSuggestion: true)
+    }
+
+    private func assertReturnWhileSending(withSuggestion: Bool) throws {
+        let field = try openComposer()
+        field.typeText("One")
+        field.typeKey(returnKey, modifierFlags: .control)
+        field.typeKey(returnKey, modifierFlags: .shift)
+        field.typeText("Two")
+        assertText("One\n\nTwo", in: field)
+        let send = app.buttons["Send"]
+        XCTAssertTrue(send.isEnabled)
+        field.typeKey(returnKey, modifierFlags: [])
+        let sent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sent:'"))
+        XCTAssertTrue(sent.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(sent.firstMatch.label, "Sent: \"One\\n\\nTwo\"")
+        assertText("", in: field)
+
+        let typed: String
+        if withSuggestion {
+            typed = try typeUntilSuggestion(in: field, after: "")
+        } else {
+            typed = "67890 "
+            typeHardwareKeys(typed, in: field)
+            assertText(typed, in: field)
+        }
+        let draft = field.value as? String
+        XCTAssertFalse(send.isEnabled)
+        field.typeKey(returnKey, modifierFlags: [])
+        field.typeKey(returnKey, modifierFlags: [])
+        XCTAssertEqual(field.value as? String, draft)
+        XCTAssertEqual(sent.count, 1)
+
+        acceptsFirstMessage.withLock { $0 = true }
+        let available = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: send)
+        wait(for: [available], timeout: 10)
+        field.typeKey(returnKey, modifierFlags: [])
+        let sentDraft = "Sent: \"" + typed.replacingOccurrences(of: "\n", with: "\\n") + "\""
+        let second = sent.element(boundBy: 1)
+        XCTAssertTrue(second.waitForExistence(timeout: 10))
+        XCTAssertEqual(second.label, sentDraft)
+        XCTAssertEqual(sent.count, 2)
+        assertText("", in: field)
+    }
+
     /// The Send button sends only what was typed, as Return does.
     func testSendButtonIgnoresAnInlineSuggestion() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "The iPad simulator offers no inline suggestions")
@@ -100,7 +183,7 @@ final class ComposerReturnKeyUITests: XCTestCase {
         var typed = start
         for phrase in ["thank yo", "how are yo", "see you tomorr", "happy birthd", "thank yo", "how are yo"] {
             // Key by key: iOS seldom offers a suggestion after typeText's faster typing.
-            for key in phrase { field.typeKey(XCUIKeyboardKey(rawValue: String(key)), modifierFlags: []) }
+            typeHardwareKeys(phrase, in: field)
             typed += phrase
             // iOS may capitalize a letter.
             let suggested = expectation(for: NSPredicate(format: "value MATCHES[c] %@", typed + "[a-z]+"), evaluatedWith: field)
@@ -111,6 +194,10 @@ final class ComposerReturnKeyUITests: XCTestCase {
             typed += "\n"
         }
         throw XCTSkip("iOS offered no inline suggestion")
+    }
+
+    private func typeHardwareKeys(_ text: String, in field: XCUIElement) {
+        for key in text { field.typeKey(XCUIKeyboardKey(rawValue: String(key)), modifierFlags: []) }
     }
 
     private func assertSent(_ text: String, from field: XCUIElement) {
