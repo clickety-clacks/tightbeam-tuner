@@ -184,7 +184,7 @@ private struct WindowResponseEditor: View {
                 .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(coordinateSpace: .named(response.shape.id)).onChanged { drag in
+                .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(response.shape.id)).onChanged { drag in
                     let angle = Float((drag.location.x - frame.minX) / frame.width) * response.endAngle
                     moveHandle(to: angle)
                 })
