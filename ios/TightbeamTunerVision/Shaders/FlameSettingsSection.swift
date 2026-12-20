@@ -33,6 +33,8 @@ private struct FlameSlider: View {
             } maximumValueLabel: {
                 Text(setting.ends.high).font(.caption).fixedSize()
             }
+            .accessibilityLabel(Text(setting.title))
+            .accessibilityIdentifier("flame-slider-\(setting.title)")
             .accessibilityValue(Text(String(
                 format: "%.0f%%", (value - range.lowerBound) / (range.upperBound - range.lowerBound) * 100
             )))

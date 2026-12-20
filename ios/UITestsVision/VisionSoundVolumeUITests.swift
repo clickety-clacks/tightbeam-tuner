@@ -29,14 +29,14 @@ final class VisionSoundVolumeUITests: XCTestCase {
     }
 
     func testEachFlameSliderMovesAndIsRemembered() throws {
-        try moveAndReopen(["Distance", "Speed", "Size", "Flicker", "Brightness"])
+        try moveAndReopen(["Distance", "Speed", "Size", "Flicker", "Brightness"], identifierPrefix: "flame-slider-")
     }
 
-    private func moveAndReopen(_ sliders: [String]) throws {
+    private func moveAndReopen(_ sliders: [String], identifierPrefix: String = "") throws {
         try openSettings()
         var left: [String: String] = [:]
         for (index, title) in sliders.enumerated() {
-            let slider = try slider(title)
+            let slider = try slider(identifierPrefix + title)
             drag(slider, to: 0.9)
             let high = try XCTUnwrap(slider.value as? String)
             // Each is left somewhere different, low on its track.
@@ -50,7 +50,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
         try openSettings()
         for title in sliders {
-            XCTAssertEqual(try slider(title).value as? String, left[title], "\(title) was not remembered")
+            XCTAssertEqual(try slider(identifierPrefix + title).value as? String, left[title], "\(title) was not remembered")
         }
     }
 
