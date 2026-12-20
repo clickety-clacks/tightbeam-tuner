@@ -257,7 +257,10 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         try openSettingsInImmersive()
         for (name, holds) in Self.tabs {
             try press("\(name) tab")
-            wait("\(name) to hold \(holds)") { report in holds.allSatisfy { label in report.list.contains { $0.contains(label) } } }
+            // The curve plots extend the form beyond a viewport. Their controls are exercised by
+            // the dedicated curve tests, while this checks the section shown when switching tabs.
+            let visible = name == "Window Scaling" ? Array(holds.prefix(2)) : holds
+            wait("\(name) to hold \(visible)") { report in visible.allSatisfy { label in report.list.contains { $0.contains(label) } } }
             if name == "General" { wait("the connection") { report in Self.fields.allSatisfy { report.fields[$0] != nil } } }
             // Only its own.
             for other in Self.tabs where other.name != name {

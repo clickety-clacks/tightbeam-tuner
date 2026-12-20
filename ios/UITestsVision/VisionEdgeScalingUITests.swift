@@ -214,10 +214,11 @@ final class VisionEdgeScalingUITests: XCTestCase {
     func testCurveEditsChangeTheOpenImmersiveWindows() throws {
         launch([[55, 0], [-8, 28]], height: try eyeHeight(), editingCurves: true, environment: [:])
         func press(_ label: String) {
-            wait(label, for: 20) { self.space.shows(label) }
+            // The existing Immersive test driver scrolls until the requested control appears.
             space.press(label)
             wait("\(label) to be pressed", for: 20) { self.space.isPressed }
         }
+        wait("the Immersive menu", for: 30) { self.space.shows("Menu") }
         press("Menu")
         press("Settings…")
         press("Window Scaling tab")
