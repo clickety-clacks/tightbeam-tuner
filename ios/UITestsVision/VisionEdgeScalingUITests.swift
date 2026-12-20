@@ -407,6 +407,9 @@ final class VisionEdgeScalingUITests: XCTestCase {
             func latest() throws -> Seen { try XCTUnwrap(space.seen.last) }
             /// How far the others are drawn from where they were before.
             func aside() throws -> Double { try others.map { simd_distance(try latest().windows[$0]!.drawnAt, before.windows[$0]!.drawnAt) }.max()! }
+            func distance(_ id: String, in scene: Seen) -> Double {
+                simd_distance(scene.windows[id]!.drawnAt, scene.eye)
+            }
             let start = before.windows[held]!.drawnAt
             // Aim at the actual gap nearest the head after pulling, in the row's own level.
             let nearby = others.sorted { abs(before.angles(of: $0, by: \.drawnAt).x) < abs(before.angles(of: $1, by: \.drawnAt).x) }.prefix(2)
@@ -440,8 +443,23 @@ final class VisionEdgeScalingUITests: XCTestCase {
             XCTAssertGreaterThan(openGap, 1, "There is no room for it")
             for key in others { XCTAssertLessThan(simd_distance(open.windows[key]!.place, before.windows[key]!.place), 0.001, "\(key)'s own place changed") }
 
-            hand(way + [0, 0.5, 0], seconds: 3.5)
-            XCTAssertLessThan(try aside(), 0.6 * moved, "The room did not close")
+            if name == "full" {
+                XCTAssertGreaterThan(others.map { distance($0, in: open) / distance($0, in: before) }.min()!, 1.02,
+                                     "The turntable did not go out while the room was open")
+                // Lift clear of the close row. A peek can still change its angle without changing its distance.
+                let farther = SIMD3<Float>(Float(0.4 * sin(angle)), 0.9, Float(-0.4 * cos(angle)))
+                hand(way + farther, seconds: 4.5)
+                let closed = try latest()
+                for id in others {
+                    XCTAssertEqual(distance(id, in: closed), distance(id, in: before), accuracy: 0.025,
+                                   "\(id) did not return to its previous distance")
+                    XCTAssertLessThan(simd_distance(closed.windows[id]!.place, before.windows[id]!.place), 0.001,
+                                      "\(id)'s own place changed when the room closed")
+                }
+            } else {
+                hand(way + [0, 0.5, 0], seconds: 3.5)
+                XCTAssertLessThan(try aside(), 0.6 * moved, "The room did not close")
+            }
             hand(way, seconds: 8)
             XCTAssertGreaterThan(gaps(try latest(), by: \.drawnAt, of: others + [held]).min()!, 1, "The room did not open again")
             space.pinch(nil)
