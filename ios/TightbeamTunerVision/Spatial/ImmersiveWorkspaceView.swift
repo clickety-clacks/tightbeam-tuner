@@ -709,6 +709,7 @@ struct ImmersiveWorkspaceView: View {
             deltaTime: deltaTime,
             head: leveledHead,
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
+            safeArea: ViewSafeArea(),
             windows: windows,
             agentList: agentBar,
             flags: flags,

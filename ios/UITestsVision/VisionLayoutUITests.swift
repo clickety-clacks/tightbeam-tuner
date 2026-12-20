@@ -85,6 +85,7 @@ final class VisionLayoutUITests: XCTestCase {
             var press: String?
             var fists: Fists?
             var tap: String?
+            var safeArea: [Double]?
         }
 
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
@@ -109,6 +110,8 @@ final class VisionLayoutUITests: XCTestCase {
         func move(_ fists: Fists) { lock.withLock { step = Step(number: step.number + 1, fists: fists) } }
         /// Taps a window's off-screen indicator.
         func tap(_ window: String) { lock.withLock { step = Step(number: step.number + 1, tap: window) } }
+        /// Sets how far out the indicators stand, as Settings does: top, bottom and sides in degrees.
+        func setSafeArea(_ angles: [Double]) { lock.withLock { step = Step(number: step.number + 1, safeArea: angles) } }
         var isPressed: Bool { lock.withLock { report.map { $0.done == step.number && $0.found } ?? false } }
 
         func answer(_ state: String) -> String {
@@ -574,6 +577,38 @@ final class VisionLayoutUITests: XCTestCase {
         // Gathered, each still points at its window from where it stands round the fist.
         launchTileRow(chats: Self.allRound.chats, pages: Self.allRound.pages, around: eye, environment: ["TUNER_UITEST_FORCE_GATHER": "1"])
         try checkIndicators("gathered", count: 9, areInPlace: false)
+    }
+
+    /// With nine windows out of view and the safe area set to its default, smallest, largest and
+    /// lopsided while the space is open, the indicators go to its edge at once, each clear of the others
+    /// and the agent bar and pointing at its window, and the agent bar stays where it is.
+    func testIndicatorsFollowTheSafeAreaAsItIsSet() throws {
+        launchTileRow(chats: [Left(azimuth: 0, elevation: 0, distance: 1.5)], around: [0, 1.4, 0, 0])
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the window never came to rest")
+        let eye = try XCTUnwrap(places.resting).eye
+        launchTileRow(chats: Self.allRound.chats, pages: Self.allRound.pages, around: eye)
+        try checkIndicators("the default safe area", count: 9, areInPlace: false)
+        let bar = try XCTUnwrap(places.all.last).bar
+        for (name, area) in [
+            ("the default safe area", []), ("the smallest safe area", [8, 8, 15]), ("the largest safe area", [30, 30, 45]),
+            ("a low safe area", [8, 30, 30]), ("a high safe area", [30, 8, 20]), ("the default safe area again", []),
+        ] as [(String, [Double])] {
+            buttons.setSafeArea(area)
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, name)
+            places.reset()
+            try checkIndicators(name, count: 9, areInPlace: false)
+            let place = try XCTUnwrap(places.all.last), limits = area.isEmpty ? [18, 18, 30] : area
+            for (key, shown) in place.indicators {
+                let center = angles(of: Array(shown[0..<3]), in: place) * 180 / .pi
+                let past = [center.y - limits[0], -center.y - limits[1], abs(center.x) - limits[2]].max()!
+                // Nine do not all fit round the smallest, so there one may stand a line farther out.
+                XCTAssertLessThan(past, area == [8, 8, 15] ? 4.2 : 0.2, "\(name): \(key) is outside it")
+                // At the edge, or in a corner, which is rounded.
+                XCTAssertGreaterThan(past, -2.6, "\(name): \(key) is not at its edge")
+            }
+            for (was, now) in zip(bar, place.bar) { XCTAssertEqual(was, now, accuracy: 0.001, "\(name): the agent bar moved") }
+        }
+        XCTAssertEqual(app.state, .runningForeground)
     }
 
     /// The head turns all the way round, past a chat up and behind and a page down and behind: their

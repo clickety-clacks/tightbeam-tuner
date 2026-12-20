@@ -16,6 +16,7 @@
 		0AD48D58D470ABB86E911309 /* VisionPlanUsageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62B67F9DA664FA784616E52E /* VisionPlanUsageTests.swift */; };
 		0B98BE9ED89F6E82FE43F48E /* VisionBrowserAndPasteUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF3B598E456515B755E6998C /* VisionBrowserAndPasteUITests.swift */; };
 		0C964E7EAEB0DA2066C1BD6F /* VisionImmersiveFollowSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = F82AB5842A639A36EDC3DB81 /* VisionImmersiveFollowSettings.swift */; };
+		4B2F725A132D3EE53F7C31A2 /* SafeAreaSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F6F5861B5E31393E66F4BFC /* SafeAreaSettingsSection.swift */; };
 		0DAFF8F576CA6B8CCF40338A /* UITestChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F8C9A284C202A3A34D858E7 /* UITestChat.swift */; };
 		0F7A57CC4C1369C76D72F0C0 /* SpatialTurntableController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7917D2A64E4B69A3DE3BB76E /* SpatialTurntableController.swift */; };
 		102268E60849ED48E2E2CC9A /* ReleaseNotes in Resources */ = {isa = PBXBuildFile; fileRef = C2F8807910EDA35EC53BF259 /* ReleaseNotes */; };
@@ -60,6 +61,7 @@
 		59420B91E91D379FC8136C91 /* DM-Sans-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1002610F5FD92DFCCE889EBE /* DM-Sans-OFL.txt */; };
 		59EF41C2EDF3152552B7BE48 /* NativeChatComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A6346F05A278BDFB5CD929E /* NativeChatComposer.swift */; };
 		5C551D7A19B5092AA94D2FF3 /* IndicatorPoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 257CCB3A65431FE2B26C1638 /* IndicatorPoint.swift */; };
+		5EB1B8E1FDC794658434BE1C /* ViewSafeArea.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D5C4E3267DA8A7BEE3102E7 /* ViewSafeArea.swift */; };
 		5EAC149CCE02942E55CC9A38 /* ReleaseNotesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D675E62F25F36775B50985B /* ReleaseNotesUITests.swift */; };
 		610E617D511675CC7EDD51A7 /* ReleaseNotesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A25E8652060F43158F6050F6 /* ReleaseNotesTests.swift */; };
 		61325A2BF973090493EC3C8F /* GatherBadgeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 583A308A85762BC64F14577E /* GatherBadgeView.swift */; };
@@ -203,6 +205,7 @@
 		22A0ADB3032180E589E4B8B3 /* FlameHaloShader.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = FlameHaloShader.metal; sourceTree = "<group>"; };
 		238D4B7F0909E88F3E294124 /* ListItemSwoosh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListItemSwoosh.swift; sourceTree = "<group>"; };
 		257CCB3A65431FE2B26C1638 /* IndicatorPoint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IndicatorPoint.swift; sourceTree = "<group>"; };
+		4D5C4E3267DA8A7BEE3102E7 /* ViewSafeArea.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewSafeArea.swift; sourceTree = "<group>"; };
 		28664AC3B51AC348AEFA363D /* NordicStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NordicStyle.swift; sourceTree = "<group>"; };
 		29200C1DC91F51B42D0FDC5A /* VisionMainWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionMainWindow.swift; sourceTree = "<group>"; };
 		29EDF3DBF95E3E9F27266181 /* GatherGrabSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GatherGrabSurface.swift; sourceTree = "<group>"; };
@@ -310,6 +313,7 @@
 		F53CCE82FCD77A6D9E1311E8 /* FlameWhooshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlameWhooshTests.swift; sourceTree = "<group>"; };
 		F6237777174C04B3D74B88B4 /* PalmPanelPlacement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PalmPanelPlacement.swift; sourceTree = "<group>"; };
 		F82AB5842A639A36EDC3DB81 /* VisionImmersiveFollowSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionImmersiveFollowSettings.swift; sourceTree = "<group>"; };
+		3F6F5861B5E31393E66F4BFC /* SafeAreaSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafeAreaSettingsSection.swift; sourceTree = "<group>"; };
 		F98A1271D84CE4CAC5DB8FC0 /* BrowserTabIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserTabIndicator.swift; sourceTree = "<group>"; };
 		FB3E31184505CFF6C613B733 /* BrowserWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserWindowView.swift; sourceTree = "<group>"; };
 		FE2DA9450C7F857FB71203C3 /* VisionBrowserHistoryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionBrowserHistoryUITests.swift; sourceTree = "<group>"; };
@@ -329,6 +333,7 @@
 				CF272EEC7224051CBCA1AEA6 /* VisionAgentChatContentView.swift */,
 				AAA96F72B3242334613C1C46 /* VisionAppModel.swift */,
 				F82AB5842A639A36EDC3DB81 /* VisionImmersiveFollowSettings.swift */,
+				3F6F5861B5E31393E66F4BFC /* SafeAreaSettingsSection.swift */,
 				29200C1DC91F51B42D0FDC5A /* VisionMainWindow.swift */,
 				C12ABD4E67933B7BE44B38E2 /* ZoomedPageHolder.swift */,
 				39EC1BD57F57CD21A83DC0D1 /* Browser */,
@@ -371,6 +376,7 @@
 				6A666A52CAC7700AD1617AB5 /* IndicatorMorphView.swift */,
 				DD986F5673EA15819728FAF8 /* IndicatorPinch.swift */,
 				257CCB3A65431FE2B26C1638 /* IndicatorPoint.swift */,
+				4D5C4E3267DA8A7BEE3102E7 /* ViewSafeArea.swift */,
 				93ECB62ED891632CF0C2FEB0 /* KeyboardHolder.swift */,
 				89481F2151ABF45F120B2DA6 /* ListItemMotion.swift */,
 				F6237777174C04B3D74B88B4 /* PalmPanelPlacement.swift */,
@@ -801,6 +807,7 @@
 				4C6A8768E655CBEAEB854C5A /* IndicatorMorphView.swift in Sources */,
 				3AA0BF9D0327D30F895C1310 /* IndicatorPinch.swift in Sources */,
 				5C551D7A19B5092AA94D2FF3 /* IndicatorPoint.swift in Sources */,
+				5EB1B8E1FDC794658434BE1C /* ViewSafeArea.swift in Sources */,
 				E081323FFE59F11BD5222421 /* KeyboardHolder.swift in Sources */,
 				D430044FA8185A335666DB76 /* ListItemMotion.swift in Sources */,
 				C3D405314F732B739D7904CF /* ListItemSwoosh.swift in Sources */,
@@ -842,6 +849,7 @@
 				668D199101ED7482CB7468AD /* VisionAgentChatContentView.swift in Sources */,
 				142DABF003AB6D0150046527 /* VisionAppModel.swift in Sources */,
 				0C964E7EAEB0DA2066C1BD6F /* VisionImmersiveFollowSettings.swift in Sources */,
+				4B2F725A132D3EE53F7C31A2 /* SafeAreaSettingsSection.swift in Sources */,
 				E5968F51FE044B6FFCC6FF7D /* VisionMainWindow.swift in Sources */,
 				240BEA19E31F52A33AAD78C3 /* WindowOcclusion.swift in Sources */,
 				76246ED2202B044002101D65 /* ZoomedPageHolder.swift in Sources */,

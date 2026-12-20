@@ -62,9 +62,9 @@ struct SpatialChatWindow: Identifiable, Equatable, Sendable {
 /// shortens, so typing does not move the field, and goes back up once the list is gone. The place the
 /// field was dragged to stays as it is.
 struct SearchListDrop: Sendable {
-    /// The highest in view a list may end, in radians above eye level: the top of the band the
-    /// off-screen indicators stack in, 27° up. The very edge of the view, at about 30°, cuts it off.
-    static let highestListElevation = PeripheralIndicatorLayout.stackReach + PeripheralIndicatorLayout.indicatorHalfAngles.y
+    /// The highest in view a list may end, in radians above eye level. The very edge of the view, at
+    /// about 30°, cuts it off.
+    static let highestListElevation: Float = 27 * .pi / 180
 
     /// How far the matches reach above the field's center, in meters: `0` with none.
     var listReach: Float = 0 {
@@ -982,14 +982,11 @@ final class SpatialTurntableController {
 
     // MARK: - Spotlight HUD Head-Space Offset
 
-    /// The lowest the search field HUD may be dragged in view, in radians below eye level: the
-    /// bottom of the band the off-screen indicators stack in, 27° below eye level.
-    static var lowestSpotlightHUDElevation: Float {
-        -(PeripheralIndicatorLayout.stackReach + PeripheralIndicatorLayout.indicatorHalfAngles.y)
-    }
+    /// The lowest the search field HUD may be dragged in view, in radians below eye level.
+    static let lowestSpotlightHUDElevation: Float = -27 * .pi / 180
 
     /// Puts the head-anchored Spotlight HUD wherever the user drags it, short of their own head
-    /// and with the bottom of its field no lower in view than the indicators' band.
+    /// and with the bottom of its field no lower in view than that.
     func setSpotlightHUDOffset(_ offset: SIMD3<Float>) {
         guard offset.x.isFinite, offset.y.isFinite, offset.z.isFinite else { return }
         let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter

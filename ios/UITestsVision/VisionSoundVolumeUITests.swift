@@ -1,6 +1,6 @@
 import XCTest
 
-/// The sound volumes in Settings, outside the Immersive Space: a master slider and one for each
+/// The sound volumes and the safe area in Settings, outside the Immersive Space: a master slider and one for each
 /// sound, each of which moves and is where it was left when Tuner is opened again.
 ///
 /// A UI test hears nothing. The app logs each take it plays and its level (subsystem
@@ -41,6 +41,29 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
         try openSettings()
         for title in Self.sliders {
+            XCTAssertEqual(try slider(title).value as? String, left[title], "\(title) was not remembered")
+        }
+    }
+
+    /// The safe area's sliders, below the sounds', move and are remembered the same way.
+    func testEachSafeAreaSliderMovesAndIsRemembered() throws {
+        try openSettings()
+        var left: [String: String] = [:]
+        for (index, title) in ["Top", "Bottom", "Sides"].enumerated() {
+            let slider = try slider(title)
+            drag(slider, to: 0.9)
+            let high = try XCTUnwrap(slider.value as? String)
+            drag(slider, to: 0.15 + 0.15 * CGFloat(index))
+            let low = try XCTUnwrap(slider.value as? String)
+            XCTAssertNotEqual(high, low, "\(title) did not move")
+            left[title] = low
+            sleep(1) // For captures.
+        }
+        XCTAssertNotEqual(left["Top"], left["Bottom"], "Top and Bottom moved together")
+        app.terminate()
+
+        try openSettings()
+        for title in ["Top", "Bottom", "Sides"] {
             XCTAssertEqual(try slider(title).value as? String, left[title], "\(title) was not remembered")
         }
     }
