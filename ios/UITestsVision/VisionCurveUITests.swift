@@ -110,7 +110,10 @@ final class VisionCurveUITests: ImmersiveControlsTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 60))
         settings.tap()
-        XCTAssertTrue(app.staticTexts["Sound"].waitForExistence(timeout: 10))
+        // The curve's sliders are on the General tab; Settings opens on the tab used last.
+        let general = settingsTab("General", in: app)
+        XCTAssertTrue(general.waitForExistence(timeout: 10))
+        general.tap()
         let settingsList = app.collectionViews
             .matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
             .allElementsBoundByIndex.last

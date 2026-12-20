@@ -1191,6 +1191,39 @@ final class VisionLayoutModelTests: XCTestCase {
         ))
     }
 
+    func testOpeningSettingsOnlyMovesWindowsThatOverlapItsVisibleTabs() throws {
+        let head = self.head()
+        let settingsID = VisionAppModel.settingsWindowKey
+        for height in [Float(0.22), -0.22, 0] {
+            let controller = workspace(["neighbor", settingsID], head: head)
+            let eye = self.eye(controller, head)
+            let settingsSize = CGSize(width: 720, height: 820)
+            let strip = VisionSettingsTabStrip.spatialBounds(windowWidth: settingsSize.width)
+            let stripCenterX = (strip.lower.x + strip.upper.x) / 2
+
+            controller.windows[1].size = settingsSize
+            controller.windows[1].localPosition = eye + SIMD3(0, 0, -1.5)
+            controller.windows[1].localYaw = 0
+            controller.windows[1].localPitch = 0
+            controller.windows[0].size = CGSize(width: 40, height: 40)
+            controller.windows[0].localPosition = eye + SIMD3(stripCenterX, height, -1.5) * (1.6 / 1.5)
+            controller.windows[0].localYaw = 0
+            controller.windows[0].localPitch = 0
+            let before = try home(controller, "neighbor").localPosition
+            controller.newlyOpenedAgentIDs.insert(settingsID)
+            controller.makeRoomForOpenedWindows()
+
+            let after = try home(controller, "neighbor").localPosition
+            if height == 0 {
+                XCTAssertNotEqual(after, before, "The strip itself needs room")
+                XCTAssertEqual(controller.savedCustomPlacements["neighbor"], after)
+            } else {
+                XCTAssertEqual(after, before, "Empty space beside Settings needs no room")
+                XCTAssertNil(controller.savedCustomPlacements["neighbor"])
+            }
+        }
+    }
+
     func testRoomIsMadeForAWindowOpenedStraightOverhead() throws {
         for tilt in [Float(75), 85, 89, 90, -90] {
             let up = head() * simd_float4x4(simd_quatf(angle: tilt * .pi / 180, axis: SIMD3(1, 0, 0)))

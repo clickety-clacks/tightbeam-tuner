@@ -13,7 +13,23 @@ class ImmersiveControlsTestCase: XCTestCase {
             var number = 0
             var press: String?
             var type: String?
+            var fists: Fists?
+            var resize: Resize?
             var drag: Drag?
+        }
+
+        /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
+        /// (`UITestLayoutScript.Move`): meters up, and radians round to the left.
+        struct Fists: Codable {
+            var lift = 0.0, turn = 0.0, spread = 1.0
+            var seconds: Double
+            var hold = 0.0
+        }
+
+        /// A window's new size, in points.
+        struct Resize: Codable {
+            var window: String
+            var width: Double, height: Double
         }
 
         struct Drag: Codable {
@@ -30,6 +46,8 @@ class ImmersiveControlsTestCase: XCTestCase {
             var buttons: [String]
             var keyboard: String?
             var fields: [String: String]
+            /// What the list in front reads out.
+            var list: [String]
             var scenes: [String: String]
         }
 
@@ -39,9 +57,9 @@ class ImmersiveControlsTestCase: XCTestCase {
 
         var report: Report? { lock.withLock { latest } }
 
-        func next(press: String? = nil, type: String? = nil, drag: Drag? = nil) -> Int {
+        func next(press: String? = nil, type: String? = nil, fists: Fists? = nil, resize: Resize? = nil, drag: Drag? = nil) -> Int {
             lock.withLock {
-                step = Step(number: step.number + 1, press: press, type: type, drag: drag)
+                step = Step(number: step.number + 1, press: press, type: type, fists: fists, resize: resize, drag: drag)
                 return step.number
             }
         }
@@ -110,6 +128,12 @@ class ImmersiveControlsTestCase: XCTestCase {
         }
         XCTFail("Waited for \(what): \(String(describing: controls.report))")
     }
+}
+
+extension XCTestCase {
+    /// A tab of Settings outside the Immersive Space.
+    @MainActor
+    func settingsTab(_ name: String, in app: XCUIApplication) -> XCUIElement { app.buttons[name] }
 }
 
 extension XCUIElement {

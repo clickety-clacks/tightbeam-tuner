@@ -24,20 +24,20 @@ final class VisionSoundVolumeUITests: XCTestCase {
     }
 
     func testEachSoundHasAVolumeSliderThatMovesAndIsRemembered() throws {
-        try checkSliders(Self.volumes)
+        try checkSliders(Self.volumes, tab: "Sounds")
     }
 
     func testEachFlameSliderMovesAndIsRemembered() throws {
-        try checkSliders(["Distance", "Speed", "Size", "Flicker", "Brightness"], identifierPrefix: "flame-slider-")
+        try checkSliders(["Distance", "Speed", "Size", "Flicker", "Brightness"], tab: "Flames", identifierPrefix: "flame-slider-")
     }
 
     /// The sliders for the rows in Immersive, set from outside it.
     func testTheRowSlidersMoveAndAreRemembered() throws {
-        try checkSliders(["immersiveRows.height", "immersiveRows.force"])
+        try checkSliders(["immersiveRows.height", "immersiveRows.force"], tab: "Gestures")
     }
 
-    private func checkSliders(_ titles: [String], identifierPrefix: String = "") throws {
-        try openSettings()
+    private func checkSliders(_ titles: [String], tab: String, identifierPrefix: String = "") throws {
+        try openSettings(tab: tab)
         var left: [String: String] = [:]
         for (index, title) in titles.enumerated() {
             let slider = try slider(identifierPrefix + title)
@@ -52,15 +52,15 @@ final class VisionSoundVolumeUITests: XCTestCase {
         }
         app.terminate()
 
-        try openSettings()
+        try openSettings(tab: tab)
         for title in titles {
             XCTAssertEqual(try slider(identifierPrefix + title).value as? String, left[title], "\(title) was not remembered")
         }
     }
 
-    /// The safe area's sliders, below the sounds', move and are remembered the same way.
+    /// The safe area sliders move and are remembered the same way.
     func testEachSafeAreaSliderMovesAndIsRemembered() throws {
-        try openSettings()
+        try openSettings(tab: "Safe Area")
         var left: [String: String] = [:]
         for (index, title) in ["Top", "Bottom", "Sides"].enumerated() {
             let slider = try safeAreaSlider(title)
@@ -75,7 +75,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
         XCTAssertNotEqual(left["Top"], left["Bottom"], "Top and Bottom moved together")
         app.terminate()
 
-        try openSettings()
+        try openSettings(tab: "Safe Area")
         for title in ["Top", "Bottom", "Sides"] {
             XCTAssertEqual(try safeAreaSlider(title).value as? String, left[title], "\(title) was not remembered")
         }
@@ -87,7 +87,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
             .allElementsBoundByIndex.last)
         let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
         // The title bar lies over the top of the form; a knob under it cannot be dragged.
-        let barBottom = app.navigationBars["Tightbeam Tuner"].frame.maxY
+        let barBottom = app.navigationBars["Safe Area"].frame.maxY
         func knobIsVisible() -> Bool {
             guard slider.exists, slider.isHittable, knob.exists else { return false }
             return knob.frame.minY > barBottom && form.frame.contains(knob.frame)
@@ -106,7 +106,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
         return slider
     }
 
-    private func openSettings() throws {
+    private func openSettings(tab: String) throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchArguments += UITestChat.seededDefaults()
@@ -114,7 +114,10 @@ final class VisionSoundVolumeUITests: XCTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 30))
         settings.tap()
-        XCTAssertTrue(app.sliders["Master"].waitForExistence(timeout: 10), "Settings has no sound volumes")
+        let tabButton = settingsTab(tab, in: app)
+        XCTAssertTrue(tabButton.waitForExistence(timeout: 10), "Settings has no \(tab) tab")
+        tabButton.tap()
+        XCTAssertTrue(app.navigationBars[tab].waitForExistence(timeout: 10))
     }
 
     private func slider(_ title: String) throws -> XCUIElement {

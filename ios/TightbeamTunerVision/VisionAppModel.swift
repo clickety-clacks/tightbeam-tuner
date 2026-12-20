@@ -86,7 +86,7 @@ final class VisionAppModel {
     /// with the space.
     private(set) var isSettingsFloating = false
     /// What the Immersive Space places Settings by, beside the chats' agent IDs.
-    static let settingsWindowKey = "settings"
+    nonisolated static let settingsWindowKey = "settings"
     var whatsNew: [ReleaseNote] = []
     /// The last reading of every account's plan usage, for the pie on each chat window.
     private(set) var planUsage: PlanUsage?

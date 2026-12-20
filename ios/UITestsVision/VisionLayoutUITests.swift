@@ -512,7 +512,7 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.isPressed }, "no \(name)")
         }
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the windows never came to rest")
-        for button in ["Menu", "Settings…"] {
+        for button in ["Menu", "Settings…", "Gestures tab"] {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "no \(button)")
             press(button)
         }

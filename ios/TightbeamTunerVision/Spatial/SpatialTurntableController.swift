@@ -16,6 +16,7 @@ struct SpatialChatWindow: Identifiable, Equatable, Sendable {
     var localPitch: Float
     /// Logical SwiftUI attachment size in points.
     var size: CGSize
+    var hasSettingsTabs: Bool { agentID == VisionAppModel.settingsWindowKey }
     /// True once the user has manually dragged this window to a custom 3D position.
     var hasCustomPlacement: Bool
     /// What decides where the window is this frame.
@@ -427,10 +428,10 @@ final class SpatialTurntableController {
         setOpenWindows(agentIDs: agentIDs, headTransform: headTransform, duringVisit: false)
     }
 
-    /// How big the window is drawn, in points: what it covers depends on it.
+    /// How big the window is drawn, in points.
     func setSize(_ size: CGSize, for agentID: String) {
-        guard let index = index(of: agentID), windows[index].size != size else { return }
-        windows[index].size = size
+        guard let index = index(of: agentID) else { return }
+        if windows[index].size != size { windows[index].size = size }
     }
 
     /// Returns the window state for an agent ID if currently open.

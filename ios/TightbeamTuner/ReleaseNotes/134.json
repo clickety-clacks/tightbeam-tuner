@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 134,
+  "date": "December 20, 2026",
+  "items": [
+    {
+      "symbol": "sidebar.left",
+      "title": "Settings in tabs",
+      "detail": "Settings on Vision Pro is grouped into General, Sounds, Flames, Gestures, Safe Area and Following, picked from a strip beside the window. The strip moves with Settings in Immersive, and Settings opens on the tab you used last.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open Settings outside and inside Immersive and visit each tab. In Immersive, move and resize the Settings window and check the strip stays with it.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Compatible with Tightbeam 0.1.18 and Chat v0.1.159, as build 119 is. This build changes only Settings on Vision Pro."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
