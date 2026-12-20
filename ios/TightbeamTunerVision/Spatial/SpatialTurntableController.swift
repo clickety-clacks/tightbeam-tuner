@@ -187,7 +187,7 @@ final class SpatialTurntableController {
     /// the user (`RowCircle`).
     var overlaps: [WindowPair: Float] = [:]
     /// The windows put somewhere since the last frame, by hand or as a visit begins.
-    enum Placement: Equatable { case released, opened, resolved }
+    enum Placement: Equatable { case released, resolved }
     var putDown: [String: Placement] = [:]
     /// How far the turntable is pulled in past where nothing can come nearer, as a share of the distance
     /// (its natural logarithm): it gives a little, and springs back once the fists let go.
@@ -1013,7 +1013,7 @@ final class SpatialTurntableController {
         followHand()
         makeRoomForOpenedWindows()
         stepHold(deltaTime: clampedDt)
-        updateTemporaryPlaces(rows: standingRows())
+        updateTemporaryPlaces()
         stepWindowSprings(deltaTime: clampedDt)
     }
 

@@ -456,6 +456,43 @@ final class VisionPullInTests: XCTestCase {
         for (id, home) in before { XCTAssertLessThan(simd_distance(self.home(controller, id), home), 2e-3, "\(id)'s own place changed") }
     }
 
+    func testOpeningWhilePulledInDoesNotSaveGeneratedOverlaps() {
+        let controller = workspace(six)
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.6)
+        controller.endTwoHandGrab()
+        settle(controller)
+        XCTAssertEqual(covering(controller, row), [])
+        let overlaps = controller.overlaps
+
+        controller.syncOpenWindows(agentIDs: six.keys.sorted() + ["new"], headTransform: head())
+        settle(controller)
+
+        XCTAssertEqual(controller.overlaps, overlaps)
+        XCTAssertEqual(covering(controller, row + ["new"]), [])
+    }
+
+    func testDroppingInAnOpenSpaceWhilePulledInKeepsItsPreview() {
+        let controller = workspace(six)
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.6)
+        controller.endTwoHandGrab()
+        settle(controller)
+
+        let middle = (azimuth(drawn(controller, "a2")) + azimuth(drawn(controller, "a3"))) / 2 / degree
+        let between = place(middle, distance: away(controller, "a2"))
+        drag(controller, "b0", to: between, hold: 6)
+        XCTAssertNotNil(controller.hold?.openedAt)
+        let preview = Dictionary(uniqueKeysWithValues: row.map { ($0, drawn(controller, $0)) })
+        controller.endHandMoves()
+        settle(controller)
+
+        for id in row {
+            XCTAssertLessThan(simd_distance(drawn(controller, id), preview[id]!), 0.02, "\(id) shifted after the drop")
+        }
+        XCTAssertEqual(covering(controller, row + ["b0"]), [])
+    }
+
     /// Over a row that is full round the user, the turntable goes out until one more fits, and back if the
     /// room closes. Let go, it stays out, and the row comes no nearer until one is closed.
     func testAFullRowGoesOutForOneMore() {
@@ -509,6 +546,11 @@ final class VisionPullInTests: XCTestCase {
         XCTAssertEqual(covering(controller, joined), [])
         XCTAssertEqual(order(controller, joined), joined)
         XCTAssertEqual(away(controller, "a2") / were["a2"]!, scale, accuracy: 0.03)
+        for id in row {
+            let near = simd_distance(home(controller, id), level) / simd_distance(before[id]!, level)
+            let above = simd_distance(home(controller, "b1"), level) / simd_distance(before["b1"]!, level)
+            XCTAssertEqual(near, above, accuracy: 0.001, "\(id) saved its temporary distance")
+        }
         // The other row has room yet, so the pull goes on for it alone.
         let full = away(controller, "a2"), other = away(controller, "b1")
         controller.beginTwoHandGrab(headTransform: head())
