@@ -87,6 +87,22 @@ inline float outlineFraction(float2 p, float2 innerHalf) {
     return alongOutline / (2.0 * w + 2.0 * h);
 }
 
+/// How the flames are set to move and look, each `1` as designed.
+struct FlameLook {
+    /// Seconds the flames have risen and drifted, and wavered. Each goes on from where it was when
+    /// its rate is changed.
+    float flow;
+    float flickering;
+    /// How much they waver: `0` is steady.
+    float flicker;
+    /// How big the tongues are.
+    float size;
+    float brightness;
+
+    FlameLook(float4 look, float brightness)
+        : flow(look.x), flickering(look.y), flicker(look.z), size(look.w), brightness(brightness) {}
+};
+
 inline half3 flamePalette(float heat, float mode) {
     float h = clamp(heat, 0.0, 1.0);
 
@@ -113,7 +129,7 @@ inline half4 evaluateFlameHalo(
     float2 size,
     PointerFlag flag,
     float haloWidth,
-    float time,
+    FlameLook look,
     float intensity,
     float mode,
     float noiseScale,
@@ -151,20 +167,20 @@ inline half4 evaluateFlameHalo(
     float upwardBias = clamp(-normalDir.y * 0.5 + 0.5, 0.0, 1.0);
 
     // Domain-warped upward-rising multi-octave flame turbulence.
-    float2 sampleCoord = p * noiseScale;
+    float2 sampleCoord = p * noiseScale / look.size;
     float2 warp = float2(
-        fbmFlame(sampleCoord * 0.75 + float2(0.0, time * flowSpeed * 0.75)) - 0.5,
-        fbmFlame(sampleCoord * 0.75 + float2(9.3, time * flowSpeed * 0.95)) - 0.5
+        fbmFlame(sampleCoord * 0.75 + float2(0.0, look.flow * flowSpeed * 0.75)) - 0.5,
+        fbmFlame(sampleCoord * 0.75 + float2(9.3, look.flow * flowSpeed * 0.95)) - 0.5
     );
 
-    float2 risingCoord = sampleCoord + warp * 1.15 + float2(0.0, time * flowSpeed * 1.65);
+    float2 risingCoord = sampleCoord + warp * 1.15 + float2(0.0, look.flow * flowSpeed * 1.65);
     float primaryTurbulence = fbmFlame(risingCoord);
 
     float2 tongueCoord = float2(sampleCoord.x * 1.65, sampleCoord.y * 0.95)
-        + float2(warp.x * 0.8, time * flowSpeed * 2.45);
+        + float2(warp.x * 0.8, look.flow * flowSpeed * 2.45);
     float flameTongues = fbmFlame(tongueCoord);
 
-    float flicker = 0.88 + 0.12 * sin(time * 5.2 + primaryTurbulence * 6.2831);
+    float flicker = 0.88 + 0.12 * look.flicker * sin(look.flickering * 5.2 + primaryTurbulence * 6.2831);
     float combinedNoise = primaryTurbulence * 0.58 + flameTongues * 0.42;
 
     // Reach of each tongue varies organically around the perimeter and biases slightly upward.
@@ -190,7 +206,7 @@ inline half4 evaluateFlameHalo(
 
     float rawDensity = (bodyFlame * 0.95 + rimGlow * 0.82 + ambientBloom) * innerMask * flicker;
 
-    float alpha = clamp(rawDensity * intensity, 0.0, 1.0);
+    float alpha = clamp(rawDensity * look.brightness * intensity, 0.0, 1.0);
 
     if (alpha <= 0.001) {
         return half4(0.0);
@@ -251,7 +267,7 @@ inline half4 evaluateLickingFlames(
     float2 size,
     float cornerRadius,
     float haloWidth,
-    float time,
+    FlameLook look,
     float intensity,
     float mode,
     float ignition
@@ -266,7 +282,7 @@ inline half4 evaluateLickingFlames(
     float sd = sdRoundedBox(p, innerHalf, innerRadius);
     float band = max(haloWidth, 1.0);
     float normDist = sd / band;
-    if (normDist < -0.28 || normDist > 1.02) {
+    if (sd < -21.28 || normDist > 1.02) {
         return half4(0.0);
     }
 
@@ -291,29 +307,36 @@ inline half4 evaluateLickingFlames(
     float angle = along / perimeter * 6.2831853;
     float envelopeRadius = max(perimeter / 6.2831853 / 300.0, 2.0);
     float2 envelopeCoord = float2(cos(angle), sin(angle)) * envelopeRadius
-        + float2(time * 0.061, time * -0.047);
+        + float2(look.flow * 0.061, look.flow * -0.047);
     float envelopeNoise = valueNoise(envelopeCoord) * 0.65 + valueNoise(envelopeCoord * 2.3 + 7.1) * 0.35;
     float envelope = smoothstep(0.40, 0.72, envelopeNoise);
 
     // Each tongue's own height, varying tongue to tongue and swelling and shrinking quickly.
     // Sampled round the same circle, so it has no seam either.
+    float tongueWidth = 34.0 * look.size;
     float2 aroundOutline = float2(cos(angle), sin(angle)) * (perimeter / 6.2831853);
-    float tongueHeight = valueNoise(aroundOutline / 34.0 + float2(time * 1.7, time * 1.1));
+    float tongueHeight = valueNoise(aroundOutline / tongueWidth + float2(look.flickering * 1.7, look.flickering * 1.1));
     float reach = band * envelope * mix(0.55, 1.0, tongueHeight) * mix(0.6, 1.0, upwardBias);
+
+    // Past the last wisp and the rim nothing can burn, unless the window is catching fire. Saves
+    // working out the tongues over most of a wide band.
+    if (ignition >= 0.999 && outDist > 46.0 && outDist > 1.6 * max(reach, 2.0)) {
+        return half4(0.0);
+    }
 
     // Tongues: noise stretched along the outward direction and rising out of the edge, so it
     // forms separate columns that climb and break off. Each leans with distance from the edge,
     // swaying over time, and on the sides they lean upward.
-    float sway = (valueNoise(aroundOutline / 140.0 + float2(time * 0.55, time * -0.4)) - 0.5) * 1.3;
+    float sway = (valueNoise(aroundOutline / (140.0 * look.size) + float2(look.flow * 0.55, look.flow * -0.4)) - 0.5) * 1.3;
     float upLean = normalDir.x * 0.55;
     float lean = (sway + upLean * upwardBias) * outDist;
-    float rise = time * 115.0;
-    float2 tongueCoord = float2((along + lean) / 34.0, (outDist - rise) / 44.0);
+    float rise = look.flow * 115.0 / 44.0;
+    float2 tongueCoord = float2((along + lean) / tongueWidth, outDist / (44.0 * look.size) - rise);
     float columns = fbmFlame(tongueCoord);
     // The outline coordinate starts again at the bottom right corner: blend across the join.
     float seam = 1.0 - smoothstep(0.0, 90.0, perimeter - along);
     if (seam > 0.0) {
-        float2 wrapped = float2((along - perimeter + lean) / 34.0, tongueCoord.y);
+        float2 wrapped = float2((along - perimeter + lean) / tongueWidth, tongueCoord.y);
         columns = mix(columns, fbmFlame(wrapped), seam);
     }
 
@@ -325,15 +348,15 @@ inline half4 evaluateLickingFlames(
     body *= smoothstep(0.0, 0.08, envelope);
 
     // A thin rim on the edge where the fire is big, all but gone where it is out.
-    float rimGlow = exp(-abs(normDist) * 12.0) * mix(0.05, 0.9, envelope * envelope) * (0.8 + 0.2 * columns);
-    float innerMask = smoothstep(-0.24, 0.02, normDist);
-    float flicker = 0.9 + 0.1 * sin(time * 6.1 + columns * 6.2831);
+    float rimGlow = exp(-abs(sd) / 6.333) * mix(0.05, 0.9, envelope * envelope) * (0.8 + 0.2 * columns);
+    float innerMask = smoothstep(-18.24, 1.52, sd);
+    float flicker = 0.9 + 0.1 * look.flicker * sin(look.flickering * 6.1 + columns * 6.2831);
     float rawDensity = (body * 0.95 + rimGlow * 0.8) * innerMask * flicker;
 
     // Catching fire, as before: from the middle of the bottom edge up both sides to the top.
     float ignitionFlare = 0.0;
     if (ignition < 0.999) {
-        float ragged = (valueNoise(p * 0.045 + float2(0.0, time * 2.1)) - 0.5) * 0.06;
+        float ragged = (valueNoise(p * 0.045 + float2(0.0, look.flow * 2.1)) - 0.5) * 0.06;
         float spread = outlineFraction(p, innerHalf) + ragged;
         float softness = 0.07;
         float front = ignition * (1.0 + 2.0 * softness) - softness;
@@ -344,7 +367,7 @@ inline half4 evaluateLickingFlames(
         rawDensity = rawDensity * lit + (flareBody * 1.3 + rimGlow) * ignitionFlare * innerMask * flicker;
     }
 
-    float alpha = clamp(rawDensity * intensity, 0.0, 1.0);
+    float alpha = clamp(rawDensity * look.brightness * intensity, 0.0, 1.0);
     if (alpha <= 0.001) {
         return half4(0.0);
     }
@@ -364,6 +387,7 @@ inline half4 evaluateLickingFlames(
 
 /// Loose, licking Metal flames around a chat window's rounded rectangle border.
 /// - `mode`: `0.0` for `.working` (yellow/amber) through `1.0` for `.answered` (emerald/green).
+/// - `look`, `brightness`: see `FlameLook`.
 /// - `ignition`: how far the flame has spread around the outline as the window catches fire,
 ///   from `0.0` (just lit at the middle of the bottom edge) to `1.0` (all the way round).
 [[ stitchable ]] half4 flameHaloRect(
@@ -372,7 +396,8 @@ inline half4 evaluateLickingFlames(
     float2 size,
     float cornerRadius,
     float haloWidth,
-    float time,
+    float4 look,
+    float brightness,
     float intensity,
     float mode,
     float ignition
@@ -383,7 +408,7 @@ inline half4 evaluateLickingFlames(
         size,
         cornerRadius,
         haloWidth,
-        time,
+        FlameLook(look, brightness),
         intensity,
         mode,
         ignition
@@ -394,6 +419,7 @@ inline half4 evaluateLickingFlames(
 /// - `bodyHalf`: half the size of the flag's body, which is in the middle of the view.
 /// - `pointRoot`, `pointRadius`, `pointTip`: the circle in the body that the point's sides run from
 ///   and the point's tip, in points from the body's center.
+/// - `look`, `brightness`: see `FlameLook`.
 /// - `mode`: `0.0` for `.working` (yellow/amber) through `1.0` for `.answered` (emerald/green).
 [[ stitchable ]] half4 flameHaloPointerFlag(
     float2 position,
@@ -404,7 +430,8 @@ inline half4 evaluateLickingFlames(
     float pointRadius,
     float2 pointTip,
     float haloWidth,
-    float time,
+    float4 look,
+    float brightness,
     float intensity,
     float mode
 ) {
@@ -414,7 +441,7 @@ inline half4 evaluateLickingFlames(
         size,
         PointerFlag { bodyHalf, pointRoot, pointRadius, pointTip },
         haloWidth,
-        time,
+        FlameLook(look, brightness),
         intensity,
         mode,
         0.052,

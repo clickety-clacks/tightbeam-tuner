@@ -43,8 +43,15 @@ final class FilterKeyboardUITests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
         let list = app.collectionViews.firstMatch
-        for _ in 0..<6 { list.swipeUp(velocity: .fast) }
         let last = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
+        // The list runs on under the keyboard: drag in the part of it that shows.
+        let shown = (keyboard.frame.minY - list.frame.minY) / list.frame.height
+        for _ in 0..<12 {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7 * shown)).press(
+                forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2 * shown)),
+                withVelocity: .fast, thenHoldForDuration: 0
+            )
+        }
         XCTAssertTrue(last.waitForExistence(timeout: 10))
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
