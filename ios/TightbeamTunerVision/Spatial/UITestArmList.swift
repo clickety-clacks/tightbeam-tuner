@@ -32,7 +32,7 @@ struct UITestArmList {
     private static let steps = [
         Step(name: "before", duration: 3),
         Step(name: "raised", duration: 5, right: .open),
-        Step(name: "lowered", duration: 3),
+        Step(name: "lowered", duration: 3, right: .halfOpen),
         Step(name: "raised briefly", duration: 0.4, right: .open),
         Step(name: "dismissed halfway in", duration: 3),
         Step(name: "raised again", duration: 3, right: .open),
@@ -54,6 +54,9 @@ struct UITestArmList {
         var indicators: Float
         var list: Float
         var isListShown: Bool
+        var isListEnabled: Bool
+        var listPosition: SIMD3<Float>
+        var listUp: SIMD3<Float>
         var isGathering: Bool
         var isRingDrawn: Bool
         var badges: Int
@@ -76,10 +79,19 @@ struct UITestArmList {
     mutating func step(deltaTime: Float, tracking: SpatialTrackingCoordinator, on parent: Entity) {
         guard Self.address != nil else { return }
         time += deltaTime
-        let step = current.step
+        let (step, held) = current
         let head = HeadSpace.leveled(tracking.headTransform)
         func hand(_ side: HandSide, _ pose: Pose?) -> HandJointSample? {
-            pose.map { Self.hand(side, $0) }?.mapped { point in
+            guard var hand = pose.map({ Self.hand(side, $0) }) else { return nil }
+            if step.name == "lowered" {
+                // Dismiss by curling the fingers, then move the same hand before its sample is lost.
+                guard held < 0.5 else { return nil }
+                let progress = min(held / 0.25, 1)
+                let rotation = simd_quatf(angle: 0.6 * progress, axis: SIMD3(0, 0, 1))
+                let pivot = hand.palmCenter
+                hand = hand.mapped { pivot + rotation.act($0 - pivot) + SIMD3(0.18 * progress, 0, 0) }
+            }
+            return hand.mapped { point in
                 let point = head * SIMD4(point, 1)
                 return SIMD3(point.x, point.y, point.z)
             }
@@ -150,7 +162,9 @@ struct UITestArmList {
         let report = Report(
             step: step.name, held: held, windows: [drawn.min() ?? 1, drawn.max() ?? 1], searchField: opacity(searchField),
             indicators: indicators.map(opacity).max() ?? 0, list: opacity(list),
-            isListShown: isListShown, isGathering: isGathering, isRingDrawn: isRingDrawn, badges: badges
+            isListShown: isListShown, isListEnabled: list.isEnabled, listPosition: list.position,
+            listUp: list.orientation.act(SIMD3(0, 1, 0)),
+            isGathering: isGathering, isRingDrawn: isRingDrawn, badges: badges
         )
         guard let state = try? JSONEncoder().encode(report), var components = URLComponents(string: address) else { return }
         components.queryItems = [URLQueryItem(name: "state", value: String(decoding: state, as: UTF8.self))]
