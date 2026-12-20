@@ -286,6 +286,8 @@ struct ImmersiveWorkspaceView: View {
             turntableController.windows = []
             turntableController.indicators.reset()
             hidesHands = false
+            RoomGrab.shared.letGoOfAll()
+            model.playground.root.removeFromParent()
             rig.tearDown()
         }
         .onChange(of: model.openWindowKeys) { _, newIDs in
@@ -359,6 +361,7 @@ struct ImmersiveWorkspaceView: View {
         )
         rig.palmPanel.addChild(palmList)
         content.add(rig.palmPanel)
+        content.add(model.playground.root)
 
         // Spotlight HUD riding on the spring-following head (stays at relative dragged offset; ignores turntable rotation).
         rig.spotlightContainer.name = "spotlight-hud-container"
@@ -439,8 +442,7 @@ struct ImmersiveWorkspaceView: View {
             }
         }
         #endif
-        // Two hands on the curve's handles don't grab the turntable either.
-        trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand || rig.curve.isHeld
+        trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand || rig.curve.isHeld || RoomGrab.shared.isHolding
         trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
 
         if !rig.hasArrangedWindows {
@@ -461,6 +463,7 @@ struct ImmersiveWorkspaceView: View {
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
         rig.curve.step(deltaTime: deltaTime, head: trackingCoordinator.headTransform)
+        model.playground.step(head: trackingCoordinator.headTransform)
 
         let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
@@ -698,7 +701,7 @@ struct ImmersiveWorkspaceView: View {
             right: trackingCoordinator.latestRightHand,
             armListHand: rig.palmDetector.shownHand,
             isTurntableGrabbed: trackingCoordinator.isTwoHandFistEngaged,
-            isDraggingWindow: turntableController.draggingWindowAgentID != nil || rig.curve.isHeld,
+            isDraggingWindow: turntableController.draggingWindowAgentID != nil || rig.curve.isHeld || RoomGrab.shared.isHolding,
             keepsRing: turntableController.windows.contains { $0.activity.isMovedByPinch } || rig.curve.isHeld,
             timestamp: CACurrentMediaTime()
         )

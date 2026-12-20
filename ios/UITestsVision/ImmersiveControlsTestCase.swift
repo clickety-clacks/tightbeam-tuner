@@ -13,6 +13,14 @@ class ImmersiveControlsTestCase: XCTestCase {
             var number = 0
             var press: String?
             var type: String?
+            var drag: Drag?
+        }
+
+        struct Drag: Codable {
+            var scene: String
+            var thing: String
+            var by: [Float]
+            var seconds: Float
         }
 
         struct Report: Codable {
@@ -22,6 +30,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var buttons: [String]
             var keyboard: String?
             var fields: [String: String]
+            var scenes: [String: String]
         }
 
         private let lock = NSLock()
@@ -30,9 +39,9 @@ class ImmersiveControlsTestCase: XCTestCase {
 
         var report: Report? { lock.withLock { latest } }
 
-        func next(press: String? = nil, type: String? = nil) -> Int {
+        func next(press: String? = nil, type: String? = nil, drag: Drag? = nil) -> Int {
             lock.withLock {
-                step = Step(number: step.number + 1, press: press, type: type)
+                step = Step(number: step.number + 1, press: press, type: type, drag: drag)
                 return step.number
             }
         }

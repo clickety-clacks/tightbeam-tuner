@@ -257,7 +257,7 @@ struct ImmersiveSpotlightHUD: View {
             .init(title: "Settings…", systemImage: "gearshape", action: onOpenSettings),
             .init(title: "Tile Row", systemImage: "rectangle.split.3x1", action: onTileRow),
             .init(title: isCurveShown ? "Hide Curve" : "Show Curve", systemImage: "scribble.variable") { isCurveShown.toggle() },
-        ])
+        ] + model.playground.menuItems)
     }
 
     private var searchField: some View {

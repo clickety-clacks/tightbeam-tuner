@@ -30,7 +30,9 @@ struct VisionAgentChatContentView: View {
                         sessionKey: outgoing.sessionKey,
                         correlationID: outgoing.correlationId
                     )
-                }
+                },
+                sceneHost: model.playground,
+                shouldShowSceneLinks: { (model.isImmersiveActive || model.isOpeningImmersive) && model.openChatIDs.contains(agentID) }
             )
         })
     }
@@ -140,7 +142,9 @@ struct VisionAgentChatContentView: View {
                     sessionKey: outgoing.sessionKey,
                     correlationID: outgoing.correlationId
                 )
-            }
+            },
+            sceneHost: model.playground,
+                shouldShowSceneLinks: { (model.isImmersiveActive || model.isOpeningImmersive) && model.openChatIDs.contains(agentID) }
         )
     }
 }

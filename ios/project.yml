@@ -14,9 +14,6 @@ settings:
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
     SUPPORTS_MACCATALYST: NO
-packages:
-  Lines3D:
-    path: Packages/Lines3D
 targets:
   TightbeamTuner:
     type: application
@@ -96,6 +93,9 @@ targets:
     info:
       path: TightbeamTunerVision/Info.plist
       properties:
+        CFBundleURLTypes:
+          - CFBundleURLName: co.clicketyclacks.tuner.scene
+            CFBundleURLSchemes: [tuner]
         UIAppFonts:
           - DM-Sans-Variable.ttf
         NSAppTransportSecurity:
@@ -136,7 +136,11 @@ targets:
   TightbeamTunerVisionUITests:
     type: bundle.ui-testing
     platform: visionOS
-    sources: [UITestsVision, UITestsShared]
+    sources:
+      - UITestsVision
+      - UITestsShared
+      - path: ../tools/playground/bezier.jsx
+        buildPhase: resources
     dependencies:
       - target: TightbeamTunerVision
     settings:
@@ -146,6 +150,9 @@ targets:
         TARGETED_DEVICE_FAMILY: '7'
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: TightbeamTunerVision
+packages:
+  Lines3D:
+    path: Packages/Lines3D
 schemes:
   TightbeamTuner:
     build:
