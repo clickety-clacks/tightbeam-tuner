@@ -5,6 +5,7 @@ import SwiftUI
 enum VisionSettingsTab: String, CaseIterable, Identifiable {
     case general
     case sounds
+    case flames
     case gestures
     case safeArea
     case following
@@ -18,6 +19,7 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: "General"
         case .sounds: "Sounds"
+        case .flames: "Flames"
         case .gestures: "Gestures"
         case .safeArea: "Safe Area"
         case .following: "Following"
@@ -28,6 +30,7 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: "gearshape"
         case .sounds: "speaker.wave.2"
+        case .flames: "flame"
         case .gestures: "hand.draw"
         case .safeArea: "viewfinder"
         case .following: "figure.walk.motion"

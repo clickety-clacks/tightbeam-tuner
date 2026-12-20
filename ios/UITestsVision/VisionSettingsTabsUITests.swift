@@ -20,6 +20,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
     private static let tabs: [(name: String, holds: [String])] = [
         ("General", ["System", "Version", "Release Notes"]),
         ("Sounds", ["Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out"]),
+        ("Flames", ["Distance", "Speed", "Size", "Flicker", "Brightness"]),
         ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
         ("Safe Area", ["Top", "Bottom", "Sides"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),

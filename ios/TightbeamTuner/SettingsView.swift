@@ -56,6 +56,8 @@ struct SettingsView: View {
             CurveSettingsSection()
         case .sounds:
             SoundVolumeSection()
+        case .flames:
+            FlameSettingsSection()
         case .gestures:
             VisionTurntableSettingsSection()
             VisionRowSettingsSection()
