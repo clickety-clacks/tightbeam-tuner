@@ -16,14 +16,13 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             linkTo("tuner://scene?url=" + url.absoluteString, text: name)
         }
 
-        func linkTo(_ href: String, text: String = "Scene command", messageID: String? = nil,
-                    createdAt: Date = .now, click: Bool = false) {
+        func linkTo(_ href: String, text: String = "Scene command") {
             lock.withLock {
                 delivery += 1
                 link = [
-                    "messageId": messageID ?? "scene-message-\(delivery)", "index": 0,
-                    "createdAt": createdAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
-                    "href": href, "text": text, "delivery": delivery, "click": click,
+                    "messageId": "scene-message-\(delivery)", "index": 0,
+                    "createdAt": Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                    "href": href, "text": text, "delivery": delivery,
                 ]
             }
         }
@@ -72,10 +71,6 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
           anchor.textContent = link.text;
           document.body.append(anchor);
           host.onEvent({ ...seam, event: 'host-link', ...link });
-          if (link.click) {
-            anchor.target = '_blank';
-            anchor.click();
-          }
           window.__TIGHTBEAM_CHAT_COMMAND__({ type: 'fixture-link' });
         }, 300);
         </script></body></html>
@@ -126,7 +121,11 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
 
     private func send(_ text: String) throws -> String {
         let before = chat.messages.count
-        try typeIn("Message", text)
+        try typeIn("Message", "")
+        let first = String(text.prefix(1))
+        typeFirst(first, "Message") { controls.report?.fields["Message"]?.lowercased() == first }
+        type(String(text.dropFirst()))
+        wait("the whole message typed") { $0.fields["Message"]?.lowercased() == text }
         app.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: [])
         let end = Date().addingTimeInterval(20)
         while chat.messages.count == before, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
@@ -283,8 +282,8 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
 
         chat.linkTo("tuner://scene/close?\(encoded)")
         wait("the scene closed") { $0.scenes[name] == nil }
-        chat.linkTo("tuner://scene/show?\(encoded)", createdAt: .distantPast, click: true)
-        wait("an older show link explicitly opened in chat") { $0.sceneRoomPoses[name] == left }
+        app.open(try XCTUnwrap(URL(string: "tuner://scene/show?\(encoded)")))
+        wait("the show link explicitly opened by the system") { $0.sceneRoomPoses[name] == left }
         chat.linkTo("tuner://scene/hide?\(encoded)")
         wait("the scene hidden") { $0.scenes[name] == nil }
         chat.linkTo("tuner://scene/show?\(encoded)")
