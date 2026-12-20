@@ -398,7 +398,7 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertEqual(start.windows["s_uitest"]![1], eye[1] + 0.05, accuracy: 0.002, "nothing moves until the fists do")
 
         func height(_ row: Set<String>, _ place: Places.Place) -> Double {
-            row.reduce(0) { $0 + place.windows[$1]![1] } / Double(row.count) - place.level
+            row.reduce(0) { $0 + place.windows[$1]![1] } / Double(row.count)
         }
         /// Makes a move, checks that all the rows rose or sank as one and came to rest with `row` at
         /// the level, and checks how far from there it was before, at most and at the end.
@@ -407,7 +407,7 @@ final class VisionLayoutUITests: XCTestCase {
             let after = try XCTUnwrap(trace.last), rise = height(row, after) - height(row, before)
             let furthest = trace.map { (height(row, $0) - height(row, before)) * (fists.lift < 0 ? -1 : 1) }.max()!
             print("\(name): \(abs(rise)) m, \(furthest) m at most, in \(after.time - trace[0].time) s")
-            XCTAssertEqual(height(row, after), 0, accuracy: 0.002, "\(name), T5: the row is not at the level")
+            XCTAssertEqual(height(row, after), after.level, accuracy: 0.002, "\(name), T5: the row is not at the level")
             XCTAssertEqual(after.rows, before.rows, "\(name): the rows changed")
             for (key, place) in before.windows {
                 XCTAssertEqual(after.windows[key]![1] - place[1], rise, accuracy: 0.002, "\(name): \(key) did not go along")

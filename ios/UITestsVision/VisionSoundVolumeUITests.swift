@@ -68,17 +68,14 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
     private func slider(_ title: String) throws -> XCUIElement {
         let slider = app.sliders[title]
-        for _ in 0..<24 where !(slider.exists && slider.isHittable) {
-            // The app has no one window to swipe on visionOS; the sheet's topmost list does.
-            // Half of it at a time, so that no slider goes by unseen.
+        for _ in 0..<12 {
+            if slider.exists && slider.isHittable { return slider }
+            // Swipe on the Settings form, clear of the window edge.
             let list = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
                 .allElementsBoundByIndex.last
-            list?.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.75)).press(
-                forDuration: 0.05, thenDragTo: list!.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.35)),
-                withVelocity: .slow, thenHoldForDuration: 0.2
-            )
+            try XCTUnwrap(list, "No Settings form").swipeUp(velocity: .slow)
         }
-        XCTAssertTrue(slider.exists, "No slider for \(title)")
+        XCTAssertTrue(slider.exists && slider.isHittable, "No visible slider for \(title)")
         return slider
     }
 
