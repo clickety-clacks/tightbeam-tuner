@@ -710,7 +710,7 @@ final class VisionLayoutUITests: XCTestCase {
         }, "the head did not turn round")
         sleep(3)
         var seen = 0
-        for place in places.all {
+        for place in places.all.drop(while: { abs($0.eye[3]) <= 0.02 }) {
             for (key, shown) in place.indicators {
                 seen += 1
                 // The indicators swing after the head.

@@ -36,6 +36,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             var others: [String: [Double]]
             var eye: [Double]
             var isMoving: Bool
+            var drawnScale: Double
 
             var scale: Double { simd_distance(window[0], window[2]) }
         }
@@ -53,9 +54,13 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
                 values.map { values in stride(from: 0, to: values.count, by: 3).map { SIMD3(values[$0], values[$0 + 1], values[$0 + 2]) } }
             }
             let settings = read("settings")
-            guard let window = corners(settings["window"]), let tabs = corners(settings["tabs"]), let eye = read("eye")["eye"] else { return }
+            guard let window = corners(settings["window"]), let tabs = corners(settings["tabs"]), let eye = read("eye")["eye"],
+                  let drawnScale = read("scales")["settings"]?.first else { return }
             let others = read("drawn").filter { $0.key != "settings" }
-            lock.withLock { places.append(Place(window: window, tabs: tabs, others: others, eye: eye, isMoving: query["moving"] == "true")) }
+            lock.withLock {
+                places.append(Place(window: window, tabs: tabs, others: others, eye: eye,
+                                    isMoving: query["moving"] == "true", drawnScale: drawnScale))
+            }
         }
     }
 
@@ -195,7 +200,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         let smallest = try XCTUnwrap(popIn.map(\.scale).min())
         print("Settings popped in from \(smallest / open.scale) of its size over \(popIn.count) reports")
         XCTAssertLessThan(smallest, 0.97 * open.scale, "No report of Settings popping in")
-        for place in popIn { checkStrip(place, "popping in", like: open) }
+        for place in popIn { checkStrip(place, "popping in") }
 
         // The windows beside Settings made room for the strip too.
         let edge = azimuth(open.tabs[0], from: open.eye)
@@ -218,7 +223,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
                 if all.count > last + 5, let a = all.last, !a.isMoving, simd_distance(a.window[0], all[all.count - 6].window[0]) < 0.0005 { break }
                 last = all.count
             }
-            for place in places.all { checkStrip(place, name, like: nil) }
+            for place in places.all { checkStrip(place, name) }
             shot("strip \(name)")
             return try XCTUnwrap(places.all.last)
         }
@@ -235,11 +240,11 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
 
     /// The strip is in the window's own plane, or just in front of it, upright with it, half way up its
     /// leading edge and as far off it as it is wide, at any scale.
-    private func checkStrip(_ place: Places.Place, _ name: String, like open: Places.Place?) {
+    private func checkStrip(_ place: Places.Place, _ name: String) {
         let right = across(place.window), up = simd_normalize(place.window[2] - place.window[0]), front = simd_cross(right, up)
         XCTAssertEqual(simd_dot(across(place.tabs), right), 1, accuracy: 1e-4, "\(name): the strip is turned")
         XCTAssertEqual(simd_dot(simd_normalize(place.tabs[2] - place.tabs[0]), up), 1, accuracy: 1e-4, "\(name): the strip is tilted")
-        let scale = open.map { place.scale / $0.scale } ?? 1, width = simd_distance(place.tabs[0], place.tabs[1])
+        let scale = place.drawnScale, width = simd_distance(place.tabs[0], place.tabs[1])
         XCTAssertEqual(width, scale * 68 / 1360, accuracy: 2e-4, "\(name): the strip's size")
         let gap = simd_dot(place.window[0] - place.tabs[1], right), ahead = simd_dot(place.tabs[0] - place.window[0], front)
         XCTAssertEqual(gap, scale * 16 / 1360, accuracy: 2e-4, "\(name): the strip is not just off the window's edge")

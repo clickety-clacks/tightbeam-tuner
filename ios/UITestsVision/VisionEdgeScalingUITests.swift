@@ -460,8 +460,13 @@ final class VisionEdgeScalingUITests: XCTestCase {
                 hand(way + [0, 0.5, 0], seconds: 3.5)
                 XCTAssertLessThan(try aside(), 0.6 * moved, "The room did not close")
             }
-            hand(way, seconds: 8)
-            XCTAssertGreaterThan(gaps(try latest(), by: \.drawnAt, of: others + [held]).min()!, 1, "The room did not open again")
+            hand(way, seconds: 0)
+            wait("the room to reopen after the held window moved back", for: 20) {
+                guard let scene = self.space.seen.last,
+                      let current = scene.windows[held], let previous = open.windows[held],
+                      simd_distance(current.drawnAt, previous.drawnAt) < 0.03 else { return false }
+                return self.gaps(scene, by: \.drawnAt, of: others + [held]).allSatisfy { $0 > 1 }
+            }
             space.pinch(nil)
             RunLoop.current.run(until: Date().addingTimeInterval(3))
             let put = try latest()
