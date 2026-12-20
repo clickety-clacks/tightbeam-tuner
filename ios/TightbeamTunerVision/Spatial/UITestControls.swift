@@ -70,6 +70,7 @@ final class UITestControls {
         /// The state of each scene in sight, by name, as its agent would get it.
         var scenes: [String: String] = [:]
         var sceneRoomPoses: [String: [Float]] = [:]
+        var sceneScales: [String: [Float]] = [:]
     }
 
     /// The app's scenes, set when its model starts.
@@ -104,6 +105,12 @@ final class UITestControls {
                 let position = scene.root.position
                 let rotation = scene.root.orientation.vector
                 return (scene.name, [position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w])
+            }, uniquingKeysWith: { $1 }
+        )
+        report.sceneScales = Dictionary(
+            (Self.playground?.scenes ?? []).filter(\.isShown).map { scene in
+                let scale = scene.uiTestScale
+                return (scene.name, [scale.x, scale.y, scale.z])
             }, uniquingKeysWith: { $1 }
         )
         guard let state = try? JSONEncoder().encode(report) else { return }
