@@ -39,9 +39,31 @@ final class ReleaseNotesTests: XCTestCase {
         XCTAssertEqual(titles(.ipad), ["Common", "Tablet", "Both"])
         XCTAssertEqual(titles(.vision), ["Common", "Headset"])
         // Vision Pro's list starts at its first build.
-        let builds = [94, 95].map { ReleaseNote(version: "1.0", build: $0, date: "", items: []) }
+        let builds = [94, 95].map { ReleaseNote(version: "1.0", build: $0, date: "", items: note.items) }
         XCTAssertEqual(ReleaseNotes.notes(including: builds, for: .vision).map(\.build), [95])
-        XCTAssertEqual(ReleaseNotes.notes(including: [note], for: .ipad).count, ReleaseNotes.history.count + 1)
+        // The history changed iPhone and iPad, except for builds that only restated compatibility.
+        let history = ReleaseNotes.notes(including: [], for: .ipad).map(\.build)
+        XCTAssertEqual(Set(ReleaseNotes.history.map(\.build)).subtracting(history), [73, 75, 76])
+    }
+
+    func testOnlyTheNewestCompatibilityThatNeedsActionShows() throws {
+        let notes = try JSONDecoder().decode([ReleaseNote].self, from: Data("""
+            [{"version": "1.0", "build": 987651, "date": "", "items": [
+               {"symbol": "star", "title": "Compatibility", "detail": "Update Chat.", "needsAction": true},
+               {"symbol": "star", "title": "Breaking changes", "detail": "None."}]},
+             {"version": "1.0", "build": 987652, "date": "", "items": [
+               {"symbol": "star", "title": "Compatibility", "detail": "Update Chat again.", "needsAction": true},
+               {"symbol": "star", "title": "Breaking changes", "detail": "A real one."}]},
+             {"version": "1.0", "build": 987653, "date": "", "items": [
+               {"symbol": "star", "title": "What to Test", "detail": "Nothing should change."},
+               {"symbol": "star", "title": "Compatibility", "detail": "Works with Chat."},
+               {"symbol": "star", "title": "Breaking changes", "detail": "None."}]}]
+            """.utf8))
+        for platform in [ReleaseNote.Platform.iphone, .ipad, .vision] {
+            let shown = ReleaseNotes.notes(including: notes, for: platform).filter { $0.build > 900000 }
+            XCTAssertEqual(shown.map(\.build), [987652])
+            XCTAssertEqual(shown.first?.items.map(\.detail), ["Update Chat again.", "A real one."])
+        }
     }
 
     func testBoundCurrentBuildNoteParticipatesInFirstLaunchSelection() {
