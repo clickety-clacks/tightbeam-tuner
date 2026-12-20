@@ -1,14 +1,14 @@
 import XCTest
 
-/// The Sound, Rows, and Safe Area sliders in Settings outside the Immersive Space. Each slider moves
-/// and is where it was left when Tuner is opened again.
+/// The Sound, flame, Rows and Safe Area sliders in Settings outside the Immersive Space. Each slider
+/// moves and is where it was left when Tuner is opened again.
 ///
 /// A UI test hears nothing. The app logs each take it plays and its level (subsystem
 /// `co.clicketyclacks.tightbeam-tuner`, category `SoundEngine`): to see the takes the moving
 /// sliders play, read that log from the simulator while this test runs.
 @MainActor
 final class VisionSoundVolumeUITests: XCTestCase {
-    private static let sliders = ["Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out"]
+    private static let volumes = ["Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out"]
 
     private var server: PageServer!
     private var app: XCUIApplication!
@@ -24,7 +24,11 @@ final class VisionSoundVolumeUITests: XCTestCase {
     }
 
     func testEachSoundHasAVolumeSliderThatMovesAndIsRemembered() throws {
-        try checkSliders(Self.sliders)
+        try checkSliders(Self.volumes)
+    }
+
+    func testEachFlameSliderMovesAndIsRemembered() throws {
+        try checkSliders(["Distance", "Speed", "Size", "Flicker", "Brightness"], identifierPrefix: "flame-slider-")
     }
 
     /// The sliders for the rows in Immersive, set from outside it.
@@ -32,11 +36,11 @@ final class VisionSoundVolumeUITests: XCTestCase {
         try checkSliders(["immersiveRows.height", "immersiveRows.force"])
     }
 
-    private func checkSliders(_ titles: [String]) throws {
+    private func checkSliders(_ titles: [String], identifierPrefix: String = "") throws {
         try openSettings()
         var left: [String: String] = [:]
         for (index, title) in titles.enumerated() {
-            let slider = try slider(title)
+            let slider = try slider(identifierPrefix + title)
             drag(slider, to: 0.9)
             let high = try XCTUnwrap(slider.value as? String)
             // Each is left somewhere different, low on its track.
@@ -50,7 +54,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
         try openSettings()
         for title in titles {
-            XCTAssertEqual(try slider(title).value as? String, left[title], "\(title) was not remembered")
+            XCTAssertEqual(try slider(identifierPrefix + title).value as? String, left[title], "\(title) was not remembered")
         }
     }
 
