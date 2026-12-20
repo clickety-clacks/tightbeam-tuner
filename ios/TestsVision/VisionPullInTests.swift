@@ -561,6 +561,33 @@ final class VisionPullInTests: XCTestCase {
         }
     }
 
+    func testOpeningInAFullRowDoesNotLeaveTheRowBehindAfterPushingOut() {
+        let controller = workspace(six)
+        let ends = ["a0", "a5"]
+        let originalAngles = ends.map { azimuth(home(controller, $0)) }
+        let level = place(0, distance: 0)
+        let initialRadius = simd_distance(home(controller, "a0"), level)
+
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.12)
+        controller.endTwoHandGrab()
+        settle(controller)
+        controller.syncOpenWindows(agentIDs: six.keys.sorted() + ["new"], headTransform: head())
+        settle(controller)
+
+        let push = initialRadius / simd_distance(home(controller, "a0"), level)
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: push)
+        settle(controller)
+        controller.endTwoHandGrab()
+        settle(controller)
+
+        for (id, original) in zip(ends, originalAngles) {
+            let turn = SpatialTurntableController.shortestAngleDelta(from: original, to: azimuth(home(controller, id)))
+            XCTAssertLessThan(abs(turn), 30 * degree, "\(id) stayed behind after the push")
+        }
+    }
+
     /// Over a row that is full round the user, the turntable goes out until one more fits, and back if the
     /// room closes. Let go, it stays out, and the row comes no nearer until one is closed.
     func testAFullRowGoesOutForOneMore() {
