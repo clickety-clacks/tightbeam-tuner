@@ -238,7 +238,7 @@ extension SpatialTurntableController {
     /// count: that goes by these sizes.
     func stepEdgeScales(deltaTime: Float, rows: [StandingRow]) {
         let standing = rows.reduce(into: [String: SIMD3<Float>]()) { places, row in
-            for window in row.circle.windows { places[window.agentID] = levelMiddle + row.place(of: window) }
+            for window in row.circle.windows where window.pinned == nil { places[window.agentID] = levelMiddle + row.place(of: window) }
         }
         for window in windows {
             var state = drawn[window.agentID] ?? DrawnWindow(window)
@@ -348,8 +348,131 @@ extension SpatialTurntableController {
         }
     }
 
-    /// The rows the resting windows stand in.
-    func standingRows() -> [StandingRow] { standingRows(windows.filter { $0.activity == .resting }) }
+    /// The rows the resting windows stand in, with room in one of them for the window in the hand while it
+    /// is held still there.
+    func standingRows() -> [StandingRow] {
+        let resting = windows.filter { $0.activity == .resting }, rows = standingRows(resting)
+        return openSpace.flatMap { self.rows(rows, of: resting, making: $0) }?.rows ?? rows
+    }
+
+    // MARK: - Room for a Window Held Still
+
+    /// Room in a row for the window a hand holds still over it.
+    struct OpenSpace: Equatable, Sendable {
+        let agentID: String
+        /// Where the window was when the room opened, which is where it goes if it is let go there.
+        let place: SIMD3<Float>
+        /// Where the hand was then, in the room.
+        let hand: SIMD3<Float>
+    }
+
+    /// How far, in meters, the hand can stray and still hold a window still, or leave the room it opened.
+    nonisolated static let holdStillDistance: Float = 0.1
+
+    /// Where the hand that moves a window is in the room, and the window.
+    private var movingHand: (agentID: String, hand: SIMD3<Float>)? {
+        for window in windows {
+            if window.activity == .dragging {
+                return (window.agentID, handHold?.agentID == window.agentID ? handHold!.hand : turntableOrigin + window.localPosition)
+            }
+            if let carry = window.activity.carry, carry.phase == .carrying, carry.morph.isSettled { return (window.agentID, carry.hand) }
+        }
+        return nil
+    }
+
+    /// Opens room for a window once the hand has held it still long enough, and closes it as the hand
+    /// goes on, or two fists take the turntable.
+    func stepHold(deltaTime: Float) {
+        if let openSpace, window(for: openSpace.agentID)?.activity.carry?.phase == .placing { return }
+        guard !isTurntableGrabbed, let (agentID, hand) = movingHand else {
+            (holdStill, openSpace) = (nil, nil)
+            return
+        }
+        guard let still = holdStill, still.agentID == agentID, simd_distance(still.hand, hand) <= Self.holdStillDistance else {
+            (holdStill, openSpace) = ((agentID, hand, 0), nil)
+            return
+        }
+        guard openSpace == nil, let window = window(for: agentID) else { return }
+        holdStill?.time += deltaTime
+        guard still.time + deltaTime >= holdTime else { return }
+        holdStill?.hand = hand
+        openSpace = OpenSpace(agentID: agentID, place: window.localPosition, hand: hand)
+    }
+
+    /// `rows` of the `resting` windows with `space` made in the row its window would be in: the windows
+    /// beside it go aside as for any neighbour, with Tile Row's room between while there is enough. If the
+    /// row is too full for one more, everything stands farther out until it fits, by `scale`. Nil if it
+    /// would be in a row of its own.
+    private func rows(_ rows: [StandingRow], of resting: [SpatialChatWindow], making space: OpenSpace) -> (rows: [StandingRow], scale: Float)? {
+        guard var held = window(for: space.agentID) else { return nil }
+        held.localPosition = space.place
+        let shown = spread(rows), places = resting.map { shown[$0.agentID] ?? $0 }
+        guard let joined = Self.rows(of: places + [held], around: layoutEye).first(where: { $0.agentIDs.contains(held.agentID) }),
+              joined.agentIDs.count > 1 else { return nil }
+        let others = circle(resting.filter { joined.agentIDs.contains($0.agentID) })
+        var item = circle([held]).windows[0]
+        item.pinned = Self.horizontalAzimuth(of: item.offset)
+        item.offset = own(item.offset, among: others, shown: shown)
+        item.isFixed = true
+        var circle = RowCircle(others.windows + [item]) { $0.contains(held.agentID) ? nil : overlaps[$0] }
+
+        let before = max(leastMultiplier(others), 1), full = leastMultiplier(circle, from: before), scale = full / before
+        let least = max(full, scale)
+        let reaches = circle.reaches(times: least, nearest: Self.headClearance, scales: circle.windows.map { edgeScale($0.agentID) })
+        circle.pinnedGap = min(max(RowCircle.gap + (2 * .pi - circle.needed(reaches)) / 2, RowCircle.gap), Double(Self.tileRowGap))
+        let apart = resting.filter { !joined.agentIDs.contains($0.agentID) }
+        return (circles(apart).map {
+            StandingRow(circle: $0, multiplier: max(leastMultiplier($0), scale), nearest: Self.headClearance)
+        } + [StandingRow(circle: circle, multiplier: least, nearest: Self.headClearance)], scale)
+    }
+
+    /// Puts the window let go in the room that opened for it, if the hand has not left that. The windows
+    /// that went aside for it, and the turntable if it went out, stay as they stand: those are their own
+    /// places now. Returns whether it did.
+    func takeOpenSpace(_ agentID: String) -> Bool {
+        guard let space = openSpace, space.agentID == agentID else { return false }
+        openSpace = nil
+        // Where it was let go, which may be after the last frame.
+        if let hand = window(for: agentID)?.activity.carry?.hand ?? movingHand?.hand,
+           simd_distance(hand, space.hand) > Self.holdStillDistance { return false }
+        let resting = windows.filter { $0.activity == .resting && $0.agentID != agentID }, without = standingRows(resting)
+        guard let (rows, scale) = rows(without, of: resting, making: space),
+              let row = rows.first(where: { $0.circle.windows.contains { $0.agentID == agentID } }), let index = index(of: agentID) else { return false }
+        let before = spread(without), after = spread(rows), middle = levelMiddle
+        func azimuth(_ position: SIMD3<Float>) -> Float { Self.horizontalAzimuth(of: position - middle) }
+        for other in resting {
+            guard let index = self.index(of: other.agentID), let was = before[other.agentID], let now = after[other.agentID] else { continue }
+            var offset = (other.localPosition - middle) * scale
+            let hasMoved = abs(Self.shortestAngleDelta(from: azimuth(was.localPosition), to: azimuth(now.localPosition))) > 1e-4
+            if hasMoved {
+                let turn = Self.shortestAngleDelta(from: azimuth(other.localPosition), to: azimuth(now.localPosition))
+                offset = simd_quatf(angle: -turn, axis: SIMD3(0, 1, 0)).act(offset)
+            }
+            guard hasMoved || scale != 1 else { continue }
+            windows[index].hasCustomPlacement = true
+            setPlace(index, to: middle + offset)
+        }
+        let others = circle(row.circle.windows.compactMap { $0.agentID == agentID ? nil : window(for: $0.agentID) })
+        windows[index].hasCustomPlacement = true
+        setPlace(index, to: middle + own(space.place - middle, among: others, shown: after) * scale / row.multiplier)
+        overlaps = overlaps.filter { !$0.key.contains(agentID) }
+        (placesJump, layoutChangedByModel) = (true, true)
+        rebaseGrab(windows.map(\.agentID))
+        return true
+    }
+
+    /// Which way round a window's own place is if it stands at `offset` from the middle among `others`, which
+    /// stand as `shown`: where they stand wide of their own places, so does it.
+    private func own(_ offset: SIMD3<Float>, among others: RowCircle, shown: [String: SpatialChatWindow]) -> SIMD3<Float> {
+        let moved = others.windows.map { window in
+            Double(Self.shortestAngleDelta(
+                from: Self.horizontalAzimuth(of: window.offset),
+                to: Self.horizontalAzimuth(of: shown[window.agentID]!.localPosition - levelMiddle)
+            ))
+        }
+        let azimuth = Self.horizontalAzimuth(of: offset), turn = others.own(azimuth, among: moved) - azimuth
+        return turn == 0 ? offset : simd_quatf(angle: -turn, axis: SIMD3(0, 1, 0)).act(offset)
+    }
 
     /// The least multiple of every window's distance at which any row could still come nearer: at one, the
     /// turntable is pulled in as far as it goes. A row comes no nearer once it is full round the user, or
@@ -368,7 +491,7 @@ extension SpatialTurntableController {
         var places: [String: SpatialChatWindow] = [:]
         for row in rows {
             let reaches = row.circle.reaches(times: row.multiplier, nearest: row.nearest, scales: row.circle.windows.map { edgeScale($0.agentID) })
-            for (item, moved) in zip(row.circle.windows, row.circle.spread(reaches)) {
+            for (item, moved) in zip(row.circle.windows, row.circle.spread(reaches)) where item.pinned == nil {
                 guard var window = window(for: item.agentID) else { continue }
                 let place = row.place(of: item)
                 if place != item.offset || abs(moved) > 1e-6 {
@@ -417,19 +540,10 @@ extension SpatialTurntableController {
         for row in Self.rows(of: places, around: layoutEye) where !row.agentIDs.isDisjoint(with: put) {
             let standing = places.filter { row.agentIDs.contains($0.agentID) }
             recordOverlaps(of: put, among: standing)
-            // Where they stand wide of their own places, so does a window among them.
             let others = circle(resting.filter { row.agentIDs.contains($0.agentID) && !put.contains($0.agentID) })
-            let moved = others.windows.map { window in
-                Double(Self.shortestAngleDelta(
-                    from: Self.horizontalAzimuth(of: window.offset),
-                    to: Self.horizontalAzimuth(of: shown[window.agentID]!.localPosition - levelMiddle)
-                ))
-            }
             let own = circle(standing.filter { put.contains($0.agentID) }).windows.map { window in
                 var window = window
-                let azimuth = Self.horizontalAzimuth(of: window.offset)
-                let turn = others.own(azimuth, among: moved) - azimuth
-                if turn != 0 { window.offset = simd_quatf(angle: -turn, axis: SIMD3(0, 1, 0)).act(window.offset) }
+                window.offset = self.own(window.offset, among: others, shown: shown)
                 window.isFixed = true
                 return window
             }

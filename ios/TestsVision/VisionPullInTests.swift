@@ -298,4 +298,173 @@ final class VisionPullInTests: XCTestCase {
             XCTAssertLessThan(simd_distance(drawn(next, id), drawn(controller, id)), 1e-3, "\(id) stands elsewhere")
         }
     }
+
+    // MARK: - A Window Held Still
+
+    /// Takes a window by its middle and moves the hand to `target`, then holds it there with a tremor.
+    private func drag(
+        _ controller: SpatialTurntableController, _ id: String, to target: SIMD3<Float>, hold: Float, tremor: Float = 0.03,
+        head: (Float) -> simd_float4x4, _ each: () -> Void = {}
+    ) {
+        if controller.window(for: id)?.activity != .dragging { XCTAssertTrue(controller.beginDrag(agentID: id, at: drawn(controller, id))) }
+        let start = home(controller, id), way = max(Int(simd_distance(start, target) / 0.8 * 90), 1), held = Int(hold * 90)
+        for frame in 1...(way + held) {
+            let shake = frame > way ? tremor * SIMD3(sin(Float(frame) * 0.7), cos(Float(frame) * 0.9), sin(Float(frame) * 0.4)) / 2 : .zero
+            controller.moveHand(to: simd_mix(start, target, SIMD3(repeating: min(Float(frame) / Float(way), 1))) + shake)
+            controller.step(deltaTime: 1.0 / 90, headTransform: head(Float(max(frame - way, 0)) / 90))
+            each()
+        }
+    }
+
+    private func drag(_ controller: SpatialTurntableController, _ id: String, to target: SIMD3<Float>, hold: Float, _ each: () -> Void = {}) {
+        drag(controller, id, to: target, hold: hold, head: { _ in self.head() }, each)
+    }
+
+    private func homes(_ controller: SpatialTurntableController, but id: String) -> [String: SIMD3<Float>] {
+        controller.windows.reduce(into: [:]) { if $1.agentID != id { $0[$1.agentID] = $1.localPosition } }
+    }
+
+    private let three: [String: SIMD3<Float>] = {
+        let level = SIMD3<Float>(0, 1.4 + ImmersiveRowSetting.height.defaultValue, 0)
+        func place(_ right: Float, _ up: Float) -> SIMD3<Float> {
+            level + SpatialTurntableController.arcPosition(azimuth: right * .pi / 180, radius: 1.55, height: up)
+        }
+        return ["a": place(-13, 0), "b": place(13, 0), "c": place(38, 0), "far": place(120, 0), "held": place(0, 0.9)]
+    }()
+
+    /// Held still over a row, a window gets room in it; moved on, the room closes; held again and let go,
+    /// it stays.
+    func testAWindowHeldStillGetsRoomInTheRow() {
+        let controller = workspace(three), before = homes(controller, but: "held"), between = place(0, distance: 1.5), row = ["a", "held", "b", "c"]
+        controller.holdTime = 4
+        drag(controller, "held", to: between, hold: 3.8)
+        XCTAssertNil(controller.openSpace, "The room opened too soon")
+        XCTAssertFalse(covering(controller, row).isEmpty)
+        drag(controller, "held", to: between, hold: 1.5)
+        XCTAssertNotNil(controller.openSpace, "A tremor kept the room from opening")
+        XCTAssertEqual(covering(controller, row), [], "There is not room for it")
+        XCTAssertEqual(order(controller, row), row)
+        XCTAssertEqual(homes(controller, but: "held"), before, "Own places changed before it was let go")
+        XCTAssertEqual(drawn(controller, "far"), before["far"], "One that was not in the way moved")
+        let opened = row.dropFirst(2).map { drawn(controller, $0) } + [drawn(controller, "a")]
+
+        // On to somewhere else: the room closes and everything goes back.
+        drag(controller, "held", to: place(0, 0.5, distance: 1.5), hold: 2)
+        XCTAssertNil(controller.openSpace)
+        for (id, home) in before { XCTAssertLessThan(simd_distance(drawn(controller, id), home), 1e-3, "\(id) did not go back") }
+
+        // Again, and let go a little off.
+        drag(controller, "held", to: between, hold: 5.5)
+        XCTAssertNotNil(controller.openSpace)
+        let place = controller.openSpace!.place
+        _ = controller.takeLayoutChange()
+        drag(controller, "held", to: between + SIMD3(0.05, 0.02, 0), hold: 0)
+        controller.endHandMoves()
+        settle(controller)
+        XCTAssertTrue(controller.takeLayoutChange(), "The new places are not saved")
+        XCTAssertEqual(covering(controller, row), [])
+        XCTAssertLessThan(simd_distance(home(controller, "held"), place), 1e-3, "It is not where the room opened for it")
+        for (id, was) in zip(row.dropFirst(2) + ["a"], opened) {
+            XCTAssertLessThan(simd_distance(home(controller, id), was), 0.02, "\(id) moved as it was let go")
+        }
+        for id in three.keys { XCTAssertLessThan(simd_distance(drawn(controller, id), home(controller, id)), 1e-3, "\(id) is only there for now") }
+        XCTAssertEqual(home(controller, "far"), before["far"])
+    }
+
+    /// Nothing moves for a window that fits, nor for one held where there is no row.
+    func testAWindowThatFitsMovesNothing() {
+        let controller = workspace(three), before = homes(controller, but: "held")
+        for target in [place(75), place(0, -1)] {
+            drag(controller, "held", to: target, hold: 5.5)
+            XCTAssertNotNil(controller.openSpace)
+            for (id, home) in before { XCTAssertLessThan(simd_distance(drawn(controller, id), home), 1e-4, "\(id) moved") }
+        }
+        controller.endHandMoves()
+        settle(controller)
+        XCTAssertEqual(homes(controller, but: "held"), before)
+    }
+
+    /// Let go farther off than that, even before the next frame, or resized, it opens nothing for good. A
+    /// head that turns does not count as the hand moving.
+    func testWhatEndsTheRoom() {
+        let controller = workspace(three), before = homes(controller, but: "held"), between = place(0, distance: 1.5)
+        drag(controller, "held", to: between, hold: 5, head: { self.head(turned: 25 * sin($0)) })
+        XCTAssertNotNil(controller.openSpace, "The head turning started the wait again")
+        controller.moveHand(to: between + SIMD3(0, 0.14, 0))
+        controller.endHandMoves()
+        settle(controller)
+        XCTAssertNil(controller.openSpace)
+        XCTAssertEqual(homes(controller, but: "held"), before)
+
+        controller.beginResize(agentID: "held", corner: .bottomTrailing, at: drawn(controller, "held"))
+        settle(controller, seconds: 6)
+        XCTAssertNil(controller.openSpace, "Resizing opened room")
+        controller.endHandMoves()
+
+        // Two fists close the room, and the turntable is theirs.
+        drag(controller, "held", to: between, hold: 5)
+        XCTAssertNotNil(controller.openSpace)
+        controller.beginTwoHandGrab(headTransform: head())
+        controller.step(deltaTime: 1.0 / 90, headTransform: head())
+        XCTAssertNil(controller.openSpace)
+        controller.endHandMoves()
+        controller.endTwoHandGrab()
+        settle(controller)
+        for (id, home) in before { XCTAssertLessThan(simd_distance(self.home(controller, id), home), 2e-3, "\(id)'s own place changed") }
+    }
+
+    /// Over a row that is full round the user, the turntable goes out until one more fits, and back if the
+    /// room closes. Let go, it stays out, and the row comes no nearer until one is closed.
+    func testAFullRowGoesOutForOneMore() {
+        let controller = workspace(six)
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.12, seconds: 3)
+        controller.endTwoHandGrab()
+        settle(controller)
+        let before = homes(controller, but: "b0"), ids = row + ["b1"]
+        let were = Dictionary(uniqueKeysWithValues: ids.map { ($0, away(controller, $0)) })
+        let middle = (azimuth(drawn(controller, "a2")) + azimuth(drawn(controller, "a3"))) / 2 / degree
+        let between = place(middle, distance: away(controller, "a2"))
+        var jump: Float = 0, last = Dictionary(uniqueKeysWithValues: ids.map { ($0, drawn(controller, $0)) })
+        func watch() {
+            for id in ids {
+                jump = max(jump, simd_distance(drawn(controller, id), last[id]!))
+                last[id] = drawn(controller, id)
+            }
+        }
+        let joined = ["a0", "a1", "a2", "b0", "a3", "a4", "a5"]
+        drag(controller, "b0", to: between, hold: 6, watch)
+        XCTAssertNotNil(controller.openSpace)
+        let scale = away(controller, "a2") / were["a2"]!
+        print("The turntable went out to \(scale) times its size")
+        XCTAssertGreaterThan(scale, 1.05)
+        for id in row { XCTAssertEqual(away(controller, id) / were[id]!, scale, accuracy: 0.03, "\(id) did not go out as far") }
+        XCTAssertGreaterThan(away(controller, "b1"), were["b1"]! * 1.02, "The other row stayed")
+        XCTAssertLessThan(jump, 0.06, "A window jumped")
+        XCTAssertEqual(covering(controller, joined), [])
+        XCTAssertEqual(order(controller, joined), joined)
+        XCTAssertLessThan(simd_distance(home(controller, "b0"), between), 0.06, "It left the hand")
+        XCTAssertEqual(homes(controller, but: "b0"), before)
+
+        drag(controller, "b0", to: place(middle, 0.9, distance: 0.9), hold: 2, watch)
+        for id in ids { XCTAssertEqual(away(controller, id), were[id]!, accuracy: 0.01, "\(id) did not go back") }
+
+        drag(controller, "b0", to: between, hold: 6)
+        controller.endHandMoves()
+        settle(controller)
+        XCTAssertEqual(covering(controller, joined), [])
+        XCTAssertEqual(order(controller, joined), joined)
+        XCTAssertEqual(away(controller, "a2") / were["a2"]!, scale, accuracy: 0.03)
+        // The other row has room yet, so the pull goes on for it alone.
+        let full = away(controller, "a2"), other = away(controller, "b1")
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.85)
+        controller.endTwoHandGrab()
+        settle(controller)
+        XCTAssertEqual(away(controller, "a2"), full, accuracy: 0.03, "The full row came nearer")
+        XCTAssertLessThan(away(controller, "b1"), other - 0.01)
+        controller.syncOpenWindows(agentIDs: controller.windows.map(\.agentID).filter { $0 != "a5" }, headTransform: head())
+        settle(controller)
+        XCTAssertLessThan(away(controller, "a2"), full - 0.03, "Closing one did not let the row come nearer")
+    }
 }

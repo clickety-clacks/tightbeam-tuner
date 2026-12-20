@@ -24,6 +24,9 @@ struct RowCircle: Sendable {
         let half: SIMD2<Float>
         /// Whether it stays at its distance as the row comes nearer or goes out.
         var isFixed = false
+        /// Where it stands round the user whatever the others need, as an azimuth: the window in the hand,
+        /// which the others make room for.
+        var pinned: Float?
     }
 
     /// The least room between neighbors, seen from the middle.
@@ -35,6 +38,8 @@ struct RowCircle: Sendable {
     /// How much nearer to each other each two may be than their sizes need, because the user put one
     /// over the other: in radians, by their places in `windows`.
     private let overlaps: [[Double]]
+    /// The room to either side of a pinned window.
+    var pinnedGap = RowCircle.gap
 
     init(_ windows: [Window], overlap: (WindowPair) -> Float?) {
         let sorted = windows.map { (window: $0, azimuth: Double(SpatialTurntableController.horizontalAzimuth(of: $0.offset))) }
@@ -75,7 +80,7 @@ struct RowCircle: Sendable {
 
     /// How far round to the right of window `i` window `j` has to be.
     private func room(_ i: Int, to j: Int, _ reaches: [Double]) -> Double {
-        max(reaches[i] + reaches[j] + Self.gap - (round(i, to: j) <= .pi ? overlaps[i][j] : 0), 0)
+        max(reaches[i] + reaches[j] + (windows[i].pinned == nil && windows[j].pinned == nil ? Self.gap : pinnedGap) - (round(i, to: j) <= .pi ? overlaps[i][j] : 0), 0)
     }
 
     /// How much of the circle the windows need, next to each other at the smallest gap: the longest way
@@ -129,7 +134,9 @@ struct RowCircle: Sendable {
     /// only as far as that takes. Where the whole circle has too little, they share what there is.
     func spread(_ reaches: [Double]) -> [Double] {
         let count = windows.count
-        var moved = [Double](repeating: 0, count: count)
+        var moved = zip(windows, azimuths).map { window, azimuth in
+            window.pinned.map { Double(SpatialTurntableController.shortestAngleDelta(from: Float(azimuth), to: $0)) } ?? 0
+        }
         guard count > 1 else { return moved }
         let share = min(2 * .pi / max(needed(reaches), 1e-6) * (1 - 1e-7), 1)
         var pairs: [(left: Int, right: Int, missing: Double, push: Double)] = []
@@ -138,18 +145,21 @@ struct RowCircle: Sendable {
                 pairs.append((left, right, room(left, to: right, reaches) * share - round(left, to: right), 0))
             }
         }
-        guard pairs.contains(where: { $0.missing > 1e-7 }) else { return moved }
+        guard pairs.contains(where: { $0.missing - moved[$0.right] + moved[$0.left] > 1e-7 }) else { return moved }
+        // How much each gives way: a pinned one not at all.
+        let gives = windows.map { $0.pinned == nil ? 1.0 : 0 }
         // The nearest point to everything in its own place that gives every pair its room (Hildreth's
         // method): each pair pushes its two apart by what is missing, and takes back what it need not have.
         for _ in 0..<2000 {
             var most = 0.0
             for index in pairs.indices {
-                let pair = pairs[index]
-                let push = max((pair.missing - moved[pair.right] + moved[pair.left]) / 2, -pair.push)
+                let pair = pairs[index], give = gives[pair.left] + gives[pair.right]
+                guard give > 0 else { continue }
+                let push = max((pair.missing - moved[pair.right] + moved[pair.left]) / give, -pair.push)
                 guard push != 0 else { continue }
                 pairs[index].push += push
-                moved[pair.right] += push
-                moved[pair.left] -= push
+                moved[pair.right] += push * gives[pair.right]
+                moved[pair.left] -= push * gives[pair.left]
                 most = max(most, abs(push))
             }
             if most < 1e-8 { break }

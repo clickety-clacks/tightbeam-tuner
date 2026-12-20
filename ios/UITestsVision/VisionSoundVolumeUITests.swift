@@ -30,7 +30,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
     /// The sliders for the rows in Immersive, set from outside it.
     func testTheRowSlidersMoveAndAreRemembered() throws {
-        try checkSliders(["Row height", "Force to switch rows"])
+        try checkSliders(["Row height", "Force to switch rows", "Hold to make room"])
     }
 
     /// The sliders for how windows in Immersive shrink toward the edges of view, set from outside it.

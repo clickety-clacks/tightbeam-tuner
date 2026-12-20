@@ -7,6 +7,8 @@ enum ImmersiveRowSetting: String, CaseIterable, Identifiable, Sendable {
     case height
     /// How hard a row holds on to the level as two fists pull the next one to it: `RowPaging.pull`.
     case force
+    /// How long a window is held still over a row before the row makes room for it, in seconds.
+    case hold
 
     var id: String { rawValue }
 
@@ -14,6 +16,7 @@ enum ImmersiveRowSetting: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .height: "Row height"
         case .force: "Force to switch rows"
+        case .hold: "Hold to make room"
         }
     }
 
@@ -23,6 +26,7 @@ enum ImmersiveRowSetting: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .height: -0.15
         case .force: 1.5
+        case .hold: 4
         }
     }
 
@@ -31,6 +35,7 @@ enum ImmersiveRowSetting: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .height: -0.5...0.1
         case .force: 0.75...3
+        case .hold: 1...8
         }
     }
 

@@ -209,6 +209,12 @@ final class SpatialTurntableController {
     }
     /// What a hand has hold of, while it drags or resizes a window.
     var handHold: HandHold?
+    /// The window a hand holds still, where the hand was when it began to, and for how long it has.
+    var holdStill: (agentID: String, hand: SIMD3<Float>, time: Float)?
+    /// Room opened for it.
+    var openSpace: OpenSpace?
+    /// How long a window is held still before room opens for it, in seconds, read from Settings every frame.
+    var holdTime: Float = ImmersiveRowSetting.hold.defaultValue
     /// True after the model itself moved homes (room for a new window), until the workspace
     /// saves the layout.
     var layoutChangedByModel = false
@@ -541,11 +547,12 @@ final class SpatialTurntableController {
     /// The hand lets go: every window held by its bar or a corner rests on the turntable again,
     /// including one whose own drag ended without telling us.
     func endHandMoves() {
-        handHold = nil
         for index in windows.indices where windows[index].activity.isHeldByHand {
+            let agentID = windows[index].agentID
+            if !takeOpenSpace(agentID) { putDown.insert(agentID) }
             windows[index].activity = .resting
-            putDown.insert(windows[index].agentID)
         }
+        handHold = nil
     }
 
     /// A long pinch on a window's indicator picks the window up. One window at a time.
@@ -640,8 +647,8 @@ final class SpatialTurntableController {
             case .carrying:
                 break
             case .placing:
+                if !takeOpenSpace(agentID) { putDown.insert(agentID) }
                 windows[index].activity = .resting
-                putDown.insert(agentID)
                 carryOutcomes.append(.placed(agentID: agentID))
             case .returning:
                 restore(index, to: carry.original)
@@ -950,7 +957,7 @@ final class SpatialTurntableController {
     }
 
     /// One frame of the layout model, in order: the turntable, the windows' real places, windows
-    /// carried by hand, windows put down and room for windows just opened, how near each row stands, how big
+    /// carried by hand, windows put down and room for windows just opened or held still, how near each row stands, how big
     /// each window is drawn there, the window in the hand, where every window stands for now, and its spring
     /// toward that. Each stage reads only what the ones before it wrote: a window's size goes by its own place,
     /// and what it makes room for by the sizes, never back. Rendering reads `drawnWindow`,
@@ -964,6 +971,7 @@ final class SpatialTurntableController {
         stepCarries(deltaTime: clampedDt)
         settlePutDown()
         makeRoomForOpenedWindows()
+        stepHold(deltaTime: clampedDt)
         let rows = standingRows()
         stepEdgeScales(deltaTime: clampedDt, rows: rows)
         followHand()

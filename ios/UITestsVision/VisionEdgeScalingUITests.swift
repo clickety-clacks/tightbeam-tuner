@@ -146,7 +146,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
     }
 
     /// Opens Immersive with chats left at these angles, right and up, in degrees, from an eye at `height`.
-    private func launch(_ chats: [SIMD2<Double>], height: Double, environment: [String: String]) {
+    private func launch(_ chats: [SIMD2<Double>], height: Double, distance: Double = 1.55, environment: [String: String]) {
         app?.terminate()
         space.reset()
         app = XCUIApplication()
@@ -158,7 +158,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         app.launchEnvironment.merge(environment) { $1 }
         let layout = "<plist version=\"1.0\"><dict>" + chats.enumerated().map { index, degrees in
             let angle = degrees * .pi / 180
-            let place = [1.55 * cos(angle.y) * sin(angle.x), height + 1.55 * sin(angle.y), -1.55 * cos(angle.y) * cos(angle.x)]
+            let place = [distance * cos(angle.y) * sin(angle.x), height + distance * sin(angle.y), -distance * cos(angle.y) * cos(angle.x)]
             return "<key>\(key(index))</key><array>" + (place + [Self.ownSize.x, Self.ownSize.y]).map { "<real>\($0)</real>" }.joined() + "</array>"
         }.joined() + "</dict></plist>"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: chats.indices.dropFirst().map { "Edge Agent \($0 + 1)" })
@@ -167,6 +167,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         for (setting, value) in [("sidewaysAmount", "0.4"), ("sidewaysCurve", "0.5"), ("upDownAmount", "0.25"), ("upDownCurve", "0.5")] {
             app.launchArguments += ["-immersiveEdgeScaling.\(setting)", value]
         }
+        app.launchArguments += ["-immersiveRows.hold", "4"]
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 30))
@@ -355,6 +356,52 @@ final class VisionEdgeScalingUITests: XCTestCase {
             XCTAssertEqual(pushed.angles(of: key).x, before.angles(of: key).x, accuracy: 0.5, "\(key) did not go back")
         }
         XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// A window held still over a row gets room in it. Moved on, the room closes; held again and let go, the
+    /// row keeps it. The same over a row with no room left round the user, which goes out for it.
+    func testHoldingAWindowStillMakesRoomInTheRow() throws {
+        let height = try eyeHeight()
+        for (name, row, distance) in [("three", [-14.0, 14, 42], 1.55), ("full", (0..<9).map { Double($0) * 40 - 160 }, 0.78)] {
+            let chats = row.map { SIMD2<Double>($0 + (name == "full" ? 20 : 0), -5) } + [SIMD2<Double>(0, 32)]
+            launch(chats, height: height, distance: distance, environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
+            wait("the windows", for: 60) { self.space.seen.last?.windows.count == chats.count && self.space.report?.windows.count == chats.count }
+            RunLoop.current.run(until: Date().addingTimeInterval(4))
+            let held = key(chats.count - 1), others = row.indices.map(key), before = try XCTUnwrap(space.seen.last)
+            func latest() throws -> Seen { try XCTUnwrap(space.seen.last) }
+            /// How far the others are drawn from where they were before.
+            func aside() throws -> Double { try others.map { simd_distance(try latest().windows[$0]!.drawnAt, before.windows[$0]!.drawnAt) }.max()! }
+            let start = before.windows[held]!.drawnAt
+            let over = before.eye + SIMD3(0, -0.087, -0.996) * distance, way = SIMD3<Float>(over - start)
+            let bar = [Float(0), -Float(Self.ownSize.y * before.windows[held]!.scale) / 2 / 1360 - 0.012]
+            func hand(_ moved: SIMD3<Float>, seconds: Double) {
+                space.pinch(.init(window: held, at: bar, moved: [moved.x, moved.y, moved.z]))
+                RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+            }
+            hand(way, seconds: Double(simd_length(way)) / 0.4 + 2.5)
+            XCTAssertEqual(space.report?.windows.first { $0.key == held }?.isDragged, true)
+            let peeking = gaps(try latest(), by: \.drawnAt).min()!
+            hand(way, seconds: 4.5)
+            let open = try latest(), moved = try aside()
+            print("EDGE hold \(name): peeking \(peeking) degrees apart, open \(gaps(open, by: \.drawnAt, of: others + [held]).min()!), the others \(moved) m aside")
+            XCTAssertLessThan(peeking, 0)
+            XCTAssertGreaterThan(gaps(open, by: \.drawnAt, of: others + [held]).min()!, 1, "There is no room for it")
+            for key in others { XCTAssertLessThan(simd_distance(open.windows[key]!.place, before.windows[key]!.place), 0.001, "\(key)'s own place changed") }
+
+            hand(way + [0, 0.5, 0], seconds: 3.5)
+            XCTAssertLessThan(try aside(), 0.6 * moved, "The room did not close")
+            hand(way, seconds: 8)
+            XCTAssertGreaterThan(gaps(try latest(), by: \.drawnAt, of: others + [held]).min()!, 1, "The room did not open again")
+            space.pinch(nil)
+            RunLoop.current.run(until: Date().addingTimeInterval(3))
+            let put = try latest()
+            XCTAssertGreaterThan(gaps(put, by: \.drawnAt, of: others + [held]).min()!, 1, "The room closed as it was let go")
+            for (key, window) in put.windows { XCTAssertLessThan(simd_distance(window.drawnAt, window.place), 0.003, "\(key) is only there for now") }
+            let out = others.map { simd_distance(put.windows[$0]!.place, put.eye) / simd_distance(before.windows[$0]!.place, before.eye) }
+            print("EDGE hold \(name): the row ended \(out.min()!) to \(out.max()!) times as far away")
+            if name == "full" { XCTAssertGreaterThan(out.min()!, 1.02, "The turntable did not go out") }
+            XCTAssertEqual(app.state, .runningForeground)
+        }
     }
 
     /// The room between neighbours of `keys`, or of every window, round to the right from straight behind, in
