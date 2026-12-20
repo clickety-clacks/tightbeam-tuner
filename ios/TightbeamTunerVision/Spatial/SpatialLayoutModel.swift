@@ -328,7 +328,7 @@ extension SpatialTurntableController {
 
     /// The least multiple of its distance, from `least` up, at which all of a row fits round the user, at
     /// the sizes it is drawn wherever they face.
-    func leastMultiplier(_ circle: RowCircle, from least: Float = 1, nearest: Float = Self.headClearance) -> Float {
+    func leastMultiplier(_ circle: RowCircle, from least: Float = 1, nearest: Float = SpatialTurntableController.headClearance) -> Float {
         let eye = SIMD3<Float>(0, -rowLevel, 0)
         return circle.leastMultiplier(from: least, nearest: nearest) { direction in
             circle.windows.map { edgeScaling.scale(ofWindowAt: $0.offset, from: eye, facing: direction) }
