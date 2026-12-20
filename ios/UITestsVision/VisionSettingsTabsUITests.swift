@@ -209,7 +209,8 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             let handle = try handle(setting)
             let original = try XCTUnwrap(handle.value as? String)
             let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: -48, dy: 0)))
+            from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 48, dy: 0)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
             let current = try XCTUnwrap(handle.value as? String)
             XCTAssertNotEqual(current, original, "\(setting) did not move")
             edited[setting] = current
