@@ -108,6 +108,7 @@ struct SettingsView: View {
 #else
         VisionImmersiveFollowSettingsSection()
         VisionRowSettingsSection()
+        SafeAreaSettingsSection()
 #endif
     }
 }

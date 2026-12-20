@@ -1,8 +1,7 @@
 import XCTest
 
-/// The sound volumes in Settings, outside the Immersive Space: a master slider and one for each
-/// sound, each of which moves and is where it was left when Tuner is opened again. So are the sliders
-/// for the rows of windows in Immersive.
+/// The Sound, Rows, and Safe Area sliders in Settings outside the Immersive Space. Each slider moves
+/// and is where it was left when Tuner is opened again.
 ///
 /// A UI test hears nothing. The app logs each take it plays and its level (subsystem
 /// `co.clicketyclacks.tightbeam-tuner`, category `SoundEngine`): to see the takes the moving
@@ -53,6 +52,45 @@ final class VisionSoundVolumeUITests: XCTestCase {
         for title in titles {
             XCTAssertEqual(try slider(title).value as? String, left[title], "\(title) was not remembered")
         }
+    }
+
+    /// The safe area's sliders, below the sounds', move and are remembered the same way.
+    func testEachSafeAreaSliderMovesAndIsRemembered() throws {
+        try openSettings()
+        var left: [String: String] = [:]
+        for (index, title) in ["Top", "Bottom", "Sides"].enumerated() {
+            let slider = try safeAreaSlider(title)
+            drag(slider, to: 0.9)
+            let high = try XCTUnwrap(slider.value as? String)
+            drag(slider, to: [0.15, 0.30, 0.25][index])
+            let low = try XCTUnwrap(slider.value as? String)
+            XCTAssertNotEqual(high, low, "\(title) did not move")
+            left[title] = low
+            sleep(1) // For captures.
+        }
+        XCTAssertNotEqual(left["Top"], left["Bottom"], "Top and Bottom moved together")
+        app.terminate()
+
+        try openSettings()
+        for title in ["Top", "Bottom", "Sides"] {
+            XCTAssertEqual(try safeAreaSlider(title).value as? String, left[title], "\(title) was not remembered")
+        }
+    }
+
+    private func safeAreaSlider(_ title: String) throws -> XCUIElement {
+        let slider = app.sliders["safeArea.\(title.lowercased())"]
+        let form = try XCTUnwrap(app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+            .allElementsBoundByIndex.last)
+        func knobIsVisible() -> Bool {
+            guard slider.exists, slider.isHittable else { return false }
+            let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
+            return knob.exists && form.frame.insetBy(dx: 0, dy: 24).contains(knob.frame)
+        }
+        for _ in 0..<12 where !knobIsVisible() {
+            form.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(knobIsVisible(), "No visible slider knob for \(title). \(form.debugDescription)")
+        return slider
     }
 
     private func openSettings() throws {

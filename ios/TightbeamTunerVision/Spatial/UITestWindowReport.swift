@@ -8,7 +8,8 @@ import simd
 /// window's center and size, by window key; where the windows are drawn; the rows they are in, lowest
 /// first; whether the turntable moves; the eye and which way it faces (its azimuth); the height of the
 /// level rows rest at; where the agent bar's field is; and for each off-screen indicator its center,
-/// where its point grows from, the point's tip, and the lower left and upper right corners of its body.
+/// where its point grows from, the point's tip, the lower left and upper right corners of its body,
+/// and its layout angles in degrees.
 struct UITestWindowReport {
     static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_REPORT"].flatMap(URL.init(string:))
     private static let interval = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_REPORT_EVERY"].flatMap(Float.init) ?? 1
@@ -43,7 +44,7 @@ struct UITestWindowReport {
             indicatorPlaces[key] = [.zero, SIMD2(point.root.x, -point.root.y), SIMD2(point.tip.x, -point.tip.y), -half, half].flatMap { point -> [Double] in
                 let place = pose.position + pose.orientation.act(SIMD3(point * scale, 0))
                 return [Double(place.x), Double(place.y), Double(place.z)]
-            }
+            } + [Double(item.angles.x) * 180 / .pi, Double(item.angles.y) * 180 / .pi]
         }
         let values = [
             "windows": report { turntable.worldPosition(for: $0) },
