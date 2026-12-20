@@ -8,8 +8,6 @@ A scene is one React Three Fiber JSX file. Publish it at an HTTP or HTTPS addres
 
 Everything after `url=` is the file's address, including any query string. Tuner uses that address to identify the scene. A finished reply in an open Immersive chat can show the scene. Tap an older link to show it, or open the same URL from another app. The Immersive menu lets you show, hide, and remove scenes. Pinch and drag the white bar below a scene to move the whole scene in the room. You can still pinch and move any handles inside the scene. Tuner remembers both its room placement and the changes you make inside it across launches.
 
-The [three-tangent Bézier demo](../tools/playground/bezier.jsx) opens as a linked scene. The former built-in demo preferences (`immersiveCurve.shown`, `immersiveCurve.shape.v1`, `immersiveCurve.thickness`, `immersiveCurve.glow`, and `immersiveCurve.softness`) stay in local storage and are ignored. The file defines the stroke defaults. Tuner continues to restore linked scenes and their saved edits by file URL.
-
 ## Write a scene
 
 Export one default React component. Use meters, with +Y up. Use a small sphere mesh for a point. Use `circleGeometry` or `planeGeometry` in a `Billboard` for a circle or rectangle facing the viewer. Draw curves with `Line` and a list of sampled points, or use `CubicBezierLine`, `QuadraticBezierLine`, or `CatmullRomLine`. Set `worldUnits` to give a line a width in meters. Lines also take `softness` and `glow`. Use React and three.js for scene state and math.
@@ -60,6 +58,10 @@ If the person moves something or a scene reports an error, the next message they
 ````
 
 Each named position is the center of the handle's drawn contents in the scene's coordinate space. A reported error describes the latest script or fetch failure. Tuner only sends this state with a message the person sends.
+
+## Bézier demo
+
+The [three-tangent Bézier demo](../tools/playground/bezier.jsx) opens as a linked scene. The former built-in demo preferences (`immersiveCurve.shown`, `immersiveCurve.shape.v1`, `immersiveCurve.thickness`, `immersiveCurve.glow`, and `immersiveCurve.softness`) stay in local storage and are ignored. The file defines the stroke defaults. Tuner continues to restore linked scenes and their saved edits by file URL.
 
 ## Rebuild the bundled runtime
 
