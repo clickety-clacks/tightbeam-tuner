@@ -1,0 +1,21 @@
+{
+  "name": "r3f",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "sucrase": "^3.35.1",
+    "three": "^0.187.0"
+  }
+}

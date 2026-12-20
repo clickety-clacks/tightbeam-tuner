@@ -1,29 +1,32 @@
 import XCTest
 
-/// A scene from an agent's chat, in the Immersive Space. The page stands in for Chat with a host
-/// that takes blocks: it hands over each block this test gives it and sends back what Tuner tells it.
+/// A finished reply links to a live scene served by the test's own HTTP server.
 @MainActor
 final class VisionSceneUITests: ImmersiveControlsTestCase {
     private final class Chat: @unchecked Sendable {
         private let lock = NSLock()
-        private var blocks: [[String: Any]] = []
+        private var source = ""
+        private var link: [String: Any]?
         private var heard: [[String: Any]] = []
 
-        /// An agent's message with one block, or a tap on the card of an earlier one.
-        func block(_ message: String, _ info: String, _ content: String, reason: String = "message") {
+        func offer(_ url: URL, source: String) {
             lock.withLock {
-                blocks.append([
-                    "messageId": message, "index": 0, "createdAt": Date().timeIntervalSince1970 * 1000,
-                    "language": "tuner-scene", "info": info, "content": content, "reason": reason,
-                ])
+                self.source = source
+                link = [
+                    "messageId": "scene-message", "index": 0,
+                    "createdAt": Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                    "href": "tuner://scene?url=" + url.absoluteString, "text": "Bezier",
+                ]
             }
         }
 
-        /// The blocks from the one numbered `from` on.
-        func blocks(from: Int) -> String {
+        func edit(_ text: String) { lock.withLock { source = text } }
+        func file() -> String { lock.withLock { source } }
+
+        func latest() -> String {
             lock.withLock {
-                let data = try? JSONSerialization.data(withJSONObject: Array(blocks.dropFirst(from)))
-                return String(decoding: data ?? Data("[]".utf8), as: UTF8.self)
+                guard let link, let data = try? JSONSerialization.data(withJSONObject: link) else { return "null" }
+                return String(decoding: data, as: UTF8.self)
             }
         }
 
@@ -34,12 +37,6 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
 
         var messages: [String] {
             lock.withLock { heard.filter { $0["type"] as? String == "send" }.compactMap { $0["content"] as? String } }
-        }
-
-        /// What the card of `message`'s block shows: its button's state and any error.
-        func card(_ message: String) -> (state: String?, error: String?) {
-            let last = lock.withLock { heard.last { $0["type"] as? String == "host-block-state" && $0["messageId"] as? String == message } }
-            return (last?["state"] as? String, last?["error"] as? String)
         }
     }
 
@@ -54,49 +51,19 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             host.onEvent({ ...seam, event, correlationId: command.correlationId, attempt: 1 });
         };
         host.onEvent({ ...seam, event: 'ready', agentDisplayName: '\(UITestChat.agentName)', capabilities: {} });
-        let next = 0;
-        const takesBlocks = host.events['host-block'] && host.blocks.includes('tuner-scene')
-          && host.foldBlocks.includes('tuner-scene-state');
-        if (takesBlocks) setInterval(async () => {
-          const from = next;
-          const blocks = await (await fetch('/blocks?from=' + from)).json();
-          if (from !== next) return;
-          next += blocks.length;
-          for (const block of blocks) host.onEvent({ ...seam, event: 'host-block', ...block });
+        let seen = false;
+        if (host.events['host-link'] && host.linkSchemes.includes('tuner')
+          && host.foldBlocks.includes('tuner-scene-state')) setInterval(async () => {
+          const link = await (await fetch('/link')).json();
+          if (seen || !link) return;
+          seen = true;
+          const anchor = document.createElement('a');
+          anchor.href = link.href;
+          anchor.textContent = link.text;
+          document.body.append(anchor);
+          host.onEvent({ ...seam, event: 'host-link', ...link });
         }, 300);
         </script></body></html>
-        """
-
-    /// Three tangents with two points each, and a curve through their middles.
-    private static let bezier = """
-        const starts = [
-          [[-0.32, -0.08, 0.00], [-0.20, 0.06, 0.00]],
-          [[-0.07,  0.10, 0.05], [ 0.07, 0.10, -0.05]],
-          [[ 0.20,  0.06, 0.00], [ 0.32, -0.08, 0.00]],
-        ]
-        const things = { curve: { line: 'bezier', color: '#7fd4ff', width: 0.004, glow: 0.6 } }
-        starts.forEach(([a, b], i) => {
-          things['in' + i]      = { shape: 'circle', at: a, size: 0.016, color: '#ffb347', grab: true }
-          things['out' + i]     = { shape: 'circle', at: b, size: 0.016, color: '#ffb347', grab: true }
-          things['mid' + i]     = { shape: 'square', at: mid(a, b), size: 0.012, grab: true }
-          things['tangent' + i] = { line: 'straight', width: 0.0015, opacity: 0.6 }
-        })
-
-        scene({
-          things,
-          update(t, moved) {
-            const spans = []
-            starts.forEach((_, i) => {
-              const a = t['in' + i], b = t['out' + i], m = t['mid' + i]
-              const by = moved['mid' + i]                       // how far the hand moved the middle
-              if (by) { a.at = add(a.at, by); b.at = add(b.at, by) }
-              m.at = mid(a.at, b.at)
-              t['tangent' + i].points = [a.at, b.at]
-              if (i > 0) spans.push([t['mid' + (i - 1)].at, t['out' + (i - 1)].at, a.at, m.at])
-            })
-            t.curve.spans = spans
-          },
-        })
         """
 
     private let chat = Chat()
@@ -107,7 +74,8 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let controls = controls, chat = chat
         server = try await PageServer.start(pages: ["/chat": Self.page], routes: [
             "/controls": { PageServer.Response(body: controls.answer($0.query["state"] ?? "")) },
-            "/blocks": { PageServer.Response(body: chat.blocks(from: Int($0.query["from"] ?? "") ?? 0)) },
+            "/link": { _ in PageServer.Response(body: chat.latest()) },
+            "/bezier.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/heard": { chat.hear($0.query["command"] ?? ""); return PageServer.Response(body: "") },
         ])
         app = XCUIApplication()
@@ -122,7 +90,9 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
 
     private func launchIntoImmersive(reopening: Bool = false) {
         app.launchArguments = UITestChat.seededDefaults(reopening: reopening)
-        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
+        if !reopening {
+            app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
+        }
         app.launch()
         if !reopening {
             app.staticTexts[UITestChat.agentName].firstMatch.tap()
@@ -147,53 +117,72 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         return try XCTUnwrap(chat.messages.last)
     }
 
-    private func waitForCard(_ message: String, _ state: String, line: UInt = #line) {
-        let end = Date().addingTimeInterval(20)
-        while chat.card(message).state != state, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
-        XCTAssertEqual(chat.card(message).state, state, line: line)
-    }
-
     private func places(_ scene: String = "Bezier") throws -> [String: [Double]] {
         let json = try XCTUnwrap(controls.report?.scenes[scene])
         let state = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
         return try XCTUnwrap(state?["positions"] as? [String: [Double]])
     }
 
-    func testASceneArrivesIsMovedAndIsReplaced() throws {
+    func testLinkedSceneDragsReportsAndReloads() throws {
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "bezier", withExtension: "jsx"))
+        let source = try String(contentsOf: fixture, encoding: .utf8)
         launchIntoImmersive()
-        chat.block("m1", "Bezier", Self.bezier)
-        wait("the scene") { $0.scenes["Bezier"] != nil }
-        waitForCard("m1", "shown")
-        XCTAssertNil(chat.card("m1").error)
+        chat.offer(server.url("/bezier.jsx"), source: source)
+        wait("the linked scene and its handles") { $0.scenes["Bezier"]?.contains("tangent 2 in") == true }
 
-        // Nothing has changed yet, so the agent is told nothing.
-        XCTAssertEqual(try send("hi"), "hi")
-
-        // One end of a tangent moves alone; its middle follows halfway.
-        try drag("in1", by: [0, 0.12, 0.1])
-        wait("the point to move") { $0.scenes["Bezier"]?.contains("\"in1\": [-0.07, 0.22, 0.15]") == true }
-        var now = try places()
-        XCTAssertEqual(now["out1"], [0.07, 0.1, -0.05])
-        XCTAssertEqual(now["mid1"], [0, 0.16, 0.05])
-
-        // The middle takes the whole tangent along.
-        try drag("mid2", by: [0.05, 0.1, 0])
-        wait("the tangent to move") { $0.scenes["Bezier"]?.contains("\"in2\": [0.25, 0.16, 0]") == true }
-        now = try places()
-        XCTAssertEqual(now["out2"], [0.37, 0.02, 0])
-
-        // The next message says where things are, once.
+        try drag("tangent 2 in", by: [0, 0.12, 0.1])
+        wait("the moved point") { report in
+            guard let json = report.scenes["Bezier"],
+                  let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8)) else { return false }
+            return state.positions["tangent 2 in"] == [-0.06, 0.19, 0.14]
+        }
+        XCTAssertEqual(try places()["tangent 2 middle"], [0, 0.08, 0.05])
         let sent = try send("look")
-        XCTAssertTrue(sent.hasPrefix("look\n\n```tuner-scene-state Bezier\n{\"positions\": {\"in0\": [-0.32, -0.08, 0], "), sent)
-        XCTAssertTrue(sent.contains("\"in1\": [-0.07, 0.22, 0.15]"), sent)
-        XCTAssertTrue(sent.hasSuffix("\"error\": null}\n```"), sent)
+        XCTAssertTrue(sent.hasPrefix("look\n\n```tuner-scene-state Bezier\n"), sent)
+        XCTAssertTrue(sent.contains(server.url("/bezier.jsx").absoluteString), sent)
+        let body = try XCTUnwrap(sent.components(separatedBy: "\n").dropFirst(3).first)
+        let state = try JSONDecoder().decode(TestSceneState.self, from: Data(body.utf8))
+        XCTAssertEqual(state.positions["tangent 2 in"], [-0.06, 0.19, 0.14])
+        XCTAssertNil(state.error)
         XCTAssertEqual(try send("ok"), "ok")
 
-        // A later version replaces the scene where it is, and keeps what was moved.
-        chat.block("m2", "Bezier", Self.bezier.replacingOccurrences(of: "'#7fd4ff'", with: "'#ff5f8f'"))
-        waitForCard("m2", "shown")
-        waitForCard("m1", "hidden")
-        XCTAssertEqual(try places()["in1"], [-0.07, 0.22, 0.15])
-        XCTAssertEqual(try places()["out2"], [0.37, 0.02, 0])
+        chat.edit(source.replacingOccurrences(of: "-0.24", with: "-0.28"))
+        wait("the new file without dropping the moved point") { report in
+            guard let json = report.scenes["Bezier"],
+                  let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8)) else { return false }
+            return state.positions["tangent 1 in"]?.first == -0.28
+                && state.positions["tangent 2 in"] == [-0.06, 0.19, 0.14]
+        }
+
+        chat.edit("export default function Scene() { throw new Error('broken edit') }")
+        wait("the broken file error") { $0.scenes["Bezier"]?.contains("broken edit") == true }
+        XCTAssertEqual(try places()["tangent 2 in"], [-0.06, 0.19, 0.14])
+        XCTAssertTrue(try send("what broke?").contains("broken edit"))
+        try drag("tangent 2 in", by: [0, 0.03, 0])
+        wait("the last working scene to remain draggable") { $0.scenes["Bezier"]?.contains("0.22") == true }
+
+        app.terminate()
+        controls.startOver()
+        launchIntoImmersive(reopening: true)
+        wait("cached scene on relaunch") { $0.scenes["Bezier"]?.contains("0.22") == true }
+        XCTAssertEqual(try places()["tangent 2 in"], [-0.06, 0.22, 0.14])
+        XCTAssertEqual(try places()["tangent 1 in"]?.first, -0.28)
+
+        try press("Menu")
+        try press("Bezier")
+        wait("scene hidden") { $0.scenes["Bezier"] == nil }
+        try press("Menu")
+        try press("Bezier")
+        wait("scene shown again") { $0.scenes["Bezier"]?.contains("0.22") == true }
+        try press("Menu")
+        try press("Remove Bezier")
+        wait("scene removed") { $0.scenes["Bezier"] == nil }
+        try press("Menu")
+        wait("scene menu entry removed") { $0.buttons.contains("Exit Immersive") && !$0.buttons.contains("Bezier") }
+    }
+
+    private struct TestSceneState: Decodable {
+        let positions: [String: [Double]]
+        let error: String?
     }
 }

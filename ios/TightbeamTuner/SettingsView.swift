@@ -107,6 +107,7 @@ struct SettingsView: View {
         }
 #else
         VisionImmersiveFollowSettingsSection()
+        CurveSettingsSection()
 #endif
     }
 }

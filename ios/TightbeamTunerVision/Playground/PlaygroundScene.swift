@@ -3,112 +3,174 @@ import Observation
 import RealityKit
 import simd
 
-/// One scene an agent sent: its script, its things, and where they stand in the room. It runs
-/// wherever Tuner is, so a script's error reaches the chat also outside the Immersive Space.
 @MainActor @Observable
-final class PlaygroundScene: Identifiable {
-    /// What is kept of a scene across launches.
+final class PlaygroundScene {
     struct Record: Codable {
-        /// The chat block the scene now shows.
         var block: SceneBlock
         var isShown = true
-        /// Where the scene stands, once it has been in the room.
         var placement: RoomPlacement?
-        /// Everything a hand has moved, and where it is now, by thing ID.
-        var moved: [String: SIMD3<Double>] = [:]
-        /// What the agent already knows: what its own block put there, or the last state it was sent.
-        /// Nil when it has to be told again.
-        var reported: SceneState?
+        var moves: [SceneScript.Move] = []
+        var changed = false
+        var error: String?
     }
 
     @ObservationIgnored private(set) var record: Record
     private(set) var isShown: Bool
-    /// Why the script last failed. It stays until the scene gets a new block, so the agent hears of it.
     private(set) var error: String?
 
-    @ObservationIgnored let root = Entity()
-    /// The scene's own `at` shifts this in `root`.
-    @ObservationIgnored private let content = Entity()
-    @ObservationIgnored private var things: [String: SceneThing] = [:]
-    @ObservationIgnored private var entities: [String: SceneThingEntity] = [:]
+    @ObservationIgnored private let drawing = SceneDrawing()
+    @ObservationIgnored private var positions: [String: SIMD3<Double>] = [:]
     @ObservationIgnored private var script: SceneScript?
-    /// Things in a hand now, where the hand has them.
-    @ObservationIgnored private var held: [String: SIMD3<Double>] = [:]
-    /// Held things the script puts somewhere other than the hand, such as on a circle.
-    @ObservationIgnored private var steered: Set<String> = []
-    /// Moves the script has not been told of yet.
-    @ObservationIgnored private var waiting: [String: SceneScript.Hand] = [:]
-    @ObservationIgnored private var isRunning = false
-    /// Called after the scene's block, look or state changes, when nothing is in a hand.
+    @ObservationIgnored private var candidate: SceneScript?
+    @ObservationIgnored private var ready: (script: SceneScript, frame: SceneScript.Frame, base: [SceneScript.Move], text: String, preserveError: Bool)?
+    private struct Hold {
+        let id: UUID
+        let start: SIMD3<Float>
+    }
+
+    @ObservationIgnored private var holds: [String: Hold] = [:]
+    @ObservationIgnored private var waiting: [(id: UUID, input: SceneScript.Input)] = []
+    // While hands overlap, keep enough information to remove an entire failed gesture and
+    // still replay the other hand's successful movements in order.
+    @ObservationIgnored private var beforeGestures: [SceneScript.Move] = []
+    @ObservationIgnored private var gestureMoves: [(id: UUID, move: SceneScript.Move)] = []
+    @ObservationIgnored private var running = false
     @ObservationIgnored var onChange: () -> Void = {}
 
-    var id: String { record.block.sceneID }
-    var name: String { record.block.name }
+    @ObservationIgnored private var active = false
+    @ObservationIgnored private var poll: Task<Void, Never>?
+    @ObservationIgnored private var lastText: String?
+    @ObservationIgnored private var etag: String?
+    @ObservationIgnored private var lastModified: String?
+    @ObservationIgnored private var fetchError: String?
+
+    var id: String { record.block.url.absoluteString }
+    private(set) var name: String
+    var root: Entity { drawing.root }
 
     init(block: SceneBlock) {
         record = Record(block: block)
         isShown = true
+        name = block.name
         prepare()
-        start(honorsReset: true, isNewBlock: true)
     }
 
-    /// A scene left open at the last quit, as it was.
     init(record: Record) {
         self.record = record
         isShown = record.isShown
+        error = record.error
+        name = record.block.name
         prepare()
-        if record.isShown { start(honorsReset: false, isNewBlock: false) }
     }
 
     private func prepare() {
         root.name = "scene-\(name)"
         root.isEnabled = false
-        root.addChild(content)
     }
 
-    // MARK: Showing
+    func associate(sessionKey: String?, name: String?) {
+        if let sessionKey { record.block.sessionKey = sessionKey }
+        if let name {
+            self.name = name
+            record.block.name = name
+        }
+    }
 
-    /// Shows a later version in the same place. What a hand has moved stays there, matched by ID,
-    /// unless the block says `reset: true`.
-    func replace(with block: SceneBlock) {
-        record.block = block
-        setShown(true)
-        start(honorsReset: true, isNewBlock: true)
+    func setActive(_ active: Bool) {
+        self.active = active
+        updatePolling()
     }
 
     func show() {
         guard !isShown else { return }
-        setShown(true)
-        if script == nil { start(honorsReset: false, isNewBlock: false) }
+        isShown = true
+        record.isShown = true
+        updatePolling()
+        onChange()
+    }
+
+    private func updatePolling() {
+        guard isShown, active else {
+            poll?.cancel()
+            poll = nil
+            return
+        }
+        if script == nil, candidate == nil, let text = record.block.content {
+            lastText = text
+            load(text, preserveError: true)
+        }
+        guard poll == nil else { return }
+        poll = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.fetch()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private func fetch() async {
+        var request = URLRequest(url: record.block.url, cachePolicy: .reloadIgnoringLocalCacheData)
+        if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        if let lastModified { request.setValue(lastModified, forHTTPHeaderField: "If-Modified-Since") }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard !Task.isCancelled else { return }
+            guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            if response.statusCode == 304 { clearFetchError(); return }
+            guard (200..<300).contains(response.statusCode) else {
+                networkError("Scene file returned HTTP \(response.statusCode)")
+                return
+            }
+            guard let text = String(data: data, encoding: .utf8) else {
+                networkError("Scene file is not UTF-8")
+                return
+            }
+            etag = response.value(forHTTPHeaderField: "ETag")
+            lastModified = response.value(forHTTPHeaderField: "Last-Modified")
+            clearFetchError()
+            guard text != lastText else { return }
+            lastText = text
+            load(text)
+        } catch {
+            guard !Task.isCancelled else { return }
+            networkError("Scene file could not be loaded: \(error.localizedDescription)")
+        }
+    }
+
+    private func networkError(_ message: String) {
+        guard fetchError != message else { return }
+        fetchError = message
+        record.changed = true
+        onChange()
+    }
+
+    private func clearFetchError() {
+        guard fetchError != nil else { return }
+        fetchError = nil
+        record.changed = true
         onChange()
     }
 
     func hide() {
         guard isShown else { return }
-        letGo()
-        setShown(false)
+        isShown = false
+        record.isShown = false
+        root.isEnabled = false
+        updatePolling()
+        drawing.releaseHandles()
         onChange()
     }
 
-    /// Takes the scene out of the room for good.
     func remove() {
-        letGo()
+        setActive(false)
         script = nil
-        for entity in entities.values { entity.entity.removeFromParent() }
-        entities = [:]
+        candidate = nil
+        ready = nil
+        waiting.removeAll()
+        drawing.releaseHandles()
         root.removeFromParent()
     }
 
-    private func setShown(_ shown: Bool) {
-        isShown = shown
-        record.isShown = shown
-    }
-
-    private func letGo() {
-        for entity in entities.values { RoomGrab.shared.letGo(entity.entity) }
-    }
-
-    /// Each frame in the Immersive Space. `head` is in the space.
     func step(head: simd_float4x4) {
         root.isEnabled = isShown
         guard isShown else { return }
@@ -117,180 +179,167 @@ final class PlaygroundScene: Identifiable {
             onChange()
         }
         if let placement = record.placement, root.transform != placement.transform { root.transform = placement.transform }
-        let eyes = content.convert(position: SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z), from: root.parent)
-        for entity in entities.values {
-            guard case .textAlong(_, let line) = entity.thing.kind else { continue }
-            entity.follow(things[line], head: eyes, offset: entities[line]?.entity.position ?? .zero)
+    }
+
+    private func load(_ text: String, preserveError: Bool = false) {
+        let next = SceneScript()
+        let base = record.moves
+        ready = nil
+        candidate = next
+        reportedLoading = false
+        next.load(text, moves: base) { [weak self, weak next] result in
+            guard let self, let next, candidate === next else { return }
+            switch result {
+            case .failure(let failure):
+                candidate = nil
+                setError(failure.message)
+            case .success(let frame):
+                ready = (next, frame, base, text, preserveError)
+                swapWhenIdle()
+            }
         }
     }
 
-    // MARK: Running the script
-
-    private func start(honorsReset: Bool, isNewBlock: Bool) {
-        letGo()
-        error = nil
-        waiting = [:]
-        let script = SceneScript(source: record.block.content)
-        self.script = script
-        isRunning = true
-        let known = record.reported?.positions
-        script.start(moved: record.moved, honorsReset: honorsReset) { [weak self] frame in
-            guard let self, self.script === script else { return }
-            let failedToStart = frame.moved == nil
-            // A version that never ran leaves the last one's things in sight, with the error.
-            if !failedToStart {
-                for id in entities.keys where frame.changed[id] == nil { dropThing(id) }
-                things = [:]
+    private func swapWhenIdle() {
+        guard holds.isEmpty, waiting.isEmpty, !running, let ready else { return }
+        self.ready = nil
+        // A concurrent drag can replace the tail of the replay list. A fresh
+        // candidate in that case runs the now-current list exactly once.
+        guard record.moves.starts(with: ready.base) else {
+            load(ready.text, preserveError: ready.preserveError)
+            return
+        }
+        let extra = Array(record.moves.dropFirst(ready.base.count))
+        if extra.isEmpty {
+            install(ready.script, frame: ready.frame, text: ready.text)
+            if !ready.preserveError { setError(nil) }
+        } else {
+            // Finish on the candidate queue before replacing the displayed scene.
+            let applied = record.moves
+            ready.script.replay(extra) { [weak self, weak next = ready.script] result in
+                guard let self, let next, candidate === next else { return }
+                switch result {
+                case .success(let frame):
+                    self.ready = (next, frame, applied, ready.text, ready.preserveError)
+                    swapWhenIdle()
+                case .failure(let failure):
+                    candidate = nil
+                    setError(failure.message)
+                }
             }
-            apply(frame, hands: [:])
-            if isNewBlock, !failedToStart {
-                // The agent knows where its own block puts things, and where the last state it got
-                // had the moved ones.
-                var positions = state.positions
-                for id in record.moved.keys where positions[id] != nil { positions[id] = known?[id] }
-                record.reported = SceneState(positions: positions, error: nil)
-            }
-            onChange()
         }
     }
 
-    private func grab(_ id: String, _ phase: RoomGrab.Phase) {
+    private func install(_ next: SceneScript, frame: SceneScript.Frame, text: String) {
+        script = next
+        candidate = nil
+        record.block.content = text
+        apply(frame)
+        onChange()
+    }
+
+    private func apply(_ frame: SceneScript.Frame) {
+        positions = frame.positions.compactMapValues { values in
+            guard values.count == 3 else { return nil }
+            return SIMD3(values[0], values[1], values[2])
+        }
+        drawing.apply(frame) { [weak self] name, phase in self?.grab(name, phase) }
+    }
+
+    private func grab(_ name: String, _ phase: RoomGrab.Phase) {
+        guard script != nil else { return }
         switch phase {
-        case .began: break
-        case .moved(let place):
-            let place = SIMD3<Double>(place)
-            let last = held[id] ?? things[id]?.at ?? place
-            held[id] = place
-            let by = waiting[id].map { $0.by + place - last } ?? place - last
-            waiting[id] = SceneScript.Hand(at: place, by: by)
-            // Straight to the hand; the rest follows when the script has run.
-            if !steered.contains(id) { entities[id]?.entity.position = SIMD3<Float>(place) }
-            runIfNeeded()
-        case .ended:
-            held[id] = nil
-            steered.remove(id)
-            if let at = things[id]?.at, waiting[id] == nil { entities[id]?.entity.position = SIMD3<Float>(at) }
-            if !isRunning { onChange() }
-        }
-    }
-
-    /// Tells the script of every move since its last run, so it is never more than one run behind
-    /// the hand however slow it is.
-    private func runIfNeeded() {
-        guard !isRunning, !waiting.isEmpty, let script else { return }
-        isRunning = true
-        let hands = waiting
-        waiting = [:]
-        script.move(hands) { [weak self] frame in
-            guard let self, self.script === script else { return }
-            apply(frame, hands: hands)
-            if held.isEmpty, !isRunning { onChange() }
-        }
-    }
-
-    private func apply(_ frame: SceneScript.Frame, hands: [String: SceneScript.Hand]) {
-        isRunning = false
-        for id in frame.removed { dropThing(id) }
-        for (id, thing) in frame.changed {
-            things[id] = thing
-            if let entity = entities[id] {
-                entity.update(thing)
-            } else {
-                let entity = SceneThingEntity(id: id, thing: thing) { [weak self] in self?.grab(id, $0) }
-                entities[id] = entity
-                content.addChild(entity.entity)
+        case .began:
+            guard let start = drawing.handles[name]?.position else { return }
+            if holds.isEmpty, waiting.isEmpty, !running { beforeGestures = record.moves }
+            let id = UUID()
+            holds[name] = Hold(id: id, start: start)
+            waiting.append((id, .init(kind: .begin, name: name)))
+        case .moved(let to):
+            guard let hold = holds[name] else { return }
+            if let previous = waiting.lastIndex(where: { $0.id == hold.id && $0.input.kind == .move }) {
+                waiting.remove(at: previous)
             }
+            waiting.append((hold.id, .init(kind: .move, name: name, delta: to - hold.start)))
+        case .ended:
+            guard let hold = holds.removeValue(forKey: name) else { return }
+            waiting.append((hold.id, .init(kind: .end, name: name)))
         }
-        for (id, hand) in hands {
-            guard let at = things[id]?.at, held[id] != nil else { continue }
-            if simd_distance(at, hand.at) > 1e-4 { steered.insert(id) } else { steered.remove(id) }
-        }
-        for (id, place) in held where !steered.contains(id) { entities[id]?.entity.position = SIMD3<Float>(place) }
-        if let offset = frame.offset { content.position = SIMD3<Float>(offset) }
-        if let moved = frame.moved { record.moved = moved }
-        if let error = frame.error { self.error = error }
         runIfNeeded()
     }
 
-    private func dropThing(_ id: String) {
-        things[id] = nil
-        held[id] = nil
-        steered.remove(id)
-        waiting[id] = nil
-        guard let entity = entities.removeValue(forKey: id) else { return }
-        RoomGrab.shared.letGo(entity.entity)
-        entity.entity.removeFromParent()
+    private func runIfNeeded() {
+        guard !running, !waiting.isEmpty, let script else { return }
+        running = true
+        let pending = waiting.removeFirst()
+        script.input(pending.input) { [weak self, weak script] result in
+            guard let self, let script, self.script === script else { return }
+            running = false
+            switch result {
+            case .success(let (frame, move)):
+                if let move {
+                    gestureMoves.append((pending.id, move))
+                    append(move)
+                    record.changed = true
+                }
+                apply(frame)
+                if move != nil { onChange() }
+                if holds.isEmpty, waiting.isEmpty {
+                    beforeGestures.removeAll()
+                    gestureMoves.removeAll()
+                }
+                runIfNeeded()
+                swapWhenIdle()
+            case .failure(let failure):
+                self.script = nil
+                waiting.removeAll()
+                holds.removeAll()
+                drawing.releaseHandles()
+                record.moves = beforeGestures
+                for entry in gestureMoves where entry.id != pending.id { append(entry.move) }
+                beforeGestures.removeAll()
+                gestureMoves.removeAll()
+                setError(failure.message)
+                onChange()
+                if let text = record.block.content { load(text, preserveError: true) }
+            }
+        }
     }
 
-    // MARK: What the agent hears
+    private func append(_ move: SceneScript.Move) {
+        if record.moves.last?.name == move.name { record.moves.removeLast() }
+        record.moves.append(move)
+    }
 
-    /// Where the things a hand can take are now, and the last error.
+    private func setError(_ message: String?) {
+        guard error != message else { return }
+        error = message
+        record.error = message
+        record.changed = true
+        onChange()
+    }
+
+    var wantsToReport: Bool { record.changed || (candidate != nil && ready == nil && !reportedLoading) }
+    @ObservationIgnored private var reportedLoading = false
+
     var state: SceneState {
-        SceneState(positions: things.filter(\.value.isGrabbable).mapValues { SceneState.rounded($0.at) }, error: error)
+        SceneState(url: record.block.url, positions: positions,
+                   error: fetchError ?? error ?? (candidate != nil && ready == nil ? "The scene is still loading" : nil))
     }
 
     func agentHeard(_ state: SceneState?) {
-        record.reported = state
+        if state == nil { record.changed = true }
+        else if state == self.state {
+            record.changed = false
+            reportedLoading = candidate != nil && ready == nil
+        }
     }
 
     #if DEBUG
-    /// Drags a thing as a hand would, for a UI test. False when there is no such thing to take.
-    func uiTestDrag(_ id: String, by distance: SIMD3<Float>, seconds: Float) async -> Bool {
-        guard let entity = entities[id], entity.thing.isGrabbable, root.isEnabled else { return false }
-        await RoomGrab.shared.uiTestDrag(entity.entity, by: distance, seconds: seconds) { [weak self] in self?.grab(id, $0) }
+    func uiTestDrag(_ name: String, by distance: SIMD3<Float>, seconds: Float) async -> Bool {
+        guard let handle = drawing.handles[name], root.isEnabled else { return false }
+        await RoomGrab.shared.uiTestDrag(handle, by: distance, seconds: seconds) { [weak self] in self?.grab(name, $0) }
         return true
     }
     #endif
-}
-
-/// A scene as it came in an agent's message.
-struct SceneBlock: Codable, Equatable {
-    var sessionKey: String
-    var messageID: String
-    var index: Int
-    /// The word after `tuner-scene`.
-    var name: String
-    var content: String
-
-    /// An agent's scenes go by name: a later block with the same name is the same scene.
-    var sceneID: String { sessionKey + "\n" + name }
-
-    func isSameBlock(as other: SceneBlock) -> Bool {
-        sessionKey == other.sessionKey && messageID == other.messageID && index == other.index
-    }
-}
-
-/// What goes back to the agent with the person's next message.
-struct SceneState: Codable, Equatable {
-    var positions: [String: SIMD3<Double>]
-    var error: String?
-
-    /// To the millimeter, which is finer than a hand.
-    static func rounded(_ place: SIMD3<Double>) -> SIMD3<Double> {
-        (place * 1000).rounded(.toNearestOrAwayFromZero) / 1000
-    }
-
-    var json: String {
-        func quoted(_ text: String) -> String {
-            let data = (try? JSONSerialization.data(withJSONObject: text, options: [.fragmentsAllowed, .withoutEscapingSlashes])) ?? Data()
-            return String(decoding: data, as: UTF8.self)
-        }
-        func number(_ value: Double) -> String { value == value.rounded() ? String(Int(value)) : String(value) }
-        let places = positions.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }.map { id, at in
-            "\(quoted(id)): [\(number(at.x)), \(number(at.y)), \(number(at.z))]"
-        }
-        return "{\"positions\": {\(places.joined(separator: ", "))}, \"error\": \(error.map(quoted) ?? "null")}"
-    }
-
-    init(positions: [String: SIMD3<Double>], error: String?) {
-        self.positions = positions
-        self.error = error
-    }
-
-    init?(json: String) {
-        guard let root = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
-              let places = root["positions"] as? [String: Any] else { return nil }
-        positions = places.compactMapValues { SceneThing.point($0) }
-        error = root["error"] as? String
-    }
 }

@@ -1,92 +1,56 @@
 # Scenes in Tuner
 
-In Tuner on Apple Vision Pro, a chat reply can put a scene in the room: points, shapes, icons, lines and text that the person moves by hand, while a script keeps the rest in step. This page is all you need to write one.
+A scene is one React Three Fiber JSX file. Publish it at an HTTP or HTTPS address that Vision Pro can reach, then put the link in your chat reply.
 
-Put one fenced code block in your reply. The fence is `tuner-scene` and then the scene's name. The body is JavaScript that calls `scene({...})` once.
-
-````
-```tuner-scene Lever
-scene({
-  things: {
-    pivot:  { shape: 'circle', at: [0, 0, 0], size: 0.012 },
-    handle: { shape: 'circle', at: [0.15, 0.05, 0], size: 0.02, color: '#ffb347', grab: true },
-    arm:    { line: 'straight', width: 0.003 },
-    label:  { text: '', at: [0, 0, 0], size: 0.02 },
-  },
-  update(t) {
-    t.arm.points = [t.pivot.at, t.handle.at]
-    t.label.text = length(sub(t.handle.at, t.pivot.at)).toFixed(2) + ' m'
-    t.label.at = add(t.handle.at, [0, 0.03, 0])
-  },
-})
+```markdown
+[Bezier](tuner://scene?url=https://example.com/bezier.jsx)
 ```
-````
 
-## Space
+Everything after `url=` is the file's address, including any query string. Tuner uses that address to identify the scene. A finished reply in an open Immersive chat can show the scene. Tap an older link to show it, or open the same URL from another app. The Immersive menu lets you show, hide, and remove scenes. A scene keeps its room placement and the changes made by hand across launches.
 
-Units are meters. `[0, 0, 0]` is a comfortable spot in front of the person, about 0.8 m away, where the scene first appears. x is right, y is up, z is toward them. A scene 0.3 to 0.7 wide fits well. `at: [x, y, z]` in `scene({...})` shifts the whole scene, for example to put two side by side.
+## Write a scene
 
-## Things
+Export one default React component. Use meters, with +Y up. Use a small sphere mesh for a point. A circle can face the viewer inside `Billboard`. Draw curves with `Line` and a list of sampled points, or use `CubicBezierLine`, `QuadraticBezierLine`, or `CatmullRomLine`. Set `worldUnits` to give a line a width in meters. Use React and three.js for scene state and math.
 
-Each thing has an ID you choose, and is one of these:
+```jsx
+import { useState } from 'react'
+import { Matrix4, Vector3 } from 'three'
+import { DragControls, Line } from '@react-three/drei'
 
-| Thing | Written as |
-|---|---|
-| Straight line | `line: 'straight'`, `points: [p, p, ...]` |
-| Smooth line through points | `line: 'smooth'`, `points: [p, p, ...]` |
-| Bezier curve | `line: 'bezier'`, `spans: [[start, control, control, end], ...]` |
-| Arc | `line: 'arc'`, `center`, `axis`, `start` (a point on it), `angle` in degrees |
-| Shape | `shape:` `'circle'`, `'ring'`, `'square'`, `'triangle'`, `'diamond'`, `'pentagon'`, `'hexagon'` or `'star'`, with `at` |
-| Icon | `icon:` an SF Symbols name such as `'star.fill'`, with `at` |
-| Text | `text: 'Hello'`, with `at`; `\n` starts a new line |
-| Text along a line | `text: 'Hello'`, `along:` the ID of a line; it sits on the middle of the line |
-
-Shapes, icons and text always face the person.
-
-- All things: `color` (`'#ffb347'`, or a name such as `'orange'`; white if left out), `opacity` (0 to 1).
-- Shapes, icons and text: `size` in meters (0.02 if left out). It is a shape's or icon's height, and the type size of text. 0.015 to 0.03 suits points and labels.
-- Lines: `width` in meters (0.002 if left out), or `widthAngle` in degrees of view for a line that looks as thin from anywhere; `softness` (0 to 1) and `glow` (0 for none, about 0.5 for a clear one). `closed: true` joins the ends of a straight or smooth line.
-- `grab: true` lets the person pinch the thing and move it in 3D, one in each hand. It works on everything but text along a line. A line that is grabbed moves by its `at`, which shifts its points.
-
-## update(t, moved)
-
-`update` runs once at the start, then again each time a hand moves something. It can be left out if nothing follows anything.
-
-- `t` has the things by ID. Read and change any of their fields; you can also add and delete things.
-- `moved` has how far a hand moved each thing since the last run, by ID, and nothing for the rest. The moved thing's `at` is already where the hand has it.
-- If `update` sets the `at` of a thing in the hand, the thing goes there instead. That is how to keep it on a line or circle.
-
-Place things from where others are now, as `label` is above, rather than adding up movements. Then the scene is also right when it comes back later with the person's changes.
-
-Helpers on `[x, y, z]` lists: `add(a, b)`, `sub(a, b)`, `scale(a, k)`, `mid(a, b)`, `length(a)`, `normalize(a)`, `dot(a, b)`, `cross(a, b)`. The rest is plain JavaScript, including `Math`. There is no page, network, timer or `console`.
-
-## Example: move a tangent by its middle
-
-Dragging `middle` takes both ends along; dragging an end leaves the other where it is.
-
-```js
-update(t, moved) {
-  if (moved.middle) {
-    t.a.at = add(t.a.at, moved.middle)
-    t.b.at = add(t.b.at, moved.middle)
-  }
-  t.middle.at = mid(t.a.at, t.b.at)
-  t.tangent.points = [t.a.at, t.b.at]
+export default function Scene() {
+  const [point, setPoint] = useState(new Vector3(0.1, 0, 0))
+  return <>
+    <Line points={[[0, 0, 0], point]} color="deepskyblue" lineWidth={0.003} worldUnits />
+    <DragControls name="end" autoTransform={false}
+      matrix={new Matrix4().setPosition(point)}
+      onDrag={matrix => setPoint(new Vector3().setFromMatrixPosition(matrix))}>
+      <mesh>
+        <sphereGeometry args={[0.01]} />
+        <meshBasicMaterial color="orange" />
+      </mesh>
+    </DragControls>
+  </>
 }
 ```
 
-## Changing a scene
+Give each `DragControls` a unique name and keep that name when you edit the file. In `onDrag`, set the position from the first argument, a matrix in the handle's parent space. Use `autoTransform={false}` when React owns the position. Pinching moves the object freely in three dimensions. The [three-tangent Bezier scene](../tools/playground/bezier.jsx) uses the same callback to move either endpoint of a tangent or both endpoints by grabbing its middle.
 
-Send the whole block again with the same name. It replaces the scene where it stands. Things the person has moved stay where they put them, matched by ID, so keep the IDs. Add `reset: true` to `scene({...})` to put everything back where the block says.
+Tuner checks a visible scene's file about once a second. It runs each edited version separately and replays the person's moves in their original order. A new version appears when it is ready and the person's hands are free. A broken edit leaves the last working scene in place. Removing a scene also removes its saved moves.
 
-## What comes back
+The initial engine draws lines, spheres and circles. It reports unsupported objects such as `points`, unsupported features such as `useFrame`, and failed imports by name. The first build uses sampled curves and has no web DOM or Canvas.
 
-When something has changed, the person's next message ends with where the grabbable things are now and the last script error:
+## Read scene state
 
-````
-```tuner-scene-state Lever
-{"positions": {"handle": [0.12, 0.2, 0.03]}, "error": null}
+If the person moves something or a scene reports an error, the next message they send in the associated chat can include a folded block.
+
+````text
+```tuner-scene-state Bezier
+{"error":null,"positions":{"tangent 1 in":[-0.31,-0.02,0.1]},"url":"https://example.com/bezier.jsx"}
 ```
 ````
 
-An error names the line of your block, counting from the first line inside the fence: `line 12: TypeError: undefined is not an object (evaluating 'b[0]')`. A mistake in a thing names the thing: `arm: needs \`points\`, a list of [x, y, z] points`. Send the corrected block with the same name.
+Each named position is the center of the handle's drawn contents in the scene's coordinate space. A reported error describes the latest script or fetch failure. Tuner only sends this state with a message the person sends.
+
+## Rebuild the bundled runtime
+
+Run `npm ci` and `node build.mjs` in `tools/playground/r3f`. Copy the resulting `runtime.js` to `ios/TightbeamTunerVision/Playground/scene-runtime.js` and its notices file to the same directory. Run `node trial.mjs` there to check the engine against the bundled scene, scene edits, transformed handles, and failing scripts. Tuner consumes the checked-in bundle during an Xcode build.

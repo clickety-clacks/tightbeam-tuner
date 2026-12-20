@@ -66,7 +66,7 @@ final class RoomGrab {
 
     /// Lets go of everything, as the Immersive Space closes.
     func letGoOfAll() {
-        for hold in holds.values { letGo(hold.entity) }
+        for hold in Array(holds.values) { letGo(hold.entity) }
     }
 
     private func move(_ entity: Entity, hand: SIMD3<Float>, onGrab: @escaping (Phase) -> Void) {

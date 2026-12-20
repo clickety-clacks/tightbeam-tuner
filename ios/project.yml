@@ -93,6 +93,9 @@ targets:
     info:
       path: TightbeamTunerVision/Info.plist
       properties:
+        CFBundleURLTypes:
+          - CFBundleURLName: co.clicketyclacks.tuner.scene
+            CFBundleURLSchemes: [tuner]
         UIAppFonts:
           - DM-Sans-Variable.ttf
         NSAppTransportSecurity:
@@ -133,7 +136,11 @@ targets:
   TightbeamTunerVisionUITests:
     type: bundle.ui-testing
     platform: visionOS
-    sources: [UITestsVision, UITestsShared]
+    sources:
+      - UITestsVision
+      - UITestsShared
+      - path: ../tools/playground/bezier.jsx
+        buildPhase: resources
     dependencies:
       - target: TightbeamTunerVision
     settings:
