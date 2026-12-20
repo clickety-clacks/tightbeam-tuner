@@ -274,6 +274,15 @@ final class VisionPullInTests: XCTestCase {
         }
         XCTAssertEqual(covered, [])
         XCTAssertEqual(controller.windows.map(\.localPosition), homes)
+
+        // A stopped row still sizes every panel from its own position, even if the drawing's
+        // angle or distance differs. Let the scale spring settle at an oblique heading.
+        let oblique = head(turned: 65)
+        settle(controller, head: oblique)
+        for id in row {
+            let expected = controller.edgeScaling.scale(ofWindowAt: home(controller, id), from: eye, head: oblique)
+            XCTAssertEqual(controller.drawnScale(id), expected, accuracy: 1e-4, id)
+        }
     }
 
     /// An indicator brings the window itself to the front, not the place it is aside from.
@@ -364,7 +373,7 @@ final class VisionPullInTests: XCTestCase {
         let opened = row.dropFirst(2).map { drawn(controller, $0) } + [drawn(controller, "a")]
 
         // On to somewhere else: the room closes and everything goes back.
-        drag(controller, "held", to: place(0, 0.5, distance: 1.5), hold: 2)
+        drag(controller, "held", to: place(0, 0.9, distance: 1.5), hold: 2)
         XCTAssertNil(controller.hold?.openedAt)
         for (id, home) in before { XCTAssertLessThan(simd_distance(drawn(controller, id), home), 1e-3, "\(id) did not go back") }
 

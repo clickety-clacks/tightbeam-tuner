@@ -21,6 +21,9 @@ final class VisionLayoutModelTests: XCTestCase {
     /// A controller with `ids` open since before the visit, the first straight ahead.
     private func workspace(_ ids: [String], head: simd_float4x4) -> SpatialTurntableController {
         let controller = SpatialTurntableController()
+        // These fixtures isolate the ordinary peeking behaviour. VisionPullInTests exercises the
+        // hold timer and the transition from peeking to an open space.
+        controller.holdTime = .infinity
         controller.arrangeAroundHead(agentIDs: ids, headTransform: head)
         settle(controller, seconds: 1, head: head)
         return controller
