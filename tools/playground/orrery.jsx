@@ -52,7 +52,7 @@ function Planet({ planet }) {
 }
 
 export default function Scene() {
-  return <group rotation={[0.68, 0, 0]}>
+  return <group position={[0, 0.12, 0]} rotation={[0.60, 0, 0]}>
     <Body name="Sun" size={0.041} color="#ffcc57" />
     {PLANETS.map((planet, i) => (
       <group key={planet.name}>
