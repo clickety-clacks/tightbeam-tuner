@@ -5,9 +5,10 @@ import SwiftUI
 struct VisionEdgeScalingSection: View {
     var body: some View {
         Section {
-            ForEach(ImmersiveEdgeSetting.allCases) { setting in
-                EdgeSettingSlider(setting: setting)
-            }
+            EdgeSettingSlider(setting: .sidewaysAmount)
+            EdgeSettingSlider(setting: .sidewaysCurve)
+            EdgeSettingSlider(setting: .upDownAmount)
+            EdgeSettingSlider(setting: .upDownCurve)
         } header: {
             Text("Window scaling")
         } footer: {

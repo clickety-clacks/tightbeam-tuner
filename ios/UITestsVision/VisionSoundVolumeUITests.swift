@@ -73,7 +73,8 @@ final class VisionSoundVolumeUITests: XCTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 30))
         settings.tap()
-        XCTAssertTrue(app.sliders[first].waitForExistence(timeout: 10), "Settings has no slider for \(first)")
+        XCTAssertTrue(app.sliders[first].waitForExistence(timeout: 10),
+                      "Settings has no slider for \(first). Settings: \(app.sliders.debugDescription)")
     }
 
     private func slider(_ title: String) throws -> XCUIElement {
