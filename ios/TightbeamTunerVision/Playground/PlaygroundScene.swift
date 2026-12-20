@@ -9,6 +9,7 @@ final class PlaygroundScene {
         var block: SceneBlock
         var isShown = true
         var placement: RoomPlacement?
+        var scale: Float?
         var moves: [SceneScript.Move] = []
         var changed = false
         var error: String?
@@ -56,6 +57,7 @@ final class PlaygroundScene {
         height: ChatWindowControlLayout.strokeWidth, role: .playgroundScene(id: id)
     )
     @ObservationIgnored private var dragStart: SIMD3<Float>?
+    @ObservationIgnored private var pendingMove: (RoomPlacement.Direction, Float)?
     @ObservationIgnored private var needsHandlePlacement = false
     var isHoldingRoomHandle: Bool { dragStart != nil }
 
@@ -78,6 +80,7 @@ final class PlaygroundScene {
         root.name = "scene-\(name)"
         root.isEnabled = false
         root.addChild(drawing.root)
+        drawing.root.scale = SIMD3(repeating: record.scale ?? 1)
         roomHandle.isEnabled = false
         root.addChild(roomHandle)
     }
@@ -237,14 +240,38 @@ final class PlaygroundScene {
         root.removeFromParent()
     }
 
+    func move(_ direction: RoomPlacement.Direction, distance: Float) {
+        pendingMove = (direction, distance)
+    }
+
+    func resize(_ scale: Float) {
+        record.scale = scale
+        drawing.root.scale = SIMD3(repeating: scale)
+        if roomHandle.isEnabled { placeRoomHandle() }
+        onChange()
+    }
+
+    #if DEBUG
+    var uiTestScale: SIMD3<Float> { drawing.root.scale }
+    #endif
+
     func step(head: simd_float4x4) {
         root.isEnabled = isShown
-        guard isShown else { return }
-        if record.placement == nil {
-            record.placement = .inFront(of: head)
-            onChange()
+        if isShown || pendingMove != nil {
+            var placement = record.placement ?? .inFront(of: head)
+            if let (direction, distance) = pendingMove {
+                let before = placement.position
+                placement.move(direction, distance: distance, from: head)
+                if let start = dragStart { dragStart = start + (placement.position - before) }
+                pendingMove = nil
+            }
+            if record.placement != placement {
+                record.placement = placement
+                onChange()
+            }
+            if root.transform != placement.transform { root.transform = placement.transform }
         }
-        if let placement = record.placement, root.transform != placement.transform { root.transform = placement.transform }
+        guard isShown else { return }
         drawing.updateViewpoint(SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z))
         if usesFrames {
             needsFrame = true

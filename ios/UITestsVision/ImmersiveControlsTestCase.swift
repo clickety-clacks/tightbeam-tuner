@@ -51,6 +51,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var list: [String]
             var scenes: [String: String]
             var sceneRoomPoses: [String: [Float]]
+            var sceneScales: [String: [Float]]
         }
 
         private let lock = NSLock()

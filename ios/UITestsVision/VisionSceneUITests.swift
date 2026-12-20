@@ -9,13 +9,21 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         private var link: [String: Any]?
         private var heard: [[String: Any]] = []
 
+        private var delivery = 0
+
         func offer(_ url: URL, source: String, name: String = "Bezier") {
+            edit(source)
+            linkTo("tuner://scene?url=" + url.absoluteString, text: name)
+        }
+
+        func linkTo(_ href: String, text: String = "Scene command", messageID: String? = nil,
+                    createdAt: Date = .now, click: Bool = false) {
             lock.withLock {
-                self.source = source
+                delivery += 1
                 link = [
-                    "messageId": "scene-message", "index": 0,
-                    "createdAt": Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
-                    "href": "tuner://scene?url=" + url.absoluteString, "text": name,
+                    "messageId": messageID ?? "scene-message-\(delivery)", "index": 0,
+                    "createdAt": createdAt.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+                    "href": href, "text": text, "delivery": delivery, "click": click,
                 ]
             }
         }
@@ -53,17 +61,21 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             host.onEvent({ ...seam, event, correlationId: command.correlationId, attempt: 1 });
         };
         host.onEvent({ ...seam, event: 'ready', agentDisplayName: '\(UITestChat.agentName)', capabilities: {} });
-        let seen = false;
+        let seen = 0;
         if (host.events['host-link'] && host.linkSchemes.includes('tuner')
           && host.foldBlocks.includes('tuner-scene-state')) setInterval(async () => {
           const link = await (await fetch('/link')).json();
-          if (seen || !link) return;
-          seen = true;
+          if (!link || link.delivery <= seen) return;
+          seen = link.delivery;
           const anchor = document.createElement('a');
           anchor.href = link.href;
           anchor.textContent = link.text;
           document.body.append(anchor);
           host.onEvent({ ...seam, event: 'host-link', ...link });
+          if (link.click) {
+            anchor.target = '_blank';
+            anchor.click();
+          }
           window.__TIGHTBEAM_CHAT_COMMAND__({ type: 'fixture-link' });
         }, 300);
         </script></body></html>
@@ -230,6 +242,79 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         try press("Remove Bezier")
         wait("scene removed") { $0.scenes["Bezier"] == nil }
         wait("scene menu entry removed") { $0.buttons.contains("Exit Immersive") && !$0.buttons.contains("Bezier") }
+    }
+
+    func testSceneCommandLinksAndPersistence() throws {
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "bezier", withExtension: "jsx"))
+        let source = try String(contentsOf: fixture, encoding: .utf8)
+        let name = "Solar System"
+        let encoded = "name=Solar%20System"
+        let file = server.url("/bezier.jsx?revision=2&mode=full")
+        launchIntoImmersive()
+        chat.offer(file, source: source, name: name)
+        wait("legacy link with its nested query") {
+            $0.sceneRoomPoses[name] != nil && $0.scenes[name]?.contains(file.absoluteString) == true
+        }
+        let original = try XCTUnwrap(controls.report?.sceneRoomPoses[name])
+        let windows = try XCTUnwrap(controls.report?.windowsOpen.keys.sorted())
+        let authored = try places(name)
+
+        chat.linkTo("tuner://scene/move?\(encoded)&position=front&distance=1.2")
+        wait("the scene in front at 1.2 meters") {
+            guard let pose = $0.sceneRoomPoses[name] else { return false }
+            return hypot(pose[0] - original[0], pose[2] - original[2]) > 0.39
+        }
+        let front = try XCTUnwrap(controls.report?.sceneRoomPoses[name])
+        XCTAssertEqual(hypot(front[0] - original[0], front[2] - original[2]), 0.4, accuracy: 0.02)
+
+        chat.linkTo("tuner://scene/resize?\(encoded)&scale=0.75")
+        wait("the absolute uniform scale") { $0.sceneScales[name] == [0.75, 0.75, 0.75] }
+        XCTAssertEqual(controls.report?.sceneRoomPoses[name], front)
+        chat.linkTo("tuner://scene/move?\(encoded)&position=left")
+        wait("the scene on the left") {
+            guard let pose = $0.sceneRoomPoses[name] else { return false }
+            return hypot(pose[0] - front[0], pose[2] - front[2]) > 1
+        }
+        let left = try XCTUnwrap(controls.report?.sceneRoomPoses[name])
+        XCTAssertEqual(hypot(left[0] - front[0], left[2] - front[2]), hypot(1.2 as Float, 0.8), accuracy: 0.02)
+        XCTAssertEqual(left.dropFirst(3), original.dropFirst(3))
+        XCTAssertEqual(controls.report?.sceneScales[name], [0.75, 0.75, 0.75])
+        XCTAssertEqual(try places(name), authored)
+
+        chat.linkTo("tuner://scene/close?\(encoded)")
+        wait("the scene closed") { $0.scenes[name] == nil }
+        chat.linkTo("tuner://scene/show?\(encoded)", createdAt: .distantPast, click: true)
+        wait("an older show link explicitly opened in chat") { $0.sceneRoomPoses[name] == left }
+        chat.linkTo("tuner://scene/hide?\(encoded)")
+        wait("the scene hidden") { $0.scenes[name] == nil }
+        chat.linkTo("tuner://scene/show?\(encoded)")
+        wait("the scene shown with the same placement") { $0.sceneRoomPoses[name] == left }
+
+        chat.offer(server.url("/orrery.jsx"), source: source, name: "Other")
+        wait("the second scene") { $0.sceneRoomPoses["Other"] != nil }
+        chat.linkTo("tuner://scene/close-all")
+        wait("both scenes hidden and windows still open") {
+            $0.scenes.isEmpty && $0.windowsOpen.keys.sorted() == windows
+        }
+
+        app.terminate()
+        controls.startOver()
+        launchIntoImmersive(reopening: true)
+        XCTAssertTrue(controls.report?.scenes.isEmpty == true)
+        chat.linkTo("tuner://scene/show?\(encoded)")
+        wait("placement and scale restored after relaunch") {
+            $0.sceneRoomPoses[name] == left && $0.sceneScales[name] == [0.75, 0.75, 0.75]
+        }
+        chat.linkTo("tuner://scene/remove?\(encoded)")
+        wait("the scene removed") { $0.scenes[name] == nil }
+        try press("Menu")
+        wait("no menu row remains for the removed scene") {
+            $0.buttons.contains("Other") && !$0.buttons.contains(name)
+        }
+        chat.offer(file, source: source, name: name)
+        wait("opening the removed file starts fresh") {
+            $0.sceneRoomPoses[name] == original && $0.sceneScales[name] == [1, 1, 1]
+        }
     }
 
     func testOrreryHasRoomHandle() throws {
