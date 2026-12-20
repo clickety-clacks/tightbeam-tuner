@@ -22,7 +22,7 @@ final class GatherGrabSurface {
 
     private let window = Entity()
     private let badge = Entity()
-    private var coveredWindow: (size: SIMD2<Float>, title: (lower: SIMD2<Float>, upper: SIMD2<Float>))?
+    private var coveredWindow: (size: SIMD2<Float>, title: (lower: SIMD2<Float>, upper: SIMD2<Float>), leadingReach: Float)?
     private var coveredBadge: SIMD2<Float>?
 
     init(agentID: String, container: Entity) {
@@ -37,7 +37,8 @@ final class GatherGrabSurface {
 
     static func isSurface(_ entity: Entity) -> Bool { entity.name.hasPrefix(namePrefix) }
 
-    /// Covers a window of `size` meters, its `title`, which floats `titleFront` in front of it, and,
+    /// Covers a window of `size` meters, its `title`, which floats `titleFront` in front of it, what
+    /// stands beside it as far in front, up to `leadingReach` off its leading edge, and,
     /// when it is shown, its name badge during a gather, and uncovers them after it. While the
     /// window `isDragged`, nothing changes.
     func update(
@@ -45,6 +46,7 @@ final class GatherGrabSurface {
         isDragged: Bool,
         size: SIMD2<Float>,
         title: (lower: SIMD2<Float>, upper: SIMD2<Float>),
+        leadingReach: Float,
         titleFront: Float,
         badge shownBadge: (entity: Entity, size: SIMD2<Float>)?
     ) {
@@ -53,12 +55,18 @@ final class GatherGrabSurface {
         badge.isEnabled = isGathering && shownBadge != nil
         guard isGathering else { return }
 
-        if coveredWindow.map({ $0.size != size || $0.title != title }) ?? true {
-            window.components.set(CollisionComponent(shapes: [
+        if coveredWindow.map({ $0.size != size || $0.title != title || $0.leadingReach != leadingReach }) ?? true {
+            var shapes = [
                 Self.box(-size / 2, size / 2, front: Self.front),
                 Self.box(title.lower, title.upper, front: titleFront + Self.front),
-            ]))
-            coveredWindow = (size, title)
+            ]
+            if leadingReach > 0 {
+                shapes.append(Self.box(
+                    SIMD2(-size.x / 2 - leadingReach, -size.y / 2), SIMD2(-size.x / 2, size.y / 2), front: titleFront + Self.front
+                ))
+            }
+            window.components.set(CollisionComponent(shapes: shapes))
+            coveredWindow = (size, title, leadingReach)
         }
         if let shownBadge {
             if coveredBadge != shownBadge.size {

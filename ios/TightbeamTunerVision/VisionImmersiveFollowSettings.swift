@@ -1,18 +1,30 @@
 import SwiftUI
 
 /// Settings for how tightly the search field, the off-screen window indicators and the arm list
-/// follow in the Immersive Space, and the turntable follows the fists, each on its own slider from
-/// loose to tight.
-struct VisionImmersiveFollowSettingsSection: View {
+/// follow in the Immersive Space, each on its own slider from loose to tight.
+struct VisionFollowSettingsSection: View {
     var body: some View {
         Section {
-            ForEach(ImmersiveFollowSpring.allCases) { spring in
+            ForEach(ImmersiveFollowSpring.allCases.filter { $0 != .turntable }) { spring in
                 FollowSpringSlider(spring: spring)
             }
         } header: {
             Text("Immersive follow")
         } footer: {
-            Text("How closely each follows you, or your fists, in Immersive. Loose ones swing after you and settle; tight ones stay right with you.")
+            Text("How closely each follows you in Immersive. Loose ones swing after you and settle; tight ones stay right with you.")
+        }
+    }
+}
+
+/// How tightly the turntable follows the fists in the Immersive Space.
+struct VisionTurntableSettingsSection: View {
+    var body: some View {
+        Section {
+            FollowSpringSlider(spring: .turntable)
+        } header: {
+            Text("Two fists")
+        } footer: {
+            Text("How closely the windows follow your fists in Immersive. Loose, they swing after your fists and settle; tight, they stay right with them.")
         }
     }
 }

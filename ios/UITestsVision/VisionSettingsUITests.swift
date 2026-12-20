@@ -43,7 +43,7 @@ final class VisionSettingsUITests: ImmersiveControlsTestCase {
 
         // The same Settings outside.
         app.buttons["Settings"].tap()
-        XCTAssertTrue(app.staticTexts["Sound"].waitForExistence(timeout: 10))
+        XCTAssertTrue(settingsTab("General", in: app).waitForExistence(timeout: 10))
         app.buttons["Cancel"].tap()
 
         for visit in 1...2 {

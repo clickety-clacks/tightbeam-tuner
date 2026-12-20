@@ -13,6 +13,19 @@ class ImmersiveControlsTestCase: XCTestCase {
             var number = 0
             var press: String?
             var type: String?
+            var fists: Fists?
+            var resize: Resize?
+        }
+
+        /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
+        /// (`UITestLayoutScript.Move`): meters up, and radians round to the left.
+        struct Fists: Codable {
+            var lift = 0.0, turn = 0.0, spread = 1.0, seconds: Double, hold = 0.0
+        }
+
+        /// A window's new size, in points.
+        struct Resize: Codable {
+            var window: String, width: Double, height: Double
         }
 
         struct Report: Codable {
@@ -22,6 +35,8 @@ class ImmersiveControlsTestCase: XCTestCase {
             var buttons: [String]
             var keyboard: String?
             var fields: [String: String]
+            /// What the list in front reads out.
+            var list: [String]
         }
 
         private let lock = NSLock()
@@ -30,9 +45,9 @@ class ImmersiveControlsTestCase: XCTestCase {
 
         var report: Report? { lock.withLock { latest } }
 
-        func next(press: String? = nil, type: String? = nil) -> Int {
+        func next(press: String? = nil, type: String? = nil, fists: Fists? = nil, resize: Resize? = nil) -> Int {
             lock.withLock {
-                step = Step(number: step.number + 1, press: press, type: type)
+                step = Step(number: step.number + 1, press: press, type: type, fists: fists, resize: resize)
                 return step.number
             }
         }
@@ -101,6 +116,12 @@ class ImmersiveControlsTestCase: XCTestCase {
         }
         XCTFail("Waited for \(what): \(String(describing: controls.report))")
     }
+}
+
+extension XCTestCase {
+    /// A tab of Settings outside the Immersive Space, in the system's tab bar.
+    @MainActor
+    func settingsTab(_ name: String, in app: XCUIApplication) -> XCUIElement { app.tabBars.buttons[name] }
 }
 
 extension XCUIElement {

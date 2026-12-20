@@ -201,9 +201,11 @@ extension SpatialTurntableController {
     func isPoppingIn(_ agentID: String) -> Bool { drawn[agentID].map { $0.appearance != .one } ?? false }
     func drawnOpacity(_ agentID: String) -> Float { min(max(drawn[agentID]?.appearance.y ?? 1, 0), 1) }
 
-    /// The window's panel as the eye sees it, in turntable space.
+    /// The window's panel as the eye sees it, with what stands beside it, in turntable space.
     nonisolated static func quad(of window: SpatialChatWindow) -> WindowQuad {
-        WindowQuad(position: window.localPosition, orientation: orientation(of: window), size: window.size)
+        WindowQuad(
+            position: window.localPosition, orientation: orientation(of: window), size: window.size, leadingReach: window.leadingReach
+        )
     }
 
     /// `window` moved `angle` radians around `eye` one `way`, at the same distance and facing the
@@ -387,7 +389,7 @@ extension SpatialTurntableController {
         let scale = CGFloat(drawnScale(window.agentID))
         return WindowQuad(
             position: window.localPosition, orientation: drawnOrientation(window),
-            size: CGSize(width: window.size.width * scale, height: window.size.height * scale)
+            size: CGSize(width: window.size.width * scale, height: window.size.height * scale), leadingReach: window.leadingReach * scale
         )
     }
 
@@ -626,17 +628,19 @@ extension SpatialTurntableController {
 
         let rise = current.height - eye.y
         var distance = Self.median(row.map(\.distance))
-        /// How far round to either side each window reaches at its widest, `distance` from the eye over
-        /// the floor: at the corners that tilt toward the user.
-        func reaches(at distance: Float) -> [Float] {
+        /// How far round to the left and the right each window reaches at its widest, `distance` from the
+        /// eye over the floor: at the corners that tilt toward the user.
+        func reaches(at distance: Float) -> [(left: Float, right: Float)] {
             row.map { item in
-                let half = SIMD2(Float(windows[item.index].size.width), Float(windows[item.index].size.height))
-                    / WindowOcclusion.pointsPerMeter / 2
-                return atan2(half.x, distance - half.y * abs(sin(atan2(rise, distance))))
+                let window = windows[item.index]
+                let half = SIMD2(Float(window.size.width), Float(window.size.height)) / WindowOcclusion.pointsPerMeter / 2
+                let beside = Float(window.leadingReach) / WindowOcclusion.pointsPerMeter
+                let near = distance - half.y * abs(sin(atan2(rise, distance)))
+                return (atan2(half.x + beside, near), atan2(half.x, near))
             }
         }
         func needed(at distance: Float) -> Float {
-            reaches(at: distance).reduce(0) { $0 + 2 * $1 + Self.tileRowGap }
+            reaches(at: distance).reduce(0) { $0 + $1.left + $1.right + Self.tileRowGap }
         }
         if needed(at: distance) > 2 * .pi {
             var near = distance, far = max(2 * distance, Self.defaultArcRadius)
@@ -650,8 +654,8 @@ extension SpatialTurntableController {
 
         var edge = ahead - (needed(at: distance) - Self.tileRowGap) / 2
         for (item, reach) in zip(row, reaches(at: distance)) {
-            let position = SIMD3(eye.x, 0, eye.z) + Self.arcPosition(azimuth: edge + reach, radius: distance, height: current.height)
-            edge += 2 * reach + Self.tileRowGap
+            let position = SIMD3(eye.x, 0, eye.z) + Self.arcPosition(azimuth: edge + reach.left, radius: distance, height: current.height)
+            edge += reach.left + reach.right + Self.tileRowGap
             windows[item.index].localPosition = position
             Self.aim(&windows[item.index], at: eye)
             windows[item.index].hasCustomPlacement = true

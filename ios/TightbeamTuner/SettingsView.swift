@@ -3,6 +3,12 @@ import SwiftUI
 struct SettingsView: View {
     let store: TunerStore
     @Binding var showing: Bool
+#if os(visionOS)
+    /// Whether the tabs are drawn beside Settings by its window, as in the Immersive Space, where the
+    /// system has no tab bar.
+    var tabsAreBeside = false
+    @AppStorage(VisionSettingsTab.defaultsKey) private var tab = VisionSettingsTab.general
+#endif
     @State private var draft = Connection()
     @State private var connectionError: String?
     /// A new device is asked only for the Chat server, unless that doesn't say the rest.
@@ -11,35 +17,75 @@ struct SettingsView: View {
     @AppStorage("appearance") private var appearance = "system"
     @AppStorage("maxRecents") private var maxRecents = 10
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Group {
 #if os(visionOS)
-                    // Once Tuner is connected, what is changed often comes before the connection.
-                    if store.connection.isComplete {
-                        preferences
-                        connectionSettings
-                    } else {
-                        connectionSettings
-                        preferences
-                    }
-#else
-                    connectionSettings
-                    preferences
-#endif
-                    Section("About") {
-                        LabeledContent("Version", value: ReleaseNotes.currentVersion)
-                        if let compatibility = ReleaseNotes.currentCompatibilityStatement {
-                            LabeledContent("Compatibility", value: compatibility)
+    var body: some View {
+        Group {
+            if tabsAreBeside {
+                // Each tab opens at its top, with nothing left pushed from another.
+                page(tab.title) { sections(of: tab) }
+                    .id(tab)
+            } else {
+                TabView(selection: $tab) {
+                    ForEach(VisionSettingsTab.allCases) { tab in
+                        Tab(tab.title, systemImage: tab.systemImage, value: tab) {
+                            page(tab.title) { sections(of: tab) }
                         }
-                        NavigationLink("Release Notes") { ReleaseNotesView() }
                     }
                 }
-                .listRowBackground(Color.nordicSurface)
+            }
+        }
+        .onAppear {
+            startDraft()
+            // Nothing else can be used before there is a connection.
+            if !store.connection.isComplete { tab = .general }
+        }
+        .onDisappear { connecting?.cancel() }
+        .playsSoundPreviews()
+    }
+
+    /// What each tab holds. A new setting goes in the tab of its kind.
+    @ViewBuilder
+    private func sections(of tab: VisionSettingsTab) -> some View {
+        switch tab {
+        case .general:
+            // Once Tuner is connected, what is changed often comes before the connection.
+            if store.connection.isComplete {
+                appearanceSettings
+                connectionSettings
+            } else {
+                connectionSettings
+                appearanceSettings
+            }
+            about
+        case .sounds:
+            SoundVolumeSection()
+        case .gestures:
+            VisionTurntableSettingsSection()
+        case .following:
+            VisionFollowSettingsSection()
+        }
+    }
+#else
+    var body: some View {
+        page("Tightbeam Tuner") {
+            connectionSettings
+            appearanceSettings
+            agentListSettings
+            about
+        }
+        .onDisappear { connecting?.cancel() }
+    }
+#endif
+
+    /// A list of settings, with the buttons that close Settings.
+    private func page(_ title: String, @ViewBuilder sections: () -> some View) -> some View {
+        NavigationStack {
+            Form {
+                Group { sections() }
+                    .listRowBackground(Color.nordicSurface)
             }
             .nordicListStyle()
-            .navigationTitle("Tightbeam Tuner")
+            .navigationTitle(title)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if store.connection.isComplete {
@@ -57,6 +103,10 @@ struct SettingsView: View {
                             } catch {
                                 if error as? ChatServerError == .incomplete { asksForAll = true }
                                 connectionError = error.localizedDescription
+#if os(visionOS)
+                                // Where the error shows.
+                                if !Task.isCancelled { tab = .general }
+#endif
                             }
                             connecting = nil
                         }
@@ -64,26 +114,32 @@ struct SettingsView: View {
                     .disabled(draft.origin(draft.chatServer) == nil || connecting != nil)
                 }
             }
-            .onAppear {
-                draft = store.connection
-                asksForAll = store.connection.isComplete
-            }
-        }
-        .onDisappear { connecting?.cancel() }
-#if os(visionOS)
-        .playsSoundPreviews()
+#if !os(visionOS)
+            .onAppear(perform: startDraft)
 #endif
+        }
+    }
+
+    private func startDraft() {
+        draft = store.connection
+        asksForAll = store.connection.isComplete
     }
 
     private var connectionSettings: some View {
         ConnectionSettingsSection(draft: $draft, asksForAll: asksForAll, error: connectionError)
     }
 
-    @ViewBuilder
-    private var preferences: some View {
-#if os(visionOS)
-        SoundVolumeSection()
-#endif
+    private var about: some View {
+        Section("About") {
+            LabeledContent("Version", value: ReleaseNotes.currentVersion)
+            if let compatibility = ReleaseNotes.currentCompatibilityStatement {
+                LabeledContent("Compatibility", value: compatibility)
+            }
+            NavigationLink("Release Notes") { ReleaseNotesView() }
+        }
+    }
+
+    private var appearanceSettings: some View {
         Section("Appearance") {
             Picker("Theme", selection: $appearance) {
                 Text("System").tag("system")
@@ -95,7 +151,10 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
 #endif
         }
+    }
+
 #if !os(visionOS)
+    private var agentListSettings: some View {
         Section {
             Stepper(value: $maxRecents, in: 0...TunerStore.storedRecents) {
                 LabeledContent("Recent agents", value: maxRecents == 0 ? "Off" : "\(maxRecents)")
@@ -105,8 +164,6 @@ struct SettingsView: View {
         } footer: {
             Text("How many recently opened agents appear above the agent tree.")
         }
-#else
-        VisionImmersiveFollowSettingsSection()
-#endif
     }
+#endif
 }

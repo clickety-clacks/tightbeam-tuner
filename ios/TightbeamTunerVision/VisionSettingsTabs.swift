@@ -1,0 +1,136 @@
+import SwiftUI
+
+/// The tabs of Settings on Vision Pro, by the kind of setting. What each holds is in
+/// `SettingsView.sections(of:)`.
+enum VisionSettingsTab: String, CaseIterable, Identifiable {
+    case general
+    case sounds
+    case gestures
+    case following
+
+    /// Where the tab last used is kept, so Settings opens on it again.
+    static let defaultsKey = "settingsTab"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .sounds: "Sounds"
+        case .gestures: "Gestures"
+        case .following: "Following"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .general: "gearshape"
+        case .sounds: "speaker.wave.2"
+        case .gestures: "hand.draw"
+        case .following: "head.profile.arrow.forward.and.visionpro"
+        }
+    }
+}
+
+/// Settings' tabs in the Immersive Space, where the system draws no tab bar: a strip of icons beside
+/// the window's leading edge that widens over the window to show their names while it is looked at,
+/// like the system's.
+///
+/// The view is as wide as the strip gets. Only the icons can be looked at and pinched, so the names'
+/// room, clear until then, leaves the settings under it to be used.
+struct VisionSettingsTabStrip: View {
+    @AppStorage(VisionSettingsTab.defaultsKey) private var selection = VisionSettingsTab.general
+    @Namespace private var look
+
+    /// The strip, while only its icons show.
+    static let width: CGFloat = iconSize + padding * 2
+    /// The strip, while the names show too.
+    static let openWidth: CGFloat = 196
+    /// Between the strip and the window.
+    static let gap: CGFloat = 16
+    static let height: CGFloat = {
+        let count = CGFloat(VisionSettingsTab.allCases.count)
+        return count * iconSize + (count - 1) * spacing + padding * 2
+    }()
+    private static let iconSize: CGFloat = 44
+    private static let spacing: CGFloat = 8
+    private static let padding: CGFloat = 12
+    /// How long a look lasts before the names show, as with the system's tab bar, and how long they
+    /// stay after it.
+    private static let openDelay = 0.25
+    private static let closeDelay = 0.2
+
+    var body: some View {
+        VStack(spacing: Self.spacing) {
+            ForEach(VisionSettingsTab.allCases) { tab in button(tab) }
+        }
+        .padding(Self.padding)
+        .frame(width: Self.openWidth, height: Self.height)
+        .glassBackgroundEffect(in: .rect(cornerRadius: Self.width / 2, style: .continuous))
+        .hoverEffect(in: HoverEffectGroup(look)) { effect, isActive, _ in
+            effect.animation(Self.animation(isActive)) {
+                $0.clipShape(
+                    RoundedRectangle(cornerRadius: Self.width / 2, style: .continuous)
+                        .size(width: isActive ? Self.openWidth : Self.width, height: Self.height)
+                )
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Settings tabs")
+    }
+
+    private func button(_ tab: VisionSettingsTab) -> some View {
+        let openWidth = Self.openWidth - Self.padding * 2
+        return Button { selection = tab } label: {
+            HStack(spacing: 8) {
+                Image(systemName: tab.systemImage)
+                    .font(.system(size: 19, weight: .medium))
+                    .frame(width: Self.iconSize, height: Self.iconSize)
+                Text(tab.title)
+                    .font(.system(size: 17, weight: .medium))
+                    .lineLimit(1)
+                    .hoverEffect(in: HoverEffectGroup(look)) { effect, isActive, _ in
+                        effect.animation(Self.animation(isActive)) { $0.opacity(isActive ? 1 : 0) }
+                    }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white)
+            .frame(width: openWidth, height: Self.iconSize)
+            .background {
+                ZStack {
+                    Capsule().fill(.white.opacity(selection == tab ? 0.22 : 0))
+                    // Brightens under the eyes.
+                    Capsule().fill(.white.opacity(0.14))
+                        .hoverEffect { effect, isActive, _ in effect.opacity(isActive ? 1 : 0) }
+                }
+                .hoverEffect(in: HoverEffectGroup(look)) { effect, isActive, _ in
+                    effect.animation(Self.animation(isActive)) {
+                        $0.clipShape(Capsule().size(width: isActive ? openWidth : Self.iconSize, height: Self.iconSize))
+                    }
+                }
+            }
+            .contentShape([.interaction, .hoverEffect], IconArea(width: Self.iconSize))
+        }
+        .buttonStyle(StillButtonStyle())
+        .accessibilityLabel(tab.title)
+        .accessibilityAddTraits(selection == tab ? .isSelected : [])
+        .pressedInUITests(as: "\(tab.title) tab") { selection = tab }
+    }
+
+    private static func animation(_ isActive: Bool) -> Animation {
+        .easeOut(duration: 0.2).delay(isActive ? openDelay : closeDelay)
+    }
+
+    /// A button's icon, at its leading end.
+    private struct IconArea: Shape {
+        let width: CGFloat
+        func path(in rect: CGRect) -> Path { Path(CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height)) }
+    }
+
+    /// Without the system's own highlight, which would cover the names' room too.
+    private struct StillButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
+        }
+    }
+}

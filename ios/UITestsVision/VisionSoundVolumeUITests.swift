@@ -53,6 +53,8 @@ final class VisionSoundVolumeUITests: XCTestCase {
         let settings = app.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 30))
         settings.tap()
+        XCTAssertTrue(settingsTab("Sounds", in: app).waitForExistence(timeout: 10), "Settings has no Sounds tab")
+        settingsTab("Sounds", in: app).tap()
         XCTAssertTrue(app.sliders["Master"].waitForExistence(timeout: 10), "Settings has no sound volumes")
     }
 

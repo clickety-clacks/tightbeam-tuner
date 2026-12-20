@@ -24,13 +24,15 @@ struct WindowQuad: Equatable, Sendable {
         self.halfHeight = halfHeight
     }
 
-    /// A panel at `position` turned by `orientation`, `size` points across, as it is drawn.
-    init(position: SIMD3<Float>, orientation: simd_quatf, size: CGSize) {
+    /// A panel at `position` turned by `orientation`, `size` points across, as it is drawn, with
+    /// `leadingReach` points more off its leading edge.
+    init(position: SIMD3<Float>, orientation: simd_quatf, size: CGSize, leadingReach: CGFloat = 0) {
+        let right = orientation.act(SIMD3(1, 0, 0))
         self.init(
-            center: position,
-            right: orientation.act(SIMD3(1, 0, 0)),
+            center: position - right * Float(leadingReach) / WindowOcclusion.pointsPerMeter / 2,
+            right: right,
             up: orientation.act(SIMD3(0, 1, 0)),
-            halfWidth: Float(size.width) / WindowOcclusion.pointsPerMeter / 2,
+            halfWidth: Float(size.width + leadingReach) / WindowOcclusion.pointsPerMeter / 2,
             halfHeight: Float(size.height) / WindowOcclusion.pointsPerMeter / 2
         )
     }
