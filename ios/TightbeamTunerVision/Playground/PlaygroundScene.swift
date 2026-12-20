@@ -36,6 +36,8 @@ final class PlaygroundScene {
     @ObservationIgnored private var beforeGestures: [SceneScript.Move] = []
     @ObservationIgnored private var gestureMoves: [(id: UUID, move: SceneScript.Move)] = []
     @ObservationIgnored private var running = false
+    @ObservationIgnored private var usesFrames = false
+    @ObservationIgnored private var needsFrame = false
     @ObservationIgnored private var needsRefresh = false
     @ObservationIgnored var onChange: () -> Void = {}
 
@@ -118,7 +120,7 @@ final class PlaygroundScene {
             guard let self, let cached, restoring === cached else { return }
             restoring = nil
             guard script == nil else { return }
-            switch result {
+            switch result.flatMap(drawing.validate) {
             case .success(let frame):
                 script = cached
                 apply(frame)
@@ -200,17 +202,31 @@ final class PlaygroundScene {
             onChange()
         }
         if let placement = record.placement, root.transform != placement.transform { root.transform = placement.transform }
+        drawing.updateViewpoint(SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z))
+        if usesFrames {
+            needsFrame = true
+            runIfNeeded()
+        }
+    }
+
+    private func makeScript() -> SceneScript {
+        SceneScript { [weak self] sender in
+            guard let self, script === sender, isShown, active else { return }
+            needsRefresh = true
+            runIfNeeded()
+        }
     }
 
     private func load(_ text: String, preserveError: Bool = false) {
         let next = makeScript()
         let base = record.moves
+        let honorReset = text != record.block.content
         ready = nil
         candidate = next
         reportedLoading = false
-        next.load(text, moves: base) { [weak self, weak next] result in
+        next.load(text, moves: base, honorReset: honorReset) { [weak self, weak next] result in
             guard let self, let next, candidate === next else { return }
-            switch result {
+            switch result.flatMap(drawing.validate) {
             case .failure(let failure):
                 candidate = nil
                 setError(failure.message)
@@ -225,6 +241,12 @@ final class PlaygroundScene {
     private func swapWhenIdle() {
         guard holds.isEmpty, waiting.isEmpty, !running, let ready else { return }
         self.ready = nil
+        if ready.frame.resetsMoves {
+            record.moves = []
+            install(ready.script, frame: ready.frame, text: ready.text)
+            if !ready.preserveError { setError(nil) }
+            return
+        }
         // A concurrent drag can replace the tail of the replay list. A fresh
         // candidate in that case runs the now-current list exactly once.
         guard record.moves.starts(with: ready.base) else {
@@ -240,7 +262,7 @@ final class PlaygroundScene {
             let applied = record.moves
             ready.script.replay(extra) { [weak self, weak next = ready.script] result in
                 guard let self, let next, candidate === next else { return }
-                switch result {
+                switch result.flatMap(drawing.validate) {
                 case .success(let frame):
                     self.ready = (next, frame, applied, ready.text, ready.preserveError)
                     swapWhenIdle()
@@ -263,6 +285,7 @@ final class PlaygroundScene {
     }
 
     private func apply(_ frame: SceneScript.Frame) {
+        usesFrames = frame.hasFrames
         record.positions = frame.positions.compactMapValues { values in
             guard values.count == 3 else { return nil }
             return SIMD3(values[0], values[1], values[2])
@@ -303,7 +326,7 @@ final class PlaygroundScene {
         script.input(pending.input) { [weak self, weak script] result in
             guard let self, let script, self.script === script else { return }
             running = false
-            switch result {
+            switch result.flatMap({ frame, move in drawing.validate(frame).map { ($0, move) } }) {
             case .success(let (frame, move)):
                 if let move {
                     gestureMoves.append((pending.id, move))
@@ -324,22 +347,16 @@ final class PlaygroundScene {
         }
     }
 
-    private func makeScript() -> SceneScript {
-        SceneScript { [weak self] sender in
-            guard let self, script === sender, isShown, active else { return }
-            needsRefresh = true
-            runIfNeeded()
-        }
-    }
-
     private func refreshIfNeeded(_ script: SceneScript) {
-        guard isShown, active, needsRefresh else { return }
+        guard isShown, active, needsRefresh || needsFrame else { return }
+        let animate = needsFrame
+        needsFrame = false
         needsRefresh = false
         running = true
-        script.refresh { [weak self, weak script] result in
+        script.refresh(animate: animate) { [weak self, weak script] result in
             guard let self, let script, self.script === script else { return }
             running = false
-            switch result {
+            switch result.flatMap(drawing.validate) {
             case .success(let frame):
                 apply(frame)
                 swapWhenIdle()
@@ -361,6 +378,7 @@ final class PlaygroundScene {
         }
         beforeGestures.removeAll()
         gestureMoves.removeAll()
+        needsFrame = false
         needsRefresh = false
         setError(failure.message)
         onChange()

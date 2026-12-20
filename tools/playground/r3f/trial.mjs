@@ -10,7 +10,7 @@ const context = () => {
   vm.runInContext(runtime, scope)
   return scope.Tuner
 }
-const load = (text, moves = []) => context().openScene(text, moves)
+const load = (text, moves = [], honorReset = false) => context().openScene(text, moves, honorReset)
 const frame = scene => JSON.parse(JSON.stringify(scene.snapshot()))
 const at = (scene, name) => frame(scene).positions[name]
 const close = (actual, expected) => {
@@ -79,9 +79,36 @@ const before = frame(recoverable)
 recoverable.input({ kind: 'begin', name: 'point' })
 assert.throws(() => recoverable.input({ kind: 'move', name: 'point', delta: [0, 0.1, 0] }), /bad move/)
 assert.deepEqual(frame(await load(broken, [valid])), before)
-const animated = `import { useFrame } from '@react-three/fiber'
-  export default function Scene() { useFrame(() => {}); return null }`
-await assert.rejects(() => load(animated), /useFrame is not available/)
+const animated = `import { useRef } from 'react'
+  import { useFrame } from '@react-three/fiber'
+  import { DragControls } from '@react-three/drei'
+  export default function Scene() {
+    const dot = useRef(null)
+    useFrame((state, delta) => { dot.current.position.x += delta })
+    return <DragControls name="moving dot"><mesh ref={dot}>
+      <sphereGeometry args={[0.01]} /><meshBasicMaterial />
+    </mesh></DragControls>
+  }`
+const moving = await load(animated)
+assert.equal(frame(moving).hasFrames, true)
+moving.advance(0.125)
+moving.advance(0.25)
+close(at(moving, 'moving dot'), [0.25, 0, 0])
+assert.equal(frame(original).hasFrames, false)
+const reset = source + '\nexport const reset = true'
+const resetScene = await load(reset, [first], true)
+assert.equal(frame(resetScene).resetsMoves, true)
+close(at(resetScene, end), [-0.24, -0.07, 0.02])
+close(at(await load(reset, [first]), end), [-0.24, 0.03, 0.02])
+const labeled = source.replace('{ DragControls, Line }', '{ DragControls, Line, Billboard, Text, TextAlongCurve, Icon }')
+  .replace('return <>', `return <>
+    <Billboard><Text fontSize={0.02}>Bézier</Text></Billboard>
+    <TextAlongCurve curve={curve} fontSize={0.015}>Tangent</TextAlongCurve>
+    <Icon name="star.fill" size={0.025} />`)
+const labels = frame(await load(labeled)).parts
+assert.equal(labels.find(part => part.kind === 'text').text, 'Bézier')
+assert.equal(labels.find(part => part.kind === 'icon').icon, 'star.fill')
+assert.ok(labels.find(part => part.kind === 'curveText').points.length > 20)
 
 // The wedged candidate runs in a separate worker, just as it runs on a separate VM queue in Tuner.
 const worker = new Worker(`

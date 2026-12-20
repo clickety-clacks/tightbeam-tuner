@@ -95,6 +95,8 @@ enum SceneGlyphs {
         return (try? MeshResource(extruding: Path(path.normalized(using: .winding)), extrusionOptions: options)).map(Face.outline)
     }
 
+    // MARK: Icons
+
     /// An SF Symbol as a mask, and its size in a box one unit high and wide.
     static func icon(_ name: String) -> (texture: TextureResource, size: SIMD2<Float>)? {
         if let made = icons[name] { return made }
