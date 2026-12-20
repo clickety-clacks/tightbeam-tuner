@@ -440,6 +440,7 @@ extension SpatialTurntableController {
         var expansion: Float = 1
         var adjusted: [(StandingRow, Float)] = []
         var roomMembers: Set<String> = []
+        var stoppedMembers: Set<String> = []
         var pinnedOffset = pinned.localPosition - levelMiddle
         var pinnedMultiplier: Float = 1
         for (index, row) in rows.enumerated() {
@@ -447,7 +448,9 @@ extension SpatialTurntableController {
                 shown[member.agentID].map { Self.overlap(layoutQuad($0), pinnedQuad, from: eye) } ?? false
             }
             guard index == joinedRow || coversRow else { continue }
-            roomMembers.formUnion(row.circle.windows.map(\.agentID))
+            let ids = row.circle.windows.map(\.agentID)
+            roomMembers.formUnion(ids)
+            if row.multiplier > 1 { stoppedMembers.formUnion(ids) }
             let neighboursAtRest = row.circle.windows.compactMap { shown[$0.agentID] }
             let participants = openingPlane == nil
                 ? row.circle.windows
@@ -457,7 +460,7 @@ extension SpatialTurntableController {
             item.pinned = Self.horizontalAzimuth(of: item.offset)
             if openingPlane == nil { item.offset = own(item.offset, among: row.circle, shown: shown) }
             if index == joinedRow {
-                if openingPlane == nil { pinnedOffset = item.offset }
+                if openingPlane == nil, row.multiplier > 1 { pinnedOffset = item.offset }
                 pinnedMultiplier = row.multiplier
             }
             item.isFixed = true
@@ -488,8 +491,16 @@ extension SpatialTurntableController {
             let id = window.agentID
             var position = window.localPosition
             if roomMembers.contains(id), let before = shown[id], let after = arranged[id] {
-                let turn = Self.shortestAngleDelta(from: azimuth(before.localPosition), to: azimuth(after.localPosition))
-                if abs(turn) > 1e-4 { position = Self.turned(position, by: -turn, about: pivot, axis: axis) }
+                let original = azimuth(before.localPosition), destination = azimuth(after.localPosition)
+                let shift = Self.shortestAngleDelta(from: original, to: destination)
+                if abs(shift) > 1e-4 {
+                    // An already stopped row keeps its provisional spreading. Otherwise the
+                    // moved window can keep the new angle directly as its own.
+                    let turn = stoppedMembers.contains(id)
+                        ? shift
+                        : Self.shortestAngleDelta(from: azimuth(window.localPosition), to: destination)
+                    position = Self.turned(position, by: -turn, about: pivot, axis: axis)
+                }
             }
             if expansion != 1 { position = Self.pushed(position, by: expansion, about: levelMiddle) }
             if position != window.localPosition { positions[id] = position }
