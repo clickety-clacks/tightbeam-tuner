@@ -39,7 +39,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
     /// What the app last told of its hands (`UITestGatherDrag.Report`).
     private struct HandReport: Decodable {
         struct Window: Decodable {
-            var key: String, position: [Float], isDragged: Bool, isCoasting: Bool, scale: Float, size: [Float]
+            var key: String, position: [Float], anchor: [Float], isDragged: Bool, isCoasting: Bool, scale: Float, size: [Float]
         }
 
         var eye: [Float]
@@ -587,17 +587,24 @@ final class VisionEdgeScalingUITests: XCTestCase {
             self.space.report?.windows.contains { $0.key == id } == true && self.depthTravel(id) != nil
         }
         XCTAssertEqual(try XCTUnwrap(depthTravel(id)), 0, accuracy: 0.005)
-        let anchor = try XCTUnwrap(space.seen.last?.windows[id]?.place)
+        let before = try XCTUnwrap(space.seen.last?.windows[id])
         space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [0, 0, 0]))
         wait("the real window bar to be picked up", for: 10) {
             self.space.report?.pinched == "chat-grab-handle-\(id)"
                 && self.space.report?.windows.first?.isDragged == true
         }
+        // Pickup can commit the already drawn pose. Measure the real anchor once the bar has
+        // been taken, before comparing the effects of live Depth and release.
+        func reportedAnchor() throws -> SIMD3<Float> {
+            let point = try XCTUnwrap(space.report?.windows.first?.anchor)
+            return SIMD3(point[0], point[1], point[2])
+        }
+        let anchor = try reportedAnchor()
         wait("the held window to move forward while the hand stays still", for: 10) {
             self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } ?? false
         }
         let pulled = try XCTUnwrap(depthTravel(id))
-        XCTAssertLessThan(simd_distance(try XCTUnwrap(space.seen.last?.windows[id]?.place), anchor), 0.005)
+        XCTAssertLessThan(simd_distance(try reportedAnchor(), anchor), 0.005)
         space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [0, 0, 0], end: "release"))
         wait("the stationary grip to open", for: 10) {
             self.space.report?.windows.first.map { !$0.isDragged && !$0.isCoasting } ?? false
@@ -605,8 +612,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
         wait("the bar-only focus to unwind at rest", for: 10) {
             self.depthTravel(id).map { abs($0) < 0.005 } ?? false
         }
-        XCTAssertLessThan(simd_distance(try XCTUnwrap(space.seen.last?.windows[id]?.place), anchor), 0.005)
-        print("DEPTH_DRAG UI bar \(pulled) m while held, \(try XCTUnwrap(depthTravel(id))) m after release")
+        XCTAssertLessThan(simd_distance(try reportedAnchor(), anchor), 0.005)
+        print("DEPTH_DRAG UI bar initially \(before.place), held anchor \(anchor), \(pulled) m while held, \(try XCTUnwrap(depthTravel(id))) m after release")
     }
 
     func testDepthFollowsAOneFistSurfaceDragIntoACoast() throws {
