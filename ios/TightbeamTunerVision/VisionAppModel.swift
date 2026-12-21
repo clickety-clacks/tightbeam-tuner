@@ -525,7 +525,7 @@ final class VisionAppModel {
         if let page = selectedPage {
             page.changeZoom(change)
         } else {
-            ChatWebView.Coordinator.changePageZoom(change)
+            ChatWebView.Coordinator.changeTextZoom(change)
         }
     }
 

@@ -28,6 +28,11 @@ enum UITestZoomKeys {
     @MainActor
     static func start(model: VisionAppModel) {
         guard let address else { return }
+        if let seed = ProcessInfo.processInfo.environment["TUNER_UITEST_CHAT_ZOOM_PREFS"] {
+            for (key, value) in zip(["chatTextZoom", "chatPageZoom"], seed.split(separator: ",", omittingEmptySubsequences: false)) {
+                UserDefaults.standard.set(Double(value), forKey: key)
+            }
+        }
         Task {
             while true {
                 if let (data, _) = try? await URLSession.shared.data(from: address) {

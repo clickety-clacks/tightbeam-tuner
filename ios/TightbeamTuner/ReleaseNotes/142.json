@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 142,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "textformat.size",
+      "title": "Use one text size for Vision Pro chats",
+      "detail": "Pinch and Command plus or minus now change the same saved text size in all open Tuner chats. A keyboard step starts from the size you pinched to. Browser windows keep their own zoom.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open two Tuner chats on Vision Pro. Pinch to change the text size in one, then press Command plus once and check that both chats match. Exit and re-enter Immersive, then relaunch to check the saved size. Zoom a separate browser window and check that it keeps its own value.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Works with Tightbeam 0.1.18 and Chat v0.1.159 as before. Opening scene links from chat replies requires Chat v0.1.161. Antigravity account reporting requires the corresponding Tightbeam update."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
