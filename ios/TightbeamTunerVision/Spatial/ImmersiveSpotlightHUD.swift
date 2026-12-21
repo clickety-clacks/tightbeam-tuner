@@ -483,9 +483,12 @@ struct ImmersiveSpotlightHUD: View {
                     .contentShape(Circle().size(width: Self.fieldHeight, height: Self.fieldHeight, anchor: .center))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Open Agent Search")
             .allowsHitTesting(!keepsControlsExpanded)
-            .accessibilityHidden(keepsControlsExpanded)
+            .accessibilityRepresentation {
+                if !keepsControlsExpanded {
+                    Button("Open Agent Search", action: focusSearch)
+                }
+            }
         }
         .contentShape(.hoverEffect, Capsule(style: .circular))
         .hoverEffect(hover.aperture(reveal: reveal), in: hover.targetGroup)
