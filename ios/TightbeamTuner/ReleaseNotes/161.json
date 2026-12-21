@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 161,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "plus.viewfinder",
+      "title": "See where your head is pointing",
+      "detail": "In Vision Pro Immersive, turn on Crosshair in the Agent Bar menu to mark where Tuner's stabilized head direction meets a window or row marker. In open space it sits at the usual row distance. The setting starts off and remembers your choice.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Toggle Crosshair and look at a window, a Gap Closer, an edge Tile Row marker, and empty space. Try a small head bob with Head Stability enabled, then check that the markers still respond normally.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
