@@ -2,11 +2,12 @@ import SwiftUI
 import UIKit
 import simd
 
-/// The attachment reads the grab fade without rebuilding the search field or its focus state.
+/// The attachment reads the bar fade without replacing the search field or its focus state.
 @MainActor
 @Observable
-final class SpotlightSearchOpacity {
+final class AgentBarVisibility {
     var value: Float = 1
+    var isSuppressed: Bool { value < 1 }
 }
 
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
@@ -32,7 +33,7 @@ struct ImmersiveSpotlightHUD: View {
     /// Called with how far the matches now reach above the field's center, in points: `0` with none.
     var onListReach: (CGFloat) -> Void = { _ in }
 
-    var grabOpacity: SpotlightSearchOpacity? = nil
+    var visibility: AgentBarVisibility? = nil
 
     @State private var query = ""
     @State private var isLinkDropTargeted = false
@@ -164,7 +165,11 @@ struct ImmersiveSpotlightHUD: View {
             .frame(height: Self.listHeight, alignment: .top)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .overlay(alignment: .bottomTrailing) { menu }
+        .overlay(alignment: .bottomTrailing) {
+            menu
+                .opacity(Double(visibility?.value ?? 1))
+                .allowsHitTesting(visibility?.isSuppressed != true)
+        }
         .foregroundStyle(.white)
         .onChange(of: scenePhase) { oldPhase, newPhase in
             if oldPhase != .active && newPhase == .active {
@@ -305,11 +310,13 @@ struct ImmersiveSpotlightHUD: View {
                     }
                 }
                 #endif
-                .opacity(Double(grabOpacity?.value ?? 1))
             HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
+                guard visibility?.isSuppressed != true else { return }
                 isMenuShown = true
             }
         }
+        .opacity(Double(visibility?.value ?? 1))
+        .allowsHitTesting(visibility?.isSuppressed != true)
     }
 
     /// The menu above its button, until something is chosen or anything else here is tapped.

@@ -176,6 +176,8 @@ private final class ImmersiveSceneRig {
     /// Windows drawn as coming out of their indicator at the last frame.
     var windowsWithCarryLook: Set<String> = []
     let spotlightContainer = Entity()
+    weak var spotlightHandle: ModelEntity?
+    var spotlightHandleCollision: CollisionComponent?
     #if DEBUG
     var uiTestScript = UITestLayoutScript()
     var uiTestReport = UITestWindowReport()
@@ -193,7 +195,7 @@ private final class ImmersiveSceneRig {
     var fistingSound = FistingSound()
     /// The rest of the scene fading back, and the white circle round the fist, while it gathers.
     var gatherLook = GatherLook()
-    let spotlightSearchOpacity = SpotlightSearchOpacity()
+    let agentBarVisibility = AgentBarVisibility()
     let gatherRing = GatherRingEntity()
     #if DEBUG
     var uiTestGatherArm = UITestGatherArm()
@@ -252,7 +254,9 @@ private final class ImmersiveSceneRig {
         lastFist = nil
         fistingSound.reset()
         gatherLook.reset()
-        spotlightSearchOpacity.value = 1
+        agentBarVisibility.value = 1
+        spotlightHandle = nil
+        spotlightHandleCollision = nil
         gatherBadges = [:]
         gatherBadgeFades.reset()
         gatherGrabSurfaces = [:]
@@ -480,7 +484,7 @@ struct ImmersiveWorkspaceView: View {
                     onListReach: { reach in
                         rig.searchListDrop.listReach = Float(reach) / ImmersiveSpotlightHUD.pointsPerMeter
                     },
-                    grabOpacity: rig.spotlightSearchOpacity
+                    visibility: rig.agentBarVisibility
                 )
             )
         )
@@ -492,6 +496,8 @@ struct ImmersiveWorkspaceView: View {
             role: .spotlightHUD
         )
         spotlightHandle.position = SIMD3<Float>(0, Self.spotlightHandleYOffset, 0.008)
+        rig.spotlightHandle = spotlightHandle
+        rig.spotlightHandleCollision = spotlightHandle.components[CollisionComponent.self]
         rig.spotlightContainer.addChild(spotlightHandle)
         rig.hudHead.addChild(rig.spotlightContainer)
 
@@ -970,7 +976,7 @@ struct ImmersiveWorkspaceView: View {
         if let fist { rig.lastFist = (fist.side, now) }
         rig.gatherLook.step(
             gathering: indicators.isGathering, turntableGrabbed: turntableController.isTurntableGrabbed,
-            listShown: rig.armList.shown,
+            listShown: rig.armList.shown, listFolding: rig.palmHideRemaining != nil,
             changingOver: rig.fisting.isForming || isOpeningToArmList(at: now), deltaTime: deltaTime
         )
         rig.draggedWindowFades.step(
@@ -1040,7 +1046,8 @@ struct ImmersiveWorkspaceView: View {
             deltaTime: deltaTime, windows: Array(rig.chatPanelEntities.values), searchField: rig.hudHead,
             indicators: rig.indicatorEntities.values.map(\.entity), list: rig.palmPanel, attachment: rig.palmList,
             isListShown: rig.armList.shown, fadeRemaining: rig.palmHideRemaining,
-            inputOpacity: rig.spotlightSearchOpacity.value, isTurntableGrabbed: turntableController.isTurntableGrabbed,
+            inputOpacity: rig.agentBarVisibility.value, grabBar: rig.spotlightHandle,
+            isTurntableGrabbed: turntableController.isTurntableGrabbed,
             isGathering: rig.gatherLook.isGathering, isRingDrawn: rig.gatherRing.entity.isEnabled, badges: rig.gatherBadges.count
         )
         rig.uiTestClosedPages.update(model, drawnTabs: Set(drawnFlags.keys), deltaTime: deltaTime)
@@ -1097,8 +1104,17 @@ struct ImmersiveWorkspaceView: View {
         let opacity = rig.gatherLook.sceneOpacity
         applyWindowOpacity()
         dim(rig.hudHead, to: opacity)
-        let searchOpacity = rig.gatherLook.searchOpacity
-        if rig.spotlightSearchOpacity.value != searchOpacity { rig.spotlightSearchOpacity.value = searchOpacity }
+        let barOpacity = rig.gatherLook.agentBarOpacity
+        if rig.agentBarVisibility.value != barOpacity { rig.agentBarVisibility.value = barOpacity }
+        if let handle = rig.spotlightHandle {
+            dim(handle, to: barOpacity)
+            let hasCollider = handle.components.has(CollisionComponent.self)
+            if rig.agentBarVisibility.isSuppressed {
+                if hasCollider { handle.components.remove(CollisionComponent.self) }
+            } else if !hasCollider, let collision = rig.spotlightHandleCollision {
+                handle.components.set(collision)
+            }
+        }
         if let ring = turntableController.indicators.ring {
             rig.gatherRing.update(ring, amount: rig.gatherLook.amount)
         }
@@ -2026,6 +2042,7 @@ struct ImmersiveWorkspaceView: View {
     }
 
     private func handleSpotlightHUDDrag(value: EntityTargetValue<DragGesture.Value>) {
+        guard !rig.agentBarVisibility.isSuppressed else { return }
         // Measured in the HUD's spring-following head space, where the offset applies. If the head moves during the
         // drag, the HUD stays with the hand.
         func headPoint(_ point: Point3D) -> SIMD3<Float> {

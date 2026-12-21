@@ -56,6 +56,8 @@ struct UITestArmList {
         var windows: [Float]
         var searchField: Float
         var searchInput: Float
+        var grabBar: Float
+        var grabBarHasCollider: Bool
         var isTurntableGrabbed: Bool
         var indicators: Float
         var list: Float
@@ -166,7 +168,7 @@ struct UITestArmList {
 
     mutating func report(
         deltaTime: Float, windows: [Entity], searchField: Entity, indicators: [Entity], list: Entity, attachment: Entity,
-        isListShown: Bool, fadeRemaining: Float?, inputOpacity: Float, isTurntableGrabbed: Bool,
+        isListShown: Bool, fadeRemaining: Float?, inputOpacity: Float, grabBar: Entity?, isTurntableGrabbed: Bool,
         isGathering: Bool, isRingDrawn: Bool, badges: Int
     ) {
         guard let address = Self.address else { return }
@@ -181,7 +183,10 @@ struct UITestArmList {
         let report = Report(
             step: step.name, held: held, isFirstFrameOfStep: isFirstFrameOfStep,
             windows: [drawn.min() ?? 1, drawn.max() ?? 1], searchField: opacity(searchField),
-            searchInput: opacity(searchField) * inputOpacity, isTurntableGrabbed: isTurntableGrabbed,
+            searchInput: opacity(searchField) * inputOpacity,
+            grabBar: opacity(searchField) * (grabBar.map(opacity) ?? 1),
+            grabBarHasCollider: grabBar?.components.has(CollisionComponent.self) == true,
+            isTurntableGrabbed: isTurntableGrabbed,
             indicators: indicators.map(opacity).max() ?? 0, list: opacity(list),
             isListShown: isListShown, isListEnabled: list.isEnabled && attachment.isEnabledInHierarchy,
             attachmentID: attachment.components[ViewAttachmentComponent.self].map { String(describing: $0.id) },
