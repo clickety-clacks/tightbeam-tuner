@@ -1590,6 +1590,58 @@ final class VisionLayoutModelTests: XCTestCase {
         }
     }
 
+    func testGapHeadRayRequiresExactEntryBeforeRetention() {
+        let gap = RowCircle.Gap(start: -0.24, end: 0.26)
+        let marker = SpatialTurntableController.GapCloser(
+            pair: WindowPair("left", "right"), gap: gap, border: RowCircle.Gap(start: -0.19, end: 0.21),
+            center: .zero, radius: 1.5, halfHeight: 0.22,
+            plan: RowCircle.GapPlan(index: 0, openSector: nil, reference: 0.2, share: 0.1),
+            moving: [], closingGap: nil
+        )
+        func look(_ angle: Float, height: Float = 0, retaining: WindowPair? = nil) -> WindowPair? {
+            let ray = SpatialTurntableController.arcPosition(azimuth: angle, radius: marker.radius, height: height)
+            return SpatialTurntableController.headDirectedGap(
+                in: [marker], from: .zero, along: ray, retaining: retaining
+            )?.pair
+        }
+        XCTAssertEqual(look(0), marker.pair)
+        XCTAssertNil(look(0.20, height: 0.21), "The rounded corner is outside the marker")
+        XCTAssertNil(look(0.23), "The space reserved beside a handle does not reveal the marker")
+        XCTAssertEqual(look(0.23, retaining: marker.pair), marker.pair)
+        XCTAssertNil(look(0.28, retaining: marker.pair))
+    }
+
+    func testGapBorderStaysOnSavedRowAndYieldsToADrawnPeek() throws {
+        let head = self.head()
+        let ids = ["a", "b", "c"]
+        let controller = workspace(ids, head: head, scaling: false)
+        controller.depthDistance = 0
+        for (id, angle) in zip(ids, [-46.0, -20.0, 20.0] as [Float]) {
+            place(controller, id, CGSize(width: 680, height: 420), azimuth: angle, distance: 1.55, head: head)
+        }
+        settle(controller, head: head)
+        let marker = try XCTUnwrap(controller.headDirectedGap(retaining: nil))
+        XCTAssertEqual(marker.pair, WindowPair("b", "c"))
+        XCTAssertEqual(marker.radius, 1.55, accuracy: 0.001)
+        let clearance = 2 * ChatWindowControlLayout.controlGap + ChatWindowControlLayout.strokeWidth
+        XCTAssertEqual((marker.border.start - marker.gap.start) * marker.radius, clearance, accuracy: 0.001)
+        XCTAssertEqual((marker.gap.end - marker.border.end) * marker.radius, clearance, accuracy: 0.001)
+
+        // Put the drawn neighbour beyond the marker on the ray, with independent Depth travel.
+        // No saved position or size is changed by this injected presentation.
+        let position = eye(controller, head) + SIMD3(0, 0, -1.9)
+        controller.drawn["b"]?.position = position
+        controller.drawn["b"]?.angles = .zero
+        controller.drawn["b"]?.viewEffects = SIMD2(1, 0.15)
+        controller.temporaryPlaces["b"] = TemporaryPlace(peek: WindowPeek(way: .right, angle: .pi / 9), position: position)
+        let peeking = try XCTUnwrap(controller.gapMarkerPeeks().first)
+        let ray = controller.headRay
+        let peekDistance = try XCTUnwrap(peeking.hitDistance(from: ray.eye, along: ray.direction))
+        XCTAssertGreaterThan(peekDistance, try XCTUnwrap(marker.hitDistance(from: ray.eye, along: ray.direction)))
+        XCTAssertEqual(controller.gapClosers().first, marker)
+        XCTAssertNil(controller.headDirectedGap(retaining: marker.pair), "A visible peek wins even with Depth disabled")
+    }
+
     func testTileRowSqueezesOnlyToKeepMoreWindowsInFront() {
         func gap(_ count: Int, _ width: Float) -> Float {
             SpatialTurntableController.tileRowGap(between: Array(repeating: width / 2 * .pi / 180, count: count)) * 180 / .pi

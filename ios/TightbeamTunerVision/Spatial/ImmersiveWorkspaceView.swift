@@ -348,7 +348,7 @@ struct ImmersiveWorkspaceView: View {
         .gesture(spatialDragGesture)
         .simultaneousGesture(
             SpatialTapGesture().targetedToEntity(where: .has(GapCloserTarget.self)).onEnded { value in
-                if let target = value.entity.components[GapCloserTarget.self] {
+                if let target = value.entity.components[GapCloserTarget.self], target.pair == rig.gapClosers.visiblePair {
                     turntableController.closeGap(target.pair)
                 }
             }
@@ -522,7 +522,8 @@ struct ImmersiveWorkspaceView: View {
             rig.uiTestReport.step(
                 deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
                 bar: shownSpotlightHUDOffset, indicators: rig.indicatorEntities.mapValues(\.model),
-                settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], scalingHeadPreview: rig.scalingHeadPreview
+                settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey],
+                scalingHeadPreview: rig.scalingHeadPreview, visibleGap: rig.gapClosers.visiblePair
             ) {
                 rig.chatPanelStates[$0]?.size ?? .zero
             }
@@ -796,7 +797,9 @@ struct ImmersiveWorkspaceView: View {
 
     private func applySceneTransforms() {
         rig.windowEntities.apply(turntableController)
-        rig.gapClosers.apply(turntableController.gapClosers())
+        let gap = turntableController.headDirectedGap(retaining: rig.gapClosers.visiblePair)
+        rig.gapClosers.apply(gap.map { [$0] } ?? [], eye: turntableController.headRay.eye,
+                             peeks: gap == nil ? [] : turntableController.gapMarkerPeeks())
         let offset = shownSpotlightHUDOffset
         rig.spotlightContainer.position = offset
         rig.spotlightContainer.orientation = HeadSpace.levelOrientationFacingHead(
