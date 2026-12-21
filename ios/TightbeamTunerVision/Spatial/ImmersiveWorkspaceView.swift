@@ -169,6 +169,7 @@ private final class ImmersiveSceneRig {
     var palmHideRemaining: Float?
     /// The turntable root and a container for each chat and browser window on it.
     let windowEntities = TurntableWindowEntities()
+    let gapClosers = GapCloserEntities()
     var turntableRoot: Entity { windowEntities.root }
     /// Chat and browser windows, by agent ID or browser window key.
     var chatPanelEntities: [String: Entity] { windowEntities.containers }
@@ -243,6 +244,7 @@ private final class ImmersiveSceneRig {
         // Its view holds the workspace, and so this rig, which would keep both alive.
         palmList = Entity()
         windowEntities.removeAll()
+        gapClosers.apply([])
         windowsWithCarryLook = []
         chatPanelStates = [:]
         indicatorEntities = [:]
@@ -343,6 +345,20 @@ struct ImmersiveWorkspaceView: View {
         }
         .upperLimbVisibility(hidesHands ? .hidden : .automatic)
         .gesture(spatialDragGesture)
+        .simultaneousGesture(
+            SpatialTapGesture().targetedToEntity(where: .has(GapCloserTarget.self)).onEnded { value in
+                if let target = value.entity.components[GapCloserTarget.self] {
+                    turntableController.closeGap(target.pair)
+                }
+            }
+        )
+        .pressedInUITests(as: "Close and re-tap first marked gap") {
+            if let marker = turntableController.gapClosers().first {
+                turntableController.closeGap(marker.pair)
+                // The original marker is still drawn until the next frame.
+                turntableController.closeGap(marker.pair)
+            }
+        }
         .onChange(of: isSpatialDragging) { _, dragging in
             if !dragging { finishSpatialDrag(committingSpace: false) }
         }
@@ -479,6 +495,7 @@ struct ImmersiveWorkspaceView: View {
         rig.spotlightContainer.addChild(spotlightHandle)
         rig.hudHead.addChild(rig.spotlightContainer)
 
+        rig.turntableRoot.addChild(rig.gapClosers.root)
         applySceneTransforms()
 
         rig.chatLayout = ImmersiveChatLayoutStore.load(ImmersiveChatLayoutStore.chatKey)
@@ -763,6 +780,7 @@ struct ImmersiveWorkspaceView: View {
 
     private func applySceneTransforms() {
         rig.windowEntities.apply(turntableController)
+        rig.gapClosers.apply(turntableController.gapClosers())
         let offset = shownSpotlightHUDOffset
         rig.spotlightContainer.position = offset
         rig.spotlightContainer.orientation = HeadSpace.levelOrientationFacingHead(
@@ -935,6 +953,7 @@ struct ImmersiveWorkspaceView: View {
             head: leveledHead,
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
             safeArea: ViewSafeArea(),
+            appearanceHalfAngles: IndicatorAppearanceAxis.halfAngles(),
             windows: windows,
             agentList: agentBar,
             flags: flags,

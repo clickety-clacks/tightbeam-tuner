@@ -110,7 +110,7 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         case .sidewaysZone, .upDownZone: 0...40
         case .sidewaysRamp, .upDownRamp: 1...30
         case .sidewaysEndpoint, .upDownEndpoint: 20...100
-        case .depthDistance: 0...0.4
+        case .depthDistance: 0...1
         }
     }
 

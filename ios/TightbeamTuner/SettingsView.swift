@@ -66,6 +66,7 @@ struct SettingsView: View {
             VisionTurntableSettingsSection()
             VisionRowSettingsSection()
         case .safeArea:
+            IndicatorAppearanceSettingsSection()
             SafeAreaSettingsSection()
         case .following:
             VisionFollowSettingsSection()
@@ -265,11 +266,15 @@ private enum VisionSettingsExport {
                     return "\(setting.title): \(setting.value(in: defaults)) \(unit)"
                 }
             case .safeArea:
-                lines = ViewSafeArea.Edge.allCases.map { edge in
+                lines = IndicatorAppearanceAxis.allCases.map { axis in
+                    "\(axis.title): \(axis.angle(in: defaults))°"
+                } + ViewSafeArea.Edge.allCases.map { edge in
                     "\(edge.title): \(value(edge.defaultsKey, fallback: edge.defaultAngle))°"
                 }
             case .following:
-                lines = ImmersiveFollowSpring.allCases.filter { $0 != .turntable }.map(follow)
+                let idleDelay = value(AgentBarIdleDelay.key, fallback: AgentBarIdleDelay.defaultValue)
+                lines = ["Agent bar idle delay: \(idleDelay) s"]
+                    + ImmersiveFollowSpring.allCases.filter { $0 != .turntable }.map(follow)
             case .windowScaling:
                 func scalingValue(_ setting: ImmersiveEdgeSetting, multiplier: Float = 1) -> String {
                     (setting.value(in: defaults) * multiplier).formatted(

@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import simd
 
 /// The attachment reads the grab fade without rebuilding the search field or its focus state.
 @MainActor
@@ -35,6 +37,14 @@ struct ImmersiveSpotlightHUD: View {
     @State private var query = ""
     @State private var isLinkDropTargeted = false
     @State private var isMenuShown = false
+    @AppStorage(AgentBarIdleDelay.key) private var idleDelay = AgentBarIdleDelay.defaultValue
+    @Namespace private var searchHover
+    @State private var searchHeading: SIMD3<Float>?
+    @State private var lastSearchEdit = ContinuousClock.now
+    #if DEBUG
+    @State private var searchHoverOverride: HoverEffectPhaseOverride?
+    @State private var testHead: SIMD3<Float>?
+    #endif
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
 
@@ -165,6 +175,20 @@ struct ImmersiveSpotlightHUD: View {
         }
         .task {
             model.startIfNeeded()
+        }
+        .onChange(of: searchFocused) { _, focused in
+            searchHeading = focused ? headForward : nil
+        }
+        .onChange(of: query) {
+            lastSearchEdit = .now
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
+            if searchFocused, note.object is ComposerPasteInput.Input {
+                searchFocused = false
+            }
+        }
+        .task(id: canReleaseSearchFocus) {
+            if canReleaseSearchFocus { await releaseSearchFocusWhenAway() }
         }
         .onChange(of: matches.map(\.id)) { old, new in
             announceMotion(from: old, to: new)
@@ -297,8 +321,62 @@ struct ImmersiveSpotlightHUD: View {
         ] + model.playground.menuItems)
     }
 
+    private var canReleaseSearchFocus: Bool {
+        scenePhase == .active && searchFocused && query.isEmpty
+    }
+
+    private var headForward: SIMD3<Float>? {
+        #if DEBUG
+        if let testHead { return testHead == .zero ? nil : testHead }
+        #endif
+        guard trackingCoordinator.isHeadTracked else { return nil }
+        let back = trackingCoordinator.headTransform.columns.2
+        return -SIMD3(back.x, back.y, back.z)
+    }
+
+    private func releaseSearchFocusWhenAway() async {
+        // The HUD follows the head, so compare with the heading when search took focus.
+        // This is a head-direction approximation for cleanup. The system handles visual hover.
+        let lookBackThreshold = cos(Float.pi / 9)
+        var awaySince: ContinuousClock.Instant?
+        while !Task.isCancelled && canReleaseSearchFocus {
+            if let forward = headForward {
+                if searchHeading == nil { searchHeading = forward }
+                if let searchHeading, simd_dot(searchHeading, forward) < lookBackThreshold {
+                    let now = ContinuousClock.now
+                    let start = max(awaySince ?? now, lastSearchEdit)
+                    awaySince = start
+                    if now - start >= .seconds(12) {
+                        searchFocused = false
+                        return
+                    }
+                } else {
+                    awaySince = nil
+                }
+            } else {
+                awaySince = nil
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(200))
+            } catch {
+                return
+            }
+        }
+    }
+
     private var searchField: some View {
-        HStack(spacing: Self.spacing) {
+        #if DEBUG
+        let phase = searchHoverOverride
+        #else
+        let phase: HoverEffectPhaseOverride? = nil
+        #endif
+        let hover = AgentBarHover(
+            group: phase == nil ? HoverEffectGroup(searchHover) : nil,
+            phase: phase,
+            keepExpanded: searchFocused || !query.isEmpty || !matches.isEmpty,
+            delay: idleDelay
+        )
+        return HStack(spacing: Self.spacing) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: Self.iconSize, weight: .medium))
                 .accessibilityHidden(true)
@@ -317,23 +395,38 @@ struct ImmersiveSpotlightHUD: View {
             .pressedInUITests(as: "Submit HUD query", submitQuery)
 
             if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
+                Button(action: clearSearch) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: Self.iconSize))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
+                .pressedInUITests(as: "Clear search", clearSearch)
             }
         }
         .padding(.horizontal, Self.horizontalPadding)
         .frame(height: Self.fieldHeight)
+        .compositingGroup()
+        .hoverEffect(hover.effect { $0.opacity($1 ? 1 : 0) }, in: hover.group)
         .background {
-            Capsule(style: .continuous)
-                .strokeBorder(.white, lineWidth: Self.strokeWidth)
+            AgentBarOutline(hover: hover, stroke: Self.strokeWidth)
+                .allowsHitTesting(false)
         }
-        .contentShape(.hoverEffect, Capsule(style: .continuous))
+        .contentShape(.hoverEffect, Capsule(style: .circular))
+        #if DEBUG
+        .pressedInUITests(as: "Show agent bar hover") { searchHoverOverride = .active }
+        .pressedInUITests(as: "End agent bar hover") { searchHoverOverride = .inactive }
+        .pressedInUITests(as: "Head toward agent bar") { testHead = SIMD3(0, 0, -1) }
+        .pressedInUITests(as: "Head away from agent bar") { testHead = SIMD3(1, 0, 0) }
+        .pressedInUITests(as: "Head tracking unavailable for agent bar") { testHead = .zero }
+        .pressedInUITests(as: "Pulse agent bar hover") {
+            searchHoverOverride = .activeTemporarily(trigger: UUID())
+        }
+        #endif
+    }
+
+    private func clearSearch() {
+        query = ""
     }
 
     /// Only the native destination accepts a drop. Starting or ending a drag in the
@@ -383,6 +476,60 @@ struct ImmersiveSpotlightHUD: View {
                 onRotateTurntableStep(Self.rotateStepRadians)
             }
         }
+    }
+}
+
+/// The same system phase and timing drive the outline and the field contents.
+private struct AgentBarHover {
+    let group: HoverEffectGroup?
+    let phase: HoverEffectPhaseOverride?
+    let keepExpanded: Bool
+    let delay: Double
+
+    func effect<Effect: HoverEffectContent>(
+        _ transform: @escaping (EmptyHoverEffectContent, Bool) -> Effect
+    ) -> some CustomHoverEffect {
+        ContentHoverEffect.hoverEffect { effect, isActive, _ in
+            let expanded = isActive || keepExpanded
+            return effect.animation(.easeInOut(duration: 0.25).delay(expanded ? 0 : delay)) {
+                transform($0, expanded)
+            }
+        }
+        .hoverEffectPhaseOverride(phase)
+    }
+}
+
+/// A capsule's semicircles slide together as its straight edges shorten at the same rate.
+private struct AgentBarOutline: View {
+    let hover: AgentBarHover
+    let stroke: CGFloat
+
+    var body: some View {
+        GeometryReader { proxy in
+            let diameter = proxy.size.height
+            let straight = proxy.size.width - diameter
+            ZStack {
+                VStack(spacing: diameter - 2 * stroke) {
+                    Rectangle().frame(height: stroke)
+                    Rectangle().frame(height: stroke)
+                }
+                .frame(width: straight)
+                .hoverEffect(hover.effect { $0.scaleEffect(x: $1 ? 1 : 0) }, in: hover.group)
+                cap(.leading, diameter: diameter, travel: -straight / 2)
+                cap(.trailing, diameter: diameter, travel: straight / 2)
+            }
+            .frame(width: proxy.size.width, height: diameter)
+        }
+        .foregroundStyle(.white)
+        .accessibilityHidden(true)
+    }
+
+    private func cap(_ side: UnitPoint, diameter: CGFloat, travel: CGFloat) -> some View {
+        Circle()
+            .strokeBorder(lineWidth: stroke)
+            .frame(width: diameter, height: diameter)
+            .clipShape(Rectangle().size(width: diameter / 2, height: diameter, anchor: side))
+            .hoverEffect(hover.effect { $0.offset(x: $1 ? travel : 0) }, in: hover.group)
     }
 }
 
