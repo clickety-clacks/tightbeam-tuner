@@ -421,7 +421,8 @@ final class VisionLayoutUITests: XCTestCase {
         let scaled = try sample("scaled") { !$0.isMoving && abs($0.forward[1] - moved.forward[1]) > 0.12 }
         checkRadius(scaled)
 
-        // Look aside after opening Menu, then select the row it would otherwise tile to gaze.
+        // Focusing the agent bar exposes its otherwise collapsed Menu.
+        press("Open Agent Search")
         press("Menu")
         buttons.look(58)
         let glance = try sample("brief glance") { distance($0.eye[3], front - angle(58)) < angle(3) }
