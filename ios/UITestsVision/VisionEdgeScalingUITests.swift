@@ -581,8 +581,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
     func testDepthRetainsOutsidePanelDuringBarDragAndClearsPastPadding() throws {
         let bar = Self.ownSize.y / 2 / 1360 + 0.012
         launch([[24, 0]], height: try eyeHeight(), depthDistance: 0.25,
-               environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString,
-                             "TUNER_UITEST_HEAD_LOOK": "24"])
+               environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
         let id = key(0)
         wait("the window beside the head ray to appear", for: 20) {
             self.space.report?.windows.contains { $0.key == id } == true && self.depthTravel(id) != nil
@@ -593,8 +592,13 @@ final class VisionEdgeScalingUITests: XCTestCase {
                 && self.space.report?.windows.first?.isDragged == true
         }
         XCTAssertEqual(try XCTUnwrap(depthTravel(id)), 0, accuracy: 0.005)
-        space.look([-24])
-        wait("the head ray to enter the held panel and acquire Depth", for: 15) {
+        let picked = try XCTUnwrap(space.seen.last)
+        let window = try XCTUnwrap(picked.windows[id])
+        let fromEye = window.drawnAt - picked.eye
+        let distance = simd_length(fromEye)
+        let sideways = Float(-fromEye.x)
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [sideways, 0, 0]))
+        wait("the held panel to move onto the fixed head ray and acquire Depth", for: 15) {
             self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } ?? false
         }
         // The head stays level. Measure where its ray passes the lower edge of the drawn panel.
@@ -609,16 +613,20 @@ final class VisionEdgeScalingUITests: XCTestCase {
             let point = try XCTUnwrap(space.report?.windows.first?.anchor)
             return SIMD3(point[0], point[1], point[2])
         }
-        let picked = try XCTUnwrap(space.seen.last)
-        let rise = Float(0.009 - (try XCTUnwrap(gapBelowPanel(in: picked))))
-        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [0, rise, 0]))
+        // Raise the physical grip to eye height. Live Depth draws the grip on that same ray.
+        let barBelowEye = -fromEye.y + window.scale * (bar * hypot(fromEye.x, fromEye.z) + 0.008 * fromEye.y) / distance
+        let rise = Float(barBelowEye)
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [sideways, rise, 0]))
         wait("the head ray to pass below the drawn panel while Depth stays active", for: 10) {
             guard let scene = self.space.seen.last, let gap = gapBelowPanel(in: scene) else { return false }
             return gap > 0.002 && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
         }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         let gap = try XCTUnwrap(space.seen.last.flatMap(gapBelowPanel(in:)))
         let pulled = try XCTUnwrap(depthTravel(id))
-        let aboveHead: [Float] = [0, rise + 0.12, 0]
+        XCTAssertGreaterThan(gap, 0.002)
+        XCTAssertEqual(pulled, 0.25, accuracy: 0.005)
+        let aboveHead: [Float] = [sideways, rise + 0.12, 0]
         space.pinch(.init(window: id, at: [0, -Float(bar)], moved: aboveHead))
         wait("Depth to unwind past the padding while still held", for: 10) {
             self.space.report?.windows.first?.isDragged == true
