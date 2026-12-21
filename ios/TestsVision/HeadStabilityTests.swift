@@ -82,6 +82,20 @@ final class HeadStabilityTests: XCTestCase {
         XCTAssertNil(filter.transform(from: initial))
     }
 
+    func testATurnJustBeyondTheZoneStillFinishesAndEstablishesItsNewRest() throws {
+        var filter = HeadStability()
+        func step(_ raw: simd_float4x4) throws -> SIMD3<Float> {
+            filter.step(raw: raw, isTracked: true, deadZone: 3 * radians, ramp: 12 * radians, deltaTime: 1 / 90)
+            return ray(try XCTUnwrap(filter.transform(from: raw)))
+        }
+        _ = try step(head(yaw: 0))
+        let rest = head(yaw: 3.1)
+        for _ in 0..<135 { _ = try step(rest) }
+        let direction = try step(rest)
+        XCTAssertLessThan(simd_distance(direction, ray(rest)), 1e-5)
+        XCTAssertEqual(try step(head(yaw: 5)), direction)
+    }
+
     func testEffectRayAndScalingUseTheSameDirectionWhilePWIPlacementStaysRaw() throws {
         let controller = SpatialTurntableController()
         let rest = head(yaw: 0)
