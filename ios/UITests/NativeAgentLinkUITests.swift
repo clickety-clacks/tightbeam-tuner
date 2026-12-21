@@ -45,6 +45,9 @@ final class NativeAgentLinkUITests: XCTestCase {
         }
         let document = URL(fileURLWithPath: path)
         app.open(document)
+        // A document can start a new app instance. Its bytes wait for a visible chat.
+        XCUIDevice.shared.system.open(UITestAgentLinks.link)
+        XCTAssertTrue(app.staticTexts[UITestAgentLinks.reply].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Remove " + document.lastPathComponent].waitForExistence(timeout: 20))
     }
 }

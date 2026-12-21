@@ -13,6 +13,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var number = 0
             var press: String?
             var type: String?
+            var paste: String?
             var fists: Fists?
             var resize: Resize?
             var drag: Drag?
@@ -60,9 +61,9 @@ class ImmersiveControlsTestCase: XCTestCase {
 
         var report: Report? { lock.withLock { latest } }
 
-        func next(press: String? = nil, type: String? = nil, fists: Fists? = nil, resize: Resize? = nil, drag: Drag? = nil) -> Int {
+        func next(press: String? = nil, type: String? = nil, paste: String? = nil, fists: Fists? = nil, resize: Resize? = nil, drag: Drag? = nil) -> Int {
             lock.withLock {
-                step = Step(number: step.number + 1, press: press, type: type, fists: fists, resize: resize, drag: drag)
+                step = Step(number: step.number + 1, press: press, type: type, paste: paste, fists: fists, resize: resize, drag: drag)
                 return step.number
             }
         }
