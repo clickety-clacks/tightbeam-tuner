@@ -21,6 +21,7 @@ export async function load(source) {
   }
   const declaration = { reset: reset === true, draggable: draggable === true, subscribe: [...new Set(subscribe)] }
   let tunerFrame = null
+  const windowActivity = Object.create(null)
   const getTunerFrame = () => tunerFrame
   let error = null
   const root = Fiber.createRoot({ width: 1, height: 1, style: {}, addEventListener() {}, removeEventListener() {} })
@@ -28,14 +29,27 @@ export async function load(source) {
   class Catch extends React.Component { state = {}; static getDerivedStateFromError(e) { return { e } } componentDidCatch(e) { error = e } render() { return this.state.e ? null : this.props.children } }
   let store
   Fiber.flushSync(() => { store = root.render(React.createElement(Catch, null, React.createElement(Scene, { getTunerFrame }))) })
-  const s = { get error() { return error }, get scene() { return store.getState().scene }, get hasFrames() { return store.getState().internal.subscribers.length > 0 }, declaration, flush(f) { Fiber.flushSync(f) }, frame(t, input) {
-    if (input !== undefined) tunerFrame = freeze(JSON.parse(input))
+  const s = { get error() { return error }, get scene() { return store.getState().scene }, get hasFrames() { return store.getState().internal.subscribers.length > 0 }, declaration, flush(f) { Fiber.flushSync(f) }, frame(t, input, activityDelta) {
+    if (input !== undefined) {
+      if (activityDelta !== undefined) {
+        for (const [id, activity] of Object.entries(JSON.parse(activityDelta))) {
+          if (activity === null) delete windowActivity[id]
+          else windowActivity[id] = freeze(activity)
+        }
+      }
+      const sample = JSON.parse(input)
+      for (const window of sample.sources.windows ?? []) {
+        const activity = windowActivity[window.id]
+        if (activity !== undefined) window.activity = activity
+      }
+      tunerFrame = freeze(sample)
+    }
     Fiber.advance(t)
   } }
   return s
 }
 function freeze(value) {
-  if (value !== null && typeof value === 'object') {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) freeze(child)
     Object.freeze(value)
   }

@@ -749,7 +749,8 @@ struct ImmersiveWorkspaceView: View {
         updateComposerPopoverOutsideSurface()
         updatePeripheralIndicators(deltaTime: deltaTime)
         updateIndicatorPinches()
-        model.playground.step(head: trackingCoordinator.headTransform, sample: sampleSceneSource)
+        model.playground.step(head: trackingCoordinator.headTransform, sample: sampleSceneSource,
+                              windowActivity: model.sceneWindowActivitySnapshot)
 
         let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }

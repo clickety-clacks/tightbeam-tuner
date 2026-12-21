@@ -158,7 +158,7 @@ export default function Scene({ getTunerFrame }) {
 
 | Source | Value |
 | --- | --- |
-| `windows` | Open immersive chat, browser and settings panels as `{ id, centerM, rotation, sizeM: [width, height] }`. Size is the rendered panel outline, including scale and its shape during carry. |
+| `windows` | Open immersive chat, browser and settings panels as `{ id, centerM, rotation, sizeM: [width, height] }`. Size is the rendered panel outline, including scale and its shape during carry. Chat and browser panels can also have `activity`. |
 | `rows` | Reckoned resting rows as `{ windowIDs, heightM }`, lowest first. Window IDs follow azimuth order starting at the rear seam, with IDs breaking ties. A held window can be drawn while it belongs to no row. |
 | `turntable` | `{ originM, moving }`. Motion includes a grab, coast, row turn, page or focus swing. Rotation is reflected in the individual window poses. |
 | `indicators` | Displayed peripheral indicators as `{ windowID, positionM }`. The window and indicator can both appear under the same key. |
@@ -170,6 +170,17 @@ export default function Scene({ getTunerFrame }) {
 Source positions and dimensions are room meters, with +Y up and forward along −Z at identity. Rotations are quaternions in `[x, y, z, w]` order. Rotate `[0, 0, -1]` by the head quaternion for head-forward. `sceneFromRoom` is the inverse transform of the native drawing root, in Three.js column-major order. It accounts for scene placement, rotation and scale. To draw a room-aligned outline, put the room pose and dimensions under a Three group with this matrix and `matrixAutoUpdate={false}`. If you nest that group under an authored transform, compensate for that parent as well.
 
 Tuner samples the sources requested by shown scenes once per native workspace tick, nominally 90 Hz on Vision Pro. It copies only each scene's selected sources into its script. Each scene runs one refresh at a time and uses the newest sample available when ready, so a busy scene may skip intermediate updates. Cost depends on the requested sources, number of scenes, and the work they do per refresh. Updating Three objects through refs avoids a React render per sample.
+
+
+### Window activity
+
+Read `window.activity` from the existing `windows` source. Pose fields are the same for scenes that ignore activity. Settings panels omit it. The existing workspace samples carry activity alongside pose, with no separate subscription.
+
+A chat window has `{ kind: 'chat', mode, unread, submissionSequence?, promptSequence?, replySequence? }`. `mode` is `sending` while a native prompt is in flight, `awaitingReply` while an accepted prompt is awaiting an assistant message, or `unread` for a chat with a reply to read. Chat can also report `idle`, `connecting`, `reconnecting`, `disconnected`, `error`, or `unknown` before a page is attached. The transport or send state takes precedence. `unread` can remain true while another prompt is in flight. The bridge cannot distinguish active assistant execution, token streaming, or a reply that explicitly needs user input.
+
+`submissionSequence` counts native Send attempts, including retries, within the current app connection. `promptSequence` and `replySequence` are the highest user and assistant message sequences known from the existing feed, including background chat. They can skip numbers and can be absent before Tuner observes an event. A native submission and its later prompt sequence can describe the same prompt. Compare the sequence fields with the previous sample for the same window ID. An increase stays visible even if the corresponding mode occurred between samples. Treat the first sample after a scene starts or a connection changes as a baseline. These fields carry no message content.
+
+A browser window has `{ kind: 'browser', mode, progress? }`. The main WebKit navigation reports `idle`, `loading`, `loaded`, or `failed`. While loading, `progress` is WebKit’s existing estimated progress from 0 to 1. A cancelled navigation returns to the last settled mode. A web server’s error page can still count as `loaded` if WebKit successfully loads that document.
 
 These subscriptions read internal Tuner state. Scene JavaScript has no `fetch`, `WebSocket` or `XMLHttpRequest`.
 

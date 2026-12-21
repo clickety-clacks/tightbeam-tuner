@@ -249,6 +249,13 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var title: String?
     private(set) var canGoBack = false
     private(set) var canGoForward = false
+    enum NavigationPhase: String {
+        case idle, loading, loaded, failed
+    }
+
+    private(set) var navigationPhase: NavigationPhase = .idle
+    @ObservationIgnored private var navigationInFlight: WKNavigation?
+    @ObservationIgnored private var lastNavigationPhase: NavigationPhase = .idle
     private(set) var isLoading = false
     /// How much of the page has loaded, from 0 to 1.
     private(set) var loadProgress = 0.0
@@ -388,7 +395,38 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        navigationInFlight = navigation
+        navigationPhase = .loading
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        navigationFailed(navigation, error: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        navigationFailed(navigation, error: error)
+    }
+
+    private func navigationFailed(_ navigation: WKNavigation?, error: Error) {
+        guard navigation === navigationInFlight else { return }
+        let failure = error as NSError
+        if failure.domain == NSURLErrorDomain, failure.code == NSURLErrorCancelled {
+            navigationPhase = lastNavigationPhase
+            navigationInFlight = nil
+        } else {
+            finishNavigation(.failed)
+        }
+    }
+
+    private func finishNavigation(_ phase: NavigationPhase) {
+        navigationInFlight = nil
+        lastNavigationPhase = phase
+        navigationPhase = phase
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if navigation === navigationInFlight { finishNavigation(.loaded) }
         if let url = webView.url { history?.record(url, title: title) }
         if opener == nil { findSiteIcon() }
     }
@@ -413,6 +451,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finishNavigation(.failed)
         reload()
     }
 }
