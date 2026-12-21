@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 147,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "arrow.down.forward.and.arrow.up.backward",
+      "title": "Depth follows the visible window",
+      "detail": "In Immersive, Depth pulls the visible window your head points at, even if it has shifted to peek past another window. The window stays forward around its title, drag bar, and resize handles, and stays centered when you bring it into focus.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Set Depth above zero, then turn your head toward the visible part of a peeking window. Move your head toward its title or grab bar and check that it stays forward. Point clearly away and check that it returns. Try focusing it from a peripheral indicator to check centering.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

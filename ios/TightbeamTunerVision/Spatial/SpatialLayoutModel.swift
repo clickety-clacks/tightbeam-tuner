@@ -271,16 +271,13 @@ extension SpatialTurntableController {
         edgeScaling.scale(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform), head: latestHeadTransform)
     }
 
-    /// Advance the effects from the real position, before row spacing or peek can move it.
-    func stepViewEffects(deltaTime: Float) {
+    /// Advance size from the real anchors and Depth from the rendered hit before updating placement.
+    @discardableResult
+    func stepViewEffects(deltaTime: Float) -> String? {
         let eye = localEyePoint(from: latestHeadTransform), forward = -latestHeadTransform.columns.2
         let direction = SIMD3(forward.x, forward.y, forward.z)
-        // The first real panel along the ray owns the target. Its own size and pose make the hit
-        // independent of scaling, the spring's travel, and the space made by peeking or spreading.
-        let targetID = depthDistance > 0 ? windows.compactMap { window -> (String, Float)? in
-            guard window.activity.carry == nil else { return nil }
-            return Self.quad(of: window).hitDistance(from: eye, along: direction).map { (window.agentID, $0) }
-        }.min { $0.1 < $1.1 }?.0 : nil
+        let targetID = depthTarget(from: eye, along: direction)
+        depthTargetID = targetID
         for window in windows {
             var state = drawn[window.agentID] ?? DrawnWindow(window)
             let scale = edgeScaling.scale(ofWindowAt: window.localPosition, from: eye, head: latestHeadTransform)
@@ -294,6 +291,37 @@ extension SpatialTurntableController {
             state.viewEffects = value
             drawn[window.agentID] = state
         }
+        return targetID
+    }
+
+    /// A precise visible hit wins. Only the current window gets the larger retention bounds.
+    private func depthTarget(from eye: SIMD3<Float>, along ray: SIMD3<Float>) -> String? {
+        guard depthDistance > 0 else { return nil }
+        var closest: (id: String, distance: Float)?
+        var retainsFocus = false
+        for window in windows where window.activity.carry == nil {
+            let scale = drawnScale(window.agentID)
+            let panel = Self.footprint(of: drawnWindow(window), scale: scale).panel
+            if let distance = panel.hitDistance(from: eye, along: ray) {
+                if distance < (closest?.distance ?? .infinity) { closest = (window.agentID, distance) }
+            } else if window.agentID == depthTargetID {
+                retainsFocus = depthRetention(of: panel, scale: scale).hitDistance(from: eye, along: ray) != nil
+            }
+        }
+        return closest?.id ?? (retainsFocus ? depthTargetID : nil)
+    }
+
+    /// Pad the visible chrome by one control gap on its plane, scaling with the panel.
+    private func depthRetention(of panel: WindowQuad, scale: Float) -> WindowQuad {
+        let padding = ChatWindowControlLayout.controlGap
+        let corner = (2 * padding + ChatWindowControlLayout.strokeWidth / 2) * scale
+        let title = (ChatWindowControlLayout.titleTop + padding) * scale
+        return WindowQuad(
+            center: panel.center + panel.up * ((title - corner) / 2)
+                + panel.normal * (ChatWindowControlLayout.frontOffset * scale),
+            right: panel.right, up: panel.up,
+            halfWidth: panel.halfWidth + corner, halfHeight: panel.halfHeight + (title + corner) / 2
+        )
     }
 
     func drawnOrientation(_ window: SpatialChatWindow) -> simd_quatf {
@@ -752,9 +780,9 @@ extension SpatialTurntableController {
         return places
     }
 
-    /// Where a window stands now, around the center the turntable will swing to.
+    /// Where a window stands at the drawn spacing, before any occlusion peek, around the swing's center.
     func standingAzimuth(of target: SpatialChatWindow) -> Float {
-        let position = spread(standingRows())[target.agentID]?.localPosition ?? target.localPosition
+        let position = spread(standingRows(), includeDepth: true)[target.agentID]?.localPosition ?? target.localPosition
         return Self.horizontalAzimuth(of: position - levelMiddle)
     }
 
@@ -839,8 +867,8 @@ extension SpatialTurntableController {
             for (other, overlap) in others where saved[other] != nil { overlaps[WindowPair(window.agentID, other)] = overlap }
         }
         settlePutDown()
-        stepViewEffects(deltaTime: 0)
-        updateTemporaryPlaces()
+        let depthTarget = stepViewEffects(deltaTime: 0)
+        updateTemporaryPlaces(depthTarget: depthTarget)
         let eye = localEyePoint(from: latestHeadTransform)
         for var window in windows {
             guard let target = temporaryPlaces[window.agentID] else { continue }
@@ -881,7 +909,7 @@ extension SpatialTurntableController {
     ///   things are still about where they were then, it only goes to a place that would have been
     ///   right there too, home included. Once no such scene is left, home is as good as before.
     /// - Two windows change places in the order only once one is clearly the nearer.
-    func updateTemporaryPlaces() {
+    func updateTemporaryPlaces(depthTarget: String?) {
         let eye = localEyePoint(from: latestHeadTransform)
         let restingWindows = windows.filter { $0.activity == .resting }
         var rows = standingRows(restingWindows)
@@ -948,8 +976,21 @@ extension SpatialTurntableController {
             } else {
                 isHome = canMove(to: home, in: now)
             }
+            var peek = isHome ? nil : smallestPeek(in: now)
+            if agentID == depthTarget, let lastPeek, lastHolds, now.preservesRowClearance(at: lastPeek) {
+                // Pulling a peeking panel past its neighbour can make its usual position clear.
+                // Keep the valid peek if returning would take it out from under the head ray
+                // and undo the pull that made room in the first place.
+                let forward = -latestHeadTransform.columns.2
+                let ray = SIMD3(forward.x, forward.y, forward.z)
+                func hits(_ peek: WindowPeek) -> Bool {
+                    let panel = now.footprint(at: peek).panel
+                    return depthRetention(of: panel, scale: now.scale).hitDistance(from: eye, along: ray) != nil
+                }
+                if hits(lastPeek), !hits(peek ?? home) { peek = lastPeek }
+            }
             var place = TemporaryPlace(position: window.localPosition)
-            if !isHome, let peek = smallestPeek(in: now) {
+            if let peek {
                 peekMemory[agentID] = peek
                 place.peek = peek
                 place.position = Self.aside(window, peek.way, by: peek.angle, around: eye).localPosition
