@@ -1389,6 +1389,44 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(rows(tall + [("t", 2.4, 1500)]), ["ab", "xy", "t"])
     }
 
+    func testShortRowsStaySeparateWithTallWindowsElsewhereAndFocusPicksTheUpperRow() throws {
+        let head = head(SIMD3(0, 1.35, 0))
+        let turn = Float.pi / 180
+        func scene(count: Int, upperHeight: Float) -> SpatialTurntableController {
+            let controller = SpatialTurntableController()
+            let ids = (0..<count).map(String.init)
+            controller.arrangeAroundHead(agentIDs: ids, headTransform: head)
+            for (index, id) in ids.enumerated() {
+                controller.setSize(CGSize(width: 680, height: index < 2 ? 420 : 760), for: id)
+                controller.moveWindow(
+                    agentID: id, toLocalPosition: SpatialTurntableController.arcPosition(
+                        azimuth: index < 2 ? 15 * turn : Float(index) * 0.9, radius: 1.55,
+                        height: index == 0 ? 1.20 : index == 1 ? upperHeight : 2.30
+                    ), headTransform: head
+                )
+            }
+            controller.restoreOverlaps([:])
+            settle(controller, seconds: 3, head: head)
+            return controller
+        }
+
+        XCTAssertEqual(scene(count: 2, upperHeight: 1.56).rows().map(\.agentIDs), [Set(["0"]), Set(["1"])])
+        XCTAssertEqual(scene(count: 5, upperHeight: 1.48).rows().map(\.agentIDs), [Set(["0", "1"]), Set(["2", "3", "4"])])
+
+        let controller = scene(count: 5, upperHeight: 1.56)
+        XCTAssertEqual(controller.rows().map(\.agentIDs), [Set(["0"]), Set(["1"]), Set(["2", "3", "4"])])
+        let eye = controller.localEyePoint(from: head)
+        XCTAssertEqual(controller.currentRow(eye: eye)?.agentIDs, Set(["0"]))
+        XCTAssertEqual(try XCTUnwrap(controller.focusWindow(agentID: "1", headTransform: head)), 15 * turn, accuracy: 0.001)
+        settle(controller, seconds: 6, head: head)
+
+        XCTAssertEqual(controller.currentRow(eye: controller.localEyePoint(from: head))?.agentIDs, Set(["1"]))
+        let upper = try XCTUnwrap(controller.window(for: "1"))
+        XCTAssertEqual(upper.localPosition.y, 1.20, accuracy: 0.002)
+        XCTAssertEqual(controller.drawnWindow(upper).localPosition.y, 1.20, accuracy: 0.002)
+        XCTAssertEqual(controller.rows().map(\.agentIDs), [Set(["0"]), Set(["1"]), Set(["2", "3", "4"])])
+    }
+
     // MARK: - Tile Row
 
     /// Any windows anywhere, with the turntable turned, pushed out and raised and the user turned and
