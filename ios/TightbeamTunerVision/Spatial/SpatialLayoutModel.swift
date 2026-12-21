@@ -1159,6 +1159,110 @@ extension SpatialTurntableController {
         return rows.min { off($0) < off($1) }
     }
 
+    // MARK: - Gap Closers
+
+    struct GapMove: Equatable {
+        let agentID: String
+        let padding: Float
+    }
+
+    struct GapCloser: Equatable {
+        let pair: WindowPair
+        let gap: RowCircle.Gap
+        let center: SIMD3<Float>
+        let radius: Float
+        let halfHeight: Float
+        let typical: Float
+        /// Windows following the gap, through the near edge of the open sector.
+        /// An empty list leaves a marker visible without committing a full-row redistribution.
+        let moving: [GapMove]
+    }
+
+    func gapClosers() -> [GapCloser] {
+        let center = levelMiddle
+        return rows().flatMap { row -> [GapCloser] in
+            guard row.agentIDs.count >= 3 else { return [] }
+            let order = circle(windows.filter { row.agentIDs.contains($0.agentID) })
+            let footprints = order.windows.compactMap { window(for: $0.agentID) }.map(heldFootprint)
+            let radii = footprints.map { hypot($0.panel.center.x - center.x, $0.panel.center.z - center.z) }
+            let radius = radii.reduce(0, +) / Float(radii.count)
+            let height = footprints.reduce(0) { $0 + $1.panel.center.y } / Float(footprints.count)
+            let edges = zip(order.windows, footprints).map { item, footprint in
+                let middle = Self.horizontalAzimuth(of: item.offset)
+                let angles = footprint.quads.flatMap(\.corners).map {
+                    Self.shortestAngleDelta(from: middle, to: Self.horizontalAzimuth(of: $0 - center))
+                }
+                return (left: angles.min()!, right: angles.max()!)
+            }
+            let gaps = order.gaps(edges: edges)
+            guard let padding = RowCircle.gapPadding(gaps) else { return [] }
+            return gaps.indices.compactMap { index in
+                let gap = gaps[index]
+                guard index != padding.openSector, gap.width > padding.typical + RowCircle.gapMarkerMargin else { return nil }
+                let next = (index + 1) % gaps.count
+                let moving: [GapMove] = padding.openSector.map { open in
+                    let count = (open - index + gaps.count) % gaps.count
+                    return (0..<count).map { offset in
+                        GapMove(agentID: order.windows[(next + offset) % gaps.count].agentID,
+                                padding: offset == 0 ? padding.typical : gaps[(index + offset) % gaps.count].width)
+                    }
+                } ?? []
+                return GapCloser(
+                    pair: WindowPair(order.windows[index].agentID, order.windows[next].agentID),
+                    gap: gap, center: SIMD3(center.x, height, center.z), radius: radius,
+                    halfHeight: min(footprints[index].panel.halfHeight, footprints[next].panel.halfHeight),
+                    typical: padding.typical, moving: moving
+                )
+            }
+        }
+    }
+
+    @discardableResult
+    func closeGap(_ pair: WindowPair) -> Bool {
+        guard !isTurntableManipulated, let closer = gapClosers().first(where: { $0.pair == pair }),
+              !closer.moving.isEmpty else { return false }
+        let center = levelMiddle
+        let eye = localEyePoint(from: latestHeadTransform)
+        func edges(_ footprint: WindowFootprint) -> (left: Float, right: Float) {
+            let middle = Self.horizontalAzimuth(of: footprint.panel.center - center)
+            let turns = footprint.quads.flatMap(\.corners).map {
+                Self.shortestAngleDelta(from: middle, to: Self.horizontalAzimuth(of: $0 - center))
+            }
+            return (middle + turns.min()!, middle + turns.max()!)
+        }
+        func preview(_ window: SpatialChatWindow, at position: SIMD3<Float>) -> (left: Float, right: Float) {
+            let view = effects(at: position)
+            var shown = window
+            shown.localPosition = Self.pushed(position, by: view.y, about: eye)
+            Self.aim(&shown, at: eye)
+            return edges(Self.footprint(of: shown, scale: view.x))
+        }
+        var previousEdge = closer.gap.start
+        var positions: [String: SIMD3<Float>] = [:]
+        for move in closer.moving {
+            guard let window = window(for: move.agentID) else { continue }
+            let offset = window.localPosition - center
+            let radius = hypot(offset.x, offset.z)
+            var angle = Self.horizontalAzimuth(of: offset)
+            func position() -> SIMD3<Float> { center + Self.arcPosition(azimuth: angle, radius: radius, height: offset.y) }
+            let shown = edges(heldFootprint(window)), own = preview(window, at: window.localPosition)
+            // Keep any temporary offset out of the saved anchor. Use the displayed edge as the
+            // starting point, then follow how the existing size and depth effects change as it turns.
+            let left = Self.shortestAngleDelta(from: own.left, to: shown.left)
+            let right = Self.shortestAngleDelta(from: own.right, to: shown.right)
+            let target = previousEdge + move.padding
+            for _ in 0..<12 {
+                let error = Self.shortestAngleDelta(from: preview(window, at: position()).left + left, to: target)
+                angle += error
+                if abs(error) < 1e-4 { break }
+            }
+            positions[move.agentID] = position()
+            previousEdge = preview(window, at: position()).right + right
+        }
+        makePermanent(positions)
+        return true
+    }
+
     // MARK: - Tile Row
 
     /// The room between neighbors in the row, seen from the eye.
