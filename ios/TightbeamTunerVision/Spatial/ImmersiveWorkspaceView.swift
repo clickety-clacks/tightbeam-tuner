@@ -276,9 +276,6 @@ struct ImmersiveWorkspaceView: View {
     var body: some View {
         RealityView { content in
             setupScene(in: content)
-        } update: { _ in
-            syncChatPanelEntities()
-            applySceneTransforms()
         }
         .upperLimbVisibility(hidesHands ? .hidden : .automatic)
         .gesture(spatialDragGesture)
