@@ -1197,6 +1197,21 @@ extension SpatialTurntableController {
         Self.rows(of: candidates, around: layoutEye)
     }
 
+    /// Put the carried window's intended height and bearing at the mean home radius of its row.
+    func indicatorCarryTarget(for window: SpatialChatWindow, at point: SIMD3<Float>) -> SIMD3<Float> {
+        let resting = windows.filter { $0.activity == .resting && $0.agentID != window.agentID }
+        var candidate = window
+        candidate.localPosition = point
+        let row = rows(of: resting + [candidate]).first { $0.agentIDs.contains(window.agentID) }
+        let radii = resting.filter { row?.agentIDs.contains($0.agentID) == true }.map {
+            hypot($0.localPosition.x - layoutEye.x, $0.localPosition.z - layoutEye.z)
+        }
+        let radius = radii.isEmpty ? Self.defaultArcRadius : radii.reduce(0, +) / Float(radii.count)
+        let offset = point - layoutEye
+        let bearing = offset.x == 0 && offset.z == 0 ? 0 : atan2(offset.x, -offset.z)
+        return layoutEye + Self.arcPosition(azimuth: bearing, radius: radius, height: offset.y)
+    }
+
     /// The middle of the level rows rest at, around a user at `eye`. Pushing out and pulling in are
     /// about this point, so a row at the level stays at it.
     func levelPoint(around eye: SIMD3<Float>) -> SIMD3<Float> { eye + SIMD3(0, rowLevel, 0) }

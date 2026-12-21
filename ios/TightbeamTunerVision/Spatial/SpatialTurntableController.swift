@@ -618,7 +618,7 @@ final class SpatialTurntableController {
         }
     }
 
-    /// The pinch carrying a window opened: the window finishes where it was let go.
+    /// The pinch carrying a window opened: the window finishes at the row distance it was carried to.
     func releaseCarry(agentID: String, hand: SIMD3<Float>? = nil) {
         updateCarry(agentID) { carry in
             guard carry.phase == .carrying else { return }
@@ -660,7 +660,7 @@ final class SpatialTurntableController {
         return carryOutcomes
     }
 
-    /// Moves every carried window toward the hand (or back into its indicator), growing it out of
+    /// Moves every carried window toward the hand's target at row distance (or back into its indicator), growing it out of
     /// its flag as it goes, and puts down each one whose growth has settled.
     private func stepCarries(deltaTime: Float) {
         for index in windows.indices {
@@ -668,14 +668,18 @@ final class SpatialTurntableController {
             let agentID = windows[index].agentID
             carry.morph.target = carry.phase == .returning ? 0 : 1
             carry.morph.step(deltaTime: deltaTime)
-            let target = carry.hand - carry.grabOffset
-            let world = IndicatorWindowMorph.position(
+            let hand = Self.localPoint(carry.hand - carry.grabOffset, in: turntableWorldTransform)
+            let target = indicatorCarryTarget(for: windows[index], at: hand)
+            let indicator = indicators.worldPose(of: agentID).map {
+                Self.localPoint($0.position, in: turntableWorldTransform)
+            }
+            let position = IndicatorWindowMorph.position(
                 carry.morph.progress,
-                from: indicators.worldPose(of: agentID)?.position ?? target,
+                from: indicator ?? target,
                 to: target
             )
             windows[index].activity = .carried(carry)
-            moveWindow(agentID: agentID, toLocalPosition: Self.localPoint(world, in: turntableWorldTransform), headTransform: latestHeadTransform)
+            moveWindow(agentID: agentID, toLocalPosition: position, headTransform: latestHeadTransform)
 
             guard carry.morph.isSettled else { continue }
             switch carry.phase {
