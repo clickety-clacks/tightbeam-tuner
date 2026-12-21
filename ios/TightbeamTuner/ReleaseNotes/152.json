@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 152,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "rectangle.on.rectangle",
+      "title": "Tap outside chat popups to close them",
+      "detail": "In Vision Pro Immersive, tap outside the attachment menu or chat connection status popup to dismiss it.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open each chat popup. Tap empty space or another window to dismiss it, then reopen it and try an action inside. Check that scrolling and dragging work after dismissal.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
