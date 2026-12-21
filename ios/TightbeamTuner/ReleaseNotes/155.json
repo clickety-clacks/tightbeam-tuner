@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 155,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "rectangle.on.rectangle",
+      "title": "Converted windows open at their row distance",
+      "detail": "In Vision Pro Immersive, a window picked up from its peripheral indicator grows to the average distance of the other windows in its destination row. A row without peers uses the usual default distance.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Hold a peripheral indicator and release the resulting window in a row. Check that it starts at the same general distance as the other windows there.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
