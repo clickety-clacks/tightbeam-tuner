@@ -267,6 +267,7 @@ final class VisionLayoutUITests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(6))
         }
 
+        press("Open Agent Search")
         press("Menu")
         press("Crosshair Off")
         let window = try check("window")
@@ -298,6 +299,7 @@ final class VisionLayoutUITests: XCTestCase {
         // This is the existing gap action, with the cursor enabled.
         _ = try closeMarkedGap()
         buttons.look(0)
+        press("Open Agent Search")
         press("Menu")
         press("Crosshair On")
         XCTAssertTrue(waitFor(timeout: 15) { self.places.all.last?.crosshair.isEmpty == true })
