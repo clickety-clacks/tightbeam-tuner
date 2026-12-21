@@ -12,9 +12,15 @@ final class KeyboardHolder {
     private var closing: NSObjectProtocol?
 
     /// Takes the keyboard from any field in `scenes`.
-    static func letGo(in scenes: Set<UIScene> = UIApplication.shared.connectedScenes) {
+    static func letGo(
+        in scenes: Set<UIScene> = UIApplication.shared.connectedScenes, reason: KeyboardTrace.Cleanup
+    ) {
+        KeyboardTrace.shared.cleanup(reason, scenes: scenes)
         for case let scene as UIWindowScene in scenes {
-            scene.windows.forEach { $0.endEditing(true) }
+            for window in scene.windows {
+                let result = window.endEditing(true)
+                KeyboardTrace.shared.endedEditing(in: window, result: result)
+            }
         }
     }
 
@@ -23,7 +29,7 @@ final class KeyboardHolder {
     static func letGoInEndingScenes() {
         NotificationCenter.default.addObserver(forName: UIScene.didDisconnectNotification, object: nil, queue: .main) { note in
             guard let scene = note.object as? UIScene else { return }
-            MainActor.assumeIsolated { letGo(in: [scene]) }
+            MainActor.assumeIsolated { letGo(in: [scene], reason: .sceneDisconnected) }
         }
     }
 

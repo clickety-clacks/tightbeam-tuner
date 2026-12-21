@@ -174,6 +174,45 @@ close(at(live, 'live'), [4, 0, 0])
 await assert.rejects(() => load(telemetry.replace("['windows', 'head', 'hands', 'head']", "'head'")), /subscribe must be an array/)
 console.log('Live scene frame trial passed')
 
+const activityFixture = `
+  import { useRef } from 'react'
+  import { useFrame } from '@react-three/fiber'
+  import { DragControls } from '@react-three/drei'
+  export const subscribe = ['windows']
+  export default function Scene({ getTunerFrame }) {
+    const dot = useRef(null)
+    const previous = useRef(null)
+    useFrame(() => {
+      const windows = getTunerFrame()?.sources.windows
+      if (!windows) return
+      const { centerM, activity } = windows[0]
+      if (activity && !Object.isFrozen(activity)) throw new Error('mutable activity')
+      dot.current.position.set(centerM[0], activity?.replySequence ?? 0, activity === previous.current ? 1 : 0)
+      previous.current = activity
+    })
+    return <DragControls name="activity"><mesh ref={dot}>
+      <sphereGeometry args={[0.01]} /><meshBasicMaterial />
+    </mesh></DragControls>
+  }`
+const pose = x => JSON.stringify({ sources: { windows: [{ id: 'chat', centerM: [x, 0, 0] }] } })
+const delta = seq => JSON.stringify({ chat: { kind: 'chat', mode: 'idle', unread: false, replySequence: seq } })
+const activityLive = await load(activityFixture)
+activityLive.advance(1, pose(1), delta(12))
+close(at(activityLive, 'activity'), [1, 12, 0])
+activityLive.advance(2, pose(2))
+close(at(activityLive, 'activity'), [2, 12, 1])
+activityLive.advance(3, pose(3), JSON.stringify({ other: { kind: 'browser', mode: 'loading' } }))
+close(at(activityLive, 'activity'), [3, 12, 1])
+activityLive.advance(4, pose(4), delta(15))
+close(at(activityLive, 'activity'), [4, 15, 0])
+const reloaded = await load(activityFixture)
+reloaded.advance(1, pose(4), delta(15))
+close(at(reloaded, 'activity'), [4, 15, 0])
+activityLive.advance(5, pose(5), JSON.stringify({ chat: null }))
+close(at(activityLive, 'activity'), [5, 0, 0])
+console.log('Window activity delta trial passed')
+
+
 const strip = `
   import { BufferAttribute, BufferGeometry } from 'three'
   const geometry = new BufferGeometry()

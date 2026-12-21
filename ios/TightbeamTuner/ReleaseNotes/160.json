@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 160,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "app.connected.to.app.below.fill",
+      "title": "Window activity for 3D scenes",
+      "detail": "Vision Pro scenes can react when a chat prompt is submitted or a reply arrives, and while a browser page loads or fails.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open a scene that uses window activity, send a chat prompt, then load a web page. Check that the scene reacts to activity while it continues to follow window motion.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

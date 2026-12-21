@@ -186,11 +186,13 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
     typealias OutgoingObserver = @MainActor (Outgoing) -> Void
 
     @ObservationIgnored private let outgoingObserver: OutgoingObserver?
+    @ObservationIgnored var promptSubmitted: ((String) -> Void)?
+    private var pageFailed = false
     @ObservationIgnored private weak var sceneHost: ChatSceneHost?
     @ObservationIgnored private let shouldShowSceneLinks: () -> Bool
     @ObservationIgnored private let pageOpened = Date()
     @ObservationIgnored var recoveryStateObserver: (@MainActor () -> Void)?
-    @ObservationIgnored private(set) var hostModeDeclined = false
+    private(set) var hostModeDeclined = false
 
     private(set) var phase: Phase = .waiting
     private(set) var outgoing: Outgoing?
@@ -278,6 +280,26 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             case "unauthorized": return .unauthorized
             default: return .reconnecting
             }
+        }
+    }
+
+    /// Only states distinguished by the page and composer, independent of background reply tracking.
+    func windowActivityMode(for windowSession: String) -> String? {
+        if hostModeDeclined { return "unknown" }
+        if let sessionKey, sessionKey != windowSession { return "unknown" }
+        switch connection {
+        case .connecting: return pageFailed ? "error" : "connecting"
+        case .reconnecting: return "reconnecting"
+        case .disconnected: return "disconnected"
+        case .unsupported, .unauthorized: return "error"
+        case .connected: break
+        }
+        guard let outgoing, outgoing.sessionKey == windowSession,
+              outgoing.lifetimeId == currentLifetimeId else { return nil }
+        switch outgoing.status {
+        case .sending: return "sending"
+        case .failed, .uncertain, .interrupted: return "error"
+        case .accepted, .delivered: return nil
         }
     }
 
@@ -383,6 +405,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
 
     /// A new main-frame page committed: wait for that page's `ready` before showing the native composer.
     func pageStarted() {
+        pageFailed = false
         interruptUnresolved()
         phase = .waiting
         hostModeDeclined = false
@@ -392,6 +415,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
 
     /// The page failed to load or its web content process ended.
     func pageEnded() {
+        pageFailed = true
         interruptUnresolved()
         phase = .waiting
         hostModeDeclined = false
@@ -580,6 +604,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
         guard let data = try? JSONSerialization.data(withJSONObject: command),
               let json = String(data: data, encoding: .utf8) else { return }
         lastCommandJSON = json
+        promptSubmitted?(sessionKey)
         let script = "window.\(Self.commandEntryName)(\(json))"
         webView?.evaluateJavaScript(script) { [weak self] _, error in
             guard error != nil else { return }
@@ -689,6 +714,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             if currentLifetimeId != lifetimeId { clearReconnectStall() }
             reportedConnection = nil
             reportedAgentModel = nil
+            pageFailed = false
             phase = .ready(lifetimeId: lifetimeId, sessionKey: sessionKey)
             hostModeDeclined = false
             agentName = event["agentDisplayName"] as? String ?? agentName

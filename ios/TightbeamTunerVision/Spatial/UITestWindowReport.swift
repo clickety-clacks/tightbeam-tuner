@@ -23,7 +23,10 @@ struct UITestWindowReport {
     @MainActor
     mutating func step(
         deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4,
-        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?, size: (String) -> CGSize
+        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?,
+        visibleMarker: SpatialTurntableController.RowMarker.ID?,
+        scalingHeadPreview: WindowScalingHeadPreview, crosshair: [String: [Double]],
+        forwardRing: Entity, generalForward: Float?, size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
@@ -64,15 +67,35 @@ struct UITestWindowReport {
             let left = -VisionSettingsTabStrip.openWidth / 2, up = VisionSettingsTabStrip.height / 2
             settingsCorners["tabs"] = corners(of: strip, from: CGPoint(x: left, y: -up), to: CGPoint(x: left + VisionSettingsTabStrip.width, y: up))
         }
-        let values = [
+        var scalingPreview: [String: [Double]] = [:]
+        for axis in WindowScalingAxis.allCases {
+            if let degrees = scalingHeadPreview.degrees(for: axis) {
+                scalingPreview[axis.rawValue] = [Double(degrees), Double(axis.response().scale(atDegrees: degrees))]
+            }
+        }
+        let effectEye = turntable.turntableOrigin + turntable.headRay.eye
+        var values = [
+            "gaps": Dictionary(uniqueKeysWithValues: turntable.gapClosers().map { marker in
+                ("\(marker.pair.first) \(marker.pair.second)",
+                 [Double(marker.gap.width), Double(marker.plan.target), Double(marker.radius)])
+            }),
             "settings": settingsCorners,
+            "crosshair": crosshair,
+            "scalingPreview": scalingPreview,
             "windows": report { turntable.worldPosition(for: $0) },
             "drawn": report { turntable.worldPosition(for: turntable.drawnWindow($0)) },
             "scales": Dictionary(uniqueKeysWithValues: turntable.windows.map { ($0.agentID, [Double(turntable.drawnScale($0.agentID))]) }),
             "indicators": indicatorPlaces,
+            "indicatorOpacity": turntable.indicators.items.mapValues { [Double($0.opacity)] },
             "bar": ["bar": [Double(field.x), Double(field.y), Double(field.z)]],
             "eye": ["eye": [Double(eye.x), Double(eye.y), Double(eye.z), Double(facing)]],
+            "effectEye": ["eye": [Double(effectEye.x), Double(effectEye.y), Double(effectEye.z)]],
         ]
+        if let generalForward {
+            let p = forwardRing.position
+            values["forward"] = ["ring": [Double(generalForward), Double(forwardRing.scale.x), Double(p.x), Double(p.y), Double(p.z),
+                                          forwardRing.isEnabled ? 1 : 0]]
+        }
         var items = values.compactMapValues { try? JSONEncoder().encode($0) }.map {
             URLQueryItem(name: $0.key, value: String(decoding: $0.value, as: UTF8.self))
         }
@@ -80,9 +103,19 @@ struct UITestWindowReport {
         items += [
             URLQueryItem(name: "rows", value: rows.joined(separator: ",")),
             URLQueryItem(name: "moving", value: "\(turntable.isTurntableManipulated)"),
+            URLQueryItem(name: "grabbed", value: "\(turntable.isTurntableGrabbed)"),
+            URLQueryItem(name: "depthTarget", value: turntable.depthTargetID ?? ""),
             URLQueryItem(name: "level", value: "\(turntable.levelPoint(around: eye).y)"),
             URLQueryItem(name: "time", value: "\(time)"),
         ]
+        switch visibleMarker {
+        case .gap(let pair):
+            items.append(URLQueryItem(name: "visibleGap", value: "\(pair.first) \(pair.second)"))
+        case .edge(let window):
+            items.append(URLQueryItem(name: "visibleEdge", value: window))
+        case nil:
+            break
+        }
         URLSession.shared.dataTask(with: address.appending(queryItems: items)).resume()
     }
 }

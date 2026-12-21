@@ -7,7 +7,7 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
     let onPinch: (IndicatorPinchEvent) -> Void
 
     @GestureState private var isPinching = false
-    @State private var pinchID: UUID?
+    @State private var pinches: [SpatialEventCollection.Event.ID: (id: UUID, source: IndicatorPinchEvent.Source)] = [:]
     @State private var viewSize: CGSize = .zero
 
     private func fromCenter(_ point: Point3D) -> SIMD3<Float> {
@@ -19,27 +19,57 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
     }
 
     private var pinch: some Gesture {
-        DragGesture(minimumDistance: 0)
+        SpatialEventGesture()
             .updating($isPinching) { _, pinching, _ in pinching = true }
-            .onChanged { value in
-                let location = fromCenter(value.location3D)
-                if let pinchID {
-                    onPinch(IndicatorPinchEvent(id: pinchID, phase: .changed(location: location, flagSize: viewSize)))
-                } else {
-                    let id = UUID()
-                    pinchID = id
-                    onPinch(IndicatorPinchEvent(id: id, phase: .began(location: location, flagSize: viewSize)))
-                }
+            .onChanged { events in
+                for event in events { updatePinch(event) }
             }
-            .onEnded { value in
-                finishPinch(.ended(location: fromCenter(value.location3D)))
+            .onEnded { events in
+                for event in events where event.phase != .active { updatePinch(event) }
+                cancelPinches()
             }
     }
 
-    private func finishPinch(_ phase: IndicatorPinchEvent.Phase) {
-        guard let id = pinchID else { return }
-        pinchID = nil
-        onPinch(IndicatorPinchEvent(id: id, phase: phase))
+    private func updatePinch(_ event: SpatialEventCollection.Event) {
+        let location = fromCenter(event.location3D)
+        if var pinch = pinches[event.id] {
+            // Handedness can be absent. Keep the first side supplied for this native event ID.
+            if case .hand(nil) = pinch.source, let side = handSide(of: event) { pinch.source = .hand(side) }
+            let phase: IndicatorPinchEvent.Phase
+            if event.phase == .active {
+                pinches[event.id] = pinch
+                phase = .changed(location: location, flagSize: viewSize)
+            } else {
+                pinches[event.id] = nil
+                phase = event.phase == .ended ? .ended(location: location) : .cancelled
+            }
+            onPinch(IndicatorPinchEvent(id: pinch.id, source: pinch.source, phase: phase))
+        } else if event.phase == .active {
+            let source: IndicatorPinchEvent.Source
+            switch event.kind {
+            case .directPinch, .indirectPinch: source = .hand(handSide(of: event))
+            default: source = .other
+            }
+            let id = UUID()
+            pinches[event.id] = (id, source)
+            onPinch(IndicatorPinchEvent(id: id, source: source, phase: .began(location: location, flagSize: viewSize)))
+        }
+    }
+
+    private func handSide(of event: SpatialEventCollection.Event) -> HandSide? {
+        switch event.chirality {
+        case .left: return .left
+        case .right: return .right
+        default: return nil
+        }
+    }
+
+    private func cancelPinches() {
+        let remaining = pinches
+        pinches.removeAll()
+        for pinch in remaining.values {
+            onPinch(IndicatorPinchEvent(id: pinch.id, source: pinch.source, phase: .cancelled))
+        }
     }
 
     func body(content: Content) -> some View {
@@ -54,9 +84,9 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
             .gesture(pinch)
             .onChange(of: isPinching) { _, pinching in
                 // The pinch ended without `onEnded`: the system took it away.
-                if !pinching { finishPinch(.cancelled) }
+                if !pinching { cancelPinches() }
             }
-            .onDisappear { finishPinch(.cancelled) }
+            .onDisappear { cancelPinches() }
     }
 }
 

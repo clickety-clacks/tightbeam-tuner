@@ -5,13 +5,16 @@ struct TightbeamTunerVisionApp: App {
     @State private var model = VisionAppModel()
     @State private var immersionStyle: ImmersionStyle = .mixed
     @AppStorage("appearance") private var appearance = "system"
+    #if DEBUG
+    @State private var testAgentBarVisibility = AgentBarVisibility()
+    #endif
 
     init() { KeyboardHolder.letGoInEndingScenes() }
 
     var body: some Scene {
         // Outside the Immersive Space, one standard window like the iPad app's.
         WindowGroup(id: VisionWindowID.main) {
-            VisionMainSceneView(model: model)
+            mainWindow
                 .tint(Color(.accent))
                 .preferredColorScheme(preferredScheme)
         }
@@ -31,6 +34,33 @@ struct TightbeamTunerVisionApp: App {
         // Digital Crown raise the system Environment as the background.
         .immersionStyle(selection: $immersionStyle, in: .mixed)
         .immersiveEnvironmentBehavior(.coexist)
+    }
+
+    @ViewBuilder
+    private var mainWindow: some View {
+        #if DEBUG
+        // Immersive attachments are outside XCTest's hit-testing surface. Host the same HUD
+        // in a standard window for a physical simulator tap and keyboard input.
+        if ProcessInfo.processInfo.environment["TUNER_UITEST_AGENT_BAR_WINDOW"] != nil {
+            ImmersiveSpotlightHUD(
+                model: model, trackingCoordinator: SpatialTrackingCoordinator(),
+                onOpenAgent: model.openAgent,
+                onExitImmersive: {}, onOpenSettings: {}, onTileRow: {}, onRotateTurntableStep: { _ in },
+                visibility: testAgentBarVisibility
+            )
+            .task(id: testAgentBarVisibility.showsControls) {
+                // The window fixture has no RealityKit scene frame to advance the shared reveal.
+                while testAgentBarVisibility.updateReveal() {
+                    try? await Task.sleep(for: .milliseconds(16))
+                    if Task.isCancelled { return }
+                }
+            }
+        } else {
+            VisionMainSceneView(model: model)
+        }
+        #else
+        VisionMainSceneView(model: model)
+        #endif
     }
 
     private var preferredScheme: ColorScheme? {
@@ -67,11 +97,12 @@ private struct VisionMainSceneView: View {
             }
         }
         .onOpenURL { url in
-            if model.playground.open(url) == .scene, !model.isImmersiveActive {
+            if model.openNativeURL(url) {
                 model.startIfNeeded()
                 enterImmersive()
             }
         }
+        .onChange(of: model.store.linkedAgent?.id, initial: true) { model.openLinkedAgentIfReady() }
         .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { windowAppeared() }
@@ -105,7 +136,7 @@ private struct VisionMainSceneView: View {
 
     private func enterImmersive(resuming: Bool = false) {
         guard let visit = model.prepareToEnterImmersive(resuming: resuming) else { return }
-        KeyboardHolder.letGo()
+        KeyboardHolder.letGo(reason: .enterImmersive)
         Task {
             var opened = false
             if case .opened = await openImmersiveSpace(id: VisionWindowID.immersive) { opened = true }
@@ -194,7 +225,8 @@ private struct VisionImmersiveSceneView: View {
                 visit = model.immersiveVisit
                 model.playground.setActive(true)
             }
-            .onOpenURL { model.playground.open($0) }
+            .onOpenURL { model.openNativeURL($0) }
+            .onChange(of: model.store.linkedAgent?.id, initial: true) { model.openLinkedAgentIfReady() }
             .onDisappear {
                 model.playground.setActive(false)
                 returnToWindow()
@@ -213,7 +245,7 @@ private struct VisionImmersiveSceneView: View {
     private func returnToWindow() {
         guard model.takeWindowReturn(from: visit) else { return }
         // Before the window opens: after that is too late for the next visit's fields.
-        KeyboardHolder.letGo()
+        KeyboardHolder.letGo(reason: .leaveImmersive)
         openWindow(id: VisionWindowID.main)
     }
 }

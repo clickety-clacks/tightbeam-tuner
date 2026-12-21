@@ -67,6 +67,7 @@ final class PlaygroundScene {
     @ObservationIgnored private var dragStart: SIMD3<Float>?
     @ObservationIgnored private var needsHandlePlacement = false
     var isHoldingRoomHandle: Bool { dragStart != nil }
+    var isHoldingContent: Bool { isHoldingRoomHandle || drawing.isManipulating }
 
     init(block: SceneBlock) {
         record = Record(block: block)
@@ -144,6 +145,7 @@ final class PlaygroundScene {
         self.active = active
         if !active {
             latestRoom = nil
+            drawing.stopObservingManipulation()
             releaseRoomHandle()
         }
         updatePolling()
@@ -244,6 +246,7 @@ final class PlaygroundScene {
         record.isShown = false
         latestRoom = nil
         root.isEnabled = false
+        drawing.stopObservingManipulation()
         releaseRoomHandle()
         updatePolling()
         drawing.releaseHandles()
@@ -276,6 +279,15 @@ final class PlaygroundScene {
     #if DEBUG
     var uiTestScale: SIMD3<Float> { drawing.root.scale }
     var uiTestTriangles: [SceneDrawing.TriangleReport] { drawing.uiTestTriangles }
+
+    func uiTestManipulate(_ name: String, translation: SIMD3<Float>, yaw: Float, scale: Float,
+                          planeHitSize: SIMD3<Float>) -> Bool {
+        let pose = Transform(scale: SIMD3(repeating: scale),
+                             rotation: simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)), translation: translation)
+        guard root.isEnabled, drawing.uiTestManipulate(name, pose: pose, planeHitSize: planeHitSize) else { return false }
+        manipulationEnded()
+        return true
+    }
     #endif
 
     func step(head: simd_float4x4, room: SceneRoomSample) {
@@ -296,6 +308,7 @@ final class PlaygroundScene {
             if root.transform != placement.transform { root.transform = placement.transform }
         }
         guard isShown else { return }
+        drawing.observeManipulation { [weak self] in self?.manipulationEnded() }
         drawing.updateViewpoint(SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z))
         if !subscriptions.isEmpty { latestRoom = room }
         if usesFrames || !subscriptions.isEmpty {
@@ -334,7 +347,7 @@ final class PlaygroundScene {
     }
 
     private func swapWhenIdle() {
-        guard !isHoldingRoomHandle, holds.isEmpty, waiting.isEmpty, !running, let ready else { return }
+        guard !isHoldingContent, holds.isEmpty, waiting.isEmpty, !running, let ready else { return }
         self.ready = nil
         if ready.frame.script.resetsMoves {
             record.moves = []
@@ -388,6 +401,12 @@ final class PlaygroundScene {
             return SIMD3(values[0], values[1], values[2])
         }
         drawing.apply(frame) { [weak self] name, phase in self?.grab(name, phase) }
+    }
+
+    private func manipulationEnded() {
+        record.changed = true
+        onChange()
+        swapWhenIdle()
     }
 
     private func grab(_ name: String, _ phase: RoomGrab.Phase) {
@@ -458,7 +477,8 @@ final class PlaygroundScene {
         needsFrame = false
         needsRefresh = false
         running = true
-        script.refresh(animate: animate, input: input) { [weak self, weak script] result in
+        let activity = subscriptions.contains(.windows) ? latestRoom?.windowActivity : nil
+        script.refresh(animate: animate, input: input, activity: activity) { [weak self, weak script] result in
             guard let self, let script, self.script === script else { return }
             running = false
             switch result.flatMap(drawing.validate) {
@@ -511,7 +531,7 @@ final class PlaygroundScene {
     @ObservationIgnored private var reportedLoading = false
 
     var state: SceneState {
-        SceneState(url: record.block.url, positions: record.positions ?? [:],
+        SceneState(url: record.block.url, positions: drawing.positions(record.positions ?? [:]),
                    error: fetchError ?? error ?? (candidate != nil && ready == nil ? "The scene is still loading" : nil))
     }
 

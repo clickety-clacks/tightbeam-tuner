@@ -27,24 +27,31 @@ struct GatherLook: Sendable {
     /// How far the scene has faded back, and the indicators with it, the same way.
     private var sceneFade: Float = 0
     private var indicatorFade: Float = 0
+    private var agentBarFade: Float = 0
 
     mutating func reset() {
         isGathering = false
         gathered = 0
         sceneFade = 0
         indicatorFade = 0
+        agentBarFade = 0
     }
 
     /// Moves the fades one frame toward `gathering` and `listShown`, the arm list being up. Between
     /// the one and the other, while `changingOver`, the scene stays as faint as it is. Returns the
     /// change when a gather begins or ends this frame.
     @discardableResult
-    mutating func step(gathering: Bool, listShown: Bool = false, changingOver: Bool = false, deltaTime: Float) -> Change? {
+    mutating func step(
+        gathering: Bool, turntableGrabbed: Bool = false, listShown: Bool = false,
+        listFolding: Bool = false, changingOver: Bool = false, deltaTime: Float
+    ) -> Change? {
         func move(_ fade: inout Float, in fadesIn: Bool) {
             let step = deltaTime / Self.fadeDuration
             fade = fadesIn ? min(1, fade + step) : max(0, fade - step)
         }
         move(&gathered, in: gathering)
+        let suppressBar = gathering || turntableGrabbed || listShown || listFolding
+        if suppressBar || !changingOver { move(&agentBarFade, in: suppressBar) }
         if gathering || listShown || !changingOver { move(&sceneFade, in: gathering || listShown) }
         move(&indicatorFade, in: listShown && !gathering)
         guard gathering != isGathering else { return nil }
@@ -59,6 +66,9 @@ struct GatherLook: Sendable {
     var sceneOpacity: Float { 1 - (1 - Self.dimmedOpacity) * Self.eased(sceneFade) }
     /// The opacity of the indicators.
     var indicatorOpacity: Float { 1 - (1 - Self.dimmedOpacity) * Self.eased(indicatorFade) }
+
+    /// The bar stays suppressed through the final Recents fold and handover.
+    var agentBarOpacity: Float { 1 - Self.eased(agentBarFade) }
 
     private static func eased(_ fade: Float) -> Float { fade * fade * (3 - 2 * fade) }
 }

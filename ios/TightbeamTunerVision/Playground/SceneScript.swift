@@ -6,9 +6,41 @@ enum SceneSource: String, Decodable, Sendable {
     case windows, rows, turntable, indicators, head, hands
 }
 
+/// The existing public activity fields, separate from the per-frame pose payload.
+struct SceneWindowActivity: Codable, Equatable, Sendable {
+    let kind: String
+    let mode: String
+    var unread: Bool?
+    var submissionSequence: Int?
+    var promptSequence: Int?
+    var replySequence: Int?
+    var progress: Double?
+}
+
+struct SceneWindowActivities: Sendable {
+    var revision = 0
+    var values: [String: SceneWindowActivity] = [:]
+}
+
+/// Each JS runtime compares with what it has received, even if it skipped workspace samples.
+struct SceneWindowActivityDelivery {
+    private var last: SceneWindowActivities?
+
+    mutating func delta(for sample: SceneWindowActivities) -> Data? {
+        guard last?.revision != sample.revision else { return nil }
+        let previous = last?.values ?? [:]
+        var changes: [String: SceneWindowActivity?] = [:]
+        for (id, activity) in sample.values where previous[id] != activity { changes[id] = activity }
+        for id in previous.keys where sample.values[id] == nil { changes[id] = .some(nil) }
+        last = sample
+        return changes.isEmpty ? nil : try? JSONEncoder().encode(changes)
+    }
+}
+
 /// Captured once per workspace tick and shared by the scenes on the main actor.
 struct SceneRoomSample {
     let values: [SceneSource: Any]
+    let windowActivity: SceneWindowActivities?
 
     func input(for sources: Set<SceneSource>, sceneFromRoom: simd_float4x4) -> Data? {
         var selected: [String: Any] = [:]
@@ -54,6 +86,8 @@ final class SceneScript: @unchecked Sendable {
         let kind: String
         let handle: String?
         let billboard: String?
+        let manipulation: String?
+        let name: String?
         let matrix: [Float]
         let color: [Float]?
         let points: [[Float]]?
@@ -108,6 +142,7 @@ final class SceneScript: @unchecked Sendable {
     private var pendingTimerError: Failure?
     private var timers: [Int: JSValue] = [:]
     private var nextTimer = 0
+    private var windowActivityDelivery = SceneWindowActivityDelivery()
 
     func load(_ text: String, moves: [Move], honorReset: Bool = false, reply: @escaping Reply<Frame>) {
         queue.async { [self] in
@@ -117,6 +152,7 @@ final class SceneScript: @unchecked Sendable {
                 return
             }
             self.context = context
+            windowActivityDelivery = SceneWindowActivityDelivery()
             context.exceptionHandler = { [weak self] _, exception in
                 self?.error = Failure(message: exception?.toString() ?? "The scene script failed")
             }
@@ -167,7 +203,7 @@ final class SceneScript: @unchecked Sendable {
         }
     }
 
-    func refresh(animate: Bool, input: Data?, reply: @escaping Reply<Frame>) {
+    func refresh(animate: Bool, input: Data?, activity: SceneWindowActivities?, reply: @escaping Reply<Frame>) {
         queue.async { [self] in
             if let pendingTimerError {
                 self.pendingTimerError = nil
@@ -177,7 +213,12 @@ final class SceneScript: @unchecked Sendable {
             error = nil
             let elapsed = Double(DispatchTime.now().uptimeNanoseconds - loadedAt) / 1_000_000_000
             var arguments: [Any] = [animate ? elapsed as Any : NSNull()]
-            if let input { arguments.append(String(decoding: input, as: UTF8.self)) }
+            if let input {
+                arguments.append(String(decoding: input, as: UTF8.self))
+                if let activity, let delta = windowActivityDelivery.delta(for: activity) {
+                    arguments.append(String(decoding: delta, as: UTF8.self))
+                }
+            }
             let value = session?.invokeMethod("advance", withArguments: arguments)
             deliver(reply, decodeFrame(value))
         }

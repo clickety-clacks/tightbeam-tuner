@@ -107,19 +107,31 @@ export async function openScene(source, moves, honorReset = false) {
     const positions = Object.create(null)
     const parts = []
     const bounds = new Map()
+    const names = new Set()
     for (const [name, handle] of handles()) {
+      names.add(name)
       positions[name] = handle.getWorldPosition(new THREE.Vector3()).toArray()
     }
-    function visit(object, key, handle, billboard) {
+    function visit(object, key, handle, billboard, manipulation) {
       if (!object.visible) return
       const mark = marker(object)
       let part
       const parentBillboard = billboard
       switch (mark?.kind) {
       case 'grab': handle = object.name; break
+      case 'manipulation':
+        if (!object.name.trim()) throw new Error('ManipulationControls needs a name')
+        if (names.has(object.name)) throw new Error(`Duplicate scene control name: ${object.name}`)
+        if (handle || billboard || manipulation) {
+          throw new Error('Place ManipulationControls outside other controls and billboards')
+        }
+        names.add(object.name)
+        manipulation = key
+        parts.push({ id: key, kind: 'manipulation', name: object.name, matrix: object.matrixWorld.toArray() })
+        break
       case 'billboard':
         billboard = key
-        parts.push({ id: key, kind: 'billboard', billboard: parentBillboard, matrix: object.matrixWorld.toArray() })
+        parts.push({ id: key, kind: 'billboard', billboard: parentBillboard, manipulation, matrix: object.matrixWorld.toArray() })
         break
       case 'line': {
         part = { kind: 'line', points: mark.points.map(p => p.toArray()), width: mark.width,
@@ -162,7 +174,7 @@ export async function openScene(source, moves, honorReset = false) {
       }
       if (part) {
         const color = part.color?.isColor ? part.color : new THREE.Color(part.color)
-        parts.push({ ...part, id: key, handle, billboard, matrix: object.matrixWorld.toArray(),
+        parts.push({ ...part, id: key, handle, billboard, manipulation, matrix: object.matrixWorld.toArray(),
           color: color.toArray() })
         if (handle) {
           const box = bounds.get(handle) ?? new THREE.Box3()
@@ -177,7 +189,7 @@ export async function openScene(source, moves, honorReset = false) {
           bounds.set(handle, box)
         }
       }
-      object.children.forEach((child, index) => visit(child, `${key}/${index}`, handle, billboard))
+      object.children.forEach((child, index) => visit(child, `${key}/${index}`, handle, billboard, manipulation))
     }
     visit(scene, '', undefined, undefined)
     for (const [handle, box] of bounds) positions[handle] = box.getCenter(new THREE.Vector3()).toArray()
@@ -187,8 +199,8 @@ export async function openScene(source, moves, honorReset = false) {
   if (!resetsMoves) replay(moves)
   // Validate drawing before this scene can replace the current one.
   snapshot()
-  function advance(seconds, input) {
-    if (seconds !== null && (runtime.hasFrames || input !== undefined)) flush(() => runtime.frame(seconds, input))
+  function advance(seconds, input, activityDelta) {
+    if (seconds !== null && (runtime.hasFrames || input !== undefined)) flush(() => runtime.frame(seconds, input, activityDelta))
     return snapshot()
   }
   return { input, replay, snapshot, advance }

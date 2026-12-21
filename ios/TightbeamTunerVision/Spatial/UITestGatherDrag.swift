@@ -17,11 +17,18 @@ import simd
 final class UITestGatherDrag {
     struct Hands: Codable, Equatable {
         struct Pinch: Codable, Equatable {
+            enum End: String, Codable { case release, cancel }
+
             /// The window it aims at, and where on it from its center, in meters.
             var window: String
             var at: [Float]
             /// How far the hand has gone since, in meters in the space.
             var moved: [Float]
+            var cancelled: Bool?
+            /// Keeps the recorded target so opening can inject a late release after it disappeared.
+            var releaseAfterTargetDisappears: Bool?
+            /// End this pinch on arrival, with the recent hand samples still available.
+            var end: End?
         }
 
         enum Hand: String, Codable { case none, open, fist }
@@ -35,12 +42,17 @@ final class UITestGatherDrag {
     }
 
     struct Carry: Codable, Equatable {
-        enum Phase: String, Codable { case held, opened, cancelled }
+        enum Phase: String, Codable { case held, opened, cancelled, tapped, aborted }
 
         var indicator: String
         /// How far the hand has gone from the indicator's center, in meters in the space.
         var moved: [Float]
         var phase: Phase
+        var hand: String?
+        /// Substitute this joint sample for the source hand after the begin event.
+        var handAfterBegin: Hands.Hand?
+        var trackedSide: String?
+        var replayPreviousRelease: Bool?
     }
 
     struct Report: Codable {
@@ -48,8 +60,15 @@ final class UITestGatherDrag {
             var key: String
             /// Where its center is in the space, in meters.
             var position: [Float]
+            /// The window's resting position in turntable space, independent of simulated gaze.
+            var restingPosition: [Float]
             var isDragged: Bool
+            var isCoasting: Bool
             var isCarried: Bool
+            var anchor: [Float]
+            var saved: [Float]?
+            var drawnStrips: Float?
+            var anchorStrips: Float?
             /// The nearest its center has been to the eye in any frame since the last report, in meters.
             var nearest: Float
             var opacity: Float
@@ -70,13 +89,22 @@ final class UITestGatherDrag {
         }
 
         var eye: [Float]
+        var headForward: [Float]
         var isGathering: Bool
         /// What the app asks of the system.
         var areHandsHidden: Bool
+        var isTurntableGrabbed: Bool
+        var isFocusing: Bool
+        var indicatorPhase: Carry.Phase?
         var windows: [Window]
         var flags: [Flag]
         /// What the pinch landed on, while it lasts.
         var pinched: String?
+        var pinchedIsActive: Bool?
+        var aimed: String?
+        var pinchDown: Bool
+        /// How far the injected hand has actually moved from the grip where it landed.
+        var pinchTravel: [Float]?
         /// The farthest the spot the pinch took was drawn from the hand in any frame since the last
         /// report, in meters.
         var offHand: Float
@@ -85,17 +113,20 @@ final class UITestGatherDrag {
     enum PinchEvent {
         /// Where the pinch began and is now, in the space.
         case moved(entity: Entity, role: SpatialDragTargetComponent.Role, start: SIMD3<Float>, current: SIMD3<Float>)
-        case ended
+        case ended(entity: Entity, start: SIMD3<Float>, current: SIMD3<Float>, tracksMotion: Bool)
+        case cancelled
     }
 
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_GATHER_DRAG"]
     static var isOn: Bool { address != nil }
+    nonisolated static let layoutSuite = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_MOMENTUM_STORE"]
     /// How fast the pinching hand moves, in meters a second.
     private static let handSpeed: Float = 0.4
 
     private var hands = Hands()
     private var untilReport: Float = 0
     private var isPinching = false
+    private var aimed: String?
     /// What the pinch landed on, where in the space, and which spot of it that was.
     private var landed: (entity: Entity, role: SpatialDragTargetComponent.Role, point: SIMD3<Float>, spot: SIMD3<Float>)?
     private var offHand: Float = 0
@@ -105,8 +136,12 @@ final class UITestGatherDrag {
         let model: PeripheralIndicatorModel
         let id: UUID
         let start: SIMD3<Float>
+        var source: IndicatorPinchEvent.Source
     }
 
+    private var lastIndicatorPulse: Carry?
+    private var previousRelease: (pinch: IndicatorPinch, location: SIMD3<Float>)?
+    private var indicatorPhase: Carry.Phase?
     private var indicatorPinch: IndicatorPinch?
     private var nearest: [String: Float] = [:]
 
@@ -126,29 +161,45 @@ final class UITestGatherDrag {
                 ringKnuckle: knuckle, ringTip: tip, littleKnuckle: knuckle, littleTip: tip
             )
         }
-        tracking.setUITestHands(left: sample(hands.left, -1), right: sample(hands.right, 1))
+        var left = hands.left, right = hands.right
+        if indicatorPinch != nil, let carry = hands.carry, carry.phase == .held, let next = carry.handAfterBegin {
+            switch carry.trackedSide ?? carry.hand {
+            case "left": left = next
+            case "right": right = next
+            default: break
+            }
+        }
+        tracking.setUITestHands(left: sample(left, -1), right: sample(right, 1))
     }
 
     /// What the pinch does this frame.
     func pinch(deltaTime: Float, head: simd_float4x4, windows: [String: Entity]) -> PinchEvent? {
         guard let pinch = hands.pinch else {
             isPinching = false
-            return end()
+            aimed = nil
+            return end(cancelled: false)
         }
         if !isPinching {
             isPinching = true
             moved = .zero
             if let window = windows[pinch.window] {
                 let aim = window.convert(position: SIMD3(pinch.at[0], pinch.at[1], 0), to: nil)
-                if let hit = Self.targets(from: Self.eye(head), through: aim, in: window.scene).first,
-                   let role = hit.entity.components[SpatialDragTargetComponent.self]?.role, role != .spotlightHUD {
+                let hit = Self.targets(from: Self.eye(head), through: aim, in: window.scene).first
+                aimed = hit?.entity.name
+                if let hit, let role = hit.entity.components[SpatialDragTargetComponent.self]?.role, role != .spotlightHUD {
                     landed = (hit.entity, role, hit.position, hit.entity.convert(position: hit.position, from: nil))
                 }
             }
         }
         guard let landed else { return nil }
-        guard landed.entity.isActive else { return end() }
+        if pinch.cancelled == true { return end(cancelled: true) }
+        if !landed.entity.isActive {
+            return pinch.releaseAfterTargetDisappears == true ? nil : end(cancelled: true)
+        }
         let left = SIMD3(pinch.moved[0], pinch.moved[1], pinch.moved[2]) - moved
+        if left == .zero, let ending = pinch.end {
+            return end(cancelled: ending == .cancel, tracksMotion: true)
+        }
         let step = Self.handSpeed * deltaTime
         moved += simd_length(left) > step ? simd_normalize(left) * step : left
         return .moved(entity: landed.entity, role: landed.role, start: landed.point, current: landed.point + moved)
@@ -160,35 +211,62 @@ final class UITestGatherDrag {
         on indicators: [String: (entity: Entity, model: PeripheralIndicatorModel)]
     ) -> [(agentID: String, indicator: PeripheralIndicatorModel, event: IndicatorPinchEvent)] {
         var events: [(String, PeripheralIndicatorModel, IndicatorPinchEvent)] = []
+        if hands.carry?.phase != .tapped && hands.carry?.phase != .aborted { lastIndicatorPulse = nil }
+        if hands.carry == nil { indicatorPhase = nil }
         let target = hands.carry.flatMap { indicators[$0.indicator] }
         if let pinch = indicatorPinch, target?.model !== pinch.model {
-            events.append((pinch.agentID, pinch.model, IndicatorPinchEvent(id: pinch.id, phase: .cancelled)))
+            events.append((pinch.agentID, pinch.model, IndicatorPinchEvent(id: pinch.id, source: pinch.source, phase: .cancelled)))
             indicatorPinch = nil
         }
         guard let carry = hands.carry, let target else { return events }
         let began = indicatorPinch == nil
-        guard !began || carry.phase == .held else { return events }
-        let pinch = indicatorPinch ?? IndicatorPinch(
-            agentID: carry.indicator, model: target.model, id: UUID(), start: target.entity.position(relativeTo: nil)
+        guard !began || carry.phase == .held || carry.phase == .tapped || carry.phase == .aborted else { return events }
+        let source = carry.hand.map { IndicatorPinchEvent.Source.hand(HandSide(rawValue: $0)) } ?? .other
+        var pinch = indicatorPinch ?? IndicatorPinch(
+            agentID: carry.indicator, model: target.model, id: UUID(),
+            start: target.entity.position(relativeTo: nil), source: source
         )
+        if case .hand(nil) = pinch.source, case .hand(let side?) = source { pinch.source = .hand(side) }
         let hand = target.entity.convert(position: pinch.start + SIMD3(carry.moved[0], carry.moved[1], carry.moved[2]), from: nil)
         let location = SIMD3(hand.x, -hand.y, hand.z) * IndicatorCarryMath.pointsPerMeter
         let size = target.model.viewSize
+        if carry.phase == .tapped || carry.phase == .aborted {
+            guard lastIndicatorPulse != carry else { return events }
+            lastIndicatorPulse = carry
+            if began {
+                events.append((pinch.agentID, pinch.model, IndicatorPinchEvent(
+                    id: pinch.id, source: pinch.source, phase: .began(location: location, flagSize: size)
+                )))
+            }
+        }
         let phase: IndicatorPinchEvent.Phase = switch carry.phase {
         case .held where began: .began(location: location, flagSize: size)
         case .held: .changed(location: location, flagSize: size)
-        case .opened: .ended(location: location)
-        case .cancelled: .cancelled
+        case .opened, .tapped: .ended(location: location)
+        case .cancelled, .aborted: .cancelled
         }
         indicatorPinch = carry.phase == .held ? pinch : nil
-        events.append((pinch.agentID, pinch.model, IndicatorPinchEvent(id: pinch.id, phase: phase)))
+        indicatorPhase = carry.phase
+        events.append((pinch.agentID, pinch.model, IndicatorPinchEvent(id: pinch.id, source: pinch.source, phase: phase)))
+        if carry.phase == .aborted {
+            previousRelease = (pinch, location)
+            events.append((pinch.agentID, pinch.model, IndicatorPinchEvent(
+                id: pinch.id, source: pinch.source, phase: .ended(location: location)
+            )))
+        }
+        if began, carry.replayPreviousRelease == true, let previousRelease {
+            let old = previousRelease.pinch
+            events.append((old.agentID, old.model, IndicatorPinchEvent(
+                id: old.id, source: old.source, phase: .ended(location: previousRelease.location)
+            )))
+        }
         return events
     }
 
-    private func end() -> PinchEvent? {
-        guard landed != nil else { return nil }
-        landed = nil
-        return .ended
+    private func end(cancelled: Bool, tracksMotion: Bool = false) -> PinchEvent? {
+        guard let landed else { return nil }
+        self.landed = nil
+        return cancelled ? .cancelled : .ended(entity: landed.entity, start: landed.point, current: landed.point + moved, tracksMotion: tracksMotion)
     }
 
     func report(
@@ -207,14 +285,44 @@ final class UITestGatherDrag {
         untilReport = 0.2
         func array(_ point: SIMD3<Float>) -> [Float] { [point.x, point.y, point.z] }
         let eye = Self.eye(head)
+        var drawnQuads: [String: WindowQuad] = [:], anchorQuads: [String: WindowQuad] = [:]
+        if Self.layoutSuite != nil {
+            for window in turntable.windows {
+                guard let entity = windows[window.agentID] else { continue }
+                let scale = CGFloat(entity.scale.x)
+                let size = CGSize(width: window.size.width * scale, height: window.size.height * scale)
+                drawnQuads[window.agentID] = WindowQuad(
+                    position: entity.position(relativeTo: nil), orientation: entity.orientation(relativeTo: nil), size: size
+                )
+                anchorQuads[window.agentID] = WindowQuad(
+                    position: turntable.worldPosition(for: window), orientation: SpatialTurntableController.orientation(of: window),
+                    size: size
+                )
+            }
+        }
+        func strips(of key: String, in quads: [String: WindowQuad]) -> Float? {
+            guard let panel = quads[key] else { return nil }
+            let occluders = quads.filter { $0.key != key }.map(\.value)
+            return WindowOcclusion.visibleArea(of: panel, past: occluders, from: eye)
+                / WindowOcclusion.peekArea(of: panel, from: eye)
+        }
         let report = Report(
-            eye: array(eye), isGathering: isGathering, areHandsHidden: areHandsHidden,
+            eye: array(eye), headForward: array(-SIMD3(head.columns.2.x, head.columns.2.y, head.columns.2.z)),
+            isGathering: isGathering, areHandsHidden: areHandsHidden,
+            isTurntableGrabbed: turntable.isTurntableGrabbed, isFocusing: turntable.isAnimatingFocus,
+            indicatorPhase: indicatorPhase,
             windows: turntable.windows.compactMap { window in
                 guard let entity = windows[window.agentID] else { return nil }
                 let position = entity.position(relativeTo: nil)
                 return Report.Window(
-                    key: window.agentID, position: array(position), isDragged: window.activity == .dragging,
-                    isCarried: window.activity.carry != nil, nearest: nearest[window.agentID] ?? .infinity,
+                    key: window.agentID, position: array(position),
+                    restingPosition: array(window.restingWindow.localPosition), isDragged: window.activity == .dragging,
+                    isCoasting: turntable.windowCoasts[window.agentID] != nil, isCarried: window.activity.carry != nil,
+                    anchor: array(turntable.worldPosition(for: window)),
+                    saved: turntable.savedCustomPlacements[window.agentID].map { array(turntable.turntableOrigin + $0) },
+                    drawnStrips: strips(of: window.agentID, in: drawnQuads),
+                    anchorStrips: strips(of: window.agentID, in: anchorQuads),
+                    nearest: nearest[window.agentID] ?? .infinity,
                     opacity: entity.components[OpacityComponent.self]?.opacity ?? 1,
                     isCovered: !Self.targets(from: eye, through: position, in: entity.scene).isEmpty,
                     scale: entity.scale.x, size: [Float(window.size.width), Float(window.size.height)]
@@ -227,7 +335,8 @@ final class UITestGatherDrag {
                     nextDistance: Self.targets(from: eye, through: position, in: entity.scene).first?.distance
                 )
             },
-            pinched: landed?.entity.name, offHand: offHand
+            pinched: landed?.entity.name, pinchedIsActive: landed?.entity.isActive, aimed: aimed,
+            pinchDown: isPinching, pinchTravel: landed.map { _ in array(moved) }, offHand: offHand
         )
         nearest = [:]
         offHand = 0

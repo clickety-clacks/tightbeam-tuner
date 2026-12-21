@@ -33,6 +33,58 @@ struct RowCircle: Equatable, Sendable {
 
     /// The least room between neighbors, seen from the middle.
     static let gap = Double(SpatialTurntableController.tileRowSmallestGap)
+    static let gapMarkerMargin: Float = 3 * .pi / 180
+    /// An open sector is both substantial in angle and clearly separated from the next gap.
+    private static let openSectorMinimum: Float = .pi / 4
+
+    struct Gap: Equatable {
+        let start: Float
+        let end: Float
+        var width: Float { end - start }
+    }
+
+    /// One gap per window, from its clockwise edge to the next window's leading edge.
+    /// Edge offsets are relative to each window's displayed center.
+    func gaps(edges: [(left: Float, right: Float)]) -> [Gap] {
+        windows.indices.map { left in
+            let right = (left + 1) % windows.count
+            let start = Float(azimuths[left])
+            return Gap(start: start + edges[left].right, end: start + Float(round(left, to: right)) + edges[right].left)
+        }
+    }
+
+    struct GapPlan: Equatable {
+        let index: Int
+        let openSector: Int?
+        let reference: Float
+        let share: Float
+        var target: Float { reference + share }
+    }
+
+    static func openSector(in gaps: [Gap]) -> Int? {
+        let positive = gaps.indices.filter { gaps[$0].width > 0 }.sorted { gaps[$0].width < gaps[$1].width }
+        guard let largest = positive.last, positive.count >= 2 else { return nil }
+        let second = gaps[positive[positive.count - 2]].width
+        return gaps[largest].width > max(openSectorMinimum, 2 * second) ? largest : nil
+    }
+
+    /// Leave out a single dominant open sector and use the mean of the other ordinary
+    /// gaps as the reference. On a full circle the selected gap gets its share too.
+    static func gapPlans(_ gaps: [Gap]) -> [GapPlan] {
+        let positive = gaps.indices.filter { gaps[$0].width > 0 }.sorted { gaps[$0].width < gaps[$1].width }
+        guard positive.count >= 2 else { return [] }
+        let openSector = openSector(in: gaps)
+        let ordinary = positive.filter { $0 != openSector }
+        guard ordinary.count >= 2 else { return [] }
+        let total = ordinary.reduce(Float(0)) { $0 + gaps[$1].width }
+        return ordinary.compactMap { index in
+            let width = gaps[index].width
+            let reference = (total - width) / Float(ordinary.count - 1)
+            guard width > reference + gapMarkerMargin else { return nil }
+            let share = openSector == nil ? (width - reference) / Float(gaps.count) : 0
+            return GapPlan(index: index, openSector: openSector, reference: reference, share: share)
+        }
+    }
 
     /// Round to the right from straight behind.
     let windows: [Window]
@@ -71,12 +123,16 @@ struct RowCircle: Equatable, Sendable {
     }
 
     /// How far each window reaches to either side with the row `multiplier` times as far away, drawn at
-    /// the given size and distance factors.
+    /// the given size and forward travel in meters.
     func reaches(times multiplier: Float, nearest: Float, effects: [SIMD2<Float>]) -> [(left: Double, right: Double)] {
         zip(windows, effects).map { window, view in
             let place = Self.place(window.offset, times: window.isFixed ? 1 : multiplier, nearest: nearest)
+            let distance = hypot(place.x, place.z), rise = place.y - eyeHeight
+            let radius = hypot(distance, rise)
+            let travel = min(max(view.y, 0), max(radius - SpatialTurntableController.headClearance, 0))
+            let factor = radius > 0 ? 1 - travel / radius : 1
             let reach = Self.reach(window.half * view.x, leadingWidth: window.leadingWidth * view.x,
-                                   distance: hypot(place.x, place.z) * view.y, rise: (place.y - eyeHeight) * view.y)
+                                   distance: distance * factor, rise: rise * factor)
             return (Double(reach.left), Double(reach.right))
         }
     }

@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import RealityKit
+import SwiftUI
 import UIKit
 import simd
 
@@ -14,6 +15,7 @@ import simd
 @MainActor
 struct UITestArmList {
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_ARM_LIST"]
+    private static let startingQuery = ProcessInfo.processInfo.environment["TUNER_UITEST_ARM_LIST_START_QUERY"]
 
     private enum Pose {
         case open
@@ -37,11 +39,12 @@ struct UITestArmList {
         Step(name: "raised briefly", duration: 0.4, right: .open),
         Step(name: "dismissed halfway in", duration: 3),
         Step(name: "raised again", duration: 3, right: .open),
-        Step(name: "lowered briefly", duration: 0.35),
+        Step(name: "lowered briefly", duration: 0.35, right: .curledMiddleFinger),
         Step(name: "raised halfway out", duration: 3, right: .open),
         Step(name: "straight to a fist", duration: 4, left: .fist),
         Step(name: "opening", duration: 0.2, left: .halfOpen),
         Step(name: "straight to the list", duration: 4, left: .open),
+        Step(name: "two fists", duration: 4, left: .fist, right: .fist),
         Step(name: "after", duration: 60),
     ]
 
@@ -49,13 +52,22 @@ struct UITestArmList {
         /// Which of the steps this is, and for how long it has lasted, in seconds.
         var step: String
         var held: Float
+        var isFirstFrameOfStep: Bool
         /// The faintest and the strongest window, the search field, the strongest flag or tab, and the list.
         var windows: [Float]
         var searchField: Float
+        var searchInput: Float
+        var grabBar: Float
+        var grabBarHasCollider: Bool
+        var isTurntableGrabbed: Bool
         var indicators: Float
         var list: Float
         var isListShown: Bool
         var isListEnabled: Bool
+        var attachmentID: String?
+        var isAttachmentActive: Bool
+        var flyBackRemaining: Float?
+        var targetPosition: SIMD3<Float>?
         var listPosition: SIMD3<Float>
         var listUp: SIMD3<Float>
         var isGathering: Bool
@@ -65,6 +77,9 @@ struct UITestArmList {
 
     private var time: Float = 0
     private var untilReport: Float = 0
+    private var reportedStep: String?
+    private var reportedFadeSample = false
+    private var targetPosition: SIMD3<Float>?
     private var bones: [ModelEntity] = []
 
     private var current: (step: Step, held: Float) {
@@ -79,12 +94,15 @@ struct UITestArmList {
     /// Holds the hands where they are this frame, and draws them on `parent`, which is in the room.
     mutating func step(deltaTime: Float, tracking: SpatialTrackingCoordinator, on parent: Entity) {
         guard Self.address != nil else { return }
-        time += deltaTime
+        if time > 0 || Self.startingQuery == nil ||
+            (KeyboardHolder.currentField as? UITextField)?.text == Self.startingQuery {
+            time += deltaTime
+        }
         let (step, held) = current
         let head = HeadSpace.leveled(tracking.headTransform)
         func hand(_ side: HandSide, _ pose: Pose?) -> HandJointSample? {
             guard var hand = pose.map({ Self.hand(side, $0) }) else { return nil }
-            if step.name == "lowered" {
+            if step.name == "lowered" || step.name == "lowered briefly" {
                 // Dismiss by curling one finger, then move the same hand before its sample is lost.
                 guard held < 0.5 else { return nil }
                 let progress = min(held / 0.25, 1)
@@ -99,6 +117,9 @@ struct UITestArmList {
         }
         let left = hand(.left, step.left), right = hand(.right, step.right)
         tracking.setUITestHands(left: left, right: right)
+        let target = right.flatMap { PalmPanelDetector.trackedPanelTransform(beside: $0, side: .right) }
+            ?? left.flatMap { PalmPanelDetector.trackedPanelTransform(beside: $0, side: .left) }
+        targetPosition = target.map { SIMD3($0.columns.3.x, $0.columns.3.y, $0.columns.3.z) }
         draw(left ?? right, on: parent)
     }
 
@@ -151,20 +172,34 @@ struct UITestArmList {
     }
 
     mutating func report(
-        deltaTime: Float, windows: [Entity], searchField: Entity, indicators: [Entity], list: Entity,
-        isListShown: Bool, isGathering: Bool, isRingDrawn: Bool, badges: Int
+        deltaTime: Float, windows: [Entity], searchField: Entity, indicators: [Entity], list: Entity, attachment: Entity,
+        isListShown: Bool, fadeRemaining: Float?, inputOpacity: Float, grabBar: Entity?, isTurntableGrabbed: Bool,
+        isGathering: Bool, isRingDrawn: Bool, badges: Int
     ) {
         guard let address = Self.address else { return }
         untilReport -= deltaTime
-        guard untilReport <= 0 else { return }
+        let (step, held) = current
+        let isFirstFrameOfStep = reportedStep != step.name
+        if isFirstFrameOfStep { reportedFadeSample = false }
+        let isFading = inputOpacity > 0 && inputOpacity < 1
+        guard untilReport <= 0 || isFirstFrameOfStep || (isFading && !reportedFadeSample) else { return }
+        reportedStep = step.name
+        if isFading { reportedFadeSample = true }
         untilReport = 0.1
         func opacity(_ entity: Entity) -> Float { entity.components[OpacityComponent.self]?.opacity ?? 1 }
         let drawn = windows.map(opacity)
-        let (step, held) = current
         let report = Report(
-            step: step.name, held: held, windows: [drawn.min() ?? 1, drawn.max() ?? 1], searchField: opacity(searchField),
+            step: step.name, held: held, isFirstFrameOfStep: isFirstFrameOfStep,
+            windows: [drawn.min() ?? 1, drawn.max() ?? 1], searchField: opacity(searchField),
+            searchInput: opacity(searchField) * inputOpacity,
+            grabBar: opacity(searchField) * (grabBar.map(opacity) ?? 1),
+            grabBarHasCollider: grabBar?.components.has(CollisionComponent.self) == true,
+            isTurntableGrabbed: isTurntableGrabbed,
             indicators: indicators.map(opacity).max() ?? 0, list: opacity(list),
-            isListShown: isListShown, isListEnabled: list.isEnabled, listPosition: list.position,
+            isListShown: isListShown, isListEnabled: list.isEnabled && attachment.isEnabledInHierarchy,
+            attachmentID: attachment.components[ViewAttachmentComponent.self].map { String(describing: $0.id) },
+            isAttachmentActive: attachment.parent === list && attachment.isActive,
+            flyBackRemaining: fadeRemaining, targetPosition: targetPosition, listPosition: list.position,
             listUp: list.orientation.act(SIMD3(0, 1, 0)),
             isGathering: isGathering, isRingDrawn: isRingDrawn, badges: badges
         )

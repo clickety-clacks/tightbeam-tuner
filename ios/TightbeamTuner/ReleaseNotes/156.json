@@ -1,0 +1,41 @@
+{
+  "version": "1.0",
+  "build": 156,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "rectangle.split.3x1",
+      "title": "Tile a row from the space beside it",
+      "detail": "In Vision Pro Immersive, turn toward a large open space beyond either end of a row. Tap the tiling icon when it appears to tile that row.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "rectangle.dashed",
+      "title": "Hold a Gap Closer to tile its row",
+      "detail": "A quick tap closes one gap. Hold until the growing icon pops to tile the entire row. Release while it is growing to cancel.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Try both row ends, then tap a Gap Closer, hold it to the pop, and let go during growth. Check that only the addressed row moves.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

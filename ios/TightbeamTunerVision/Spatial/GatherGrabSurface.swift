@@ -4,8 +4,7 @@ import simd
 
 /// What lets a window be dragged from anywhere on it while a fist gathers the indicators: an
 /// invisible surface just in front of the window, its title and its name badge that takes every
-/// pinch there as a pinch on the window's bar, so nothing under it is pressed, scrolled, selected
-/// or typed into. The bar, its buttons and the resize corners stay in front of it.
+/// pinch for the window itself, so nothing under it is pressed, scrolled, selected or typed into. The bar, its buttons and the resize corners stay in front of it.
 ///
 /// It belongs to the window's container, so it moves with the window. A pinch lasts only as long as
 /// what it landed on, so a window being dragged keeps its surface until the pinch ends, even if the
@@ -15,8 +14,7 @@ final class GatherGrabSurface {
     /// How far the surface stands in front of what it covers: only just, so an indicator in front of
     /// the window always takes its own pinch.
     private static let front: Float = 0.002
-    /// How far the hand moves before the window goes with it, in meters, so a pinch that only
-    /// misses an indicator does nothing to the window behind it.
+    /// How far the hand moves before the window goes with it, in meters.
     static let pickUpDistance: Float = 0.01
     private static let namePrefix = "gather-grab-"
 
@@ -36,6 +34,8 @@ final class GatherGrabSurface {
     }
 
     static func isSurface(_ entity: Entity) -> Bool { entity.name.hasPrefix(namePrefix) }
+
+    func owns(_ entity: Entity) -> Bool { entity === window || entity === badge }
 
     /// Covers the window, its title, its tab strip if present, and its visible name badge during a
     /// gather. While the window `isDragged`, nothing changes.

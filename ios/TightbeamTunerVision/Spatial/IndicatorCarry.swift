@@ -12,6 +12,7 @@ struct IndicatorPinchHold: Sendable {
 
     enum Phase: Equatable, Sendable {
         case idle
+        case awaitingHand
         case pressing(since: TimeInterval)
         case carrying
     }
@@ -29,11 +30,25 @@ struct IndicatorPinchHold: Sendable {
     }
 
     let id: UUID
+    private(set) var source: IndicatorPinchEvent.Source
+    var hasTrackedHand = false
     private(set) var phase: Phase
 
-    init(id: UUID, since time: TimeInterval) {
+    init(id: UUID, since time: TimeInterval, source: IndicatorPinchEvent.Source = .other) {
         self.id = id
+        self.source = source
         phase = .pressing(since: time)
+    }
+
+    mutating func identifyHand(from event: IndicatorPinchEvent.Source) {
+        guard case .hand(nil) = source, case .hand(let side?) = event else { return }
+        source = .hand(side)
+    }
+
+    mutating func awaitHand() { phase = .awaitingHand }
+
+    mutating func confirmHand(at time: TimeInterval) {
+        if phase == .awaitingHand { phase = .pressing(since: time) }
     }
 
     /// Called every frame, so a still hand picks the window up on time.
@@ -46,7 +61,7 @@ struct IndicatorPinchHold: Sendable {
     mutating func release() -> Outcome {
         defer { phase = .idle }
         switch phase {
-        case .idle: return .none
+        case .idle, .awaitingHand: return .none
         case .carrying: return .place
         case .pressing: return .tap
         }

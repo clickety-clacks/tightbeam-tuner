@@ -10,7 +10,9 @@ struct SettingsView: View {
     /// Whether the window Settings is in draws its tabs, as in the Immersive Space. Anywhere else they
     /// sit along the leading edge of the sheet.
     var windowDrawsTabs = false
+    var scalingHeadPreview: WindowScalingHeadPreview?
     @State private var copiedSettings = false
+    @State private var copiedKeyboardTrace = false
     @AppStorage(VisionSettingsTab.defaultsKey) private var tab = VisionSettingsTab.general
 #endif
     @State private var draft = Connection()
@@ -49,6 +51,7 @@ struct SettingsView: View {
         switch tab {
         case .general:
             copySettings
+            keyboardTrace
             // Once Tuner is connected, what is changed often comes before the connection.
             if store.connection.isComplete {
                 appearanceSettings
@@ -66,11 +69,32 @@ struct SettingsView: View {
             VisionTurntableSettingsSection()
             VisionRowSettingsSection()
         case .safeArea:
+            IndicatorAppearanceSettingsSection()
             SafeAreaSettingsSection()
         case .following:
             VisionFollowSettingsSection()
         case .windowScaling:
-            VisionEdgeScalingSection()
+            VisionEdgeScalingSection(headPreview: scalingHeadPreview)
+        }
+    }
+
+    private var keyboardTrace: some View {
+        Section("Keyboard diagnostic") {
+            if KeyboardTrace.shared.isRecording {
+                Button("Stop and Copy Keyboard Trace", systemImage: "document.on.document") {
+                    KeyboardTrace.shared.stopAndCopy()
+                    copiedKeyboardTrace = true
+                }
+            } else {
+                Button("Start Keyboard Trace") {
+                    copiedKeyboardTrace = false
+                    KeyboardTrace.shared.start()
+                }
+            }
+            if copiedKeyboardTrace {
+                Text("Keyboard trace copied to clipboard")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -265,21 +289,33 @@ private enum VisionSettingsExport {
                     return "\(setting.title): \(setting.value(in: defaults)) \(unit)"
                 }
             case .safeArea:
-                lines = ViewSafeArea.Edge.allCases.map { edge in
+                lines = IndicatorAppearanceAxis.allCases.map { axis in
+                    "\(axis.title): \(axis.angle(in: defaults))°"
+                } + ViewSafeArea.Edge.allCases.map { edge in
                     "\(edge.title): \(value(edge.defaultsKey, fallback: edge.defaultAngle))°"
                 }
             case .following:
-                lines = ImmersiveFollowSpring.allCases.filter { $0 != .turntable }.map(follow)
+                let idleDelay = value(AgentBarIdleDelay.key, fallback: AgentBarIdleDelay.defaultValue)
+                lines = ["Agent bar idle delay: \(idleDelay) s"]
+                    + ImmersiveFollowSpring.allCases.filter { $0 != .turntable }.map(follow)
+                    + HeadStabilitySetting.allCases.map { "\($0.title): \($0.degrees(in: defaults).formatted())°" }
             case .windowScaling:
-                lines = ImmersiveEdgeSetting.allCases.map { setting in
-                    let unit = switch setting {
-                    case .sidewaysAmount, .upDownAmount: " (fraction of size)"
-                    case .depth: " (fraction of distance)"
-                    case .deadZone: "°"
-                    default: "" // Response curves are unitless coefficients on 0–1.
-                    }
-                    return "\(setting.title): \(setting.value(in: defaults))\(unit)"
+                func scalingValue(_ setting: ImmersiveEdgeSetting, multiplier: Float = 1) -> String {
+                    (setting.value(in: defaults) * multiplier).formatted(
+                        .number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX"))
+                    )
                 }
+                lines = [
+                    "Sideways keep full size for: \(scalingValue(.sidewaysZone))°",
+                    "Sideways ease into shrinking over: \(scalingValue(.sidewaysRamp))°",
+                    "Sideways shrink sooner or later: \(scalingValue(.sidewaysShape))",
+                    "Sideways size at a 90° turn: \(scalingValue(.sidewaysEndpoint))%",
+                    "Up and down keep full size for: \(scalingValue(.upDownZone))°",
+                    "Up and down ease into shrinking over: \(scalingValue(.upDownRamp))°",
+                    "Up and down shrink sooner or later: \(scalingValue(.upDownShape))",
+                    "Up and down size at a 90° turn: \(scalingValue(.upDownEndpoint))%",
+                    "Depth: \(scalingValue(.depthDistance, multiplier: 100)) cm",
+                ]
             }
             return ([tab.title] + lines).joined(separator: "\n")
         }.joined(separator: "\n\n")

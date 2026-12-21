@@ -174,6 +174,12 @@ final class SpatialTurntableController {
 
     /// The head as the model last saw it.
     var latestHeadTransform = matrix_identity_float4x4
+    @ObservationIgnored private var headStability = HeadStability()
+    @ObservationIgnored var headStabilityZone: Float = 0
+    @ObservationIgnored var headStabilityRamp: Float = 0
+
+    var stabilizedHeadTransform: simd_float4x4? { headStability.transform }
+    var effectEye: SIMD3<Float> { localEyePoint(from: stabilizedHeadTransform ?? latestHeadTransform) }
     /// Where each window is drawn, on its spring. Never saved: a window's real place is its
     /// `localPosition`, `localYaw` and `localPitch` (its home).
     var drawn: [String: DrawnWindow] = [:]
@@ -202,6 +208,10 @@ final class SpatialTurntableController {
     var peekOrder: [String] = []
     /// How windows are drawn smaller away from the head's direction, read from Settings every frame.
     var edgeScaling = EdgeScaling()
+    /// How many meters the panel on the head ray should move toward the user.
+    var depthDistance = ImmersiveEdgeSetting.depthDistance.defaultValue
+    /// The single window whose visible panel acquired focused Depth.
+    @ObservationIgnored var depthTargetID: String?
     /// What a hand has hold of, while it drags or resizes a window.
     var handHold: HandHold?
     /// The window a hand holds still, where the hand was when it began to, and for how long it has.
@@ -246,6 +256,8 @@ final class SpatialTurntableController {
     nonisolated static let coastDecelerationPerSecond: Float = -1000 * log(0.998)
     /// Below this speed (per second) each part of a coast has come to rest.
     nonisolated static let coastRestSpeed: Float = 0.005
+    /// Individual windows in free motion, in meters per second along the turntable's axes.
+    private(set) var windowCoasts: [String: SIMD3<Float>] = [:]
 
     /// Where the turntable and windows were when the two-fist grab began.
     private var grabStart: TwoHandGrabStart?
@@ -336,6 +348,8 @@ final class SpatialTurntableController {
         agentIDs: [String], headTransform: simd_float4x4, eyeHeight: Float? = nil, duringVisit: Bool
     ) {
         let openSet = Set(agentIDs)
+        if let depthTargetID, !openSet.contains(depthTargetID) { self.depthTargetID = nil }
+        finishWindowCoasts(Set(windowCoasts.keys).subtracting(openSet))
         var existingByID: [String: SpatialChatWindow] = [:]
         for window in windows where openSet.contains(window.agentID) {
             existingByID[window.agentID] = window
@@ -438,10 +452,13 @@ final class SpatialTurntableController {
     /// first agent straight ahead, the rest fanned to either side in order.
     func arrangeAroundHead(agentIDs: [String], headTransform: simd_float4x4) {
         latestHeadTransform = headTransform
+        headStability = HeadStability()
         recenterOrigin(toHeadTransform: headTransform)
         // Nothing still moving from an earlier visit.
         pushCoast = 0
         rowTurns = []
+        windowCoasts = [:]
+        depthTargetID = nil
         paging = nil
         swing = nil
         windows = []
@@ -464,7 +481,9 @@ final class SpatialTurntableController {
     func setSize(_ size: CGSize, for agentID: String) {
         guard let index = index(of: agentID), windows[index].size != size else { return }
         windows[index].size = size
-        if windows[index].activity == .resting { putDown[agentID] = putDown[agentID] ?? .released }
+        if windows[index].activity == .resting, windowCoasts[agentID] == nil {
+            putDown[agentID] = putDown[agentID] ?? .released
+        }
     }
 
     /// Returns the window state for an agent ID if currently open.
@@ -479,15 +498,17 @@ final class SpatialTurntableController {
     func moveWindow(
         agentID: String,
         toLocalPosition position: SIMD3<Float>,
-        headTransform: simd_float4x4
+        headTransform: simd_float4x4,
+        facingFrom drawnCenter: SIMD3<Float>? = nil
     ) {
         guard let index = windows.firstIndex(where: { $0.agentID == agentID }) else { return }
         guard position.x.isFinite, position.y.isFinite, position.z.isFinite else { return }
+        windowCoasts[agentID] = nil
         latestHeadTransform = headTransform
         let head = turntableWorldTransform.inverse * headTransform.columns.3
         let placed = Self.clearOfHead(position, head: SIMD3(head.x, head.y, head.z))
         windows[index].localPosition = placed
-        Self.aim(&windows[index], at: localEyePoint(from: headTransform))
+        Self.aim(&windows[index], at: localEyePoint(from: headTransform), from: placed == position ? drawnCenter : nil)
         windows[index].hasCustomPlacement = true
         savedCustomPlacements[agentID] = placed
         // Put here: drawn here at once, keeping any pop-in under way.
@@ -534,19 +555,38 @@ final class SpatialTurntableController {
 
     /// The hand takes a window from where it is drawn.
     private func take(_ index: Int) {
+        let agentID = windows[index].agentID
+        if windowCoasts[agentID] != nil {
+            finishWindowCoast(agentID)
+            putDown[agentID] = nil
+        }
         commitDrawnPose(at: index)
-        if isTurntableManipulated { takenByHand.insert(windows[index].agentID) }
+        if isTurntableManipulated { takenByHand.insert(agentID) }
     }
 
     /// The hand lets go: every window held by its bar or a corner rests on the turntable again,
     /// including one whose own drag ended without telling us.
-    func endHandMoves(committingSpace: Bool = true) {
+    struct WindowDragRelease {
+        let agentID: String
+        let velocity: SIMD3<Float>
+    }
+
+    func endHandMoves(committingSpace: Bool = true, release: WindowDragRelease? = nil) {
         if !committingSpace { hold = nil }
         for index in windows.indices where windows[index].activity.isHeldByHand {
             let agentID = windows[index].agentID
             finishDrawnGrip(at: index)
-            takeOpenSpace(agentID)
-            putDown[agentID] = putDown[agentID] ?? .released
+            if committingSpace, windows[index].activity == .dragging, handHold?.agentID == agentID,
+               let release, release.agentID == agentID,
+               release.velocity.x.isFinite, release.velocity.y.isFinite, release.velocity.z.isFinite,
+               simd_length(release.velocity) > Self.coastRestSpeed {
+                if hold?.agentID == agentID { hold = nil }
+                putDown[agentID] = nil
+                windowCoasts[agentID] = release.velocity
+            } else {
+                takeOpenSpace(agentID)
+                putDown[agentID] = putDown[agentID] ?? .released
+            }
             windows[index].activity = .resting
         }
         handHold = nil
@@ -580,7 +620,7 @@ final class SpatialTurntableController {
         }
     }
 
-    /// The pinch carrying a window opened: the window finishes where it was let go.
+    /// The pinch carrying a window opened: the window finishes at the row distance it was carried to.
     func releaseCarry(agentID: String, hand: SIMD3<Float>? = nil) {
         updateCarry(agentID) { carry in
             guard carry.phase == .carrying else { return }
@@ -622,7 +662,7 @@ final class SpatialTurntableController {
         return carryOutcomes
     }
 
-    /// Moves every carried window toward the hand (or back into its indicator), growing it out of
+    /// Moves every carried window toward the hand's target at row distance (or back into its indicator), growing it out of
     /// its flag as it goes, and puts down each one whose growth has settled.
     private func stepCarries(deltaTime: Float) {
         for index in windows.indices {
@@ -630,14 +670,18 @@ final class SpatialTurntableController {
             let agentID = windows[index].agentID
             carry.morph.target = carry.phase == .returning ? 0 : 1
             carry.morph.step(deltaTime: deltaTime)
-            let target = carry.hand - carry.grabOffset
-            let world = IndicatorWindowMorph.position(
+            let hand = Self.localPoint(carry.hand - carry.grabOffset, in: turntableWorldTransform)
+            let target = indicatorCarryTarget(for: windows[index], at: hand)
+            let indicator = indicators.worldPose(of: agentID).map {
+                Self.localPoint($0.position, in: turntableWorldTransform)
+            }
+            let position = IndicatorWindowMorph.position(
                 carry.morph.progress,
-                from: indicators.worldPose(of: agentID)?.position ?? target,
+                from: indicator ?? target,
                 to: target
             )
             windows[index].activity = .carried(carry)
-            moveWindow(agentID: agentID, toLocalPosition: Self.localPoint(world, in: turntableWorldTransform), headTransform: latestHeadTransform)
+            moveWindow(agentID: agentID, toLocalPosition: position, headTransform: latestHeadTransform)
 
             guard carry.morph.isSettled else { continue }
             switch carry.phase {
@@ -660,14 +704,15 @@ final class SpatialTurntableController {
 
     // MARK: - Turntable Rotation & Shortest-Path Focus
 
-    /// Swings `agentID`'s window straight ahead of the user's gaze by the shortest way round, and
+    /// Swings `agentID`'s window to the requested heading by the shortest way round, and
     /// brings the turntable back around the user if they have moved since, every window turning to face
     /// the user's head as it goes. Only the window's own row turns. If that is not the current row it
     /// comes to the level, and the other rows go up or down with it.
     @discardableResult
     func focusWindow(
         agentID: String,
-        headTransform: simd_float4x4 = matrix_identity_float4x4
+        headTransform: simd_float4x4 = matrix_identity_float4x4,
+        centeringAzimuth: Float? = nil
     ) -> Float? {
         guard let target = window(for: agentID) else { return nil }
         latestHeadTransform = headTransform
@@ -682,7 +727,7 @@ final class SpatialTurntableController {
         // center is then its direction from the head. Turning by +yaw takes yaw off an azimuth.
         settlePull()
         layoutEye = SIMD3(0, eye.y, 0)
-        let targetAzimuth = Self.headForwardAzimuth(from: headTransform)
+        let targetAzimuth = centeringAzimuth ?? Self.headForwardAzimuth(from: headTransform)
         let turn = Self.shortestAngleDelta(from: targetAzimuth, to: standingAzimuth(of: target))
         // Rows already on their way somewhere else go on to this one.
         let isRising = paging != nil || (swing?.left.y ?? 0) != 0
@@ -899,7 +944,8 @@ final class SpatialTurntableController {
             window.localPosition = Self.pushed(window.localPosition, by: pushed, about: level)
             return window
         })
-        paging = RowPaging(rows: ending.map { ($0.height - level.y) / pushed }, velocity: speed.z, pull: rowPull)
+        paging = RowPaging(rows: ending.map { ($0.height - level.y) / pushed },
+                           velocity: speed.z, pull: rowPull, followsGrab: true)
     }
 
     /// `velocity`, or zero once it has come to rest.
@@ -982,7 +1028,8 @@ final class SpatialTurntableController {
     /// Puts a resting window's own place at `position`.
     func setPlace(_ index: Int, to position: SIMD3<Float>) {
         windows[index].localPosition = position
-        if windows[index].hasCustomPlacement { savedCustomPlacements[windows[index].agentID] = position }
+        let agentID = windows[index].agentID
+        if windows[index].hasCustomPlacement, windowCoasts[agentID] == nil { savedCustomPlacements[agentID] = position }
     }
 
     /// Measures windows whose places were set during a grab, by opening or making room, as if they
@@ -1009,25 +1056,38 @@ final class SpatialTurntableController {
     /// toward that. Each stage reads only what the ones before it wrote: a window's size goes by its own place,
     /// and what it makes room for by the sizes, never back. Rendering reads `drawnWindow`,
     /// `drawnOrientation`, `drawnScale` and the turntable.
-    func step(deltaTime: Float, headTransform: simd_float4x4) {
+    func step(deltaTime: Float, headTransform: simd_float4x4, isHeadTracked: Bool = true) {
         latestHeadTransform = headTransform
         let clampedDt = min(max(deltaTime, 0), 0.1)
         guard clampedDt > 0 else { return }
+        headStability.step(raw: headTransform, isTracked: isHeadTracked, deadZone: headStabilityZone,
+                           ramp: headStabilityRamp, deltaTime: clampedDt)
+        // Depth stays off through the frame that advances a coast to its final resting pose.
+        let allowsDepth = !isDraggingOrCoasting
         stepTurntable(deltaTime: clampedDt)
+        stepWindowCoasts(deltaTime: clampedDt)
         faceLiveEye()
         stepCarries(deltaTime: clampedDt)
         settlePutDown()
-        stepViewEffects(deltaTime: clampedDt)
+        let depthTarget = stepViewEffects(deltaTime: clampedDt, allowsDepth: allowsDepth)
         followHand()
         makeRoomForOpenedWindows()
         stepHold(deltaTime: clampedDt)
-        updateTemporaryPlaces()
+        updateTemporaryPlaces(depthTarget: depthTarget)
         stepWindowSprings(deltaTime: clampedDt)
     }
 
     /// True while the fists, a coast, the rotate buttons or a swing to the front move the windows.
     var isTurntableManipulated: Bool {
         isTurntableGrabbed || pushCoast != 0 || pullGive > 0 || !rowTurns.isEmpty || paging != nil || swing != nil
+    }
+
+    /// Motion driven by a drag, including the coast and row settling handed off at release.
+    /// Button turns, explicit focus, resizing and changes to the resting row level are separate.
+    private var isDraggingOrCoasting: Bool {
+        windows.contains { $0.activity == .dragging } || !windowCoasts.isEmpty
+            || isTurntableGrabbed || pushCoast != 0 || pullGive > 0
+            || rowTurns.contains { $0.remaining == nil } || paging?.followsGrab == true
     }
 
     private func stepTurntable(deltaTime: Float) {
@@ -1051,8 +1111,14 @@ final class SpatialTurntableController {
         let before = swing.left
         LayoutSpring.step(&swing.left, &swing.leftVelocity, toward: .zero, omega: Self.focusSpringStiffness, deltaTime: deltaTime)
         LayoutSpring.step(&turntableOrigin, &swing.originVelocity, toward: swing.origin, omega: Self.focusSpringStiffness, deltaTime: deltaTime)
+        // The visible gap can still widen while Depth eases, after the turn is nearly at rest.
+        let depthIsSettled = swing.agentIDs.allSatisfy { id in
+            guard let state = drawn[id], let travel = state.viewEffects?.y else { return true }
+            return state.viewEffectsVelocity.y == 0 && (travel == 0 || travel == depthDistance)
+        }
         let isOver = abs(swing.left).max() <= focusSnapEpsilon && abs(swing.leftVelocity).max() <= focusSnapEpsilon
             && simd_distance(swing.origin, turntableOrigin) <= focusSnapEpsilon && simd_length(swing.originVelocity) <= focusSnapEpsilon
+            && depthIsSettled
         if isOver {
             swing.left = .zero
             turntableOrigin = swing.origin
@@ -1106,11 +1172,75 @@ final class SpatialTurntableController {
         endTwoHandGrab()
         finishMoves()
         settlePull()
+        if !windowCoasts.isEmpty {
+            finishWindowCoasts()
+            settlePutDown()
+        }
     }
 
-    /// Every resting window faces the user's head from where it is, wherever they go.
+    /// When saving a visit mid-coast, keep the last committed anchor until the ordinary drop settles.
+    func placementForSaving(_ window: SpatialChatWindow) -> SpatialChatWindow {
+        var placement = window.restingWindow
+        if windowCoasts[window.agentID] != nil, let saved = savedCustomPlacements[window.agentID] {
+            placement.localPosition = saved
+        }
+        return placement
+    }
+
+    /// Cede kinetic movement to an explicit placement, or stop the moving windows as the space closes.
+    func finishWindowCoasts(_ agentIDs: Set<String>? = nil) {
+        for agentID in agentIDs ?? Set(windowCoasts.keys) where windowCoasts[agentID] != nil {
+            finishWindowCoast(agentID)
+        }
+    }
+
+    private func finishWindowCoast(_ agentID: String) {
+        windowCoasts[agentID] = nil
+        guard let index = index(of: agentID) else { return }
+        savedCustomPlacements[agentID] = windows[index].localPosition
+        putDown[agentID] = .released
+    }
+
+    /// Integrate the same velocity damping as a row coast. The pose spring still handles facing,
+    /// spread and peek, so their offsets and velocities never contribute to the release.
+    private func stepWindowCoasts(deltaTime: Float) {
+        guard !windowCoasts.isEmpty else { return }
+        let k = Self.coastDecelerationPerSecond
+        let decay = exp(-k * deltaTime)
+        let head = latestHeadTransform.columns.3
+        let eye = SIMD3(head.x, head.y, head.z) - turntableOrigin
+        for (agentID, velocity) in windowCoasts {
+            guard let index = index(of: agentID) else {
+                windowCoasts[agentID] = nil
+                continue
+            }
+            let previous = windows[index].localPosition
+            let start = Self.clearOfHead(previous, head: eye)
+            let speed = simd_length(velocity)
+            let direction = velocity / speed
+            let travel = speed * (1 - decay) / k
+            let offset = start - eye
+            let towardEye = -simd_dot(offset, direction)
+            // Find the first point on the existing clearance sphere, even if the frame's full step
+            // would have passed through it. The window comes to rest there.
+            let outside = max(0, simd_length_squared(offset) - Self.headClearance * Self.headClearance)
+            let intersection = towardEye * towardEye - outside
+            let contact = towardEye > 0 && intersection > 0 ? outside / (towardEye + sqrt(intersection)) : .infinity
+            let position = start + direction * min(travel, contact)
+            windows[index].localPosition = position
+            drawn[agentID]?.position += position - previous
+            rebaseGrab([agentID])
+            if contact <= travel || speed * decay <= Self.coastRestSpeed {
+                finishWindowCoast(agentID)
+            } else {
+                windowCoasts[agentID] = velocity * decay
+            }
+        }
+    }
+
+    /// Every resting window faces the viewpoint used by the layout and its effects.
     private func faceLiveEye() {
-        let eye = localEyePoint(from: latestHeadTransform)
+        let eye = effectEye
         for index in windows.indices where windows[index].activity == .resting {
             Self.aim(&windows[index], at: eye)
         }
@@ -1246,8 +1376,8 @@ final class SpatialTurntableController {
 
     /// Turns and tilts `window` so its +Z face points straight at `eye`. Directly above or below
     /// the eye there is no way round to face, so it keeps its turn and only tilts.
-    nonisolated static func aim(_ window: inout SpatialChatWindow, at eye: SIMD3<Float>) {
-        let toEye = eye - window.localPosition
+    nonisolated static func aim(_ window: inout SpatialChatWindow, at eye: SIMD3<Float>, from drawnCenter: SIMD3<Float>? = nil) {
+        let toEye = eye - (drawnCenter ?? window.localPosition)
         // Straight overhead or underfoot every way round is as level as any other, and the least
         // movement of the head would spin the window; there it keeps its turn and only tilts.
         if hypot(toEye.x, toEye.z) > tan(overheadAngle) * abs(toEye.y) {

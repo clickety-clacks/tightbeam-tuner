@@ -28,17 +28,34 @@ final class UITestControls {
         var press: String?
         /// The field's accessibility identifier, placeholder or label.
         var type: String?
+        var paste: String?
+        var place: Placement?
         var fists: UITestLayoutScript.Move?
         /// The window key of the indicator to tap.
         var tap: String?
         /// The ways the head turns, one after another (`UITestHeadTurn`).
         var look: [Float]?
+        var lookPitch: Float?
+        var lookOffset: [Float]?
         /// The thing in a chat's scene to drag.
         var drag: Drag?
         /// The safe area in degrees: top, bottom, and sides. Empty for one never set.
         var safeArea: [Double]?
+        /// Appearance thresholds in degrees: horizontal and vertical.
+        var indicatorAppearance: [Double]?
+        var headStability: [Double]?
         var resize: Resize?
         var sceneTracking: Bool?
+        var manipulation: Manipulation?
+    }
+
+    struct Manipulation: Codable, Equatable {
+        var scene: String
+        var name: String
+        var translation: [Float]
+        var yaw: Float
+        var scale: Float
+    var planeHitSize: [Float]
     }
 
     struct Drag: Codable, Equatable {
@@ -55,6 +72,12 @@ final class UITestControls {
         var window: String
         var width: Double
         var height: Double
+    }
+
+    /// A window center in meters relative to the leveled head.
+    struct Placement: Codable, Equatable {
+        var window: String
+        var x: Float, y: Float, z: Float
     }
 
     struct Report: Codable {
@@ -89,7 +112,7 @@ final class UITestControls {
 
     /// `windows` gives each open window's center as the head sees it, and which way it faces.
     func step(deltaTime: Float, windows: () -> [String: [Float]], tracking: SpatialTrackingCoordinator,
-              resize: @escaping (Resize) -> Bool) {
+              resize: @escaping (Resize) -> Bool, place: @escaping (Placement) -> Bool) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
         guard untilNext <= 0, !isAsking else { return }
@@ -138,12 +161,26 @@ final class UITestControls {
             if let name = step.type {
                 report.found = await Self.field(name)?.becomeFirstResponder() ?? false
             }
+            if let text = step.paste, let field = KeyboardHolder.currentField as? UITextField {
+                field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+                UIPasteboard.general.string = text
+                field.paste(nil)
+                report.found = true
+            }
             if let move = step.fists {
                 UITestLayoutScript.asked = move
                 report.found = true
             }
             if let look = step.look {
                 UITestHeadTurn.looks = look
+                report.found = true
+            }
+            if let pitch = step.lookPitch {
+                UITestHeadTurn.lookPitch = pitch
+                report.found = true
+            }
+            if let offset = step.lookOffset, offset.count == 3 {
+                UITestHeadTurn.lookOffset = SIMD3(offset[0], offset[1], offset[2])
                 report.found = true
             }
             if let window = step.tap {
@@ -153,6 +190,9 @@ final class UITestControls {
             }
             if let size = step.resize {
                 report.found = resize(size)
+            }
+            if let placement = step.place {
+                report.found = place(placement)
             }
             if let tracked = step.sceneTracking {
                 tracking.uiTestSceneTracking = tracked
@@ -176,9 +216,27 @@ final class UITestControls {
                     report.found = false
                 }
             }
+            if let change = step.manipulation {
+                let scene = Self.playground?.scenes.first { $0.name == change.scene }
+                report.found = scene?.uiTestManipulate(change.name, translation: SIMD3(change.translation),
+                                                       yaw: change.yaw, scale: change.scale,
+                                                       planeHitSize: SIMD3(change.planeHitSize)) ?? false
+            }
             if let angles = step.safeArea {
                 for (index, edge) in ViewSafeArea.Edge.allCases.enumerated() {
                     UserDefaults.standard.set(angles.isEmpty ? nil : angles[index], forKey: edge.defaultsKey)
+                }
+                report.found = true
+            }
+            if let angles = step.indicatorAppearance {
+                for (axis, angle) in zip(IndicatorAppearanceAxis.allCases, angles) {
+                    UserDefaults.standard.set(angle, forKey: axis.defaultsKey)
+                }
+                report.found = true
+            }
+            if let angles = step.headStability {
+                for (setting, angle) in zip(HeadStabilitySetting.allCases, angles) {
+                    UserDefaults.standard.set(angle, forKey: setting.defaultsKey)
                 }
                 report.found = true
             }

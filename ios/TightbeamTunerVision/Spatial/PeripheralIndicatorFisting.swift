@@ -33,9 +33,22 @@ struct FistingGesture: Sendable {
     /// Closed hands that may not form a ring until they open.
     private var ignoredUntilOpen: Set<HandSide> = []
     private var wasClosed: Set<HandSide> = []
+    /// The ring needs a tracked palm to draw, but losing that palm is not an observed opening.
+    private var lastObservedFists: Set<HandSide> = []
 
     init(detector: FistDetector = FistDetector()) {
         self.detector = detector
+    }
+
+    private func isClosedFist(_ sample: HandJointSample, on side: HandSide) -> Bool {
+        detector.isClosedFist(sample, wasClosed: wasClosed.contains(side))
+    }
+
+    func ownsIndicatorInput(on side: HandSide, sample: HandJointSample?) -> Bool {
+        // Claim immediately on a closed sample. Let the frame observe an opening before
+        // relinquishing ownership, so a terminal input arriving during reopening cannot win.
+        if lastObservedFists.contains(side) { return true }
+        return sample.map { detector.isClosedFist($0) } ?? false
     }
 
     mutating func reset() {
@@ -44,6 +57,7 @@ struct FistingGesture: Sendable {
         armListLastShown = [:]
         ignoredUntilOpen = []
         wasClosed = []
+        lastObservedFists = []
     }
 
     /// Evaluates one frame and returns the fist holding the ring, or nil when there is none.
@@ -61,7 +75,14 @@ struct FistingGesture: Sendable {
         if let armListHand { armListLastShown[armListHand] = timestamp }
         var closed: [HandSide: HandJointSample] = [:]
         for (side, hand) in [(HandSide.left, left), (.right, right)] {
-            guard let hand, detector.isClosedFist(hand, wasClosed: wasClosed.contains(side)) else {
+            if let hand {
+                if detector.isClosedFist(hand, wasClosed: lastObservedFists.contains(side)) {
+                    lastObservedFists.insert(side)
+                } else {
+                    lastObservedFists.remove(side)
+                }
+            }
+            guard let hand, isClosedFist(hand, on: side) else {
                 ignoredUntilOpen.remove(side)
                 continue
             }

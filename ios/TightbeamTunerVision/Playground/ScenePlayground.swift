@@ -49,7 +49,7 @@ final class ScenePlayground: ChatSceneHost {
         for scene in scenes { scene.setActive(active) }
     }
 
-    var isHoldingRoomHandle: Bool { scenes.contains(where: \.isHoldingRoomHandle) }
+    var isHoldingContent: Bool { scenes.contains(where: \.isHoldingContent) }
 
     func moveRoomHandle(_ entity: Entity, from start: SIMD3<Float>, to current: SIMD3<Float>) {
         guard case .playgroundScene(let id)? = entity.components[SpatialDragTargetComponent.self]?.role,
@@ -61,10 +61,11 @@ final class ScenePlayground: ChatSceneHost {
         for scene in scenes { scene.releaseRoomHandle() }
     }
 
-    func step(head: simd_float4x4, sample: (SceneSource) -> Any) {
+    func step(head: simd_float4x4, sample: (SceneSource) -> Any, windowActivity: () -> SceneWindowActivities) {
         var sources: Set<SceneSource> = []
         for scene in scenes where scene.isShown { sources.formUnion(scene.subscriptions) }
-        let room = SceneRoomSample(values: Dictionary(uniqueKeysWithValues: sources.map { ($0, sample($0)) }))
+        let room = SceneRoomSample(values: Dictionary(uniqueKeysWithValues: sources.map { ($0, sample($0)) }),
+                                   windowActivity: sources.contains(.windows) ? windowActivity() : nil)
         for scene in scenes { scene.step(head: head, room: room) }
     }
 

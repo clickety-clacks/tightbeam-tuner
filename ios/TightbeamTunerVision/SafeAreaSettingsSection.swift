@@ -1,5 +1,44 @@
 import SwiftUI
 
+struct IndicatorAppearanceSettingsSection: View {
+    var body: some View {
+        Section {
+            ForEach(IndicatorAppearanceAxis.allCases) { IndicatorAppearanceSlider(axis: $0) }
+        } header: {
+            Text("Appearance")
+        } footer: {
+            Text("Lower angles show off-screen window indicators sooner.")
+        }
+    }
+}
+
+private struct IndicatorAppearanceSlider: View {
+    let axis: IndicatorAppearanceAxis
+    @AppStorage private var angle: Double
+
+    init(axis: IndicatorAppearanceAxis) {
+        self.axis = axis
+        _angle = AppStorage(wrappedValue: axis.defaultAngle, axis.defaultsKey)
+    }
+
+    private var degrees: String { String(format: "%.0f°", angle) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(axis.title)
+                Spacer()
+                Text(degrees).monospacedDigit().foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+            Slider(value: $angle, in: axis.range) {
+                Text(axis.title)
+            }
+            .accessibilityValue(Text(degrees))
+            .accessibilityIdentifier(axis.defaultsKey)
+        }
+    }
+}
+
 /// Settings for how far toward the edge of view the off-screen window indicators sit, up, down and to
 /// the sides (`ViewSafeArea`).
 struct SafeAreaSettingsSection: View {

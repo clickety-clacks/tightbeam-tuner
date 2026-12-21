@@ -146,7 +146,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "bezier", withExtension: "jsx"))
         let source = try String(contentsOf: fixture, encoding: .utf8)
         launchIntoImmersive()
-        try press("Menu")
+        try openAgentBarMenu()
         wait("the menu") { $0.buttons.contains("Exit Immersive") }
         let menu = try XCTUnwrap(controls.report)
         XCTAssertTrue(menu.scenes.isEmpty)
@@ -248,10 +248,10 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
 
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
 
-        try press("Menu")
+        try openAgentBarMenu()
         try press("Bezier")
         wait("scene hidden") { $0.scenes["Bezier"] == nil }
-        try press("Menu")
+        try openAgentBarMenu()
         try press("Bezier")
         wait("scene shown again") { $0.scenes["Bezier"]?.contains("0.22") == true }
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
@@ -265,7 +265,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let movedPair = try places()
         XCTAssertEqual(movedPair["tangent 2 in"], [-0.03, 0.09, 0.05])
         XCTAssertEqual(movedPair["tangent 2 out"], [0.09, -0.01, -0.03])
-        try press("Menu")
+        try openAgentBarMenu()
         try press("Remove Bezier")
         wait("scene removed") { $0.scenes["Bezier"] == nil }
         wait("scene menu entry removed") { $0.buttons.contains("Exit Immersive") && !$0.buttons.contains("Bezier") }
@@ -335,7 +335,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         }
         chat.linkTo("tuner://scene/remove?\(encoded)")
         wait("the scene removed") { $0.scenes[name] == nil }
-        try press("Menu")
+        try openAgentBarMenu()
         wait("no menu row remains for the removed scene") {
             $0.buttons.contains("Other") && !$0.buttons.contains(name)
         }
@@ -345,6 +345,70 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         }
     }
 
+    func testNativeManipulationMovesSubtreeAndKeepsChildDrag() throws {
+        let source = """
+            import { DragControls, ManipulationControls } from '@react-three/drei'
+            const vertices = new Float32Array([0, 0, 0, 0.08, 0, 0, 0, 0.08, 0])
+            export const draggable = true
+            export default function Scene() {
+                return <ManipulationControls name="model" position={[0.2, 0.1, 0]} scale={[2, 1, 1]}>
+                    <mesh position={[0.1, 0, 0]}>
+                        <bufferGeometry>
+                            <bufferAttribute attach="attributes-position" args={[vertices, 3]} />
+                        </bufferGeometry>
+                        <meshBasicMaterial color="orange" />
+                    </mesh>
+                    <mesh position={[0, -0.1, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={0.064}>
+                        <planeGeometry args={[8.6, 0.12]} />
+                        <meshBasicMaterial color="gray" />
+                    </mesh>
+                    <DragControls name="child">
+                        <mesh position={[0.12, 0.1, 0]}>
+                            <sphereGeometry args={[0.01]} />
+                            <meshBasicMaterial color="white" />
+                        </mesh>
+                    </DragControls>
+                </ManipulationControls>
+            }
+            """
+        let name = "Model"
+        launchIntoImmersive()
+        chat.offer(server.url("/triangles.jsx"), source: source, name: name)
+        wait("native group and scene bar") {
+            $0.sceneTriangles[name]?.count == 1 && $0.sceneRoomHandles.contains(name)
+        }
+        let room = try XCTUnwrap(controls.report?.sceneRoomPoses[name])
+        XCTAssertEqual(try places(name)["model"], [0.2, 0.1, 0])
+        XCTAssertEqual(try places(name)["child"], [0.44, 0.2, 0])
+        XCTAssertEqual(controls.report?.sceneTriangles[name]?.first?.position[0] ?? 0, 0.4, accuracy: 0.001)
+
+        try perform(controls.next(manipulation: .init(scene: name, name: "model",
+                                                      translation: [0.05, 0.02, 0.03], yaw: .pi / 2, scale: 2,
+                                                      planeHitSize: [8.6, 0.12, 0.04])),
+                    "the model has no native manipulation target with a thin plane hit shape")
+        wait("the injected native pose") { report in
+            guard let z = report.sceneTriangles[name]?.first?.position[2] else { return false }
+            return abs(z + 0.37) < 0.001
+        }
+        XCTAssertEqual(try places(name)["model"], [0.25, 0.12, 0.03])
+        XCTAssertEqual(try places(name)["child"], [0.25, 0.32, -0.45])
+        XCTAssertEqual(controls.report?.sceneRoomPoses[name], room)
+
+        try drag("child", by: [0.04, 0, 0], seconds: 0, in: name)
+        wait("the translated child in the manipulated group") {
+            guard let json = $0.scenes[name], let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8))
+            else { return false }
+            return state.positions["child"] == [0.25, 0.32, -0.53]
+        }
+        chat.edit(source.replacingOccurrences(of: "position={[0.1, 0, 0]}", with: "position={[0.15, 0, 0]}"))
+        wait("the edited mesh at the held pose") { report in
+            guard let z = report.sceneTriangles[name]?.first?.position[2] else { return false }
+            return abs(z + 0.57) < 0.001
+        }
+        XCTAssertEqual(try places(name)["child"], [0.25, 0.32, -0.53])
+        XCTAssertEqual(controls.report?.sceneRoomPoses[name], room)
+    }
+
     func testLiveSourcesFollowTheRoomThroughSceneMoveScaleAndTrackingLoss() throws {
         let source = """
             import { useRef } from 'react'
@@ -352,7 +416,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             import { DragControls } from '@react-three/drei'
             import { Matrix4, Vector3 } from 'three'
             export const subscribe = ['windows', 'rows', 'turntable', 'indicators', 'head', 'hands']
-            const names = ['window room', 'window local', 'sample', 'tracking', 'finger']
+            const names = ['window room', 'window local', 'sample', 'tracking', 'finger', 'activity']
             export default function Scene({ getTunerFrame }) {
                 const markers = useRef({})
                 useFrame(() => {
@@ -371,6 +435,8 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
                     mark('tracking', [head == null ? -1 : Number(head.tracked),
                         Number(hands.left !== null), Number(Array.isArray(indicators))])
                     mark('finger', hands.left?.jointsM.indexTip ?? [0, 0, 0])
+                    mark('activity', [Number(panel.activity?.kind === 'chat'),
+                        Number(panel.activity?.mode === 'idle'), Number(panel.activity?.unread)])
                 })
                 return names.map(name => <DragControls key={name} name={name}>
                     <mesh ref={value => { markers.current[name] = value }}>
@@ -392,7 +458,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         wait("the first shared sample with a window, row, head and hand") {
             guard let markers = positions($0) else { return false }
             return markers["tracking"] == [1, 1, 1] && markers["sample"]?[1] == 1
-                && markers["finger"] == [-0.2, 1, -0.5]
+                && markers["finger"] == [-0.2, 1, -0.5] && markers["activity"] == [1, 1, 0]
         }
         let before = try places(name)
         let key = try XCTUnwrap(controls.report?.windowsOpen.keys.first)

@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 146,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "magnifyingglass",
+      "title": "Open Agent Search from the idle circle",
+      "detail": "Looking at the idle circle expands the search field. Tap or pinch the circle to focus Agent Search and start typing.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "In Immersive, wait for Agent Search to collapse into a circle. Look at it to expand the field, then pinch it and type an agent name. Confirm the search shows matching results.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

@@ -1,4 +1,50 @@
 import SwiftUI
+import UIKit
+import simd
+
+/// The attachment reads the bar fade without replacing the search field or its focus state.
+@MainActor
+@Observable
+final class AgentBarVisibility {
+    nonisolated static let idleTransitionDuration: Double = 0.25
+
+    var value: Float = 1
+    private(set) var showsControls = false
+    private(set) var reveal: CGFloat = 0
+    var isDragging = false
+    var isSuppressed: Bool { value < 1 }
+    var controlsAreInteractive: Bool { showsControls && reveal > 0 && !isSuppressed }
+
+    @ObservationIgnored private var transitionStart: TimeInterval = 0
+    @ObservationIgnored private var initialReveal: CGFloat = 0
+
+    func showControls(_ shown: Bool) {
+        guard shown != showsControls else { return }
+        let now = CACurrentMediaTime()
+        updateReveal(at: now)
+        initialReveal = reveal
+        transitionStart = now
+        showsControls = shown
+    }
+
+    /// The outline, Menu and RealityKit handle use the same sample of this curve.
+    @discardableResult
+    func updateReveal(at time: TimeInterval = CACurrentMediaTime()) -> Bool {
+        let target: CGFloat = showsControls ? 1 : 0
+        guard reveal != target else { return false }
+        let elapsed = (time - transitionStart) / Self.idleTransitionDuration
+        let amount = UnitCurve.easeInOut.value(at: min(1, max(0, elapsed)))
+        reveal = initialReveal + (target - initialReveal) * amount
+        return reveal != target
+    }
+
+    func reset() {
+        value = 1
+        showsControls = false
+        reveal = 0
+        isDragging = false
+    }
+}
 
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
 /// the field outlined in white and a button beside it with a menu: leave Immersive, open Settings,
@@ -23,8 +69,20 @@ struct ImmersiveSpotlightHUD: View {
     /// Called with how far the matches now reach above the field's center, in points: `0` with none.
     var onListReach: (CGFloat) -> Void = { _ in }
 
+    let visibility: AgentBarVisibility
+
     @State private var query = ""
+    @State private var isLinkDropTargeted = false
     @State private var isMenuShown = false
+    @AppStorage(HeadRayCrosshair.preference) private var showsCrosshair = false
+    @AppStorage(AgentBarIdleDelay.key) private var idleDelay = AgentBarIdleDelay.defaultValue
+    @Namespace private var searchHover
+    @State private var searchHeading: SIMD3<Float>?
+    @State private var lastSearchEdit = ContinuousClock.now
+    #if DEBUG
+    @State private var searchHoverOverride: HoverEffectPhaseOverride?
+    @State private var testHead: SIMD3<Float>?
+    #endif
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
 
@@ -73,9 +131,10 @@ struct ImmersiveSpotlightHUD: View {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The page to open when the field holds a web address rather than an agent search.
+    /// The web or native address to open instead of searching for an agent.
     private var queryURL: URL? {
-        BrowserAddress.url(from: query)
+        if let url = URL(string: trimmedQuery), TunerLink.isNative(url) { return url }
+        return BrowserAddress.url(from: query)
     }
 
     private var rows: [Agent] {
@@ -120,6 +179,14 @@ struct ImmersiveSpotlightHUD: View {
         lines == 0 ? 0 : matchRestHeight(index: lines - 1) + rowHeight / 2 + listPadding
     }
 
+    private var keepsSearchExpanded: Bool {
+        searchFocused || !query.isEmpty || !matches.isEmpty
+    }
+
+    private var keepsControlsExpanded: Bool {
+        keepsSearchExpanded || isMenuShown || visibility.isDragging
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Listed upward from the field: what Return opens sits just above it.
@@ -143,7 +210,12 @@ struct ImmersiveSpotlightHUD: View {
             .frame(height: Self.listHeight, alignment: .top)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .overlay(alignment: .bottomTrailing) { menu }
+        .overlay(alignment: .bottomTrailing) {
+            menu
+                .opacity(Double(visibility.value))
+                .allowsHitTesting(visibility.controlsAreInteractive)
+                .accessibilityHidden(!visibility.controlsAreInteractive)
+        }
         .foregroundStyle(.white)
         .onChange(of: scenePhase) { oldPhase, newPhase in
             if oldPhase != .active && newPhase == .active {
@@ -154,6 +226,32 @@ struct ImmersiveSpotlightHUD: View {
         }
         .task {
             model.startIfNeeded()
+        }
+        .onChange(of: searchFocused) { _, focused in
+            searchHeading = focused ? headForward : nil
+        }
+        .onChange(of: query) {
+            lastSearchEdit = .now
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
+            if searchFocused, note.object is ComposerPasteInput.Input {
+                searchFocused = false
+            }
+        }
+        .task(id: keepsControlsExpanded) {
+            if keepsControlsExpanded {
+                visibility.showControls(true)
+            } else {
+                do {
+                    try await Task.sleep(for: .seconds(idleDelay))
+                    visibility.showControls(false)
+                } catch {
+                    return
+                }
+            }
+        }
+        .task(id: canReleaseSearchFocus) {
+            if canReleaseSearchFocus { await releaseSearchFocusWhenAway() }
         }
         .onChange(of: matches.map(\.id)) { old, new in
             announceMotion(from: old, to: new)
@@ -186,8 +284,10 @@ struct ImmersiveSpotlightHUD: View {
     private func matchRow(_ match: Match) -> some View {
         switch match {
         case .address(let url):
-            ImmersiveWebRow(title: "Open in Browser", url: url) { openAddress(url) }
+            let title = TunerLink.isNative(url) ? "Open in Tuner" : "Open in Browser"
+            ImmersiveWebRow(title: title, url: url) { openAddress(url) }
                 .accessibilityIdentifier("OpenAddress")
+                .pressedInUITests(as: title) { openAddress(url) }
         case .page(let entry):
             ImmersiveWebRow(title: entry.title ?? entry.url.host() ?? entry.url.absoluteString, url: entry.url) {
                 openAddress(entry.url)
@@ -243,10 +343,47 @@ struct ImmersiveSpotlightHUD: View {
     private var fieldRow: some View {
         HStack(spacing: Self.spacing) {
             searchField
-            HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
-                isMenuShown = true
+                .dropDestination(for: URL.self) { urls, _ in
+                    openDroppedLink(urls)
+                } isTargeted: { targeted in
+                    isLinkDropTargeted = targeted
+                }
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(.white.opacity(isLinkDropTargeted ? 0.9 : 0), lineWidth: 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .accessibilityHint("Drop a link to open it in Tuner.")
+                #if DEBUG
+                .pressedInUITests(as: "Deliver browser URL to drop destination") {
+                    if let address = ProcessInfo.processInfo.environment["TUNER_UITEST_DROPPED_LINK"],
+                       let url = URL(string: address) {
+                        _ = openDroppedLink([url])
+                    }
+                }
+                .pressedInUITests(as: "Deliver tuner URL to drop destination") {
+                    if let url = URL(string: "tuner://agent/open?session=s_uitest") {
+                        _ = openDroppedLink([url])
+                    }
+                }
+                #endif
+            ZStack {
+                if visibility.showsControls || visibility.reveal > 0 {
+                    HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
+                        guard visibility.controlsAreInteractive else { return }
+                        isMenuShown = true
+                    }
+                    .offset(x: -(1 - visibility.reveal) * (Self.width - 2 * Self.fieldHeight - Self.spacing) / 2)
+                    .opacity(Double(visibility.reveal))
+                }
             }
+            .frame(width: Self.fieldHeight, height: Self.fieldHeight)
+            .allowsHitTesting(visibility.controlsAreInteractive)
+            .accessibilityHidden(!visibility.controlsAreInteractive)
         }
+        .opacity(Double(visibility.value))
+        .allowsHitTesting(!visibility.isSuppressed)
     }
 
     /// The menu above its button, until something is chosen or anything else here is tapped.
@@ -254,12 +391,64 @@ struct ImmersiveSpotlightHUD: View {
         ImmersiveHUDMenu(isShown: $isMenuShown, items: [
             .init(title: "Exit Immersive", systemImage: "arrow.down.right.and.arrow.up.left", action: onExitImmersive),
             .init(title: "Settings…", systemImage: "gearshape", action: onOpenSettings),
+            .init(title: showsCrosshair ? "Crosshair On" : "Crosshair Off",
+                  systemImage: showsCrosshair ? "checkmark" : "plus", action: { showsCrosshair.toggle() }, key: "Crosshair"),
             .init(title: "Tile Row", systemImage: "rectangle.split.3x1", action: onTileRow),
         ] + model.playground.menuItems)
     }
 
+    private var canReleaseSearchFocus: Bool {
+        scenePhase == .active && searchFocused && query.isEmpty
+    }
+
+    private var headForward: SIMD3<Float>? {
+        #if DEBUG
+        if let testHead { return testHead == .zero ? nil : testHead }
+        #endif
+        guard trackingCoordinator.isHeadTracked else { return nil }
+        let back = trackingCoordinator.headTransform.columns.2
+        return -SIMD3(back.x, back.y, back.z)
+    }
+
+    private func releaseSearchFocusWhenAway() async {
+        // The HUD follows the head, so compare with the heading when search took focus.
+        // This is a head-direction approximation for cleanup. The system handles visual hover.
+        let lookBackThreshold = cos(Float.pi / 9)
+        var awaySince: ContinuousClock.Instant?
+        while !Task.isCancelled && canReleaseSearchFocus {
+            if let forward = headForward {
+                if searchHeading == nil { searchHeading = forward }
+                if let searchHeading, simd_dot(searchHeading, forward) < lookBackThreshold {
+                    let now = ContinuousClock.now
+                    let start = max(awaySince ?? now, lastSearchEdit)
+                    awaySince = start
+                    if now - start >= .seconds(12) {
+                        searchFocused = false
+                        return
+                    }
+                } else {
+                    awaySince = nil
+                }
+            } else {
+                awaySince = nil
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(200))
+            } catch {
+                return
+            }
+        }
+    }
+
     private var searchField: some View {
-        HStack(spacing: Self.spacing) {
+        #if DEBUG
+        let phase = searchHoverOverride
+        #else
+        let phase: HoverEffectPhaseOverride? = nil
+        #endif
+        let reveal = visibility.reveal
+        let hover = AgentBarHover(namespace: searchHover, phase: phase, delay: idleDelay)
+        return HStack(spacing: Self.spacing) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: Self.iconSize, weight: .medium))
                 .accessibilityHidden(true)
@@ -274,42 +463,97 @@ struct ImmersiveSpotlightHUD: View {
             .submitLabel(.go)
             .focused($searchFocused)
             .onAppear { if Self.typingTest != nil { searchFocused = true } }
-            .onSubmit {
-                if let word = Self.typingTest, query == word {
-                    onExitImmersive()
-                } else if let queryURL {
-                    openAddress(queryURL)
-                } else if let top = rows.first {
-                    query = ""
-                    onOpenAgent(top)
-                } else if let top = pages.first {
-                    openAddress(top.url)
-                }
-            }
+            .onSubmit(submitQuery)
+            .pressedInUITests(as: "Submit HUD query", submitQuery)
 
             if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
+                Button(action: clearSearch) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: Self.iconSize))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
+                .pressedInUITests(as: "Clear search", clearSearch)
             }
         }
         .padding(.horizontal, Self.horizontalPadding)
         .frame(height: Self.fieldHeight)
-        .background {
-            Capsule(style: .continuous)
-                .strokeBorder(.white, lineWidth: Self.strokeWidth)
+        .compositingGroup()
+        .hoverEffect(hover.effect { $0.opacity($1 ? 1 : Double(reveal)) }, in: hover.followingGroup)
+        .overlay {
+            Button(action: focusSearch) {
+                AgentBarOutline(hover: hover, reveal: reveal, stroke: Self.strokeWidth)
+                    .contentShape(Circle().size(width: Self.fieldHeight, height: Self.fieldHeight, anchor: .center))
+            }
+            .buttonStyle(.plain)
+            .allowsHitTesting(!keepsControlsExpanded)
+            .accessibilityRepresentation {
+                if !keepsControlsExpanded {
+                    Button("Open Agent Search", action: focusSearch)
+                }
+            }
         }
-        .contentShape(.hoverEffect, Capsule(style: .continuous))
+        .contentShape(.hoverEffect, Capsule(style: .circular))
+        .hoverEffect(hover.aperture(reveal: reveal), in: hover.targetGroup)
+        #if DEBUG
+        .pressedInUITests(as: "Open Agent Search", focusSearch)
+        .pressedInUITests(as: "End the Immersive visit", onExitImmersive)
+        .pressedInUITests(as: "Show agent bar hover") { searchHoverOverride = .active }
+        .pressedInUITests(as: "End agent bar hover") { searchHoverOverride = .inactive }
+        .pressedInUITests(as: "Head toward agent bar") { testHead = SIMD3(0, 0, -1) }
+        .pressedInUITests(as: "Head away from agent bar") { testHead = SIMD3(1, 0, 0) }
+        .pressedInUITests(as: "Head tracking unavailable for agent bar") { testHead = .zero }
+        .pressedInUITests(as: "Pulse agent bar hover") {
+            searchHoverOverride = .activeTemporarily(trigger: UUID())
+        }
+        #endif
+    }
+
+    private func focusSearch() {
+        guard !visibility.isSuppressed else { return }
+        searchFocused = true
+    }
+
+    private func clearSearch() {
+        query = ""
+    }
+
+    /// Only the native destination accepts a drop. Starting or ending a drag in the
+    /// browser does not open anything here.
+    private func openDroppedLink(_ urls: [URL]) -> Bool {
+        guard model.isImmersiveActive, urls.count == 1, let url = urls.first else { return false }
+        switch url.scheme?.lowercased() {
+        case "http", "https":
+            guard url.host()?.isEmpty == false else { return false }
+            model.openBrowser(url)
+        case "tuner":
+            model.openNativeURL(url)
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func submitQuery() {
+        if let word = Self.typingTest, query == word {
+            onExitImmersive()
+        } else if let queryURL {
+            openAddress(queryURL)
+        } else if let top = rows.first {
+            query = ""
+            onOpenAgent(top)
+        } else if let top = pages.first {
+            openAddress(top.url)
+        }
     }
 
     private func openAddress(_ url: URL) {
         query = ""
-        model.openBrowser(url)
+        if TunerLink.isNative(url) {
+            model.openNativeURL(url)
+        } else {
+            model.openBrowser(url)
+        }
     }
 
     private var rotateButtons: some View {
@@ -321,6 +565,84 @@ struct ImmersiveSpotlightHUD: View {
                 onRotateTurntableStep(Self.rotateStepRadians)
             }
         }
+    }
+}
+
+/// Native hover adds visual expansion to the app's current outline and contents.
+private struct AgentBarHover {
+    let namespace: Namespace.ID
+    let phase: HoverEffectPhaseOverride?
+    let delay: Double
+
+    var targetGroup: HoverEffectGroup? {
+        phase == nil ? HoverEffectGroup(namespace) : nil
+    }
+
+    var followingGroup: HoverEffectGroup? {
+        phase == nil ? HoverEffectGroup(namespace, behavior: .followsGroup) : nil
+    }
+
+    func aperture(reveal: CGFloat) -> some CustomHoverEffect {
+        ContentHoverEffect.hoverEffect { effect, isActive, geometry in
+            let expanded = isActive
+            let size = geometry.size
+            return effect.animation(transition(expanded: expanded)) {
+                let width = size.height + (size.width - size.height) * (expanded ? 1 : reveal)
+                return $0.clipShape(Rectangle().size(width: width, height: size.height, anchor: .center))
+            }
+        }
+        .hoverEffectPhaseOverride(phase)
+    }
+
+    private func transition(expanded: Bool) -> Animation {
+        .easeInOut(duration: AgentBarVisibility.idleTransitionDuration).delay(expanded ? 0 : delay)
+    }
+
+    func effect<Effect: HoverEffectContent>(
+        _ transform: @escaping (EmptyHoverEffectContent, Bool) -> Effect
+    ) -> some CustomHoverEffect {
+        ContentHoverEffect.hoverEffect { effect, isActive, _ in
+            let expanded = isActive
+            return effect.animation(transition(expanded: expanded)) {
+                transform($0, expanded)
+            }
+        }
+        .hoverEffectPhaseOverride(phase)
+    }
+}
+
+/// A capsule's semicircles slide together as its straight edges shorten at the same rate.
+private struct AgentBarOutline: View {
+    let hover: AgentBarHover
+    let reveal: CGFloat
+    let stroke: CGFloat
+
+    var body: some View {
+        GeometryReader { proxy in
+            let diameter = proxy.size.height
+            let straight = proxy.size.width - diameter
+            ZStack {
+                VStack(spacing: diameter - 2 * stroke) {
+                    Rectangle().frame(height: stroke)
+                    Rectangle().frame(height: stroke)
+                }
+                .frame(width: straight)
+                .hoverEffect(hover.effect { $0.scaleEffect(x: $1 ? 1 : reveal) }, in: hover.followingGroup)
+                cap(.leading, diameter: diameter, travel: -straight / 2)
+                cap(.trailing, diameter: diameter, travel: straight / 2)
+            }
+            .frame(width: proxy.size.width, height: diameter)
+        }
+        .foregroundStyle(.white)
+        .accessibilityHidden(true)
+    }
+
+    private func cap(_ side: UnitPoint, diameter: CGFloat, travel: CGFloat) -> some View {
+        Circle()
+            .strokeBorder(lineWidth: stroke)
+            .frame(width: diameter, height: diameter)
+            .clipShape(Rectangle().size(width: diameter / 2, height: diameter, anchor: side))
+            .hoverEffect(hover.effect { $0.offset(x: ($1 ? 1 : reveal) * travel) }, in: hover.followingGroup)
     }
 }
 

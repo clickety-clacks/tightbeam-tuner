@@ -27,6 +27,12 @@ Agents send these links only when Mike asks. A command runs from a fresh finishe
 
 Move uses your current heading and the usual scene height below eye level. Both directions default to 0.8 meters. Move preserves an existing scene's rotation and scale. Resize sets an absolute uniform scale and preserves the room position and rotation. Both changes persist across launches.
 
+## Open an agent chat
+
+Use `tuner://agent/open?session=<percent-encoded-session-key>` with the agent's canonical session key. For example, the key `agent:demo assistant` becomes `tuner://agent/open?session=agent%3Ademo%20assistant`.
+
+Open the link from another app on iPhone, iPad, or Vision Pro. In Vision Pro Immersive, you can also type or paste agent and scene links into **Search agents or URL**, then submit the address or select its **Open in Tuner** result. An agent link opens its chat or brings its existing Immersive window forward. Scene links use the separate syntax above and open scenes on Vision Pro.
+
 ## Write a scene
 
 Export one default React component. Use meters, with +Y up. Use a small sphere mesh for a point. Use `circleGeometry` or `planeGeometry` in a `Billboard` for a circle or rectangle facing the viewer. Draw curves with `Line` and a list of sampled points, or use `CubicBezierLine`, `QuadraticBezierLine`, or `CatmullRomLine`. Set `worldUnits` to give a line a width in meters. Lines also take `softness` and `glow`. Use React and three.js for scene state and math.
@@ -53,6 +59,32 @@ export default function Scene() {
 ```
 
 Give each `DragControls` a unique name and keep that name when you edit the file. In `onDrag`, set the position from the first argument, a matrix in the handle's parent space. Use `autoTransform={false}` when React owns the position. Pinching moves the object freely in three dimensions. The [three-tangent Bezier scene](../tools/playground/bezier.jsx) uses the same callback to move either endpoint of a tangent or both endpoints by grabbing its middle.
+
+### Move, rotate, and scale a model
+
+Import `ManipulationControls` from `@react-three/drei` and wrap the parts you want to move together. In Vision Pro Immersive, pinch the model to move it and twist your wrist to rotate it. Pinch with both hands to rotate and scale it. The model stays in its new pose when released.
+
+```jsx
+import { ManipulationControls } from '@react-three/drei'
+
+export default function Scene() {
+  return <ManipulationControls name="model" position={[0, 0.1, 0]}>
+    <mesh position={[-0.06, 0, 0]}>
+      <sphereGeometry args={[0.04]} />
+      <meshBasicMaterial color="orange" />
+    </mesh>
+    <mesh position={[0.06, 0, 0]}>
+      <sphereGeometry args={[0.03]} />
+      <meshBasicMaterial color="cyan" />
+    </mesh>
+  </ManipulationControls>
+}
+```
+
+`name` is unique among scene controls. Keep it stable across live edits to keep the model's pose. Optional `position`, `rotation`, and `scale` are standard Three.js group transforms in the authored parent's coordinates, with positions in meters and Euler rotations in radians. The group's origin is the model's pivot. Place the model outside other controls and billboards. It can contain billboards and named `DragControls`. Pinching a child handle translates that handle with its existing callbacks and replay. Pinching the model's other geometry moves the model as one piece.
+
+RealityKit applies the model pose after JavaScript draws the scene. `ManipulationControls` has no drag callbacks and does not change Three.js matrices or the scene's room placement. The model pose lasts while the scene is loaded. Scene state reports the model origin and its child handle positions in scene-local meters, including native movement. Scene telemetry and the optional whole-scene grab bar continue to use the scene's room placement.
+
 
 Tuner checks a visible scene's file about once a second. It runs each edited version separately and replays the person's moves in their original order. A new version appears when it is ready and the person's hands are free. A broken edit leaves the last working scene in place. Export `const reset = true` to start fresh when the file changes. Removing a scene also removes its saved moves.
 
@@ -126,7 +158,7 @@ export default function Scene({ getTunerFrame }) {
 
 | Source | Value |
 | --- | --- |
-| `windows` | Open immersive chat, browser and settings panels as `{ id, centerM, rotation, sizeM: [width, height] }`. Size is the rendered panel outline, including scale and its shape during carry. |
+| `windows` | Open immersive chat, browser and settings panels as `{ id, centerM, rotation, sizeM: [width, height] }`. Size is the rendered panel outline, including scale and its shape during carry. Chat and browser panels can also have `activity`. |
 | `rows` | Reckoned resting rows as `{ windowIDs, heightM }`, lowest first. Window IDs follow azimuth order starting at the rear seam, with IDs breaking ties. A held window can be drawn while it belongs to no row. |
 | `turntable` | `{ originM, moving }`. Motion includes a grab, coast, row turn, page or focus swing. Rotation is reflected in the individual window poses. |
 | `indicators` | Displayed peripheral indicators as `{ windowID, positionM }`. The window and indicator can both appear under the same key. |
@@ -138,6 +170,17 @@ export default function Scene({ getTunerFrame }) {
 Source positions and dimensions are room meters, with +Y up and forward along −Z at identity. Rotations are quaternions in `[x, y, z, w]` order. Rotate `[0, 0, -1]` by the head quaternion for head-forward. `sceneFromRoom` is the inverse transform of the native drawing root, in Three.js column-major order. It accounts for scene placement, rotation and scale. To draw a room-aligned outline, put the room pose and dimensions under a Three group with this matrix and `matrixAutoUpdate={false}`. If you nest that group under an authored transform, compensate for that parent as well.
 
 Tuner samples the sources requested by shown scenes once per native workspace tick, nominally 90 Hz on Vision Pro. It copies only each scene's selected sources into its script. Each scene runs one refresh at a time and uses the newest sample available when ready, so a busy scene may skip intermediate updates. Cost depends on the requested sources, number of scenes, and the work they do per refresh. Updating Three objects through refs avoids a React render per sample.
+
+
+### Window activity
+
+Read `window.activity` from the existing `windows` source. Pose fields are the same for scenes that ignore activity. Settings panels omit it. The existing workspace samples carry activity alongside pose, with no separate subscription.
+
+A chat window has `{ kind: 'chat', mode, unread, submissionSequence?, promptSequence?, replySequence? }`. `mode` is `sending` while a native prompt is in flight, `awaitingReply` while an accepted prompt is awaiting an assistant message, or `unread` for a chat with a reply to read. Chat can also report `idle`, `connecting`, `reconnecting`, `disconnected`, `error`, or `unknown` before a page is attached. The transport or send state takes precedence. `unread` can remain true while another prompt is in flight. The bridge cannot distinguish active assistant execution, token streaming, or a reply that explicitly needs user input.
+
+`submissionSequence` counts native Send attempts, including retries, within the current app connection. `promptSequence` and `replySequence` are the highest user and assistant message sequences known from the existing feed, including background chat. They can skip numbers and can be absent before Tuner observes an event. A native submission and its later prompt sequence can describe the same prompt. Compare the sequence fields with the previous sample for the same window ID. An increase stays visible even if the corresponding mode occurred between samples. Treat the first sample after a scene starts or a connection changes as a baseline. These fields carry no message content.
+
+A browser window has `{ kind: 'browser', mode, progress? }`. The main WebKit navigation reports `idle`, `loading`, `loaded`, or `failed`. While loading, `progress` is WebKit’s existing estimated progress from 0 to 1. A cancelled navigation returns to the last settled mode. A web server’s error page can still count as `loaded` if WebKit successfully loads that document.
 
 These subscriptions read internal Tuner state. Scene JavaScript has no `fetch`, `WebSocket` or `XMLHttpRequest`.
 

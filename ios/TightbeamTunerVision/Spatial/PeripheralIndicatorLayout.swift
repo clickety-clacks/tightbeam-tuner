@@ -237,7 +237,7 @@ struct PeripheralEdgeLine: Sendable {
 /// only for a window in front of them, nearer the user than they are.
 enum PeripheralIndicatorLayout {
     /// Half of the headset's field of view.
-    static let viewHalfAngles = SIMD2<Float>(45, 30) * (.pi / 180)
+    static let viewHalfAngles = IndicatorAppearanceAxis.standardHalfAngles
     /// How far from the head indicators are drawn, in meters.
     static let distance: Float = 1.0
     /// How round the corners are of the line they stand on, the edge of the `ViewSafeArea`: at most
@@ -265,6 +265,8 @@ enum PeripheralIndicatorLayout {
         agentList: SpatialPanel?,
         headTransform: simd_float4x4,
         safeArea: ViewSafeArea = .standard,
+        appearanceHalfAngles: SIMD2<Float> = viewHalfAngles,
+        appearanceHead: simd_float4x4? = nil,
         previous: [String: PeripheralIndicatorTarget] = [:],
         isGathered: Bool = false
     ) -> [PeripheralIndicatorTarget] {
@@ -280,6 +282,7 @@ enum PeripheralIndicatorLayout {
         // The agent list is kept clear of whichever is in front.
         let list = agentList.map { WindowQuad($0, inHead: headTransform) }
         let edge = PeripheralEdgeLine(safeArea)
+        let fromAppearanceHead = appearanceHead?.inverse
         let middles = [SIMD2<Float>(1, 0), SIMD2(0, 1), SIMD2(-1, 0), SIMD2(0, -1)].map(edge.place)
 
         struct Wish {
@@ -295,10 +298,14 @@ enum PeripheralIndicatorLayout {
             let center = SIMD3(local.x, local.y, local.z)
             let angles = HeadSpace.angles(of: center)
             let extent = window.panel.upper - window.panel.lower
-            let windowDistance = max(simd_length(center), 0.01)
+            let appearanceCenter = fromAppearanceHead.map { frame in
+                let point = frame * SIMD4(window.panel.center, 1)
+                return SIMD3(point.x, point.y, point.z)
+            } ?? center
+            let windowDistance = max(simd_length(appearanceCenter), 0.01)
             let halfSize = SIMD2(atan(extent.x / 2 / windowDistance), atan(extent.y / 2 / windowDistance))
-            // 0 when the window's center is at the edge of the view, 1 when its near side is.
-            let outside = (simd_abs(angles) - viewHalfAngles) / halfSize
+            // 0 when the window's center crosses the appearance boundary, 1 when its near side crosses it.
+            let outside = (simd_abs(HeadSpace.angles(of: appearanceCenter)) - appearanceHalfAngles) / halfSize
             let opacity = smoothstep(max(outside.x, outside.y))
             guard opacity > 0 else { continue }
 
@@ -561,6 +568,8 @@ struct ImmersiveIndicatorModel: Sendable {
         head: simd_float4x4,
         stiffness: Float,
         safeArea: ViewSafeArea = .standard,
+        appearanceHalfAngles: SIMD2<Float> = PeripheralIndicatorLayout.viewHalfAngles,
+        appearanceHead: simd_float4x4? = nil,
         windows: [PeripheralWindowInput],
         agentList: SpatialPanel?,
         flags: [String: SIMD2<Float>] = [:],
@@ -575,6 +584,8 @@ struct ImmersiveIndicatorModel: Sendable {
             agentList: agentList,
             headTransform: indicatorHead,
             safeArea: safeArea,
+            appearanceHalfAngles: appearanceHalfAngles,
+            appearanceHead: appearanceHead,
             previous: targets,
             isGathered: fist != nil
         )

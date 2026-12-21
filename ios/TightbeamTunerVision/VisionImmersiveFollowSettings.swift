@@ -3,7 +3,24 @@ import SwiftUI
 /// Settings for how tightly the search field, the off-screen window indicators and the arm list
 /// follow in the Immersive Space, each on its own slider from loose to tight.
 struct VisionFollowSettingsSection: View {
+    @AppStorage(AgentBarIdleDelay.key) private var idleDelay = AgentBarIdleDelay.defaultValue
+
     var body: some View {
+        Section {
+            Stepper {
+                LabeledContent("Agent bar idle delay", value: "\(idleDelay.formatted()) s")
+                    .accessibilityValue(Text("\(idleDelay.formatted()) seconds"))
+            } onIncrement: {
+                idleDelay += 1
+            } onDecrement: {
+                idleDelay = max(0, idleDelay - 1)
+            }
+        } header: {
+            Text("Agent bar")
+        } footer: {
+            Text("How long the bar stays open after you look away when there are no results.")
+        }
+
         Section {
             ForEach(ImmersiveFollowSpring.allCases.filter { $0 != .turntable }) { spring in
                 FollowSpringSlider(spring: spring)
@@ -12,6 +29,38 @@ struct VisionFollowSettingsSection: View {
             Text("Immersive follow")
         } footer: {
             Text("How closely each follows you in Immersive. Loose ones swing after you and settle; tight ones stay right with you.")
+        }
+
+        Section {
+            ForEach(HeadStabilitySetting.allCases) { setting in
+                HeadStabilitySlider(setting: setting)
+            }
+        } header: {
+            Text("Head Stability")
+        } footer: {
+            Text("Keeps window scaling, Depth, peripheral indicators, and gap targeting steady during small head turns. A dead zone of 0° uses raw head direction.")
+        }
+    }
+}
+
+private struct HeadStabilitySlider: View {
+    let setting: HeadStabilitySetting
+    @AppStorage private var degrees: Double
+
+    init(setting: HeadStabilitySetting) {
+        self.setting = setting
+        _degrees = AppStorage(wrappedValue: setting.defaultValue, setting.defaultsKey)
+    }
+
+    var body: some View {
+        let value = "\(degrees.formatted())°"
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(setting == .deadZone ? "Dead Zone" : "Smooth Ramp", value: value)
+            Slider(value: $degrees, in: setting.range, step: 0.5) {
+                Text(setting.title)
+            }
+            .accessibilityValue("\(degrees.formatted()) degrees")
+            .accessibilityIdentifier(setting.defaultsKey)
         }
     }
 }
@@ -67,4 +116,9 @@ private struct FollowSpringSlider: View {
             .accessibilityValue(Text(String(format: "%.0f%%", position.wrappedValue * 100)))
         }
     }
+}
+
+enum AgentBarIdleDelay {
+    static let key = "agentBarIdleDelay"
+    static let defaultValue: Double = 3
 }

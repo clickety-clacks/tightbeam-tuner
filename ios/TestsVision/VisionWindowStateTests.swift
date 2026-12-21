@@ -154,6 +154,57 @@ final class VisionWindowStateTests: XCTestCase {
 
     // MARK: - The Reported Window
 
+    func testIndicatorCarryUsesTheDestinationRowsMeanHomeRadius() throws {
+        let (controller, entities) = openWorkspace(["carry", "left", "right", "back", "upper"])
+        let eye = controller.layoutEye
+        for (id, offset) in [
+            ("carry", SIMD3<Float>(-2.8, 0, 2.8)),
+            ("left", SIMD3(-1, 0, 0)),
+            ("right", SIMD3(2, 0, 0)),
+            ("back", SIMD3(0, 0, 3.6)),
+            ("upper", SIMD3(0, 0.9, -4)),
+        ] {
+            controller.moveWindow(agentID: id, toLocalPosition: eye + offset, headTransform: startHead)
+        }
+        settle(controller, head: startHead)
+        let original = try XCTUnwrap(controller.window(for: "carry")).pose
+        let hand = controller.turntableOrigin + eye + SIMD3<Float>(0.3, 0, -0.4)
+        let flag = CGSize(width: 0.12, height: 0.03)
+        let radius: Float = (1 + 2 + 3.6) / 3
+        let destination = eye + SIMD3<Float>(0.6 * radius, 0, -0.8 * radius)
+        for cancel in [true, false] {
+            XCTAssertTrue(controller.beginCarry(agentID: "carry", flagSize: flag, grabOffset: .zero, hand: hand))
+            settle(controller, head: startHead)
+            let carried = try XCTUnwrap(controller.window(for: "carry"))
+            XCTAssertEqual(carried.activity.carry?.morph.progress, 1)
+            entities.apply(controller)
+            let drawn = try XCTUnwrap(entities.containers["carry"]).position
+            XCTAssertEqual(simd_distance(drawn, destination), 0, accuracy: 1e-3)
+            if cancel {
+                controller.cancelCarry(agentID: "carry")
+                settle(controller, head: startHead)
+                XCTAssertEqual(controller.window(for: "carry")?.pose, original)
+                XCTAssertEqual(controller.takeCarryOutcomes(), [.returned(agentID: "carry")])
+            } else {
+                controller.releaseCarry(agentID: "carry")
+                settle(controller, head: startHead)
+                let saved = try XCTUnwrap(controller.savedCustomPlacements["carry"])
+                XCTAssertEqual(simd_distance(saved, destination), 0, accuracy: 1e-3)
+                XCTAssertEqual(controller.takeCarryOutcomes(), [.placed(agentID: "carry")])
+            }
+        }
+    }
+
+    func testIndicatorCarryWithNoRowPeersUsesTheDefaultRadius() throws {
+        let (controller, _) = openWorkspace(["a"])
+        let hand = handPoint(startHead, ahead: 0.4)
+        XCTAssertTrue(controller.beginCarry(agentID: "a", flagSize: CGSize(width: 0.12, height: 0.03), grabOffset: .zero, hand: hand))
+        controller.releaseCarry(agentID: "a")
+        settle(controller, head: startHead)
+        let saved = try XCTUnwrap(controller.savedCustomPlacements["a"]) - controller.layoutEye
+        XCTAssertEqual(hypot(saved.x, saved.z), SpatialTurntableController.defaultArcRadius, accuracy: 1e-3)
+    }
+
     func testAWindowCarriedOutOfItsIndicatorAndPlacedDragsAndTurnsWithTheTurntable() throws {
         let (controller, entities) = openWorkspace(["a", "b", "c"])
         try pickUp(controller, "c", head: startHead)
@@ -172,8 +223,11 @@ final class VisionWindowStateTests: XCTestCase {
         try pickUp(controller, "b", head: startHead)
         controller.indicatorsRemoved(["b"])
         settle(controller, head: startHead)
-        // Finished growing where the hand last had it, as a pinch let go there would.
-        XCTAssertEqual(simd_distance(try world(controller, "b"), handPoint(startHead)), 0, accuracy: 1e-3)
+        // Finished growing along the hand's bearing at row distance, as on explicit release.
+        let point = try world(controller, "b")
+        XCTAssertEqual(point.x, handPoint(startHead).x, accuracy: 1e-3)
+        XCTAssertEqual(point.y, handPoint(startHead).y, accuracy: 1e-3)
+        XCTAssertEqual(point.z, -SpatialTurntableController.defaultArcRadius, accuracy: 1e-3)
         try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)
     }
 
