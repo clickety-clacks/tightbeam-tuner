@@ -22,7 +22,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         ("Sounds", ["Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out"]),
         ("Flames", ["Distance", "Speed", "Size", "Flicker", "Brightness"]),
         ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
-        ("Safe Area", ["Top", "Bottom", "Sides"]),
+        ("Indicators", ["Horizontal threshold", "Vertical threshold"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
         ("Window Scaling", ["Try a head turn", "Preview angle", "Keep full size for", "Ease into shrinking over", "Size at a 90° turn", "Depth"]),
     ]

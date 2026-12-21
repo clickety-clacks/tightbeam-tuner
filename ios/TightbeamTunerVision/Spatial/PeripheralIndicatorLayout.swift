@@ -237,7 +237,7 @@ struct PeripheralEdgeLine: Sendable {
 /// only for a window in front of them, nearer the user than they are.
 enum PeripheralIndicatorLayout {
     /// Half of the headset's field of view.
-    static let viewHalfAngles = SIMD2<Float>(45, 30) * (.pi / 180)
+    static let viewHalfAngles = IndicatorAppearanceAxis.standardHalfAngles
     /// How far from the head indicators are drawn, in meters.
     static let distance: Float = 1.0
     /// How round the corners are of the line they stand on, the edge of the `ViewSafeArea`: at most
@@ -265,6 +265,7 @@ enum PeripheralIndicatorLayout {
         agentList: SpatialPanel?,
         headTransform: simd_float4x4,
         safeArea: ViewSafeArea = .standard,
+        appearanceHalfAngles: SIMD2<Float> = viewHalfAngles,
         previous: [String: PeripheralIndicatorTarget] = [:],
         isGathered: Bool = false
     ) -> [PeripheralIndicatorTarget] {
@@ -297,8 +298,8 @@ enum PeripheralIndicatorLayout {
             let extent = window.panel.upper - window.panel.lower
             let windowDistance = max(simd_length(center), 0.01)
             let halfSize = SIMD2(atan(extent.x / 2 / windowDistance), atan(extent.y / 2 / windowDistance))
-            // 0 when the window's center is at the edge of the view, 1 when its near side is.
-            let outside = (simd_abs(angles) - viewHalfAngles) / halfSize
+            // 0 when the window's center crosses the appearance boundary, 1 when its near side crosses it.
+            let outside = (simd_abs(angles) - appearanceHalfAngles) / halfSize
             let opacity = smoothstep(max(outside.x, outside.y))
             guard opacity > 0 else { continue }
 
@@ -561,6 +562,7 @@ struct ImmersiveIndicatorModel: Sendable {
         head: simd_float4x4,
         stiffness: Float,
         safeArea: ViewSafeArea = .standard,
+        appearanceHalfAngles: SIMD2<Float> = PeripheralIndicatorLayout.viewHalfAngles,
         windows: [PeripheralWindowInput],
         agentList: SpatialPanel?,
         flags: [String: SIMD2<Float>] = [:],
@@ -575,6 +577,7 @@ struct ImmersiveIndicatorModel: Sendable {
             agentList: agentList,
             headTransform: indicatorHead,
             safeArea: safeArea,
+            appearanceHalfAngles: appearanceHalfAngles,
             previous: targets,
             isGathered: fist != nil
         )

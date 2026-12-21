@@ -152,6 +152,8 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
 
     func testCopySettingsPastesAllTabsWithSavedConnectionAndEffectiveValues() throws {
         app.launchArguments += [
+            "-indicatorAppearance.horizontal", "52.5",
+            "-indicatorAppearance.vertical", "24.75",
             "-settingsTab", "general",
             "-safeArea.top", "21.25",
             "-immersiveEdgeScaling.sidewaysZone", "12",
@@ -189,7 +191,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         let pasted = try XCTUnwrap(field.value as? String)
         let sections = pasted.components(separatedBy: "\n\n").map { $0.components(separatedBy: "\n") }
         XCTAssertEqual(sections.compactMap(\.first), [
-            "General", "Sounds", "Flames", "Gestures", "Safe Area", "Following", "Window Scaling",
+            "General", "Sounds", "Flames", "Gestures", "Indicators", "Following", "Window Scaling",
         ])
         let names = sections.flatMap { section in
             section.dropFirst().map { line in
@@ -201,6 +203,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out",
             "Distance", "Speed", "Size", "Flicker", "Brightness",
             "Turntable, following the fists", "Row height", "Force to switch rows", "Hold to make room",
+            "Horizontal threshold", "Vertical threshold",
             "Top", "Bottom", "Sides", "Search field", "Off-screen window indicators", "Arm list",
             "Sideways keep full size for", "Sideways ease into shrinking over", "Sideways size at a 90° turn",
             "Up and down keep full size for", "Up and down ease into shrinking over", "Up and down size at a 90° turn", "Depth",
@@ -218,6 +221,9 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         ] {
             XCTAssertTrue(lines.contains(expected), "Missing \(expected)")
         }
+
+        let indicators = try XCTUnwrap(sections.first { $0.first == "Indicators" })
+        XCTAssertEqual(Array(indicators.dropFirst().prefix(2)), ["Horizontal threshold: 52.5°", "Vertical threshold: 24.75°"])
 
         app.buttons["Settings"].tap()
         XCTAssertTrue(user.waitForExistence(timeout: 5))
