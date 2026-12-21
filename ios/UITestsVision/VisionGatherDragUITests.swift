@@ -151,6 +151,58 @@ final class VisionGatherDragUITests: XCTestCase {
         }
     }
 
+    func testOverlappingFlingLeavesAPeekStripAfterRelaunch() throws {
+        app.launchEnvironment["TUNER_UITEST_WINDOW_MOMENTUM_STORE"] = "WindowMomentumTests.\(UUID())"
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchArguments = UITestChat.seededDefaults(extraAgentNames: ["Behind"])
+        app.launch()
+        enterImmersive()
+        wait("the two chat windows", for: 10) { $0.windows.count == 2 }
+        let first = try XCTUnwrap(hands.report)
+        let key = "s_uitest", behind = "s_uitest2"
+        let front = try XCTUnwrap(first.window(key))
+        let eye = point(first.eye)
+        let overlap = eye + (point(try XCTUnwrap(first.window(behind)).anchor) - eye) * 0.54
+        let approach = overlap - SIMD3<Float>(0.23, 0, 0)
+        var travel = approach - point(front.anchor)
+        let bar = [Float(0), -front.size[1] / 2 / 1360 - 0.012]
+        hands.set { $0.pinch = .init(window: key, at: bar, moved: [travel.x, travel.y, travel.z]) }
+        wait("the front bar to be dragged", for: 8) { $0.window(key)?.isDragged == true }
+        RunLoop.current.run(until: Date().addingTimeInterval(Double(simd_length(travel)) / 0.4 + 0.5))
+        travel += approach - point(try XCTUnwrap(hands.report?.window(key)).anchor)
+        hands.set { $0.pinch?.moved = [travel.x, travel.y, travel.z] }
+        wait("the front panel to reach the launch point", for: 5) {
+            guard let window = $0.window(key) else { return false }
+            return simd_distance(self.point(window.anchor), approach) < 0.015
+        }
+        hands.set {
+            $0.pinch?.moved = [travel.x + 0.05, travel.y, travel.z]
+            $0.pinch?.end = .release
+        }
+        wait("the front panel to coast across the back panel", for: 5) { $0.window(key)?.isCoasting == true }
+        wait("the front panel to settle", for: 8) { $0.window(key)?.isCoasting == false }
+
+        func showsOverlapAndPeek(_ report: DragReport) -> Bool {
+            guard let back = report.window(behind), let atAnchor = back.anchorStrips, let drawn = back.drawnStrips else { return false }
+            return atAnchor < 0.45 && drawn >= 0.45 && (report.window(key)?.drawnStrips ?? 0) >= 0.45
+        }
+
+        wait("both panels to remain visible with overlapping anchors", for: 8, until: showsOverlapAndPeek)
+        let settled = try XCTUnwrap(hands.report)
+        hands.set { $0.pinch = nil }
+        app.terminate()
+        hands.clearReports()
+        app.launch()
+        enterImmersive()
+        wait("the overlap and visible peek to return on relaunch", for: 10, until: showsOverlapAndPeek)
+        let restored = try XCTUnwrap(hands.report)
+        for id in [key, behind] {
+            XCTAssertLessThan(simd_distance(point(try XCTUnwrap(settled.window(id)).anchor),
+                                            point(try XCTUnwrap(restored.window(id)).anchor)), 0.005)
+        }
+        print("MOMENTUM overlap anchor/drawn strips \(settled.window(behind)?.anchorStrips ?? -1)/\(settled.window(behind)?.drawnStrips ?? -1), restored \(restored.window(behind)?.anchorStrips ?? -1)/\(restored.window(behind)?.drawnStrips ?? -1)")
+    }
+
     /// A window brought right up behind one of the gathered indicators leaves it its pinch.
     func testAnIndicatorJustInFrontOfAWindowKeepsItsPinch() throws {
         // Two centimeters behind it.
@@ -449,6 +501,8 @@ private struct DragReport: Decodable {
         var isCarried: Bool
         var anchor: [Float]
         var saved: [Float]?
+        var drawnStrips: Float?
+        var anchorStrips: Float?
         var scale: Float
         var size: [Float]
         var nearest: Float

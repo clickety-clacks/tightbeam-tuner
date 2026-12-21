@@ -57,6 +57,8 @@ final class UITestGatherDrag {
             var isCarried: Bool
             var anchor: [Float]
             var saved: [Float]?
+            var drawnStrips: Float?
+            var anchorStrips: Float?
             /// The nearest its center has been to the eye in any frame since the last report, in meters.
             var nearest: Float
             var opacity: Float
@@ -228,6 +230,27 @@ final class UITestGatherDrag {
         untilReport = 0.2
         func array(_ point: SIMD3<Float>) -> [Float] { [point.x, point.y, point.z] }
         let eye = Self.eye(head)
+        var drawnQuads: [String: WindowQuad] = [:], anchorQuads: [String: WindowQuad] = [:]
+        if Self.layoutSuite != nil {
+            for window in turntable.windows {
+                guard let entity = windows[window.agentID] else { continue }
+                let scale = CGFloat(entity.scale.x)
+                let size = CGSize(width: window.size.width * scale, height: window.size.height * scale)
+                drawnQuads[window.agentID] = WindowQuad(
+                    position: entity.position(relativeTo: nil), orientation: entity.orientation(relativeTo: nil), size: size
+                )
+                anchorQuads[window.agentID] = WindowQuad(
+                    position: turntable.worldPosition(for: window), orientation: SpatialTurntableController.orientation(of: window),
+                    size: size
+                )
+            }
+        }
+        func strips(of key: String, in quads: [String: WindowQuad]) -> Float? {
+            guard let panel = quads[key] else { return nil }
+            let occluders = quads.filter { $0.key != key }.map(\.value)
+            return WindowOcclusion.visibleArea(of: panel, past: occluders, from: eye)
+                / WindowOcclusion.peekArea(of: panel, from: eye)
+        }
         let report = Report(
             eye: array(eye), isGathering: isGathering, areHandsHidden: areHandsHidden,
             windows: turntable.windows.compactMap { window in
@@ -238,6 +261,8 @@ final class UITestGatherDrag {
                     isCoasting: turntable.windowCoasts[window.agentID] != nil, isCarried: window.activity.carry != nil,
                     anchor: array(turntable.worldPosition(for: window)),
                     saved: turntable.savedCustomPlacements[window.agentID].map { array(turntable.turntableOrigin + $0) },
+                    drawnStrips: strips(of: window.agentID, in: drawnQuads),
+                    anchorStrips: strips(of: window.agentID, in: anchorQuads),
                     nearest: nearest[window.agentID] ?? .infinity,
                     opacity: entity.components[OpacityComponent.self]?.opacity ?? 1,
                     isCovered: !Self.targets(from: eye, through: position, in: entity.scene).isEmpty,
