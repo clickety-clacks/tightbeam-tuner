@@ -1047,11 +1047,11 @@ final class SpatialTurntableController {
         faceLiveEye()
         stepCarries(deltaTime: clampedDt)
         settlePutDown()
-        stepViewEffects(deltaTime: clampedDt)
+        let depthTarget = stepViewEffects(deltaTime: clampedDt)
         followHand()
         makeRoomForOpenedWindows()
         stepHold(deltaTime: clampedDt)
-        updateTemporaryPlaces()
+        updateTemporaryPlaces(depthTarget: depthTarget)
         stepWindowSprings(deltaTime: clampedDt)
     }
 

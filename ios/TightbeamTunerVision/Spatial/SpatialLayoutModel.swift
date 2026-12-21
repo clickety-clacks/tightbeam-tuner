@@ -272,7 +272,8 @@ extension SpatialTurntableController {
     }
 
     /// Advance the effects from the real position, before row spacing or peek can move it.
-    func stepViewEffects(deltaTime: Float) {
+    @discardableResult
+    func stepViewEffects(deltaTime: Float) -> String? {
         let eye = localEyePoint(from: latestHeadTransform), forward = -latestHeadTransform.columns.2
         let direction = SIMD3(forward.x, forward.y, forward.z)
         // Take the nearest hit against the current rendered pose before advancing the effects.
@@ -294,6 +295,7 @@ extension SpatialTurntableController {
             state.viewEffects = value
             drawn[window.agentID] = state
         }
+        return targetID
     }
 
     private func depthHit(of window: SpatialChatWindow, from eye: SIMD3<Float>, along ray: SIMD3<Float>) -> Float? {
@@ -854,8 +856,8 @@ extension SpatialTurntableController {
             for (other, overlap) in others where saved[other] != nil { overlaps[WindowPair(window.agentID, other)] = overlap }
         }
         settlePutDown()
-        stepViewEffects(deltaTime: 0)
-        updateTemporaryPlaces()
+        let depthTarget = stepViewEffects(deltaTime: 0)
+        updateTemporaryPlaces(depthTarget: depthTarget)
         let eye = localEyePoint(from: latestHeadTransform)
         for var window in windows {
             guard let target = temporaryPlaces[window.agentID] else { continue }
@@ -896,7 +898,7 @@ extension SpatialTurntableController {
     ///   things are still about where they were then, it only goes to a place that would have been
     ///   right there too, home included. Once no such scene is left, home is as good as before.
     /// - Two windows change places in the order only once one is clearly the nearer.
-    func updateTemporaryPlaces() {
+    func updateTemporaryPlaces(depthTarget: String? = nil) {
         let eye = localEyePoint(from: latestHeadTransform)
         let restingWindows = windows.filter { $0.activity == .resting }
         var rows = standingRows(restingWindows)
@@ -963,8 +965,20 @@ extension SpatialTurntableController {
             } else {
                 isHome = canMove(to: home, in: now)
             }
+            var peek = isHome ? nil : smallestPeek(in: now)
+            if agentID == depthTarget, let lastPeek, lastHolds, now.preservesRowClearance(at: lastPeek) {
+                // Pulling a peeking panel past its neighbour can make its usual position clear.
+                // Keep the valid peek if returning would take it out from under the head ray
+                // and undo the pull that made room in the first place.
+                let forward = -latestHeadTransform.columns.2
+                let ray = SIMD3(forward.x, forward.y, forward.z)
+                func hits(_ peek: WindowPeek) -> Bool {
+                    now.footprint(at: peek).panel.hitDistance(from: eye, along: ray) != nil
+                }
+                if hits(lastPeek), !hits(peek ?? home) { peek = lastPeek }
+            }
             var place = TemporaryPlace(position: window.localPosition)
-            if !isHome, let peek = smallestPeek(in: now) {
+            if let peek {
                 peekMemory[agentID] = peek
                 place.peek = peek
                 place.position = Self.aside(window, peek.way, by: peek.angle, around: eye).localPosition
