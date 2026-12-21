@@ -46,6 +46,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         var isGathering: Bool
         var windows: [Window]
         var pinched: String?
+        var aimed: String?
         var offHand: Float
     }
 
@@ -579,16 +580,22 @@ final class VisionEdgeScalingUITests: XCTestCase {
 
     func testDepthRetainsOutsidePanelDuringBarDragAndClearsPastPadding() throws {
         let bar = Self.ownSize.y / 2 / 1360 + 0.012
-        launch([.zero], height: try eyeHeight(), depthDistance: 0.25,
-               environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
+        launch([[24, 0]], height: try eyeHeight(), depthDistance: 0.25,
+               environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString,
+                             "TUNER_UITEST_HEAD_LOOK": "24"])
         let id = key(0)
-        wait("the centered panel to acquire Depth", for: 20) {
-            self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } ?? false
+        wait("the window beside the head ray to appear", for: 20) {
+            self.space.report?.windows.contains { $0.key == id } == true && self.depthTravel(id) != nil
         }
         space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [0, 0, 0]))
         wait("the real window bar to be picked up", for: 10) {
             self.space.report?.pinched == "chat-grab-handle-\(id)"
                 && self.space.report?.windows.first?.isDragged == true
+        }
+        XCTAssertEqual(try XCTUnwrap(depthTravel(id)), 0, accuracy: 0.005)
+        space.look([-24])
+        wait("the head ray to enter the held panel and acquire Depth", for: 15) {
+            self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } ?? false
         }
         // The head stays level. Measure where its ray passes the lower edge of the drawn panel.
         func gapBelowPanel(in scene: Seen) -> Double? {
