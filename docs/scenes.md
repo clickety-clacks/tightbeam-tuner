@@ -25,6 +25,12 @@ Agents send these links only when Mike asks. A command runs from a fresh finishe
 
 Move uses your current heading and the usual scene height below eye level. Both directions default to 0.8 meters. Move preserves an existing scene's rotation and scale. Resize sets an absolute uniform scale and preserves the room position and rotation. Both changes persist across launches.
 
+## Open an agent chat
+
+Use `tuner://agent/open?session=<percent-encoded-session-key>` with the agent's canonical session key. For example, the key `agent:demo assistant` becomes `tuner://agent/open?session=agent%3Ademo%20assistant`.
+
+Open the link from another app on iPhone, iPad, or Vision Pro. In Vision Pro Immersive, you can also type or paste agent and scene links into **Search agents or URL**, then submit the address or select its **Open in Tuner** result. An agent link opens its chat or brings its existing Immersive window forward. Scene links use the separate syntax above and open scenes on Vision Pro.
+
 ## Write a scene
 
 Export one default React component. Use meters, with +Y up. Use a small sphere mesh for a point. Use `circleGeometry` or `planeGeometry` in a `Billboard` for a circle or rectangle facing the viewer. Draw curves with `Line` and a list of sampled points, or use `CubicBezierLine`, `QuadraticBezierLine`, or `CatmullRomLine`. Set `worldUnits` to give a line a width in meters. Lines also take `softness` and `glow`. Use React and three.js for scene state and math.
