@@ -268,13 +268,19 @@ extension SpatialTurntableController {
     }
 
     func edgeScale(at position: SIMD3<Float>) -> Float {
-        edgeScaling.scale(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform), head: latestHeadTransform)
+        edgeScaling.scale(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform),
+                          head: stabilizedHeadTransform ?? latestHeadTransform)
+    }
+
+    var headRay: (eye: SIMD3<Float>, direction: SIMD3<Float>) {
+        let forward = -(stabilizedHeadTransform ?? latestHeadTransform).columns.2
+        return (localEyePoint(from: latestHeadTransform), SIMD3(forward.x, forward.y, forward.z))
     }
 
     /// Advance the effects from the real position, before row spacing or peek can move it.
     func stepViewEffects(deltaTime: Float) {
-        let eye = localEyePoint(from: latestHeadTransform), forward = -latestHeadTransform.columns.2
-        let direction = SIMD3(forward.x, forward.y, forward.z)
+        let (eye, direction) = headRay
+        let effectHead = stabilizedHeadTransform ?? latestHeadTransform
         // The first real panel along the ray owns the target. Its own size and pose make the hit
         // independent of scaling, the spring's travel, and the space made by peeking or spreading.
         let targetID = depthDistance > 0 ? windows.compactMap { window -> (String, Float)? in
@@ -283,7 +289,7 @@ extension SpatialTurntableController {
         }.min { $0.1 < $1.1 }?.0 : nil
         for window in windows {
             var state = drawn[window.agentID] ?? DrawnWindow(window)
-            let scale = edgeScaling.scale(ofWindowAt: window.localPosition, from: eye, head: latestHeadTransform)
+            let scale = edgeScaling.scale(ofWindowAt: window.localPosition, from: eye, head: effectHead)
             let target = SIMD2(scale, window.agentID == targetID ? depthDistance : 0)
             var value = state.viewEffects ?? SIMD2(scale, 0)
             LayoutSpring.step(&value, &state.viewEffectsVelocity, toward: target, omega: EdgeScaling.stiffness, deltaTime: deltaTime)

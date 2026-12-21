@@ -103,6 +103,33 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(time))
     }
 
+    func testHeadStabilityControlsRememberDegreesAfterRelaunch() throws {
+        let controls = ["immersiveHeadStability.deadZone", "immersiveHeadStability.smoothRamp"]
+        func openFollowing() {
+            launch()
+            openSettingsOutside()
+            tab("Following").tap()
+        }
+        func slider(_ key: String) throws -> XCUIElement {
+            let slider = app.sliders[key]
+            try bringScalingControlIntoView(knob(of: slider), in: "Following")
+            return slider
+        }
+        openFollowing()
+        var values: [String] = []
+        for key in controls {
+            let setting = try slider(key)
+            let before = try XCTUnwrap(setting.value as? String)
+            knob(of: setting).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.2, thenDragTo: setting.coordinate(withNormalizedOffset: CGVector(dx: 0.76, dy: 0.5)))
+            let value = try XCTUnwrap(setting.value as? String)
+            XCTAssertNotEqual(value, before)
+            values.append(value)
+        }
+        openFollowing()
+        XCTAssertEqual(try controls.map { try XCTUnwrap(slider($0).value as? String) }, values)
+    }
+
     func testEveryTabOutsideImmersive() throws {
         launch()
         openSettingsOutside()
@@ -251,9 +278,9 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             .allElementsBoundByIndex.last)
     }
 
-    private func bringScalingControlIntoView(_ target: XCUIElement) throws {
+    private func bringScalingControlIntoView(_ target: XCUIElement, in tab: String = "Window Scaling") throws {
         let form = try scalingForm()
-        let barBottom = app.navigationBars["Window Scaling"].frame.maxY
+        let barBottom = app.navigationBars[tab].frame.maxY
 
         func isVisible() -> Bool {
             guard target.exists, target.isHittable else { return false }

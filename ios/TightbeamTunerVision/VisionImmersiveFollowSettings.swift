@@ -30,6 +30,38 @@ struct VisionFollowSettingsSection: View {
         } footer: {
             Text("How closely each follows you in Immersive. Loose ones swing after you and settle; tight ones stay right with you.")
         }
+
+        Section {
+            ForEach(HeadStabilitySetting.allCases) { setting in
+                HeadStabilitySlider(setting: setting)
+            }
+        } header: {
+            Text("Head Stability")
+        } footer: {
+            Text("Keeps window scaling, Depth, peripheral indicators, and gap targeting steady during small head turns. A dead zone of 0° uses raw head direction.")
+        }
+    }
+}
+
+private struct HeadStabilitySlider: View {
+    let setting: HeadStabilitySetting
+    @AppStorage private var degrees: Double
+
+    init(setting: HeadStabilitySetting) {
+        self.setting = setting
+        _degrees = AppStorage(wrappedValue: setting.defaultValue, setting.defaultsKey)
+    }
+
+    var body: some View {
+        let value = "\(degrees.formatted())°"
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(setting == .deadZone ? "Dead Zone" : "Smooth Ramp", value: value)
+            Slider(value: $degrees, in: setting.range, step: 0.5) {
+                Text(setting.title)
+            }
+            .accessibilityValue("\(degrees.formatted()) degrees")
+            .accessibilityIdentifier(setting.defaultsKey)
+        }
     }
 }
 

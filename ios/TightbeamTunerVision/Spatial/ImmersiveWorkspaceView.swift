@@ -558,12 +558,15 @@ struct ImmersiveWorkspaceView: View {
         turntableController.grabSpringStiffness = ImmersiveFollowSpring.turntable.stiffness()
         turntableController.edgeScaling = .current()
         turntableController.depthDistance = ImmersiveEdgeSetting.depthDistance.value()
+        turntableController.headStabilityZone = Float(HeadStabilitySetting.deadZone.degrees()) * (.pi / 180)
+        turntableController.headStabilityRamp = Float(HeadStabilitySetting.smoothRamp.degrees()) * (.pi / 180)
         for window in turntableController.windows {
             if let size = rig.chatPanelStates[window.agentID]?.size {
                 turntableController.setSize(size, for: window.agentID)
             }
         }
-        turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform)
+        turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform,
+                                 isHeadTracked: trackingCoordinator.isHeadTracked)
         if turntableController.takeLayoutChange() { saveChatLayout() }
         resizeToHand()
         finishCarries()
@@ -954,6 +957,7 @@ struct ImmersiveWorkspaceView: View {
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
             safeArea: ViewSafeArea(),
             appearanceHalfAngles: IndicatorAppearanceAxis.halfAngles(),
+            appearanceHead: turntableController.stabilizedHeadTransform,
             windows: windows,
             agentList: agentBar,
             flags: flags,
