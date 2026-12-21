@@ -298,14 +298,14 @@ enum PeripheralIndicatorLayout {
             let center = SIMD3(local.x, local.y, local.z)
             let angles = HeadSpace.angles(of: center)
             let extent = window.panel.upper - window.panel.lower
-            let windowDistance = max(simd_length(center), 0.01)
+            let appearanceCenter = fromAppearanceHead.map { frame in
+                let point = frame * SIMD4(window.panel.center, 1)
+                return SIMD3(point.x, point.y, point.z)
+            } ?? center
+            let windowDistance = max(simd_length(appearanceCenter), 0.01)
             let halfSize = SIMD2(atan(extent.x / 2 / windowDistance), atan(extent.y / 2 / windowDistance))
             // 0 when the window's center crosses the appearance boundary, 1 when its near side crosses it.
-            let appearanceAngles = fromAppearanceHead.map { frame in
-                let point = frame * SIMD4(window.panel.center, 1)
-                return HeadSpace.angles(of: SIMD3(point.x, point.y, point.z))
-            } ?? angles
-            let outside = (simd_abs(appearanceAngles) - appearanceHalfAngles) / halfSize
+            let outside = (simd_abs(HeadSpace.angles(of: appearanceCenter)) - appearanceHalfAngles) / halfSize
             let opacity = smoothstep(max(outside.x, outside.y))
             guard opacity > 0 else { continue }
 
