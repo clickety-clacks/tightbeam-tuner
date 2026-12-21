@@ -49,6 +49,7 @@ final class VisionLayoutUITests: XCTestCase {
             /// lower left and upper right corners of its body, followed by its layout angles in degrees.
             var indicators: [String: [Double]]
             var gaps: [String: [Double]]
+            var visibleGap: String?
             var indicatorOpacity: [String: Double]
         }
 
@@ -68,6 +69,7 @@ final class VisionLayoutUITests: XCTestCase {
                     windows: windows, drawn: drawn, scales: (read("scales") ?? [:]).compactMapValues(\.first), eye: eye, rows: rows, isMoving: query["moving"] == "true", time: time, level: level,
                     bar: read("bar")?["bar"] ?? [], indicators: read("indicators") ?? [:],
                     gaps: read("gaps") ?? [:],
+                    visibleGap: query["visibleGap"],
                     indicatorOpacity: (read("indicatorOpacity") ?? [:]).compactMapValues(\.first)
                 ))
                 places.sort { $0.time < $1.time }
@@ -93,6 +95,7 @@ final class VisionLayoutUITests: XCTestCase {
             var press: String?
             var fists: Fists?
             var tap: String?
+            var look: [Float]?
             var safeArea: [Double]?
             var indicatorAppearance: [Double]?
         }
@@ -119,6 +122,7 @@ final class VisionLayoutUITests: XCTestCase {
         func move(_ fists: Fists) { lock.withLock { step = Step(number: step.number + 1, fists: fists) } }
         /// Taps a window's off-screen indicator.
         func tap(_ window: String) { lock.withLock { step = Step(number: step.number + 1, tap: window) } }
+        func look(_ degreesLeft: Float) { lock.withLock { step = Step(number: step.number + 1, look: [degreesLeft]) } }
         /// Sets how far out the indicators stand, as Settings does: top, bottom and sides in degrees.
         func setSafeArea(_ angles: [Double]) { lock.withLock { step = Step(number: step.number + 1, safeArea: angles) } }
         func setIndicatorAppearance(horizontal: Double, vertical: Double) {
@@ -230,12 +234,19 @@ final class VisionLayoutUITests: XCTestCase {
         let degrees = 180 / Double.pi
 
         launchTileRow(chats: [-155, -111, -67, -23, 31, 75, 119, 163].map { Left($0, up: 0) },
-                      around: eye, scalingSettings: fixedFootprint)
+                      around: eye, environment: ["TUNER_UITEST_HEAD_LOOK": "55"], scalingSettings: fixedFootprint)
         let fullMarker = "s_uitest4 s_uitest5"
         XCTAssertTrue(waitFor(timeout: 60) {
             guard let scene = self.places.resting else { return false }
-            return scene.gaps[fullMarker] != nil && scene.scales.count == 8 && scene.scales.values.allSatisfy { abs($0 - 1) < 0.0001 }
+            return scene.visibleGap == fullMarker && scene.scales.count == 8 && scene.scales.values.allSatisfy { abs($0 - 1) < 0.0001 }
         })
+        buttons.look(-31)
+        XCTAssertTrue(waitFor(timeout: 15) {
+            guard let scene = self.places.resting else { return false }
+            return scene.gaps[fullMarker] != nil && scene.visibleGap == nil
+        }, "The window along the ray must take priority over the gap")
+        buttons.look(-4)
+        XCTAssertTrue(waitFor(timeout: 15) { self.places.resting?.visibleGap == fullMarker })
         sleep(3)
         let fullBefore = try XCTUnwrap(places.resting)
         let full = try XCTUnwrap(fullBefore.gaps[fullMarker])
@@ -244,6 +255,7 @@ final class VisionLayoutUITests: XCTestCase {
         let pairs = zip(order, Array(order.dropFirst()) + [order[0]])
         let beforeGaps = try pairs.map { try gapPadding($0, $1, in: fullBefore) }
         let fullAfter = try closeMarkedGap()
+        XCTAssertNil(fullAfter.visibleGap)
         let afterGaps = try pairs.map { try gapPadding($0, $1, in: fullAfter) }
         let share = (beforeGaps[3] - afterGaps[3]) / 7
         print("GAP CLOSER full row: before \(beforeGaps), after \(afterGaps), equal share \(share)°")

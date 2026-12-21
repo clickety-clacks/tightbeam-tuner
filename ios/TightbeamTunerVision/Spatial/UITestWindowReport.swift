@@ -23,7 +23,8 @@ struct UITestWindowReport {
     @MainActor
     mutating func step(
         deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4,
-        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?, size: (String) -> CGSize
+        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?, visibleGap: WindowPair?,
+        size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
@@ -84,6 +85,7 @@ struct UITestWindowReport {
         let rows = turntable.rows().map { $0.agentIDs.sorted().joined(separator: " ") }
         items += [
             URLQueryItem(name: "rows", value: rows.joined(separator: ",")),
+            URLQueryItem(name: "visibleGap", value: visibleGap.map { "\($0.first) \($0.second)" }),
             URLQueryItem(name: "moving", value: "\(turntable.isTurntableManipulated)"),
             URLQueryItem(name: "level", value: "\(turntable.levelPoint(around: eye).y)"),
             URLQueryItem(name: "time", value: "\(time)"),

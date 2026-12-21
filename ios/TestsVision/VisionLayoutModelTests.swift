@@ -1590,6 +1590,28 @@ final class VisionLayoutModelTests: XCTestCase {
         }
     }
 
+    func testGapHeadRayRequiresExactEntryAndYieldsToVisibleWindows() {
+        let gap = RowCircle.Gap(start: -0.24, end: 0.26)
+        let marker = SpatialTurntableController.GapCloser(
+            pair: WindowPair("left", "right"), gap: gap, border: RowCircle.Gap(start: -0.19, end: 0.21),
+            center: .zero, radius: 1.5, halfHeight: 0.22,
+            plan: RowCircle.GapPlan(index: 0, openSector: nil, reference: 0.2, share: 0.1),
+            moving: [], closingGap: nil
+        )
+        func look(_ angle: Float, height: Float = 0, retaining: WindowPair? = nil, windowHit: Bool = false) -> WindowPair? {
+            let ray = SpatialTurntableController.arcPosition(azimuth: angle, radius: marker.radius, height: height)
+            return SpatialTurntableController.headDirectedGap(
+                in: [marker], from: .zero, along: ray, retaining: retaining, windowHit: windowHit
+            )?.pair
+        }
+        XCTAssertEqual(look(0), marker.pair)
+        XCTAssertNil(look(0.20, height: 0.21), "The rounded corner is outside the marker")
+        XCTAssertNil(look(0.23), "The space reserved beside a handle does not reveal the marker")
+        XCTAssertEqual(look(0.23, retaining: marker.pair), marker.pair)
+        XCTAssertNil(look(0.28, retaining: marker.pair))
+        XCTAssertNil(look(0, retaining: marker.pair, windowHit: true))
+    }
+
     func testTileRowSqueezesOnlyToKeepMoreWindowsInFront() {
         func gap(_ count: Int, _ width: Float) -> Float {
             SpatialTurntableController.tileRowGap(between: Array(repeating: width / 2 * .pi / 180, count: count)) * 180 / .pi
