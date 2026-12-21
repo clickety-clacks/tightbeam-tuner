@@ -178,7 +178,8 @@ final class SpatialTurntableController {
     @ObservationIgnored var headStabilityZone: Float = 0
     @ObservationIgnored var headStabilityRamp: Float = 0
 
-    var stabilizedHeadTransform: simd_float4x4? { headStability.transform(from: latestHeadTransform) }
+    var stabilizedHeadTransform: simd_float4x4? { headStability.transform }
+    var effectEye: SIMD3<Float> { localEyePoint(from: stabilizedHeadTransform ?? latestHeadTransform) }
     /// Where each window is drawn, on its spring. Never saved: a window's real place is its
     /// `localPosition`, `localYaw` and `localPitch` (its home).
     var drawn: [String: DrawnWindow] = [:]
@@ -497,7 +498,8 @@ final class SpatialTurntableController {
     func moveWindow(
         agentID: String,
         toLocalPosition position: SIMD3<Float>,
-        headTransform: simd_float4x4
+        headTransform: simd_float4x4,
+        facingFrom drawnCenter: SIMD3<Float>? = nil
     ) {
         guard let index = windows.firstIndex(where: { $0.agentID == agentID }) else { return }
         guard position.x.isFinite, position.y.isFinite, position.z.isFinite else { return }
@@ -506,7 +508,7 @@ final class SpatialTurntableController {
         let head = turntableWorldTransform.inverse * headTransform.columns.3
         let placed = Self.clearOfHead(position, head: SIMD3(head.x, head.y, head.z))
         windows[index].localPosition = placed
-        Self.aim(&windows[index], at: localEyePoint(from: headTransform))
+        Self.aim(&windows[index], at: localEyePoint(from: headTransform), from: placed == position ? drawnCenter : nil)
         windows[index].hasCustomPlacement = true
         savedCustomPlacements[agentID] = placed
         // Put here: drawn here at once, keeping any pop-in under way.
@@ -1235,9 +1237,9 @@ final class SpatialTurntableController {
         }
     }
 
-    /// Every resting window faces the user's head from where it is, wherever they go.
+    /// Every resting window faces the viewpoint used by the layout and its effects.
     private func faceLiveEye() {
-        let eye = localEyePoint(from: latestHeadTransform)
+        let eye = effectEye
         for index in windows.indices where windows[index].activity == .resting {
             Self.aim(&windows[index], at: eye)
         }
@@ -1373,8 +1375,8 @@ final class SpatialTurntableController {
 
     /// Turns and tilts `window` so its +Z face points straight at `eye`. Directly above or below
     /// the eye there is no way round to face, so it keeps its turn and only tilts.
-    nonisolated static func aim(_ window: inout SpatialChatWindow, at eye: SIMD3<Float>) {
-        let toEye = eye - window.localPosition
+    nonisolated static func aim(_ window: inout SpatialChatWindow, at eye: SIMD3<Float>, from drawnCenter: SIMD3<Float>? = nil) {
+        let toEye = eye - (drawnCenter ?? window.localPosition)
         // Straight overhead or underfoot every way round is as level as any other, and the least
         // movement of the head would spin the window; there it keeps its turn and only tilts.
         if hypot(toEye.x, toEye.z) > tan(overheadAngle) * abs(toEye.y) {
