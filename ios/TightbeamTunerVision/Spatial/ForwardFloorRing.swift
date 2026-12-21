@@ -26,14 +26,14 @@ final class ForwardFloorRing {
             // One concave, upward-facing input surface follows the ring under uniform
             // scaling. A convex hull of the strip would fill the center of the circle.
             let band = Self.strip(inner: 0.95, outer: 1.05)
-            let shape = try await ShapeResource.generateStaticMesh(positions: band.positions, faceIndices: band.indices)
+            let vertices = Array(band.positions.dropLast(2))
+            let faces = band.indices.map { $0 % UInt16(vertices.count) }
+            let shape = try await ShapeResource.generateStaticMesh(positions: vertices, faceIndices: faces)
             entity.model = ModelComponent(mesh: mesh, materials: [material])
             entity.components.set(ForwardFloorRingTarget())
             entity.components.set(InputTargetComponent(allowedInputTypes: .indirect))
             entity.components.set(HoverEffectComponent(.shader(.default)))
-            entity.components.set(CollisionComponent(
-                shapes: [shape], filter: CollisionFilter(group: .default, mask: [])
-            ))
+            entity.components.set(CollisionComponent(shapes: [shape]))
         } catch {
             Logger(subsystem: "TightbeamTuner", category: "ForwardFloorRing")
                 .error("Could not load floor ring: \(error.localizedDescription, privacy: .public)")
@@ -67,17 +67,23 @@ final class ForwardFloorRing {
     /// Verifies the actual input band before invoking the same reset as the native gesture.
     func testHitFailure(from eye: SIMD3<Float>, relativeAzimuth: Float) -> String? {
         guard entity.isActive, let scene = entity.scene else { return "ring is inactive" }
-        let start = entity.parent?.convert(position: eye, to: nil) ?? eye
-        func hits(at radius: Float) -> [CollisionCastHit] {
-            let point = entity.convert(position: SpatialTurntableController.arcPosition(
-                azimuth: relativeAzimuth, radius: radius, height: 0
-            ), to: nil)
-            return scene.raycast(from: start, to: start + (point - start) * 1.05, query: .all)
+        let start = entity.convert(position: eye, from: entity.parent)
+        func hits(at radius: Float, azimuth: Float = relativeAzimuth) -> [CollisionCastHit] {
+            let point = SpatialTurntableController.arcPosition(azimuth: azimuth, radius: radius, height: 0)
+            return scene.raycast(from: start, to: start + (point - start) * 1.12, query: .all, relativeTo: entity)
+                .sorted { $0.distance < $1.distance }
         }
         let band = hits(at: 1)
         guard band.first?.entity === entity else {
             let names = band.map { $0.entity.name }.joined(separator: ", ")
-            return "rear ray at radius \(entity.scale.x) hit [\(names)]"
+            let cardinalHits = [Float(0), .pi / 2, .pi, -.pi / 2].map { heading in
+                hits(at: 1, azimuth: heading).contains { $0.entity === entity }
+            }
+            let p = SpatialTurntableController.arcPosition(azimuth: relativeAzimuth, radius: 1, height: 0)
+            let vertical = scene.raycast(
+                from: p + SIMD3(0, 0.25, 0), to: p - SIMD3(0, 0.25, 0), relativeTo: entity
+            ).contains { $0.entity === entity }
+            return "rear ray from \(start) at radius \(entity.scale.x) hit [\(names)]; cardinal hits \(cardinalHits), vertical hit \(vertical)"
         }
         if (hits(at: 0.85) + hits(at: 1.15)).contains(where: { $0.entity === entity }) {
             return "rear ray outside the band registered a hit"
