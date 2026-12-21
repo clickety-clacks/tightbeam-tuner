@@ -24,7 +24,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
         ("Safe Area", ["Top", "Bottom", "Sides"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
-        ("Window Scaling", ["Dead Zone", "Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth", "Depth curve"]),
+        ("Window Scaling", ["Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth"]),
     ]
     private static let fields = ["Chat server URL", "Gateway URL", "Tightbeam user"]
 
@@ -82,7 +82,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         server?.stop()
     }
 
-    private func launch(agents: [String] = [], floating: Bool = false, showingNames: Bool = false, depth: Double? = nil) {
+    private func launch(agents: [String] = [], floating: Bool = false, showingNames: Bool = false, legacyDepth: Double? = nil) {
         app?.terminate()
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
@@ -93,7 +93,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         if floating { app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1" }
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: agents)
         app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
-        if let depth { app.launchArguments += ["-immersiveEdgeScaling.depth", String(depth)] }
+        if let legacyDepth { app.launchArguments += ["-immersiveEdgeScaling.depth", String(legacyDepth)] }
         app.launch()
     }
 
@@ -156,58 +156,53 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(app.buttons["Save and connect"].firstMatch.exists)
     }
 
-    func testDepthAndDeadZoneAreRemembered() throws {
-        func slider(_ setting: String) throws -> XCUIElement {
-            let slider = app.sliders["immersiveEdgeScaling.\(setting)"]
-            let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
+    func testDepthDistanceStartsOffAndIsRemembered() throws {
+        let depth = app.sliders["immersiveEdgeScaling.depthDistance"]
+        func dragDepth(to position: CGFloat) throws {
+            let knob = knob(of: depth)
             try bringScalingControlIntoView(knob)
-            return slider
-        }
-
-        func drag(_ slider: XCUIElement, to position: CGFloat) {
-            let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
             knob.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: position, dy: 0.5)))
+                .press(forDuration: 0.2, thenDragTo: depth.coordinate(withNormalizedOffset: CGVector(dx: position, dy: 0.5)))
         }
 
+        openScalingSettings(legacyDepth: 0.25)
+        try bringScalingControlIntoView(knob(of: depth))
+        XCTAssertEqual(depth.value as? String, "Off")
+        try dragDepth(to: 0.8)
+        let distance = try XCTUnwrap(depth.value as? String)
+        XCTAssertTrue(distance.hasSuffix(" cm"))
         openScalingSettings()
-        let zone = try slider("deadZone")
-        let initialZone = zone.value as? String
-        drag(zone, to: 0.7)
-        let angle = zone.value as? String
-        XCTAssertNotNil(angle)
-        XCTAssertNotEqual(angle, initialZone)
-
-        let depth = try slider("depth")
-        let initialDepth = depth.value as? String
-        drag(depth, to: 0.8)
-        let strength = depth.value as? String
-        XCTAssertNotNil(strength)
-        XCTAssertNotEqual(strength, initialDepth)
-        XCTAssertNotEqual(strength, "0%")
-
-        openScalingSettings()
-        let reopenedZone = try slider("deadZone")
-        XCTAssertEqual(reopenedZone.value as? String, angle)
-        drag(reopenedZone, to: 1.0 / 3)
-        let reopenedDepth = try slider("depth")
-        XCTAssertEqual(reopenedDepth.value as? String, strength)
-        drag(reopenedDepth, to: 0)
+        try bringScalingControlIntoView(knob(of: depth))
+        XCTAssertEqual(depth.value as? String, distance)
+        try dragDepth(to: 0)
     }
 
-    func testResponseCurvesCanBeDraggedAndRemembered() throws {
-        let settings = ["sidewaysCurve", "upDownCurve", "depthCurve"]
+    func testResponseCurvesCanBeDraggedRememberedAndReset() throws {
+        let settings = ["sidewaysCurve", "upDownCurve"]
         func handle(_ setting: String) throws -> XCUIElement {
             let slider = app.sliders["immersiveEdgeScaling.\(setting)"]
             try bringScalingControlIntoView(knob(of: slider))
             return slider
         }
 
-        openScalingSettings(depth: 0.2)
+        func reset(_ setting: String) throws {
+            let button = app.buttons["immersiveEdgeScaling.\(setting).reset"]
+            try bringScalingControlIntoView(button)
+            button.tap()
+        }
+
+        openScalingSettings()
+        let hint = app.staticTexts["Drag the ring left to shrink sooner, or right to shrink later."].firstMatch
+        XCTAssertTrue(hint.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Window size (% of saved size)"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["Head angle from center (°)"].firstMatch.exists)
+        var defaults: [String: String] = [:]
         var edited: [String: String] = [:]
         for setting in settings {
+            try reset(setting)
             let handle = try handle(setting)
             let original = try XCTUnwrap(handle.value as? String)
+            defaults[setting] = original
             let point = knob(of: handle)
             let from = point.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 48, dy: 0)),
@@ -233,9 +228,16 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             }
         }
 
-        openScalingSettings(depth: 0.2)
+        openScalingSettings()
         for setting in settings {
             XCTAssertEqual(try handle(setting).value as? String, edited[setting], "\(setting) was not remembered")
+        }
+        try reset("sidewaysCurve")
+        XCTAssertEqual(try handle("sidewaysCurve").value as? String, defaults["sidewaysCurve"])
+        XCTAssertEqual(try handle("upDownCurve").value as? String, edited["upDownCurve"])
+        try reset("upDownCurve")
+        for setting in settings {
+            XCTAssertEqual(try handle(setting).value as? String, defaults[setting])
         }
     }
 
@@ -243,8 +245,8 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
     }
 
-    private func openScalingSettings(depth: Double? = nil) {
-        launch(depth: depth)
+    private func openScalingSettings(legacyDepth: Double? = nil) {
+        launch(legacyDepth: legacyDepth)
         openSettingsOutside()
         tab("Window Scaling").tap()
     }

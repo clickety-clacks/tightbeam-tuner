@@ -1,159 +1,110 @@
 import SwiftUI
-import simd
 
 struct VisionEdgeScalingSection: View {
+    let sample: WindowScalingSample?
+
     var body: some View {
         Section {
-            EdgeSettingSlider(setting: .deadZone)
             EdgeSettingSlider(setting: .sidewaysAmount)
-            WindowResponseEditor(response: .sideways)
+            WindowResponseEditor(response: .sideways, sample: sample)
             EdgeSettingSlider(setting: .upDownAmount)
-            WindowResponseEditor(response: .vertical)
-            EdgeSettingSlider(setting: .depth)
-            WindowResponseEditor(response: .depth)
+            WindowResponseEditor(response: .vertical, sample: sample)
         } footer: {
-            Text("Drag each point left or right to shape the response. The shaded area is the Dead Zone. Depth is plotted for a window 1 m away.")
+            if sample == nil {
+                Text("Open Settings in Immersive to see the live window marker.")
+            }
+        }
+        Section {
+            EdgeSettingSlider(setting: .depthDistance)
+        } footer: {
+            Text("How far the window you point your head at comes forward. Look away and it returns.")
         }
     }
 }
 
 private enum WindowResponse: Equatable {
-    case sideways, vertical, depth
+    case sideways, vertical
 
-    var shape: ImmersiveEdgeSetting {
-        switch self {
-        case .sideways: .sidewaysCurve
-        case .vertical: .upDownCurve
-        case .depth: .depthCurve
-        }
+    var shape: ImmersiveEdgeSetting { self == .sideways ? .sidewaysCurve : .upDownCurve }
+    var strength: ImmersiveEdgeSetting { self == .sideways ? .sidewaysAmount : .upDownAmount }
+
+    func falloff(strength: Float, shape: Float) -> EdgeScaling.Falloff {
+        var falloff = self == .sideways ? EdgeScaling().sideways : EdgeScaling().upDown
+        (falloff.amount, falloff.curve) = (strength, shape)
+        return falloff
     }
 
-    var strength: ImmersiveEdgeSetting {
-        switch self {
-        case .sideways: .sidewaysAmount
-        case .vertical: .upDownAmount
-        case .depth: .depth
-        }
+    func angle(of sample: WindowScalingSample) -> Float {
+        abs(self == .sideways ? sample.angles.x : sample.angles.y) * 180 / .pi
     }
-
-    var endAngle: Float {
-        switch self {
-        case .sideways: 90
-        case .vertical: 45
-        case .depth: 180
-        }
-    }
-
-    var effectLabel: String {
-        self == .depth ? "Drawn distance (% of real distance)" : "Drawn size (% of saved size)"
-    }
-
-    var effectRange: ClosedRange<Float> {
-        self == .depth ? 0.75...1.25 : 0.2...1
-    }
-
-    func preview(strength: Float, shape: Float, deadZone: Float) -> EdgeScaling {
-        var settings = EdgeScaling()
-        settings.deadZone = deadZone
-        switch self {
-        case .sideways:
-            (settings.sideways.amount, settings.sideways.curve) = (strength, shape)
-        case .vertical:
-            (settings.upDown.amount, settings.upDown.curve) = (strength, shape)
-        case .depth:
-            (settings.depth, settings.depthCurve) = (strength, shape)
-        }
-        return settings
-    }
-
-    /// The same response the workspace uses, sampled along one head-relative axis.
-    func factor(at angle: Float, settings: EdgeScaling) -> Float {
-        let radians = angle * .pi / 180
-        let angles = self == .vertical ? SIMD2(0, radians) : SIMD2(radians, 0)
-        let position = HeadSpace.point(at: angles, distance: 1)
-        let factors = settings.effects(ofWindowAt: position, from: .zero, head: matrix_identity_float4x4)
-        return self == .depth ? factors.y : factors.x
-    }
-
-    /// The handle marks where the curve reaches half of the effect. For Depth that is
-    /// halfway between the closest distance and neutral, on the front half of the plot.
-    func handleAngle(for shape: Float, deadZone: Float) -> Float {
-        let fraction = self == .depth
-            ? acos(WindowDepthResponse.halfEffectInput(curve: shape)) / (.pi / 2)
-            : WindowResponsePower.halfEffectInput(curve: shape)
-        return deadZone + (handleEndAngle - deadZone) * fraction
-    }
-
-    func handleRange(deadZone: Float) -> ClosedRange<Float> {
-        handleAngle(for: shape.range.lowerBound, deadZone: deadZone)...handleAngle(for: shape.range.upperBound, deadZone: deadZone)
-    }
-
-    func shape(for angle: Float, deadZone: Float) -> Double {
-        let range = handleRange(deadZone: deadZone)
-        let fraction = (min(max(angle, range.lowerBound), range.upperBound) - deadZone) / (handleEndAngle - deadZone)
-        let value = self == .depth
-            ? WindowDepthResponse.curve(halfEffectInput: cos(fraction * .pi / 2))
-            : WindowResponsePower.curve(halfEffectInput: fraction)
-        return Double(min(max(value, shape.range.lowerBound), shape.range.upperBound))
-    }
-
-    private var handleEndAngle: Float { self == .depth ? 90 : endAngle }
 }
 
 private struct WindowResponseEditor: View {
     let response: WindowResponse
+    let sample: WindowScalingSample?
     @AppStorage private var shape: Double
     @AppStorage private var strength: Double
-    @AppStorage(ImmersiveEdgeSetting.deadZone.defaultsKey)
-    private var deadZone = Double(ImmersiveEdgeSetting.deadZone.defaultValue)
 
-    init(response: WindowResponse) {
+    init(response: WindowResponse, sample: WindowScalingSample?) {
         self.response = response
+        self.sample = sample
         _shape = AppStorage(wrappedValue: Double(response.shape.defaultValue), response.shape.defaultsKey)
         _strength = AppStorage(wrappedValue: Double(response.strength.defaultValue), response.strength.defaultsKey)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(response.shape.title)
-            Text(response.effectLabel)
+            Text("Drag the ring left to shrink sooner, or right to shrink later.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            GeometryReader { geometry in
-                plot(in: geometry.size)
-            }
-            .frame(height: 128)
-            Text("Head angle from center")
+            Text("Window size (% of saved size)")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+            GeometryReader { plot(in: $0.size) }
+                .frame(height: 124)
+            Text("Head angle from center (°)")
+                .font(.caption)
                 .frame(maxWidth: .infinity)
-                .accessibilityHidden(true)
+            if let sample {
+                Label {
+                    Text("This window: \(response.angle(of: sample), specifier: "%.0f")° · \(sample.drawnScale * 100, specifier: "%.0f")% size")
+                        .monospacedDigit()
+                } icon: {
+                    Image(systemName: "diamond.fill").foregroundStyle(.cyan)
+                }
+                .font(.caption)
+                .accessibilityIdentifier(response.shape.defaultsKey + ".live")
+            }
+            Button("Reset to Default") { shape = Double(response.shape.defaultValue) }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .accessibilityLabel("Reset \(response.shape.title) to default")
+                .accessibilityIdentifier(response.shape.defaultsKey + ".reset")
         }
         .padding(.vertical, 4)
     }
 
     private func plot(in size: CGSize) -> some View {
-        let frame = CGRect(x: 37, y: 13, width: max(size.width - 53, 1), height: size.height - 35)
-        let settings = response.preview(strength: Float(strength), shape: Float(shape), deadZone: Float(deadZone))
-        let angle = response.handleAngle(for: Float(shape), deadZone: Float(deadZone))
+        let frame = CGRect(x: 37, y: 13, width: max(size.width - 56, 1), height: size.height - 35)
+        let falloff = response.falloff(strength: Float(strength), shape: Float(shape))
+        let endAngle = falloff.edge * 180 / .pi
+        func handleAngle(for curve: Float) -> Float { endAngle * WindowResponsePower.halfEffectInput(curve: curve) }
+        let angle = handleAngle(for: Float(shape))
+        let limits = handleAngle(for: response.shape.range.lowerBound)...handleAngle(for: response.shape.range.upperBound)
         func moveHandle(to angle: Float) {
-            shape = response.shape(for: angle, deadZone: Float(deadZone))
+            let fraction = min(max(angle, limits.lowerBound), limits.upperBound) / endAngle
+            let curve = WindowResponsePower.curve(halfEffectInput: fraction)
+            shape = Double(min(max(curve, response.shape.range.lowerBound), response.shape.range.upperBound))
         }
-        let range = response.effectRange
-        let levels = [range.upperBound, (range.lowerBound + range.upperBound) / 2, range.lowerBound]
+        let levels: [Float] = [1, 0.5, 0]
 
-        func x(_ angle: Float) -> CGFloat { frame.minX + frame.width * CGFloat(angle / response.endAngle) }
-        func y(_ factor: Float) -> CGFloat {
-            frame.maxY - frame.height * CGFloat((factor - range.lowerBound) / (range.upperBound - range.lowerBound))
-        }
+        func x(_ angle: Float) -> CGFloat { frame.minX + frame.width * CGFloat(angle / endAngle) }
+        func y(_ factor: Float) -> CGFloat { frame.maxY - frame.height * CGFloat(factor) }
         func point(_ angle: Float) -> CGPoint {
-            CGPoint(x: x(angle), y: y(response.factor(at: angle, settings: settings)))
+            CGPoint(x: x(angle), y: y(falloff.scale(at: angle * .pi / 180)))
         }
 
         return ZStack(alignment: .topLeading) {
-            Path(CGRect(x: frame.minX, y: frame.minY, width: x(Float(deadZone)) - frame.minX, height: frame.height))
-                .fill(Color.accentColor.opacity(0.14))
             Path { path in
                 for level in levels {
                     path.move(to: CGPoint(x: frame.minX, y: y(level)))
@@ -164,26 +115,32 @@ private struct WindowResponseEditor: View {
 
             Path { path in
                 path.move(to: point(0))
-                path.addLine(to: point(settings.deadZone))
-                for degrees in stride(from: floor(settings.deadZone) + 1, through: response.endAngle, by: 1) {
+                for degrees in stride(from: Float(1), to: endAngle, by: 1) {
                     path.addLine(to: point(degrees))
                 }
+                path.addLine(to: point(endAngle))
             }
             .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
 
             ForEach(levels, id: \.self) { level in
-                tick("\(Int((level * 100).rounded()))%")
+                tick("\(Int(level * 100))%")
                     .frame(width: 33, alignment: .trailing)
                     .position(x: 16.5, y: y(level))
             }
-            ForEach(response == .depth ? [Float(0), 90, 180] : [0, response.endAngle], id: \.self) { angle in
-                tick("\(Int(angle))°")
-                    .position(x: x(angle), y: frame.maxY + 13)
+            tick("0°").position(x: x(0), y: frame.maxY + 13)
+            tick("\(Int(endAngle.rounded()))°+").position(x: x(endAngle), y: frame.maxY + 13)
+
+            if let sample {
+                Image(systemName: "diamond.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.cyan)
+                    .position(x: x(min(response.angle(of: sample), endAngle)), y: y(min(max(sample.drawnScale, 0), 1)))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
-            let limits = response.handleRange(deadZone: settings.deadZone)
+
             let travel = x(limits.upperBound) - x(limits.lowerBound)
-            // Keep native indirect input and accessibility, with the chart drawing the
-            // adjustable point in place of the slider's visual track.
+            // Native indirect input and accessibility use the plotted ring as their handle.
             Slider(value: Binding(get: { angle }, set: moveHandle), in: limits) {
                 Text(response.shape.title)
             }
@@ -193,18 +150,19 @@ private struct WindowResponseEditor: View {
             .frame(width: travel + 32, height: 44)
             .contentShape(CurveHandleHitArea(centerX: x(angle) - x(limits.lowerBound) + 16))
             .accessibilityValue(Text("Half effect at \(angle, specifier: "%.1f") degrees"))
+            .accessibilityHint("Adjust to make the window shrink sooner or later.")
             .accessibilityIdentifier(response.shape.defaultsKey)
             .pressedInUITests(as: "Earlier \(response.shape.title)") { moveHandle(to: angle - 12) }
             .position(x: x(limits.lowerBound) + travel / 2, y: point(angle).y)
 
             Circle()
                 .fill(Color.accentColor)
-                .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-                .frame(width: 15, height: 15)
+                .overlay(Circle().strokeBorder(.white, lineWidth: 3))
+                .shadow(color: .black.opacity(0.5), radius: 2)
+                .frame(width: 21, height: 21)
                 .position(point(angle))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-
         }
     }
 
@@ -236,23 +194,22 @@ private struct EdgeSettingSlider: View {
 
     var body: some View {
         let range = Double(setting.range.lowerBound)...Double(setting.range.upperBound)
-        let isDeadZone = setting == .deadZone
+        let depth = setting == .depthDistance
+        let display = depth ? "\(Int((value * 100).rounded())) cm" : "\(Int((value * 100).rounded()))%"
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(setting.title)
-                if isDeadZone {
-                    Spacer()
-                    Text(String(format: "%.0f°", value))
-                }
+                Spacer()
+                if depth { Text(value == 0 ? "Off" : display).monospacedDigit() }
             }
             Slider(value: $value, in: range) {
                 Text(setting.title)
             } minimumValueLabel: {
-                Text(isDeadZone ? "0°" : ((setting.isAmount || setting == .depth) ? "Off" : "Steady")).font(.caption).fixedSize()
+                Text("Off").font(.caption).fixedSize()
             } maximumValueLabel: {
-                Text(isDeadZone ? "\(Int(range.upperBound))°" : (setting == .depth ? "Strong" : (setting.isAmount ? "Small" : "Late"))).font(.caption).fixedSize()
+                Text(depth ? "\(Int((range.upperBound * 100).rounded())) cm" : "Small").font(.caption).fixedSize()
             }
-            .accessibilityValue(Text(isDeadZone ? String(format: "%.0f°", value) : String(format: "%.0f%%", value * 100)))
+            .accessibilityValue(Text(value == 0 ? "Off" : display))
             .accessibilityIdentifier(setting.defaultsKey)
         }
         .id(setting.defaultsKey)

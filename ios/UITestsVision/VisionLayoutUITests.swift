@@ -285,7 +285,7 @@ final class VisionLayoutUITests: XCTestCase {
     private static let usualScalingSettings = [
         "-immersiveEdgeScaling.sidewaysAmount", "0.4", "-immersiveEdgeScaling.sidewaysCurve", "0.5",
         "-immersiveEdgeScaling.upDownAmount", "0.25", "-immersiveEdgeScaling.upDownCurve", "0.5",
-        "-immersiveEdgeScaling.depth", "0", "-immersiveEdgeScaling.deadZone", "10",
+        "-immersiveEdgeScaling.depthDistance", "0",
     ]
 
     /// Opens Immersive with windows left at these places around `eye` in an earlier visit, or, with

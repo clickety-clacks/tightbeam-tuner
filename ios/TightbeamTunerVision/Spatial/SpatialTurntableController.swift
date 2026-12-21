@@ -202,6 +202,8 @@ final class SpatialTurntableController {
     var peekOrder: [String] = []
     /// How windows are drawn smaller away from the head's direction, read from Settings every frame.
     var edgeScaling = EdgeScaling()
+    /// How many meters the panel on the head ray should move toward the user.
+    var depthDistance = ImmersiveEdgeSetting.depthDistance.defaultValue
     /// What a hand has hold of, while it drags or resizes a window.
     var handHold: HandHold?
     /// The window a hand holds still, where the hand was when it began to, and for how long it has.

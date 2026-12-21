@@ -68,6 +68,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
             let done: Int
             let found: Bool
             let buttons: [String]
+            let list: [String]
         }
 
         private let lock = NSLock()
@@ -88,6 +89,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         func fists(_ fists: Step.Fists) { lock.withLock { step = Step(number: step.number + 1, fists: fists) } }
         func press(_ name: String) { lock.withLock { step = Step(number: step.number + 1, press: name) } }
         func shows(_ name: String) -> Bool { lock.withLock { controls?.buttons.contains(name) ?? false } }
+        var marker: String? { lock.withLock { controls?.list.first { $0.contains("This window:") } } }
         var isPressed: Bool { lock.withLock { controls.map { $0.done == step.number && $0.found } ?? false } }
 
         func addWindows(_ query: [String: String]) {
@@ -154,13 +156,10 @@ final class VisionEdgeScalingUITests: XCTestCase {
         + (1...14).map { "<p style='font-size:\($0 % 3 == 0 ? 22 : 17)px'>\($0). The quick brown fox jumps over the lazy dog, 0123456789.</p>" }.joined()
         + "</body></html>"
 
-    /// The default settings share a 10-degree cone and reduce size outside it.
+    /// The default size curves start at center, separately along the two axes.
     private static func scale(at degrees: SIMD2<Double>) -> Double {
         let radians = degrees * .pi / 180
-        let cosine = cos(radians.x) * cos(radians.y)
-        let angle = acos(max(-1, min(1, cosine))) * 180 / .pi
-        let fraction = angle > 10 ? (angle - 10) / angle : 0
-        func out(_ axis: Double, _ edge: Double) -> Double { min(abs(axis) * fraction / (edge - 10), 1) }
+        func out(_ axis: Double, _ edge: Double) -> Double { min(abs(axis) / edge, 1) }
         let projection = min(max(cos(radians.y) / cos(.pi / 4), 0), 1)
         return (1 - 0.4 * pow(out(degrees.x, 90), 2) * projection) * (1 - 0.25 * pow(out(degrees.y, 45), 2))
     }
@@ -168,7 +167,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
     /// Opens Immersive with chats left at these angles, right and up, in degrees, from an eye at `height`.
     private func launch(
         _ chats: [SIMD2<Double>], height: Double, distance: Double = 1.55,
-        sidewaysAmount: String = "0.4", sidewaysCurve: String = "0.5", editingCurves: Bool = false,
+        sidewaysAmount: String = "0.4", sidewaysCurve: String = "0.5", editingCurves: Bool = false, depthDistance: Float = 0,
         environment: [String: String]
     ) {
         app?.terminate()
@@ -189,9 +188,9 @@ final class VisionEdgeScalingUITests: XCTestCase {
         app.launchArguments += ["-immersiveChatLayout.v1", layout, "-immersiveBrowserLayout.v1", "{}", "-immersiveWindowOverlaps.v1", "{}"]
         // Set the same falloff for each run, independent of what another test left in Settings.
         let strengths = [("sidewaysAmount", sidewaysAmount), ("upDownAmount", "0.25"),
-                         ("depth", editingCurves ? "0.25" : "0"), ("deadZone", "10")]
+                         ("depthDistance", String(depthDistance))]
         // The editor test must be able to write the curve values through AppStorage.
-        let curves = editingCurves ? [] : [("sidewaysCurve", sidewaysCurve), ("upDownCurve", "0.5"), ("depthCurve", "0.5")]
+        let curves = editingCurves ? [] : [("sidewaysCurve", sidewaysCurve), ("upDownCurve", "0.5")]
         for (setting, value) in strengths + curves {
             app.launchArguments += ["-immersiveEdgeScaling.\(setting)", value]
         }
@@ -212,7 +211,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
     }
 
     func testCurveEditsChangeTheOpenImmersiveWindows() throws {
-        launch([[55, 0], [-8, 28]], height: try eyeHeight(), editingCurves: true, environment: [:])
+        launch([[55, 0], [-8, 28]], height: try eyeHeight(), editingCurves: true, environment: ["TUNER_UITEST_HEAD_LOOK": "60"])
         func press(_ label: String) {
             // The existing Immersive test driver scrolls until the requested control appears.
             space.press(label)
@@ -245,16 +244,52 @@ final class VisionEdgeScalingUITests: XCTestCase {
         let resized = try XCTUnwrap(space.seen.last)
         XCTAssertEqual(radius(resized, side), radius(original, side), accuracy: 0.01)
 
-        press("Earlier Depth curve")
-        wait("the sideways panel to move farther out", for: 10) {
-            self.space.seen.last.map { radius($0, side) > radius(resized, side) + 0.025 } ?? false
-        }
-        let moved = try XCTUnwrap(space.seen.last)
         for id in [side, up] {
-            XCTAssertEqual(moved.windows[id]?.place, original.windows[id]?.place)
-            XCTAssertEqual(moved.windows[id]?.size, Self.ownSize)
-            XCTAssertEqual(try XCTUnwrap(moved.windows[id]).scale, try XCTUnwrap(resized.windows[id]).scale, accuracy: 0.002)
+            XCTAssertEqual(resized.windows[id]?.place, original.windows[id]?.place)
+            XCTAssertEqual(resized.windows[id]?.size, Self.ownSize)
         }
+
+        wait("the live Settings marker", for: 10) { self.space.marker != nil }
+        let marker = try XCTUnwrap(space.marker)
+        space.look([55])
+        wait("the head angle and size marker to change", for: 10) {
+            self.space.marker.map { $0 != marker } ?? false
+        }
+        print("CURVE_MARKER \(marker) → \(space.marker ?? "")")
+    }
+
+    func testDepthSwitchesTargetsAndReturnsWhenLookingAway() throws {
+        let distance = 1.55
+        launch([[0, 4], [55, 4]], height: try eyeHeight(), distance: distance, depthDistance: 0.25,
+               environment: ["TUNER_UITEST_HEAD_LOOK": "55"])
+        let front = key(0), side = key(1)
+        func travel(_ key: String, in scene: Seen) -> Double {
+            guard let window = scene.windows[key] else { return -.infinity }
+            return simd_distance(window.place, scene.eye) - simd_distance(window.drawnAt, scene.eye)
+        }
+        wait("only the front window to come 25 cm closer", for: 20) {
+            self.space.seen.last.map { abs(travel(front, in: $0) - 0.25) < 0.005 && abs(travel(side, in: $0)) < 0.005 } ?? false
+        }
+        let initial = try XCTUnwrap(space.seen.last)
+        space.look([-55])
+        wait("only the sideways window to come forward", for: 15) {
+            self.space.seen.last.map { abs(travel(side, in: $0) - 0.25) < 0.005 && abs(travel(front, in: $0)) < 0.005 } ?? false
+        }
+        space.reset()
+        space.look([-110])
+        wait("the sideways window to return after looking at empty space", for: 15) {
+            let seen = self.space.seen
+            guard let last = seen.last, abs(last.facing * 180 / .pi - 110) < 1 else { return false }
+            return abs(travel(side, in: last)) < 0.005 && abs(travel(front, in: last)) < 0.005
+        }
+        let samples = space.seen
+        XCTAssertTrue(samples.contains { (0.03...0.20).contains(travel(side, in: $0)) }, "The window snapped back")
+        let final = try XCTUnwrap(samples.last)
+        for id in [front, side] {
+            XCTAssertEqual(final.windows[id]?.place, initial.windows[id]?.place)
+            XCTAssertEqual(final.windows[id]?.size, Self.ownSize)
+        }
+        print("DEPTH front pull \(travel(front, in: initial)), return \(travel(side, in: final)), over \(samples.count) reports")
     }
 
     func testWindowsScaleAsTheHeadTurnsPastThem() throws {
@@ -288,8 +323,9 @@ final class VisionEdgeScalingUITests: XCTestCase {
         print("EDGE \(count) windows seen over \(seen.count) reports; the fastest change was \(steepest) of a window's size a second")
         XCTAssertGreaterThan(count, 300)
         // A moving scale spring may overshoot slightly before the settled check above.
-        XCTAssertEqual(seen.map { $0.windows[key(0)]!.scale }.max()!, 1, accuracy: 0.002)
-        XCTAssertEqual(seen.map { $0.windows[key(0)]!.scale }.min()!, 0.6, accuracy: 0.01)
+        let elevation = last.angles(of: key(0)).y
+        XCTAssertEqual(seen.dropFirst(10).map { $0.windows[key(0)]!.scale }.max()!, Self.scale(at: [0, elevation]), accuracy: 0.002)
+        XCTAssertEqual(seen.map { $0.windows[key(0)]!.scale }.min()!, Self.scale(at: [90, elevation]), accuracy: 0.01)
         XCTAssertEqual(app.state, .runningForeground)
     }
 
