@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 142,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "hand.pinch",
+      "title": "Grab and turn 3D objects",
+      "detail": "For scenes that opt in, pinch a model to move it, twist your wrist to rotate it, or pinch with both hands to rotate and scale it. The model stays where you leave it. Existing named scene handles still work.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open a scene that uses ManipulationControls. Grab the model, move and rotate it with one hand, then use both hands to rotate and scale it. Release and check the pose stays. Try dragging an authored child handle and using the room grab bar.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
