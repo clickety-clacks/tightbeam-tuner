@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 157,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "hand.draw",
+      "title": "Depth eases back while you move windows",
+      "detail": "In Vision Pro Immersive, solo Depth eases back during a window or row drag and stays off while the motion coasts. Once it settles, looking at a window can pull it forward again.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Look at a window with Depth enabled, drag it by its bar or during a one-fist gather, then let it coast. Try moving the carousel with two fists. After motion stops, look at a window again.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
