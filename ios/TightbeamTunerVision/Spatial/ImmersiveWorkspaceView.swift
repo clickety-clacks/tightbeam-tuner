@@ -264,6 +264,8 @@ private final class ImmersiveSceneRig {
         indicatorOpacityOverride = [:]
         hudFollower.reset()
         searchListDrop = SearchListDrop()
+        armList.shown = false
+        palmHideRemaining = nil
         palmFollower.reset()
         palmDetector.reset()
         activeDrag = nil
@@ -415,7 +417,6 @@ struct ImmersiveWorkspaceView: View {
         content.add(rig.gatherBadgeRoot)
 
         rig.palmPanel.name = "palm-panel"
-        rig.palmPanel.isEnabled = false
         let palmList = rig.palmList
         palmList.name = "palm-list"
         palmList.scale = SIMD3(repeating: PalmPanelDetector.panelScale)
@@ -630,13 +631,14 @@ struct ImmersiveWorkspaceView: View {
                 rig.armList.shown = false
                 rig.palmHideRemaining = Float(ImmersivePalmPanel.flightTime)
             }
-            if let remaining = rig.palmHideRemaining {
-                rig.palmHideRemaining = remaining - deltaTime > 0 ? remaining - deltaTime : nil
-            }
-            if rig.palmHideRemaining == nil {
-                rig.palmPanel.isEnabled = false
+            guard let remaining = rig.palmHideRemaining else { return }
+            let side = rig.armList.side
+            if remaining <= deltaTime {
+                rig.palmHideRemaining = nil
+                // Leave the attachment active. The next show takes its first pose at rest.
+                rig.palmFollower.reset()
             } else {
-                let side = rig.armList.side
+                rig.palmHideRemaining = remaining - deltaTime
                 if let hand = side == .left ? left : right,
                    let target = PalmPanelDetector.trackedPanelTransform(beside: hand, side: side) {
                     followPalmPanel(toward: target, deltaTime: deltaTime)
@@ -645,13 +647,12 @@ struct ImmersiveWorkspaceView: View {
             return
         }
         let target = PalmPanelDetector.panelTransform(beside: shown.hand, side: shown.side, headPosition: headPosition)
-        if rig.armList.side != shown.side || !rig.palmPanel.isEnabled {
-            // A list that just appeared, or moved to the other hand, starts beside it. One raised
-            // again while its rows still fly back comes along from where it is.
+        if rig.armList.side != shown.side {
+            // A hand change starts beside the new hand. On the same hand the follower keeps its
+            // pose through a fly-back, or starts at the target after it has reset.
             rig.palmFollower.snap(to: target)
         }
         followPalmPanel(toward: target, deltaTime: deltaTime)
-        rig.palmPanel.isEnabled = true
         rig.palmHideRemaining = nil
         showArmList(beside: shown.side)
     }
@@ -949,7 +950,8 @@ struct ImmersiveWorkspaceView: View {
         reportGather(palm: palm, deltaTime: deltaTime)
         rig.uiTestArmList.report(
             deltaTime: deltaTime, windows: Array(rig.chatPanelEntities.values), searchField: rig.hudHead,
-            indicators: rig.indicatorEntities.values.map(\.entity), list: rig.palmPanel, isListShown: rig.armList.shown,
+            indicators: rig.indicatorEntities.values.map(\.entity), list: rig.palmPanel, attachment: rig.palmList,
+            isListShown: rig.armList.shown, fadeRemaining: rig.palmHideRemaining,
             inputOpacity: rig.spotlightSearchOpacity.value, isTurntableGrabbed: turntableController.isTurntableGrabbed,
             isGathering: rig.gatherLook.isGathering, isRingDrawn: rig.gatherRing.entity.isEnabled, badges: rig.gatherBadges.count
         )
