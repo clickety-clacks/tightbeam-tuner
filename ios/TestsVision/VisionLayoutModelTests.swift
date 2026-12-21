@@ -1,4 +1,5 @@
 import simd
+import RealityKit
 import XCTest
 @testable import TightbeamTunerVision
 
@@ -1640,6 +1641,51 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertGreaterThan(peekDistance, try XCTUnwrap(marker.hitDistance(from: ray.eye, along: ray.direction)))
         XCTAssertEqual(controller.gapClosers().first, marker)
         XCTAssertNil(controller.headDirectedGap(retaining: marker.pair), "A visible peek wins even with Depth disabled")
+    }
+
+    func testGapLabelFitsTheBorderAndKeepsItsExistingTapTargetsBehindPeeks() throws {
+        func gap(_ halfWidth: Float, halfHeight: Float = 0.28) -> SpatialTurntableController.GapCloser {
+            let arc = RowCircle.Gap(start: -halfWidth / 1.55, end: halfWidth / 1.55)
+            return SpatialTurntableController.GapCloser(
+                pair: WindowPair("a", "b"), gap: arc, border: arc, center: .zero, radius: 1.55, halfHeight: halfHeight,
+                plan: RowCircle.GapPlan(index: 0, openSector: nil, reference: 0.2, share: 0.1),
+                moving: [], closingGap: nil
+            )
+        }
+        let entities = GapCloserEntities()
+        let wide = gap(0.45)
+        entities.apply([wide])
+        let label = try XCTUnwrap(entities.root.findEntity(named: "gap-closer-label"))
+        let bounds = label.visualBounds(relativeTo: entities.root)
+        XCTAssertEqual(bounds.center.x, 0, accuracy: 0.001)
+        XCTAssertEqual(bounds.center.y, 0, accuracy: 0.001)
+        XCTAssertGreaterThan(bounds.extents.y, 0.10)
+        XCTAssertLessThan(bounds.extents.x, 0.9)
+        XCTAssertFalse(label.components.has(InputTargetComponent.self))
+        XCTAssertFalse(label.components.has(CollisionComponent.self))
+        let targets = try XCTUnwrap(entities.root.children.first).children.filter {
+            $0.components.has(GapCloserTarget.self)
+        }
+        XCTAssertFalse(targets.isEmpty)
+
+        // Off-axis so the gap can stay selected even though the peek overlaps the text.
+        let peek = WindowQuad(center: SIMD3(0.3, 0, -2), right: SIMD3(1, 0, 0), up: SIMD3(0, 1, 0),
+                              halfWidth: 0.12, halfHeight: 0.10)
+        entities.apply([wide], peeks: [peek])
+        XCTAssertFalse(label.isEnabled)
+        XCTAssertEqual(entities.visiblePair, wide.pair)
+        XCTAssertTrue(targets.allSatisfy(\.isEnabled))
+        entities.apply([wide])
+        XCTAssertTrue(label.isEnabled)
+
+        entities.apply([gap(0.21)])
+        let medium = try XCTUnwrap(entities.root.findEntity(named: "gap-closer-label"))
+        XCTAssertLessThan(medium.visualBounds(relativeTo: entities.root).extents.y, bounds.extents.y)
+        for small in [gap(0.07), gap(0.45, halfHeight: 0.05)] {
+            entities.apply([small])
+            XCTAssertNil(entities.root.findEntity(named: "gap-closer-label"))
+            XCTAssertEqual(entities.visiblePair, small.pair)
+        }
     }
 
     func testGapUsesTheSharedHeadStabilityRayWithDepthOff() {

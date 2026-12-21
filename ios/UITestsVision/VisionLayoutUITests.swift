@@ -293,6 +293,13 @@ final class VisionLayoutUITests: XCTestCase {
         print("GAP CLOSER two windows: \(try gapPadding("s_uitest", "s_uitest2", in: two))° and no marker")
         sleep(3)
 
+        // An eligible gap too narrow for the word still has its outline.
+        launchTileRow(chats: [-31.5, -11.75, 11.75].map { Left($0, up: 0, size: [550, 760]) },
+                      around: eye, scalingSettings: fixedFootprint)
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting?.visibleGap == tripleMarker })
+        print("GAP CLOSER narrow label fixture ready")
+        sleep(3)
+
         _ = try checkPartialRowGap(around: eye, settings: fixedFootprint, label: "fixed footprint")
         let scaling = [
             "-immersiveEdgeScaling.sidewaysEndpoint", "90", "-immersiveEdgeScaling.upDownEndpoint", "75",
@@ -313,6 +320,10 @@ final class VisionLayoutUITests: XCTestCase {
         launchTileRow(chats: [-68, -43, -18, 18, 43, 68].map { Left($0 + (depth != nil ? 18 : 0), up: 0) } + [Left(48, up: 0.85)],
                       around: eye, scalingSettings: settings)
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting?.gaps[selected] != nil })
+        if label == "fixed footprint" {
+            XCTAssertTrue(waitFor(timeout: 15) { self.places.resting?.visibleGap == selected })
+            print("GAP CLOSER medium label fixture ready")
+        }
         let before = try XCTUnwrap(places.resting)
         XCTAssertEqual(Set(before.gaps.keys), [selected], "The unused sector must have no marker")
         let marker = try XCTUnwrap(before.gaps[selected])

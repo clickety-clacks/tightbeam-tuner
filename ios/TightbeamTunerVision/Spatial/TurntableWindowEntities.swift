@@ -131,6 +131,7 @@ final class GapCloserEntities {
     private struct Marker {
         let root: Entity
         let border: ModelEntity
+        let label: Label?
         let gap: SpatialTurntableController.GapCloser
         let dots: [SIMD2<Float>]
         var covered: Set<Int> = []
@@ -139,6 +140,16 @@ final class GapCloserEntities {
     private var markers: [WindowPair: Marker] = [:]
     var visiblePair: WindowPair? { markers.keys.first }
     private static let stroke = ChatWindowControlLayout.strokeWidth
+    private static let labelPadding: Float = 0.035
+    private static let minimumLetterHeight: Float = 0.04
+    private static let labelMesh = MeshResource.generateText(
+        "collapse", extrusionDepth: 0.001, font: .systemFont(ofSize: 1, weight: .semibold)
+    )
+
+    private struct Label {
+        let entity: ModelEntity
+        let halfSize: SIMD2<Float>
+    }
 
     func apply(_ gaps: [SpatialTurntableController.GapCloser], eye: SIMD3<Float> = .zero, peeks: [WindowQuad] = []) {
         let drawable = gaps.filter { $0.border.width * $0.radius > Self.stroke && 2 * $0.halfHeight > Self.stroke }
@@ -162,6 +173,10 @@ final class GapCloserEntities {
             let turn = simd_quatf(angle: -middle, axis: SIMD3(0, 1, 0))
             marker.root.position = gap.center
             marker.root.orientation = turn
+            if let label = marker.label {
+                label.entity.isEnabled = !Self.labelIsCovered(label, at: gap.center, turned: turn,
+                                                             radius: marker.gap.radius, eye: eye, peeks: peeks)
+            }
 
             // Give a peeking panel priority in projection, even if its real radius is larger.
             // The marker stays on its own circle and the exposed dots remain in place.
@@ -193,8 +208,10 @@ final class GapCloserEntities {
         let border = ModelEntity(mesh: mesh, materials: [material])
         let root = Entity()
         root.addChild(border)
+        let label = makeLabel(for: gap, material: material)
+        if let label { root.addChild(label.entity) }
 
-        // The hollow center has no visible material. Tangent collision targets keep it tappable.
+        // The text has no input target. The existing tangent collision targets handle the tap.
         let slices = max(1, Int(ceil(span / 0.15)))
         for slice in 0..<slices {
             let angle = span * ((Float(slice) + 0.5) / Float(slices) - 0.5)
@@ -208,7 +225,42 @@ final class GapCloserEntities {
             target.components.set(GapCloserTarget(pair: gap.pair))
             root.addChild(target)
         }
-        return Marker(root: root, border: border, gap: gap, dots: dots)
+        return Marker(root: root, border: border, label: label, gap: gap, dots: dots)
+    }
+
+    private static func makeLabel(for gap: SpatialTurntableController.GapCloser, material: UnlitMaterial) -> Label? {
+        // Fit the flat text within the arc's chord, leaving room between the glyphs and dots.
+        let width = 2 * gap.radius * sin(min(gap.border.width / 2, .pi / 2))
+        let usable = SIMD2(width, 2 * gap.halfHeight) - 2 * labelPadding
+        let bounds = labelMesh.bounds
+        let size = SIMD2(bounds.extents.x, bounds.extents.y)
+        let scale = min(usable.x / size.x, usable.y / size.y)
+        guard size.y * scale >= minimumLetterHeight else { return nil }
+
+        let label = ModelEntity(mesh: labelMesh, materials: [material])
+        label.name = "gap-closer-label"
+        label.scale = SIMD3(repeating: scale)
+        label.position = SIMD3(0, 0, -gap.radius) - bounds.center * scale
+        return Label(entity: label, halfSize: size * scale / 2)
+    }
+
+    private static func labelIsCovered(
+        _ label: Label, at center: SIMD3<Float>, turned turn: simd_quatf, radius: Float,
+        eye: SIMD3<Float>, peeks: [WindowQuad]
+    ) -> Bool {
+        guard !peeks.isEmpty else { return false }
+        let offset = center + turn.act(SIMD3(0, 0, -radius)) - eye
+        let right = turn.act(SIMD3(1, 0, 0)), up = SIMD3<Float>(0, 1, 0)
+        let normal = simd_cross(right, up)
+        let depth = simd_dot(offset, normal)
+        guard abs(depth) > 1e-7 else { return false }
+        // As for the dots, a peek wins in projection at any radius. Move the text's
+        // bounds back along the same rays for the overlap check, keeping the entity fixed.
+        let furthest = peeks.flatMap(\.corners).map { simd_dot($0 - eye, normal) / depth }.max() ?? 1
+        let stretch = max(1, furthest)
+        let panel = WindowQuad(center: eye + offset * stretch, right: right, up: up,
+                               halfWidth: label.halfSize.x * stretch, halfHeight: label.halfSize.y * stretch)
+        return peeks.contains { WindowOcclusion.covers($0, panel, from: eye) }
     }
 
     /// Evenly spaced dots on the rounded rectangle in unrolled arc length and height.
