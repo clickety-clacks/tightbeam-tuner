@@ -98,12 +98,35 @@ final class BrowserTabIndicatorTests: XCTestCase {
     }
 
     func testReportsHowFarThePageHasLoaded() async throws {
-        let page = BrowserPage(url: server.url("/slow"), history: nil)
+        let suite = "BrowserActivity-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = VisionAppModel(store: TunerStore(defaults: defaults), repliedFeed: RepliedFeed(defaults: defaults))
+        model.isImmersiveActive = true
+        let request = model.openBrowser(server.url("/slow"))
+        let page = model.browserPage(for: request)
+        func activity() -> [String: Any]? { model.sceneWindowActivity(for: request.windowKey, waitingForReply: false) }
+
         try await waitFor("part of the page") { page.isLoading && page.title == "Slow" }
-        XCTAssertGreaterThan(page.loadProgress, 0)
-        XCTAssertLessThan(page.loadProgress, 1)
-        try await waitFor("the whole page") { !page.isLoading }
+        XCTAssertEqual(activity()?["mode"] as? String, "loading")
+        let progress = try XCTUnwrap(activity()?["progress"] as? Double)
+        XCTAssertGreaterThan(progress, 0)
+        XCTAssertLessThan(progress, 1)
+        try await waitFor("the whole page") { page.navigationPhase == .loaded && !page.isLoading }
         XCTAssertEqual(page.loadProgress, 1)
+        XCTAssertEqual(activity()?["mode"] as? String, "loaded")
+        XCTAssertNil(activity()?["progress"])
+
+        let stopped = try await PageServer.start(pages: [:], routes: [:])
+        let unavailable = stopped.url("/offline")
+        stopped.stop()
+        page.load(unavailable)
+        try await waitFor("the real WebKit navigation failure") { activity()?["mode"] as? String == "failed" }
+        XCTAssertNil(activity()?["progress"])
+        page.load(server.url("/icons"))
+        try await waitFor("recovery after navigation failure") { activity()?["mode"] as? String == "loaded" }
+        model.closeBrowser(request.windowKey)
+        XCTAssertNil(activity())
     }
 
     func testSiteNameIsTheDomainWithoutWWW() {

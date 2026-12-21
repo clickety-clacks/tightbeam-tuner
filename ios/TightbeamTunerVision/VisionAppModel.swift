@@ -123,6 +123,11 @@ final class VisionAppModel {
     @ObservationIgnored private var selectedIDBeforeImmersive: String?
     /// Each open web page, kept here so the page, its history and anything typed in it carry over
     /// when it moves between the window outside and the Immersive Space.
+    private struct SceneChat {
+        weak var bridge: ChatHostBridge?
+    }
+
+    @ObservationIgnored private var sceneChats: [String: SceneChat] = [:]
     @ObservationIgnored private var browserPages: [UUID: BrowserPage] = [:]
     /// The pages open at the last quit as they were then, until each is shown again.
     @ObservationIgnored private var restoredPages: [UUID: SavedEnvironment.Page] = [:]
@@ -325,6 +330,34 @@ final class VisionAppModel {
         return planUsage.remaining(for: agent)
     }
 
+    func bindSceneChat(_ bridge: ChatHostBridge, window: String) {
+        sceneChats[window] = SceneChat(bridge: bridge)
+    }
+
+    func unbindSceneChat(_ bridge: ChatHostBridge, window: String) {
+        if sceneChats[window]?.bridge === bridge { sceneChats[window] = nil }
+    }
+
+    func sceneWindowActivity(for id: String, waitingForReply: Bool) -> [String: Any]? {
+        if id == Self.settingsWindowKey { return nil }
+        if BrowserWindowRequest.isWindowKey(id) {
+            guard let request = browserRequest(forWindowKey: id), let page = browserPages[request.id] else { return nil }
+            var activity: [String: Any] = ["kind": "browser", "mode": page.navigationPhase.rawValue]
+            if page.navigationPhase == .loading { activity["progress"] = page.loadProgress }
+            return activity
+        }
+        let unread = repliedFeed.state.hasUnreadReply(id)
+        let bridge = sceneChats[id]?.bridge
+        let replyMode = waitingForReply ? "awaitingReply" : unread ? "unread" : bridge == nil ? "unknown" : "idle"
+        var activity: [String: Any] = [
+            "kind": "chat", "mode": bridge?.windowActivityMode(for: id) ?? replyMode, "unread": unread,
+        ]
+        activity["submissionSequence"] = repliedFeed.nativeSubmissionSequences[id]
+        activity["promptSequence"] = repliedFeed.latestPromptSequences[id]
+        activity["replySequence"] = repliedFeed.state.latestAssistantSequence(for: id)
+        return activity
+    }
+
     func flameState(for agentID: String) -> ChatFlameState {
         if repliedFeed.state.isWaitingForReply(agentID) {
             return .working
@@ -375,6 +408,7 @@ final class VisionAppModel {
     }
 
     func closeChatWindow(for agentID: String) {
+        sceneChats[agentID] = nil
         openChatIDs.removeAll { $0 == agentID }
         if pendingFocusAgentID == agentID {
             pendingFocusAgentID = nil

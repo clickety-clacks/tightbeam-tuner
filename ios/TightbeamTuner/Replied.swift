@@ -451,6 +451,10 @@ struct RepliedState: Codable, Sendable {
         return hasUnreadReply(sessionKey) ? .reply : nil
     }
 
+    func latestAssistantSequence(for sessionKey: String) -> Int? {
+        latestAssistantSequenceBySession[sessionKey]
+    }
+
     func hasUnreadReply(_ sessionKey: String) -> Bool {
         guard let reply = latestReplyBySession[sessionKey] else { return false }
         let marker = max(readMarkerBySession[sessionKey]?.marker ?? Int.min,
@@ -508,6 +512,9 @@ struct RepliedShownChat {
     }
 
     private(set) var state = RepliedState()
+    // Read by scene samples. Updated only when the existing feed or native composer gets an event.
+    @ObservationIgnored private(set) var latestPromptSequences: [String: Int] = [:]
+    @ObservationIgnored private(set) var nativeSubmissionSequences: [String: Int] = [:]
     private(set) var shownSessionKey: String?
     private static let localReadMarkersKey = "repliedLocalReadMarkers"
     private static let stateSnapshotKey = "repliedStateSnapshot.v1"
@@ -530,6 +537,8 @@ struct RepliedShownChat {
     func activateConnection(_ connection: Connection) {
         guard activeConnection != connection else { return }
         activeConnection = connection
+        latestPromptSequences.removeAll()
+        nativeSubmissionSequences.removeAll()
         subscriptionState.reset()
         if let data = defaults.data(forKey: Self.stateSnapshotKey),
            let snapshot = try? JSONDecoder().decode(StateSnapshot.self, from: data),
@@ -565,6 +574,10 @@ struct RepliedShownChat {
         shownSessionKey: String?,
         persistSnapshot: Bool = true
     ) {
+        if case .message(let message) = frame, message.role == "user",
+           message.seq > (latestPromptSequences[message.sessionKey] ?? Int.min) {
+            latestPromptSequences[message.sessionKey] = message.seq
+        }
         let previousState = state
         if state.apply(frame, userID: userID, shownSessionKey: shownSessionKey) {
             persistLocalReadMarkers()
@@ -572,6 +585,10 @@ struct RepliedShownChat {
         guard persistSnapshot,
               state.hasPersistenceRelevantChanges(comparedTo: previousState) else { return }
         persistStateSnapshot()
+    }
+
+    func observeNativeSubmission(to sessionKey: String) {
+        nativeSubmissionSequences[sessionKey, default: 0] += 1
     }
 
     func observePromptStatus(_ status: ChatHostBridge.Status, sessionKey: String, correlationID: String) {

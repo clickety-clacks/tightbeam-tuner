@@ -181,6 +181,81 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertEqual(model.flameState(for: agent.id), .none)
     }
 
+    func testSceneChatActivityKeepsEventsAcrossSamplesAndBridgeRebinding() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let feed = RepliedFeed(defaults: defaults)
+        let model = VisionAppModel(store: TunerStore(defaults: defaults), repliedFeed: feed, defaults: defaults)
+        let key = "agent:telemetry"
+        let url = try XCTUnwrap(URL(string: "http://localhost/chat"))
+        func bridge(_ lifetime: String) -> ChatHostBridge {
+            let bridge = ChatHostBridge(chatURL: url, outgoingObserver: {
+                feed.observePromptStatus($0.status, sessionKey: $0.sessionKey, correlationID: $0.correlationId)
+            })
+            bridge.promptSubmitted = { feed.observeNativeSubmission(to: $0) }
+            bridge.handle(type: "ready", event: ["version": 1, "sessionKey": key, "lifetimeId": lifetime])
+            return bridge
+        }
+        func activity() throws -> [String: Any] {
+            try XCTUnwrap(model.sceneWindowActivity(for: key, waitingForReply: feed.state.isWaitingForReply(key)))
+        }
+        func message(_ seq: Int, _ role: String, prompt: String? = nil) throws {
+            var row: [String: Any] = ["seq": seq, "sessionKey": key, "role": role, "turnIncludesHuman": true]
+            row["clientMessageId"] = prompt
+            let payload = try JSONSerialization.data(withJSONObject: row)
+            feed.apply(.message(try JSONDecoder().decode(RepliedMessage.self, from: payload)), userID: "fixture")
+        }
+        func accept(_ bridge: ChatHostBridge, lifetime: String, id: String, seq: Int) throws {
+            try message(seq, "user", prompt: id)
+            bridge.handle(type: "accepted", event: ["correlationId": id, "lifetimeId": lifetime, "attempt": 1])
+            bridge.handle(type: "delivered", event: ["correlationId": id, "lifetimeId": lifetime, "attempt": 1])
+        }
+
+        let first = bridge("first")
+        model.bindSceneChat(first, window: key)
+        XCTAssertEqual(try activity()["mode"] as? String, "idle")
+        first.send("first prompt")
+        XCTAssertEqual(try activity()["mode"] as? String, "sending")
+        XCTAssertEqual(try activity()["submissionSequence"] as? Int, 1)
+        let firstID = try XCTUnwrap(first.outgoing?.correlationId)
+        try accept(first, lifetime: "first", id: firstID, seq: 11)
+        XCTAssertEqual(try activity()["mode"] as? String, "awaitingReply")
+
+        // The reply feed receives background messages even when this window isn't the shown chat.
+        feed.updateShownSessionKey("agent:other")
+        try message(12, "assistant")
+        XCTAssertEqual(try activity()["mode"] as? String, "unread")
+        XCTAssertEqual(try activity()["replySequence"] as? Int, 12)
+        XCTAssertEqual(try activity()["unread"] as? Bool, true)
+        feed.markOpened(key)
+
+        let second = bridge("second")
+        model.bindSceneChat(second, window: key)
+        model.unbindSceneChat(first, window: key)
+        first.pageEnded()
+        XCTAssertEqual(try activity()["mode"] as? String, "idle")
+        second.send("second prompt")
+        let secondID = try XCTUnwrap(second.outgoing?.correlationId)
+        try accept(second, lifetime: "second", id: secondID, seq: 13)
+        try message(14, "assistant")
+        feed.markOpened(key)
+        // A scene sampling only now still sees both new event markers.
+        let sampled = try activity()
+        XCTAssertEqual(sampled["mode"] as? String, "idle")
+        XCTAssertEqual(sampled["submissionSequence"] as? Int, 2)
+        XCTAssertEqual(sampled["promptSequence"] as? Int, 13)
+        XCTAssertEqual(sampled["replySequence"] as? Int, 14)
+        try message(12, "assistant")
+        XCTAssertEqual(try activity()["replySequence"] as? Int, 14)
+        second.handle(type: "connection", event: ["version": 1, "lifetimeId": "second", "state": "disconnected"])
+        XCTAssertEqual(try activity()["mode"] as? String, "disconnected")
+        second.pageEnded()
+        XCTAssertEqual(try activity()["mode"] as? String, "error")
+        model.closeChatWindow(for: key)
+        XCTAssertEqual(try activity()["mode"] as? String, "unknown")
+        XCTAssertEqual(try activity()["replySequence"] as? Int, 14)
+    }
+
     /// Entering Immersive floats the chat on the right beside those left there before; leaving
     /// brings back one window showing what was used last in Immersive.
     func testOneWindowAndImmersiveTradeTheChatInUse() throws {
