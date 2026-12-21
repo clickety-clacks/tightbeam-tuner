@@ -645,19 +645,16 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         XCTAssertGreaterThanOrEqual(sampled.count, 8)
         XCTAssertGreaterThan((tipHeights.max() ?? 0) - (tipHeights.min() ?? 0), 0.06, "the wing tips sweep through the stroke")
         XCTAssertGreaterThan(bends.max() ?? 0, 0.15, "the membrane bends rather than hinging rigidly")
-        add(XCTAttachment(string: "tip heights \(tipHeights)\nbends \(bends)\nseconds \(sampled)"))
+        print("Skinned wings: tip heights \(tipHeights), bends \(bends), seconds \(sampled)")
 
-        // The full-resolution demo, captured at distinct points of the wingbeat.
+        // Hold the full-resolution demo in view. The simulator's own screenshots stay blank in
+        // Immersive, so a capture of the device display is taken from outside the test.
         chat.edit(full)
         chat.linkTo("tuner://scene/move?name=\(name)&position=front&distance=0.55")
-        RunLoop.current.run(until: Date().addingTimeInterval(4))
-        for frame in 0..<8 {
-            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            attachment.name = "skinned-wings-\(frame)"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        print("Skinned wings capture window begins \(Date().timeIntervalSince1970)")
+        RunLoop.current.run(until: Date().addingTimeInterval(8))
+        print("Skinned wings capture window ends \(Date().timeIntervalSince1970)")
     }
 
     func testOrreryHasRoomHandle() throws {
