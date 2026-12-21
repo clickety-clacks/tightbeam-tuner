@@ -63,7 +63,9 @@ def full(args, sha):
                 ["bash", str(source / "ios/ci_scripts/visionos_checks.sh"),
                  "test", str(output)], cwd=source, stdout=log, stderr=subprocess.STDOUT)
             record["exit_code"] = result.returncode
-            record["state"] = "success" if result.returncode == 0 else "failure"
+            record["state"] = {0: "success", 75: "pending"}.get(result.returncode, "failure")
+            if result.returncode == 75:
+                record["reason"] = "simulator capacity unavailable; retry full later"
     except BaseException:
         record["state"] = "error"
         raise
@@ -71,6 +73,8 @@ def full(args, sha):
         (output / "visionos-full.json").write_text(json.dumps(record, indent=2) + "\n")
         status(sha, record["state"])
     print(json.dumps(record, indent=2))
+    if record.get("exit_code") == 75:
+        return 75
     return 0 if record["state"] == "success" else 1
 
 

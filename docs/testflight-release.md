@@ -36,6 +36,9 @@ nohup python3 scripts/release.py full "$candidate" --output "$output" \
 The process owns a detached checkout and writes `visionos-full.log`, the wrapper's
 results, and `visionos-full.json`. It posts `tuner/visionos-full` to the exact SHA:
 pending, then success, failure or error. A killed process may leave pending; rerun it.
+A wrapper exit of 75 means allocator capacity is unavailable: the command keeps
+the status pending, records the reason, and exits 75. Retry `full` later with a
+new output directory; a capacity refusal is not a suite failure or a release pass.
 A focused run never updates this status. Retain the evidence with the release record.
 No scheduler is needed.
 

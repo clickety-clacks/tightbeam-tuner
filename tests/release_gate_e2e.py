@@ -165,7 +165,16 @@ else:
            {'FIXTURE_EXIT': '7'})
     assert state['statuses'][second] == 'failure'
     invoke(publish, False)
+    busy = root / 'full-busy'
+    result = invoke(['full', second, '--output', str(busy)], False,
+                    {'FIXTURE_EXIT': '75'})
+    assert result.returncode == 75
+    assert state['statuses'][second] == 'pending'
+    evidence = json.loads((busy / 'visionos-full.json').read_text())
+    assert evidence['exit_code'] == 75 and evidence['state'] == 'pending'
+    invoke(publish, False)
+    assert state['refs'] == [{'ref': 'refs/tags/testflight-900002', 'sha': second}]
     assert run('git', 'worktree', 'list', '--porcelain', cwd=repo).count('worktree ') == 1
     print('PASS: missing/pending/failure/error/wrong-SHA rejected; note failures rejected; '
           'dry run writes no ref; exact tested SHA published despite newer main; '
-          'successive rollup ancestry and PR mapping; full pass/failure and cleanup')
+          'successive rollup ancestry and PR mapping; full pass/failure, capacity pending and cleanup')
