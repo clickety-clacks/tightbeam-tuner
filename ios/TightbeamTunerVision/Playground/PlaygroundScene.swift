@@ -242,6 +242,7 @@ final class PlaygroundScene {
         guard isShown else { return }
         isShown = false
         record.isShown = false
+        latestRoom = nil
         root.isEnabled = false
         releaseRoomHandle()
         updatePolling()

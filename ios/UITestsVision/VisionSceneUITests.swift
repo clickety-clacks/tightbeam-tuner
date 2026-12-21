@@ -265,6 +265,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         chat.offer(file, source: source, name: name)
         wait("legacy link with its nested query") {
             $0.sceneRoomPoses[name] != nil && $0.scenes[name]?.contains(file.absoluteString) == true
+                && $0.scenes[name]?.contains("tangent 2 in") == true
         }
         let original = try XCTUnwrap(controls.report?.sceneRoomPoses[name])
         let windows = try XCTUnwrap(controls.report?.windowsOpen.keys.sorted())

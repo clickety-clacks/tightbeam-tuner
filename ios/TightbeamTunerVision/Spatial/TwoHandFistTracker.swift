@@ -390,7 +390,7 @@ final class SpatialTrackingCoordinator {
                     let sample = update.event == .removed ? nil : HandJointSample.from(handAnchor: anchor)
                     let chirality = anchor.chirality
                     await MainActor.run {
-                        guard let self, !Task.isCancelled, !isHandTrackingUnavailable else { return }
+                        guard let self, !Task.isCancelled, !self.isHandTrackingUnavailable else { return }
                         switch chirality {
                         case .left:
                             self.latestLeftHand = sample
