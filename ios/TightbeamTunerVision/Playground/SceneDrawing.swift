@@ -15,6 +15,7 @@ final class SceneDrawing {
         var part: SceneScript.Part
         let entity: Entity
         let label: SceneLabel?
+        let mesh: MeshResource?
     }
 
     let root = Entity()
@@ -65,7 +66,7 @@ final class SceneDrawing {
                 if entity.parent !== root { root.addChild(entity) }
                 entity.transform = Transform(matrix: matrix)
             }
-            drawings[part.id] = Drawing(part: part, entity: entity, label: label)
+            drawings[part.id] = Drawing(part: part, entity: entity, label: label, mesh: prepared.meshes[part.id])
         }
 
         let visibleHandles = Set(frame.parts.compactMap(\.handle))
@@ -142,7 +143,7 @@ final class SceneDrawing {
             }
             guard let triangles = part.triangles else { continue }
             if let drawn = drawings[part.id], drawn.part.triangles == triangles,
-               let mesh = (drawn.entity as? ModelEntity)?.model?.mesh {
+               let mesh = drawn.mesh {
                 meshes[part.id] = mesh
                 continue
             }
@@ -176,12 +177,12 @@ final class SceneDrawing {
 
     var uiTestTriangles: [TriangleReport] {
         drawings.values.compactMap { drawing in
-            guard drawing.part.triangles != nil,
+            guard let generated = drawing.mesh,
                   let mesh = (drawing.entity as? ModelEntity)?.model?.mesh,
                   let part = mesh.contents.models.first?.parts.first else { return nil }
             func vector(_ v: SIMD3<Float>) -> [Float] { [v.x, v.y, v.z] }
             return TriangleReport(
-                resource: String(describing: ObjectIdentifier(mesh)),
+                resource: String(describing: ObjectIdentifier(generated)),
                 position: vector(drawing.entity.position(relativeTo: root)),
                 vertices: part.positions.map(vector),
                 normals: part.normals?.map(vector),
