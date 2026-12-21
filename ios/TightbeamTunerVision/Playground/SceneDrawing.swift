@@ -140,7 +140,7 @@ final class SceneDrawing {
                     existing?.entity.removeFromParent()
                     entity = make(part, mesh: prepared.meshes[part.id])
                 }
-                pose(entity, part)
+                setJoints(entity, part)
             }
             let matrix = Self.matrix(part.matrix)
             if entity.parent !== parent { parent.addChild(entity) }
@@ -320,7 +320,7 @@ final class SceneDrawing {
         return try .generate(from: contents)
     }
 
-    private func pose(_ entity: Entity, _ part: SceneScript.Part) {
+    private func setJoints(_ entity: Entity, _ part: SceneScript.Part) {
         guard let joints = part.joints, let model = entity as? ModelEntity,
               model.jointNames.count == joints.count else { return }
         let transforms = joints.map { Transform(matrix: Self.matrix($0)) }
