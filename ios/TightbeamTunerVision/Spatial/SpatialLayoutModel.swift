@@ -301,18 +301,13 @@ extension SpatialTurntableController {
     /// A precise visible hit wins. Only the current window gets the larger retention bounds.
     private func depthTarget(from eye: SIMD3<Float>, along ray: SIMD3<Float>) -> String? {
         guard depthDistance > 0 else { return nil }
-        var closest: (id: String, distance: Float)?
-        var retainsFocus = false
-        for window in windows where window.activity.carry == nil {
-            let scale = drawnScale(window.agentID)
-            let panel = heldFootprint(window).panel
-            if let distance = panel.hitDistance(from: eye, along: ray) {
-                if distance < (closest?.distance ?? .infinity) { closest = (window.agentID, distance) }
-            } else if window.agentID == depthTargetID {
-                retainsFocus = depthRetention(of: panel, scale: scale).hitDistance(from: eye, along: ray) != nil
-            }
+        let candidates = windows.filter { $0.activity.carry == nil }
+        if let hit = firstVisibleWindowHit(from: eye, along: ray, among: candidates, includingTabs: false) {
+            return hit.id
         }
-        return closest?.id ?? (retainsFocus ? depthTargetID : nil)
+        guard let retained = candidates.first(where: { $0.agentID == depthTargetID }) else { return nil }
+        let retention = depthRetention(of: heldFootprint(retained).panel, scale: drawnScale(retained.agentID))
+        return retention.hitDistance(from: eye, along: ray) == nil ? nil : retained.agentID
     }
 
     /// Pad the visible chrome by one control gap on its plane, scaling with the panel.
