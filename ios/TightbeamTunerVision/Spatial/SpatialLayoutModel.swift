@@ -1271,6 +1271,21 @@ extension SpatialTurntableController {
         /// In a full circle the last gap is between the last moved window and the fixed one.
         let closingGap: RowCircle.Gap?
 
+        var surface: RowMarkerSurface { .init(border: border, center: center, radius: radius, halfHeight: halfHeight) }
+        var halfWidth: Float { surface.halfWidth }
+        var cornerRadius: Float { surface.cornerRadius }
+
+        func hitDistance(from eye: SIMD3<Float>, along ray: SIMD3<Float>, padding: Float = 0) -> Float? {
+            surface.hitDistance(from: eye, along: ray, padding: padding)
+        }
+    }
+
+    struct RowMarkerSurface: Equatable {
+        let border: RowCircle.Gap
+        let center: SIMD3<Float>
+        let radius: Float
+        let halfHeight: Float
+
         var halfWidth: Float { border.width * radius / 2 }
         var cornerRadius: Float { min(0.08, halfWidth / 2, halfHeight / 2) }
 
@@ -1301,11 +1316,58 @@ extension SpatialTurntableController {
         }
     }
 
-    func headDirectedGap(retaining pair: WindowPair?) -> GapCloser? {
+    enum RowMarker: Equatable {
+        enum ID: Hashable {
+            case gap(WindowPair)
+            case edge(String)
+
+            var rowWindow: String {
+                switch self {
+                case .gap(let pair): pair.first
+                case .edge(let window): window
+                }
+            }
+        }
+
+        case gap(GapCloser)
+        case edge(window: String, surface: RowMarkerSurface)
+
+        var id: ID {
+            switch self {
+            case .gap(let gap): .gap(gap.pair)
+            case .edge(let window, _): .edge(window)
+            }
+        }
+
+        var surface: RowMarkerSurface {
+            switch self {
+            case .gap(let gap): gap.surface
+            case .edge(_, let surface): surface
+            }
+        }
+    }
+
+    func headDirectedRowMarker(retaining id: RowMarker.ID?) -> RowMarker? {
         let (eye, direction) = headRay
         let visible = windows.filter { drawnOpacity($0.agentID) > 0 }
         guard firstVisibleWindowHit(from: eye, along: direction, among: visible, includingTabs: true) == nil else { return nil }
-        return Self.headDirectedGap(in: gapClosers(), from: eye, along: direction, retaining: pair)
+        return Self.headDirectedRowMarker(in: rowMarkers(), from: eye, along: direction, retaining: id)
+    }
+
+    private nonisolated static func headDirectedRowMarker(
+        in markers: [RowMarker], from eye: SIMD3<Float>, along direction: SIMD3<Float>, retaining id: RowMarker.ID?
+    ) -> RowMarker? {
+        let entry = markers.compactMap { marker in
+            marker.surface.hitDistance(from: eye, along: direction).map { (marker, $0) }
+        }.min { $0.1 < $1.1 }?.0
+        return entry ?? markers.first {
+            $0.id == id && $0.surface.hitDistance(from: eye, along: direction, padding: GapCloser.exitPadding) != nil
+        }
+    }
+
+    func headDirectedGap(retaining pair: WindowPair?) -> GapCloser? {
+        guard case .gap(let gap) = headDirectedRowMarker(retaining: pair.map(RowMarker.ID.gap)) else { return nil }
+        return gap
     }
 
     /// The precise rendered hit, before a caller's settings or retention policy.
@@ -1323,18 +1385,21 @@ extension SpatialTurntableController {
         in gaps: [GapCloser], from eye: SIMD3<Float>, along direction: SIMD3<Float>,
         retaining pair: WindowPair?
     ) -> GapCloser? {
-        let entry = gaps.compactMap { gap in
-            gap.hitDistance(from: eye, along: direction).map { (gap, $0) }
-        }.min { $0.1 < $1.1 }?.0
-        if let entry { return entry }
-        return gaps.first { gap in
-            gap.pair == pair && gap.hitDistance(from: eye, along: direction, padding: GapCloser.exitPadding) != nil
-        }
+        guard case .gap(let gap) = headDirectedRowMarker(in: gaps.map(RowMarker.gap), from: eye, along: direction,
+                                                        retaining: pair.map(RowMarker.ID.gap)) else { return nil }
+        return gap
     }
 
     func gapClosers() -> [GapCloser] {
+        rowMarkers().compactMap {
+            if case .gap(let gap) = $0 { return gap }
+            return nil
+        }
+    }
+
+    func rowMarkers() -> [RowMarker] {
         let center = levelMiddle
-        return rows().flatMap { row -> [GapCloser] in
+        return rows().flatMap { row -> [RowMarker] in
             guard row.agentIDs.count >= 2 else { return [] }
             let order = circle(windows.filter { row.agentIDs.contains($0.agentID) })
             let rowWindows = order.windows.compactMap { window(for: $0.agentID) }
@@ -1346,15 +1411,17 @@ extension SpatialTurntableController {
             let footprints = rowWindows.map { gapFootprint($0, at: $0.localPosition) }
             let gapsAtRest = gaps(in: footprints)
             let plans = RowCircle.gapPlans(gapsAtRest)
-            guard !plans.isEmpty else { return [] }
+            let open = RowCircle.openSector(in: gapsAtRest)
+            guard !plans.isEmpty || open != nil else { return [] }
             let radii = footprints.map { hypot($0.panel.center.x - center.x, $0.panel.center.z - center.z) }
             let radius = radii.reduce(0, +) / Float(radii.count)
             guard radius > 0 else { return [] }
             let height = footprints.reduce(0) { $0 + $1.panel.center.y } / Float(footprints.count)
-            return plans.compactMap { plan in
+            let rowCenter = SIMD3(center.x, height, center.z)
+            let controls = 2 * ChatWindowControlLayout.controlGap + ChatWindowControlLayout.strokeWidth
+            let ordinary = plans.map { plan -> RowMarker in
                 let index = plan.index, gap = gapsAtRest[index], countInRow = gapsAtRest.count
                 let next = (index + 1) % countInRow
-                let controls = 2 * ChatWindowControlLayout.controlGap + ChatWindowControlLayout.strokeWidth
                 let leftPadding = controls * edgeScale(at: rowWindows[index].localPosition) / radius
                 let rightPadding = controls * edgeScale(at: rowWindows[next].localPosition) / radius
                 let border = RowCircle.Gap(start: gap.start + leftPadding, end: gap.end - rightPadding)
@@ -1364,13 +1431,26 @@ extension SpatialTurntableController {
                             padding: offset == 0 ? plan.reference : gapsAtRest[(index + offset) % countInRow].width)
                 }
                 let closingGap = plan.openSector == nil ? gapsAtRest[(index + countInRow - 1) % countInRow] : nil
-                return GapCloser(
+                return .gap(GapCloser(
                     pair: WindowPair(order.windows[index].agentID, order.windows[next].agentID),
-                    gap: gap, border: border, center: SIMD3(center.x, height, center.z), radius: radius,
+                    gap: gap, border: border, center: rowCenter, radius: radius,
                     halfHeight: min(footprints[index].panel.halfHeight, footprints[next].panel.halfHeight),
                     plan: plan, moving: moving, closingGap: closingGap
-                )
+                ))
             }
+            guard let open else { return ordinary }
+            let sector = gapsAtRest[open], next = (open + 1) % rowWindows.count
+            let width = min(0.34 / radius, sector.width / 3)
+            let ends = [(open, sector.start, Float(1)), (next, sector.end, Float(-1))]
+            let edges = ends.compactMap { index, angle, direction -> RowMarker? in
+                let separation = (controls * edgeScale(at: rowWindows[index].localPosition) + 0.04) / radius
+                guard separation + width <= sector.width / 2 else { return nil }
+                let near = angle + direction * separation, far = near + direction * width
+                let surface = RowMarkerSurface(border: .init(start: min(near, far), end: max(near, far)),
+                                               center: rowCenter, radius: radius, halfHeight: width * radius / 2)
+                return .edge(window: rowWindows[index].agentID, surface: surface)
+            }
+            return ordinary + edges
         }
     }
 
@@ -1502,12 +1582,13 @@ extension SpatialTurntableController {
     /// its windows share that and the middle one of their distances. These are real moves: homes change and are
     /// saved, and the windows spring there. The gap between them shrinks first, if that keeps more of them
     /// in front or saves moving out (`tileRowGap(between:)`).
-    func tileRow(headTransform: simd_float4x4) {
+    func tileRow(headTransform: simd_float4x4, windowInRow: String? = nil) {
         finishMoves()
         latestHeadTransform = headTransform
         settlePutDown()
         let eye = localEyePoint(from: headTransform), ahead = Self.headForwardAzimuth(from: headTransform)
-        guard let current = currentRow(eye: eye) else { return }
+        let selected = windowInRow.map { id in rows().first { $0.agentIDs.contains(id) } } ?? currentRow(eye: eye)
+        guard let current = selected else { return }
         stopTurning(current.agentIDs)
         finishWindowCoasts(current.agentIDs)
 

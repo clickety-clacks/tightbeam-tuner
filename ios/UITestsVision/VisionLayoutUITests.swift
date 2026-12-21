@@ -50,6 +50,7 @@ final class VisionLayoutUITests: XCTestCase {
             var indicators: [String: [Double]]
             var gaps: [String: [Double]]
             var visibleGap: String?
+            var visibleEdge: String?
             var indicatorOpacity: [String: Double]
         }
 
@@ -70,6 +71,7 @@ final class VisionLayoutUITests: XCTestCase {
                     bar: read("bar")?["bar"] ?? [], indicators: read("indicators") ?? [:],
                     gaps: read("gaps") ?? [:],
                     visibleGap: query["visibleGap"],
+                    visibleEdge: query["visibleEdge"],
                     indicatorOpacity: (read("indicatorOpacity") ?? [:]).compactMapValues(\.first)
                 ))
                 places.sort { $0.time < $1.time }
@@ -249,6 +251,7 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertTrue(waitFor(timeout: 15) { self.places.resting?.visibleGap == fullMarker })
         sleep(3)
         let fullBefore = try XCTUnwrap(places.resting)
+        XCTAssertNil(fullBefore.visibleEdge)
         let full = try XCTUnwrap(fullBefore.gaps[fullMarker])
         XCTAssertEqual(Set(fullBefore.gaps.keys), [fullMarker])
         let order = ["s_uitest"] + (2...8).map { "s_uitest\($0)" }
@@ -313,6 +316,80 @@ final class VisionLayoutUITests: XCTestCase {
                 XCTAssertEqual(a, b, accuracy: 0.002, "\(id): temporary Depth travel changed the saved anchor")
             }
         }
+    }
+
+    func testRowMarkersTileTheirRowAndDistinguishTapHoldAndCancellation() throws {
+        launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0])
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil })
+        let eye = try XCTUnwrap(places.resting).eye
+        let layout = [-68, -43, -18, 18, 43, 68].map { Left($0, up: 0) } + [Left(48, up: 0.85)]
+        let fixed = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100",
+                     "-immersiveEdgeScaling.depthDistance", "0", "-immersiveHeadStability.deadZone", "0"]
+        let gap = "s_uitest3 s_uitest4"
+        func launch() {
+            launchTileRow(chats: layout, around: eye, every: 0.25,
+                          environment: ["TUNER_UITEST_HEAD_LOOK": "65"], scalingSettings: fixed)
+            XCTAssertTrue(waitFor(timeout: 60) { self.places.resting?.visibleGap == gap })
+        }
+        func press(_ step: String) {
+            buttons.press(step)
+            XCTAssertTrue(waitFor(timeout: 15) { self.buttons.isPressed })
+        }
+        func tiled(from original: Places.Place) throws -> Places.Place {
+            XCTAssertTrue(waitFor(timeout: 30) {
+                guard let scene = self.places.resting else { return false }
+                return scene.windows["s_uitest4"] != original.windows["s_uitest4"]
+            })
+            let current = try XCTUnwrap(places.resting)
+            XCTAssertEqual(current.windows["s_uitest7"], original.windows["s_uitest7"])
+            XCTAssertEqual(current.rows, original.rows)
+            return current
+        }
+
+        launch()
+        for (angle, end) in [(86 as Float, "s_uitest"), (-86, "s_uitest6")] {
+            buttons.look(angle)
+            XCTAssertTrue(waitFor(timeout: 20) { self.places.resting?.visibleEdge == end })
+            print("ROW MARKERS edge \(end) visible")
+            sleep(2)
+        }
+        let edgeBefore = try XCTUnwrap(places.resting)
+        press("Begin row marker press")
+        press("Release row marker press")
+        _ = try tiled(from: edgeBefore)
+
+        launch()
+        let before = try XCTUnwrap(places.resting)
+        press("Begin row marker press")
+        press("Grow row marker hold")
+        print("ROW MARKERS growing")
+        sleep(3)
+        press("Release row marker press")
+        sleep(2)
+        XCTAssertEqual(places.resting?.windows, before.windows)
+        XCTAssertEqual(places.resting?.visibleGap, gap)
+        print("ROW MARKERS cancelled")
+        sleep(2)
+        press("Begin row marker press")
+        press("Grow row marker hold")
+        sleep(2)
+        press("Complete row marker hold")
+        let afterHold = try tiled(from: before)
+        print("ROW MARKERS tiled")
+        press("Release row marker press")
+        sleep(2)
+        XCTAssertEqual(places.resting?.windows, afterHold.windows)
+
+        launch()
+        let beforeQuick = try XCTUnwrap(places.resting)
+        press("Begin row marker press")
+        press("Release row marker press")
+        XCTAssertTrue(waitFor(timeout: 15) { self.places.resting?.gaps[gap] == nil && self.places.resting != nil })
+        let afterQuick = try XCTUnwrap(places.resting)
+        XCTAssertEqual(afterQuick.windows["s_uitest3"], beforeQuick.windows["s_uitest3"])
+        XCTAssertEqual(afterQuick.windows["s_uitest7"], beforeQuick.windows["s_uitest7"])
+        XCTAssertNotEqual(afterQuick.windows["s_uitest4"], beforeQuick.windows["s_uitest4"])
+        print("ROW MARKERS quick close")
     }
 
     private func checkPartialRowGap(around eye: [Double], settings: [String], label: String, depth: Double? = nil) throws -> [String: [Double]] {

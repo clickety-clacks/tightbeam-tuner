@@ -273,6 +273,11 @@ private final class ImmersiveSceneRig {
     /// The turntable root and a container for each chat and browser window on it.
     let windowEntities = TurntableWindowEntities()
     let gapClosers = GapCloserEntities()
+    var rowMarkerPress: RowMarkerPress?
+    var rowMarkerPinch: SpatialEventCollection.Event.ID?
+    #if DEBUG
+    var rowMarkerTestTime: TimeInterval?
+    #endif
     var turntableRoot: Entity { windowEntities.root }
     /// Chat and browser windows, by agent ID or browser window key.
     var chatPanelEntities: [String: Entity] { windowEntities.containers }
@@ -351,7 +356,9 @@ private final class ImmersiveSceneRig {
         // Its view holds the workspace, and so this rig, which would keep both alive.
         palmList = Entity()
         windowEntities.removeAll()
-        gapClosers.apply([])
+        gapClosers.clear()
+        rowMarkerPress = nil
+        rowMarkerPinch = nil
         windowsWithCarryLook = []
         chatPanelStates = [:]
         indicatorEntities = [:]
@@ -406,6 +413,7 @@ struct ImmersiveWorkspaceView: View {
     /// True while the window bar, corner or search field drag is live; it resets however the drag
     /// ends, including when the system cancels it without `onEnded`.
     @GestureState private var isSpatialDragging = false
+    @GestureState private var isRowMarkerPinching = false
     /// From the start of a fist until the indicators it gathers are back at the sides, so the hand
     /// and arm never cover them.
     @State private var hidesHands = false
@@ -454,13 +462,13 @@ struct ImmersiveWorkspaceView: View {
         }
         .upperLimbVisibility(hidesHands ? .hidden : .automatic)
         .gesture(spatialDragGesture)
-        .simultaneousGesture(
-            SpatialTapGesture().targetedToEntity(where: .has(GapCloserTarget.self)).onEnded { value in
-                if let target = value.entity.components[GapCloserTarget.self], target.pair == rig.gapClosers.visiblePair {
-                    turntableController.closeGap(target.pair)
-                }
+        .simultaneousGesture(rowMarkerGesture)
+        .onChange(of: isRowMarkerPinching) { _, pinching in
+            if !pinching {
+                rig.rowMarkerPinch = nil
+                rig.rowMarkerPress = nil
             }
-        )
+        }
         .simultaneousGesture(
             SpatialTapGesture().targetedToEntity(where: .has(ComposerPopoverOutsideTarget.self)).onEnded { _ in
                 rig.dismissComposerPopover()
@@ -491,6 +499,31 @@ struct ImmersiveWorkspaceView: View {
                 // The original marker is still drawn until the next frame.
                 turntableController.closeGap(marker.pair)
             }
+        }
+        .pressedInUITests(as: "Begin row marker press") {
+            #if DEBUG
+            if let marker = rig.gapClosers.visibleID {
+                rig.rowMarkerTestTime = 0
+                rig.rowMarkerPress = RowMarkerPress(marker: marker, began: rowMarkerTime)
+            }
+            #endif
+        }
+        .pressedInUITests(as: "Grow row marker hold") {
+            #if DEBUG
+            rig.rowMarkerTestTime = (RowMarkerPress.growthDelay + IndicatorPinchHold.holdDuration) / 2
+            #endif
+        }
+        .pressedInUITests(as: "Complete row marker hold") {
+            #if DEBUG
+            rig.rowMarkerTestTime = IndicatorPinchHold.holdDuration
+            #endif
+        }
+        .pressedInUITests(as: "Release row marker press") {
+            #if DEBUG
+            releaseRowMarkerPress()
+            rig.rowMarkerPress = nil
+            rig.rowMarkerTestTime = nil
+            #endif
         }
         .onChange(of: isSpatialDragging) { _, dragging in
             if !dragging { finishSpatialDrag(committingSpace: false) }
@@ -658,7 +691,7 @@ struct ImmersiveWorkspaceView: View {
             rig.uiTestReport.step(
                 deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
                 bar: shownSpotlightHUDOffset, indicators: rig.indicatorEntities.mapValues(\.model),
-                settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], visibleGap: rig.gapClosers.visiblePair,
+                settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], visibleMarker: rig.gapClosers.visibleID,
                 scalingHeadPreview: rig.scalingHeadPreview
             ) {
                 rig.chatPanelStates[$0]?.size ?? .zero
@@ -710,7 +743,7 @@ struct ImmersiveWorkspaceView: View {
         if turntableController.takeLayoutChange() { saveChatLayout() }
         resizeToHand()
         finishCarries()
-        applySceneTransforms()
+        applySceneTransforms(deltaTime: deltaTime)
         updateComposerPopoverOutsideSurface()
         updatePeripheralIndicators(deltaTime: deltaTime)
         updateIndicatorPinches()
@@ -949,11 +982,16 @@ struct ImmersiveWorkspaceView: View {
         saveChatLayout()
     }
 
-    private func applySceneTransforms() {
+    private func applySceneTransforms(deltaTime: Float = 0) {
         rig.windowEntities.apply(turntableController)
-        let gap = turntableController.headDirectedGap(retaining: rig.gapClosers.visiblePair)
-        rig.gapClosers.apply(gap.map { [$0] } ?? [], eye: turntableController.headRay.eye,
-                             peeks: gap == nil ? [] : turntableController.gapMarkerPeeks())
+        let marker = turntableController.headDirectedRowMarker(retaining: rig.gapClosers.visibleID)
+        let time = rowMarkerTime
+        if let action = rig.rowMarkerPress?.advance(at: time, matching: marker?.id) {
+            performRowMarkerAction(action, popping: true)
+        }
+        rig.gapClosers.present(marker, eye: turntableController.headRay.eye,
+                               peeks: turntableController.gapMarkerPeeks(),
+                               growth: rig.rowMarkerPress?.growth(at: time), deltaTime: deltaTime)
         let offset = shownSpotlightHUDOffset
         rig.spotlightContainer.position = offset
         rig.spotlightContainer.orientation = HeadSpace.levelOrientationFacingHead(
@@ -2035,6 +2073,67 @@ struct ImmersiveWorkspaceView: View {
     }
 
     // MARK: - Spatial 3D Drag Gesture
+
+    private var rowMarkerGesture: some Gesture {
+        SpatialEventGesture()
+            .targetedToEntity(where: .has(GapCloserTarget.self))
+            .updating($isRowMarkerPinching) { _, active, _ in active = true }
+            .onChanged { value in
+                guard let target = value.entity.components[GapCloserTarget.self] else { return }
+                for event in value.gestureValue { updateRowMarkerPinch(event, marker: target.marker) }
+            }
+            .onEnded { value in
+                if let target = value.entity.components[GapCloserTarget.self] {
+                    for event in value.gestureValue where event.phase != .active {
+                        updateRowMarkerPinch(event, marker: target.marker)
+                    }
+                }
+                rig.rowMarkerPinch = nil
+                rig.rowMarkerPress = nil
+            }
+    }
+
+    private var rowMarkerTime: TimeInterval {
+        #if DEBUG
+        if let time = rig.rowMarkerTestTime { return time }
+        #endif
+        return CACurrentMediaTime()
+    }
+
+    private func updateRowMarkerPinch(_ event: SpatialEventCollection.Event, marker: RowMarkerPress.ID) {
+        if event.phase == .active {
+            guard rig.rowMarkerPinch == nil, marker == rig.gapClosers.visibleID else { return }
+            #if DEBUG
+            rig.rowMarkerTestTime = nil
+            #endif
+            rig.rowMarkerPinch = event.id
+            rig.rowMarkerPress = RowMarkerPress(marker: marker, began: rowMarkerTime)
+        } else if rig.rowMarkerPinch == event.id {
+            if event.phase == .ended { releaseRowMarkerPress() }
+            rig.rowMarkerPinch = nil
+            rig.rowMarkerPress = nil
+        }
+    }
+
+    private func releaseRowMarkerPress() {
+        if let action = rig.rowMarkerPress?.advance(at: rowMarkerTime, matching: rig.gapClosers.visibleID) {
+            performRowMarkerAction(action, popping: true)
+            return
+        }
+        guard let action = rig.rowMarkerPress?.release(at: rowMarkerTime, matching: rig.gapClosers.visibleID) else { return }
+        performRowMarkerAction(action)
+    }
+
+    private func performRowMarkerAction(_ action: RowMarkerPress.Action, popping: Bool = false) {
+        switch action {
+        case .close(let pair):
+            turntableController.closeGap(pair)
+        case .tile(let id):
+            guard !turntableController.isTurntableManipulated else { return }
+            if popping { rig.gapClosers.popTile(id) }
+            turntableController.tileRow(headTransform: trackingCoordinator.headTransform, windowInRow: id.rowWindow)
+        }
+    }
 
     private var spatialDragGesture: some Gesture {
         DragGesture(minimumDistance: 0)
