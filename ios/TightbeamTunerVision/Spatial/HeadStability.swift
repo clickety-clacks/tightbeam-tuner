@@ -70,6 +70,9 @@ struct HeadStability {
         let turn = simd_slerp(simd_quatf(angle: 0, axis: SIMD3(0, 1, 0)),
                              simd_quatf(from: previous, to: ahead), fraction)
         self.rotation = HeadSpace.leveled(simd_float4x4(turn) * rotation)
+        // A turn that stops just past the boundary still needs to finish in a useful time.
+        // Start from its angular gain and let the same rate bring it to full response.
+        gain = min(1, gain * exp(Self.turnRate * deltaTime))
     }
 
     private mutating func settle(at direction: SIMD3<Float>, raw: simd_float4x4) {
