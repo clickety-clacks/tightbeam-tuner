@@ -154,6 +154,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         app.launchArguments += [
             "-settingsTab", "general",
             "-safeArea.top", "21.25",
+            "-agentBarIdleDelay", "7.0",
             "-immersiveEdgeScaling.sidewaysCurve", "0.375",
             "-immersiveEdgeScaling.depthCurve", "0.625",
         ]
@@ -186,6 +187,8 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         XCTAssertEqual(sections.compactMap(\.first), [
             "General", "Sounds", "Flames", "Gestures", "Safe Area", "Following", "Window Scaling",
         ])
+        let following = try XCTUnwrap(sections.first { $0.first == "Following" })
+        XCTAssertTrue(following.contains("Agent bar idle delay: 7.0 s"))
         let names = sections.flatMap { section in
             section.dropFirst().map { line in
                 String(line.prefix(while: { $0 != ":" })).trimmingCharacters(in: .whitespaces)
@@ -197,7 +200,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out",
             "Distance", "Speed", "Size", "Flicker", "Brightness",
             "Turntable, following the fists", "Row height", "Force to switch rows", "Hold to make room",
-            "Top", "Bottom", "Sides", "Search field", "Off-screen window indicators", "Arm list",
+            "Top", "Bottom", "Sides", "Agent bar idle delay", "Search field", "Off-screen window indicators", "Arm list",
             "Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth", "Depth curve", "Dead Zone",
         ])
         let lines = sections.flatMap { $0 }

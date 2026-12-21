@@ -274,7 +274,9 @@ private enum VisionSettingsExport {
                     "\(edge.title): \(value(edge.defaultsKey, fallback: edge.defaultAngle))°"
                 }
             case .following:
-                lines = ImmersiveFollowSpring.allCases.filter { $0 != .turntable }.map(follow)
+                let idleDelay = value(AgentBarIdleDelay.key, fallback: AgentBarIdleDelay.defaultValue)
+                lines = ["Agent bar idle delay: \(idleDelay) s"]
+                    + ImmersiveFollowSpring.allCases.filter { $0 != .turntable }.map(follow)
             case .windowScaling:
                 lines = ImmersiveEdgeSetting.allCases.map { setting in
                     let unit = switch setting {
