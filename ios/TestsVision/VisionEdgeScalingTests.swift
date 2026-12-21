@@ -105,6 +105,63 @@ final class VisionEdgeScalingTests: XCTestCase {
         print("DEPTH_MOTION bar pickup 0.4, first \(first), coast \(frames) frames, first resumed \(resumed) m")
     }
 
+    /// A window taken while Depth pulled it in is drawn with its grip on the hand's sight ray as Depth
+    /// eases out. Letting go must leave it where it is drawn, net of the Depth still applied: no spring
+    /// back toward the pose its middle had at pickup, which for a bar below the panel is upward.
+    func testReleasingADragTakenWithDepthLeavesTheWindowWhereItIsDrawn() throws {
+        struct Case { let name: String; let depth: Float; let below: Bool; let fling: SIMD3<Float> }
+        let cases = [
+            Case(name: "bar 40 cm still", depth: 0.4, below: true, fling: .zero),
+            Case(name: "bar 100 cm still", depth: 1.0, below: true, fling: .zero),
+            Case(name: "bar 40 cm fling", depth: 0.4, below: true, fling: SIMD3(0.2, 0, 0)),
+            Case(name: "surface above middle 40 cm still", depth: 0.4, below: false, fling: .zero),
+            Case(name: "bar Depth off still", depth: 0, below: true, fling: .zero),
+        ]
+        for test in cases {
+            let controller = workspace(["held": place(0, -8)], head: head())
+            controller.holdTime = .infinity
+            (controller.edgeScaling.sideways.endpointPercent, controller.edgeScaling.upDown.endpointPercent) = (100, 100)
+            controller.depthDistance = test.depth
+            settle(controller, head: head())
+            let window = try XCTUnwrap(controller.window(for: "held"))
+            let anchorDistance = simd_distance(window.localPosition, eye)
+            let half = Float(window.size.height) / 2 / WindowOcclusion.pointsPerMeter
+            let spot = test.below
+                ? SIMD3<Float>(0, -half - ChatWindowControlLayout.controlGap, ChatWindowControlLayout.frontOffset)
+                : SIMD3<Float>(0.05, half * 0.6, 0.008)
+            XCTAssertEqual(controller.depthTargetID, test.depth > 0 ? "held" : nil, test.name)
+            let grip = try drawn(spot, of: "held", in: controller)
+            XCTAssertTrue(controller.beginDrag(agentID: "held", at: grip), test.name)
+            controller.moveHand(to: grip + SIMD3(0.025, 0, 0))
+            settle(controller, seconds: 0.8, head: head())
+            let heldGrip = try drawn(spot, of: "held", in: controller)
+
+            controller.endHandMoves(release: .init(agentID: "held", velocity: test.fling))
+            let releasedGrip = try drawn(spot, of: "held", in: controller)
+            XCTAssertLessThan(simd_distance(releasedGrip, heldGrip), 1e-4, "\(test.name): the release frame cannot jump")
+            // Measure the release itself, apart from Depth coming back afterward.
+            controller.depthDistance = 0
+            var rise: Float = 0, fall: Float = 0, frames = 0
+            var last = releasedGrip
+            while frames < 360 {
+                controller.step(deltaTime: 1 / 90, headTransform: head())
+                last = try drawn(spot, of: "held", in: controller)
+                // The fling's own travel is horizontal; any vertical motion here comes from the release.
+                rise = max(rise, last.y - releasedGrip.y)
+                fall = min(fall, last.y - releasedGrip.y)
+                frames += 1
+            }
+            let put = try XCTUnwrap(controller.window(for: "held"))
+            let settledDistance = simd_distance(put.localPosition, eye)
+            print(String(format: "PLACE_POP %@: grip rose %.2f mm, fell %.2f mm, settled dy %.2f mm, anchor distance %.4f -> %.4f m",
+                         test.name, rise * 1000, fall * 1000, (last.y - releasedGrip.y) * 1000, anchorDistance, settledDistance))
+            XCTAssertLessThan(rise, 0.001, "\(test.name): the window popped up after release")
+            XCTAssertGreaterThan(fall, -0.001, "\(test.name): the window dropped after release")
+            // The real place keeps its Depth-free distance: no Depth is saved by putting it down.
+            XCTAssertEqual(settledDistance, anchorDistance, accuracy: 0.01, test.name)
+        }
+    }
+
     func testDepthEasesOutForTwoHandGrabAndRowCoast() throws {
         let controller = workspace(["front": place(0)], head: head())
         controller.depthDistance = 0.4

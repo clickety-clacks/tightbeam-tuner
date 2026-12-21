@@ -750,6 +750,56 @@ final class VisionEdgeScalingUITests: XCTestCase {
         }
     }
 
+    /// A still release of a window taken while Depth pulled it in leaves it at the height it is drawn.
+    /// Depth coming back pulls the panel straight toward the eye, which keeps its elevation as seen
+    /// from the eye; only the release itself could change that.
+    func testStillReleaseAfterDepthPickupKeepsTheWindowWhereItIsDrawn() throws {
+        let height = try eyeHeight()
+        for gather in [false, true] {
+            launch([[0, 0]], height: height, depthDistance: 0.4,
+                   environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString,
+                                 "TUNER_UITEST_HEAD_LOOK": "45"])
+            let id = key(0)
+            wait("idle Depth to pull", for: 15) { self.depthTravel(id).map { abs($0 - 0.4) < 0.005 } == true }
+            if gather {
+                space.gather()
+                wait("the one-fist gather to keep idle Depth", for: 10) {
+                    self.space.report?.isGathering == true && self.space.seen.last?.depthTarget == id
+                }
+            }
+            let bar = Float(Self.ownSize.y / 2 / 1360 + 0.012)
+            let grip: [Float] = [0, gather ? -0.08 : -bar]
+            let pickup: [Float] = [gather ? 0.055 : 0, 0, 0]
+            space.pinch(.init(window: id, at: grip, moved: pickup))
+            wait("the held window to ease out of Depth", for: 10) {
+                self.space.report?.windows.first?.isDragged == true && self.space.seen.last?.depthTarget == nil
+                    && self.depthTravel(id).map { abs($0) < 0.005 } == true
+            }
+            func elevation(_ scene: Seen) -> Double? {
+                guard let drawn = scene.windows[id]?.drawnAt else { return nil }
+                let offset = drawn - (scene.effectEye ?? scene.eye)
+                return atan2(offset.y, hypot(offset.x, offset.z)) * 180 / .pi
+            }
+            let held = try XCTUnwrap(space.seen.last.flatMap(elevation))
+            let heldTime = try XCTUnwrap(space.seen.last).time
+            space.pinch(.init(window: id, at: grip, moved: pickup, end: "release"))
+            wait("the still release to put the window down without a coast", for: 10) {
+                self.space.report?.windows.first.map { !$0.isDragged && !$0.isCoasting } == true
+            }
+            space.pinch(nil)
+            wait("1.5 s of frames after the release", for: 10) {
+                (self.space.seen.last?.time ?? 0) > heldTime + 2
+            }
+            let after = space.seen.filter { $0.time > heldTime }.compactMap(elevation)
+            let rise = (after.max() ?? held) - held, fall = (after.min() ?? held) - held
+            print(String(format: "PLACE_POP UI %@: drawn elevation %.3f deg held, rose %.3f deg, fell %.3f deg over %d frames",
+                         gather ? "gather surface" : "window bar", held, rise, fall, after.count))
+            XCTAssertGreaterThan(after.count, 10)
+            XCTAssertLessThan(rise, 0.1, "The released window popped up")
+            XCTAssertGreaterThan(fall, -0.1, "The released window dropped")
+        }
+    }
+
     func testDepthStopsForCarouselGrabAndCoast() throws {
         launch([[0, 0]], height: try eyeHeight(), depthDistance: 0.25, environment: ["TUNER_UITEST_HEAD_LOOK": "45"])
         let id = key(0)
