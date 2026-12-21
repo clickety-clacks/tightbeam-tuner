@@ -95,14 +95,20 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertNil(controller.windowCoasts["held"])
         let settled = try XCTUnwrap(controller.window(for: "held"))
         let look = head(toward: settled.localPosition)
-        controller.step(deltaTime: 1 / 90, headTransform: look)
-        XCTAssertEqual(controller.depthTargetID, "held")
-        let resumed = try depth()
+        // Depth comes back from where its spring was held, a little below zero, during the coast: it
+        // can take a few frames to show, and must then begin small rather than jump.
+        var resumed: Float = 0, resuming = 0
+        while resumed == 0 && resuming < 10 {
+            controller.step(deltaTime: 1 / 90, headTransform: look)
+            XCTAssertEqual(controller.depthTargetID, "held")
+            resumed = try depth()
+            resuming += 1
+        }
         XCTAssertGreaterThan(resumed, 0)
         XCTAssertLessThan(resumed, 0.1)
         settle(controller, head: look)
         XCTAssertEqual(try depth(), 0.4, accuracy: 1e-4)
-        print("DEPTH_MOTION bar pickup 0.4, first \(first), coast \(frames) frames, first resumed \(resumed) m")
+        print("DEPTH_MOTION bar pickup 0.4, first \(first), coast \(frames) frames, first resumed \(resumed) m after \(resuming) frames")
     }
 
     /// A window taken while Depth pulled it in is drawn with its grip on the hand's sight ray as Depth
