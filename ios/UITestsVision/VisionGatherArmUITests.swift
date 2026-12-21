@@ -85,12 +85,16 @@ final class VisionGatherArmUITests: XCTestCase {
 
         var most = 0
         for (index, (name, _)) in poses.enumerated() {
-            // Each pose is held for 10 seconds; by 6 everything is at rest.
+            // Each pose is held for 10 seconds. After the motion settles, let SwiftUI
+            // finish measuring any visible flags before checking their corners.
             let end = Date().addingTimeInterval(60)
-            func settled() -> [ArmReport] { reports.all.filter { $0.pose == index && $0.held > 6 } }
+            func reportsForPose() -> [ArmReport] { reports.all.filter { $0.pose == index && $0.held > 6 } }
+            func settled() -> [ArmReport] { reportsForPose().filter { $0.unmeasuredFlags.isEmpty } }
             while settled().count < 3, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
             let seen = settled()
-            XCTAssertGreaterThanOrEqual(seen.count, 3, "No reports with the arm \(name)")
+            let unmeasured = Set(reportsForPose().flatMap(\.unmeasuredFlags)).sorted()
+            if !unmeasured.isEmpty { print("Visible flags awaiting layout, \(name): \(unmeasured)") }
+            XCTAssertGreaterThanOrEqual(seen.count, 3, "Too few complete reports with the arm \(name)")
             for report in seen {
                 check(report, name)
                 let shown = report.flags.filter { $0.opacity > 0.5 }
@@ -211,6 +215,7 @@ private struct ArmReport: Decodable {
         let name: String
         let isRight: Bool
         let opacity: Float
+        let isLaidOut: Bool
         let corners: [[Float]]
 
         /// A browser window's tab, not a chat's flag.
@@ -226,6 +231,10 @@ private struct ArmReport: Decodable {
     let ring: [[Float]]
     let lineOpacity: Float
     let flags: [Flag]
+
+    var unmeasuredFlags: [String] {
+        flags.filter { $0.opacity > 0.05 && !$0.isLaidOut }.map(\.name)
+    }
 }
 
 /// The app's reports. The server's routes run on its own queue.

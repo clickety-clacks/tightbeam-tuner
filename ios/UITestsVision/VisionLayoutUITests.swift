@@ -281,6 +281,13 @@ final class VisionLayoutUITests: XCTestCase {
         "-immersiveRows.height", "<plist version=\"1.0\"><real>-0.15</real></plist>", "-immersiveRows.force", "1.5",
     ]
 
+    /// These fixtures use the shipped scaling curves, including after another test edits them.
+    private static let usualScalingSettings = [
+        "-immersiveEdgeScaling.sidewaysAmount", "0.4", "-immersiveEdgeScaling.sidewaysCurve", "0.5",
+        "-immersiveEdgeScaling.upDownAmount", "0.25", "-immersiveEdgeScaling.upDownCurve", "0.5",
+        "-immersiveEdgeScaling.depth", "0", "-immersiveEdgeScaling.deadZone", "10",
+    ]
+
     /// Opens Immersive with windows left at these places around `eye` in an earlier visit, or, with
     /// none, as it was when it quit.
     private func launchTileRow(
@@ -296,7 +303,7 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_WINDOW_REPORT_EVERY"] = "\(interval)"
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchEnvironment.merge(environment) { $1 }
-        app.launchArguments += rowSettings
+        app.launchArguments += rowSettings + Self.usualScalingSettings
         guard let chats else {
             app.launchArguments += UITestChat.seededDefaults(reopening: true)
             app.launch()
