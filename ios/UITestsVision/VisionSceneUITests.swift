@@ -212,7 +212,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         chat.edit("export default function Scene() { throw new Error('broken edit') }")
         wait("the broken file error") { $0.scenes["Bezier"]?.contains("broken edit") == true }
         XCTAssertEqual(try places()["tangent 2 in"], [-0.06, 0.19, 0.14])
-        XCTAssertTrue(try send("what broke?").contains("broken edit"))
+        XCTAssertTrue(try send("what broke").contains("broken edit"))
         try drag("tangent 2 in", by: [0, 0.03, 0])
         wait("the last working scene to remain draggable") { $0.scenes["Bezier"]?.contains("0.22") == true }
 
