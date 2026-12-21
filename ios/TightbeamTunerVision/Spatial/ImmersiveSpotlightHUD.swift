@@ -6,8 +6,13 @@ import simd
 @MainActor
 @Observable
 final class AgentBarVisibility {
+    nonisolated static let idleTransitionDuration: Double = 0.25
+
     var value: Float = 1
+    var showsControls = false
+    var isDragging = false
     var isSuppressed: Bool { value < 1 }
+    var controlsAreInteractive: Bool { showsControls && !isSuppressed }
 }
 
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
@@ -33,7 +38,7 @@ struct ImmersiveSpotlightHUD: View {
     /// Called with how far the matches now reach above the field's center, in points: `0` with none.
     var onListReach: (CGFloat) -> Void = { _ in }
 
-    var visibility: AgentBarVisibility? = nil
+    let visibility: AgentBarVisibility
 
     @State private var query = ""
     @State private var isLinkDropTargeted = false
@@ -142,6 +147,14 @@ struct ImmersiveSpotlightHUD: View {
         lines == 0 ? 0 : matchRestHeight(index: lines - 1) + rowHeight / 2 + listPadding
     }
 
+    private var keepsSearchExpanded: Bool {
+        searchFocused || !query.isEmpty || !matches.isEmpty
+    }
+
+    private var keepsControlsExpanded: Bool {
+        keepsSearchExpanded || isMenuShown || visibility.isDragging
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Listed upward from the field: what Return opens sits just above it.
@@ -167,8 +180,9 @@ struct ImmersiveSpotlightHUD: View {
         .frame(width: Self.size.width, height: Self.size.height)
         .overlay(alignment: .bottomTrailing) {
             menu
-                .opacity(Double(visibility?.value ?? 1))
-                .allowsHitTesting(visibility?.isSuppressed != true)
+                .opacity(Double(visibility.value))
+                .allowsHitTesting(visibility.controlsAreInteractive)
+                .accessibilityHidden(!visibility.controlsAreInteractive)
         }
         .foregroundStyle(.white)
         .onChange(of: scenePhase) { oldPhase, newPhase in
@@ -190,6 +204,18 @@ struct ImmersiveSpotlightHUD: View {
         .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
             if searchFocused, note.object is ComposerPasteInput.Input {
                 searchFocused = false
+            }
+        }
+        .task(id: keepsControlsExpanded) {
+            if keepsControlsExpanded {
+                visibility.showsControls = true
+            } else {
+                do {
+                    try await Task.sleep(for: .seconds(idleDelay))
+                    visibility.showsControls = false
+                } catch {
+                    return
+                }
             }
         }
         .task(id: canReleaseSearchFocus) {
@@ -311,12 +337,17 @@ struct ImmersiveSpotlightHUD: View {
                 }
                 #endif
             HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
-                guard visibility?.isSuppressed != true else { return }
+                guard visibility.controlsAreInteractive else { return }
                 isMenuShown = true
             }
+            .offset(x: visibility.showsControls ? 0 : -(Self.width - 2 * Self.fieldHeight - Self.spacing) / 2)
+            .opacity(visibility.showsControls ? 1 : 0)
+            .animation(.easeInOut(duration: AgentBarVisibility.idleTransitionDuration), value: visibility.showsControls)
+            .allowsHitTesting(visibility.controlsAreInteractive)
+            .accessibilityHidden(!visibility.controlsAreInteractive)
         }
-        .opacity(Double(visibility?.value ?? 1))
-        .allowsHitTesting(visibility?.isSuppressed != true)
+        .opacity(Double(visibility.value))
+        .allowsHitTesting(!visibility.isSuppressed)
     }
 
     /// The menu above its button, until something is chosen or anything else here is tapped.
@@ -377,7 +408,7 @@ struct ImmersiveSpotlightHUD: View {
         #else
         let phase: HoverEffectPhaseOverride? = nil
         #endif
-        let keepExpanded = searchFocused || !query.isEmpty || !matches.isEmpty
+        let keepExpanded = keepsControlsExpanded
         let hover = AgentBarHover(
             namespace: searchHover,
             phase: phase,
@@ -422,7 +453,7 @@ struct ImmersiveSpotlightHUD: View {
         }
         .overlay {
             if !keepExpanded {
-                Button { searchFocused = true } label: {
+                Button(action: focusSearch) {
                     Color.clear
                         .frame(width: Self.fieldHeight, height: Self.fieldHeight)
                         .contentShape(Circle())
@@ -436,6 +467,8 @@ struct ImmersiveSpotlightHUD: View {
         .contentShape(.hoverEffect, Capsule(style: .circular))
         .hoverEffect(hover.aperture, in: hover.targetGroup)
         #if DEBUG
+        .pressedInUITests(as: "Open Agent Search", focusSearch)
+        .pressedInUITests(as: "End the Immersive visit", onExitImmersive)
         .pressedInUITests(as: "Show agent bar hover") { searchHoverOverride = .active }
         .pressedInUITests(as: "End agent bar hover") { searchHoverOverride = .inactive }
         .pressedInUITests(as: "Head toward agent bar") { testHead = SIMD3(0, 0, -1) }
@@ -445,6 +478,11 @@ struct ImmersiveSpotlightHUD: View {
             searchHoverOverride = .activeTemporarily(trigger: UUID())
         }
         #endif
+    }
+
+    private func focusSearch() {
+        guard !visibility.isSuppressed else { return }
+        searchFocused = true
     }
 
     private func clearSearch() {
@@ -528,7 +566,7 @@ private struct AgentBarHover {
     }
 
     private func transition(expanded: Bool) -> Animation {
-        .easeInOut(duration: 0.25).delay(expanded ? 0 : delay)
+        .easeInOut(duration: AgentBarVisibility.idleTransitionDuration).delay(expanded ? 0 : delay)
     }
 
     func effect<Effect: HoverEffectContent>(

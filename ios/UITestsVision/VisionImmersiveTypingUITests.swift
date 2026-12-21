@@ -179,7 +179,7 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
     private func leave(by exit: Exit) throws {
         switch exit {
         case .button:
-            try press("Menu")
+            try openAgentBarMenu()
             wait("the menu") { $0.buttons.contains("Exit Immersive") }
             // Nothing is left in Immersive to say it was done; the window coming back does.
             _ = controls.next(press: "Exit Immersive")

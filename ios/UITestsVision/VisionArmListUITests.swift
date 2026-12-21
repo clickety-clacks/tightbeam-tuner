@@ -42,6 +42,7 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchEnvironment["TUNER_UITEST_ARM_LIST"] = server.url("/list").absoluteString
+        app.launchEnvironment["TUNER_UITEST_ARM_LIST_START_QUERY"] = "quartz"
         app.launchArguments += UITestChat.seededDefaults(
             extraAgentNames: Self.agents,
             agentDetails: (0...Self.agents.count).map { _ in ["harness": "claude", "model": "opus", "effort": "high"] }
@@ -77,14 +78,19 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
         XCTAssertEqual(controls.report?.fields[search], "quartz")
         XCTAssertEqual(controls.report?.keyboard, search)
 
+        let idle = try XCTUnwrap(reports.all.first { $0.step == "before" && $0.isFirstFrameOfStep })
+        XCTAssertEqual(idle.grabBar, 0, "The idle handle should be invisible")
+        XCTAssertFalse(idle.grabBarHasCollider, "The idle handle should have no drag target")
         for step in ["before", "lowered", "dismissed halfway in", "after"] {
             for report in settled(step) {
                 XCTAssertFalse(report.isListShown, step)
                 XCTAssertEqual(report.windows, [1, 1], step)
                 XCTAssertEqual(report.searchField, 1, step)
                 XCTAssertEqual(report.searchInput, 1, step)
-                XCTAssertEqual(report.grabBar, 1, step)
-                XCTAssertTrue(report.grabBarHasCollider, step)
+                if step != "before" {
+                    XCTAssertEqual(report.grabBar, 1, step)
+                    XCTAssertTrue(report.grabBarHasCollider, step)
+                }
                 XCTAssertGreaterThan(report.indicators, 0.99, step)
             }
         }

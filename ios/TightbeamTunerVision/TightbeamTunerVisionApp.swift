@@ -5,6 +5,9 @@ struct TightbeamTunerVisionApp: App {
     @State private var model = VisionAppModel()
     @State private var immersionStyle: ImmersionStyle = .mixed
     @AppStorage("appearance") private var appearance = "system"
+    #if DEBUG
+    @State private var testAgentBarVisibility = AgentBarVisibility()
+    #endif
 
     init() { KeyboardHolder.letGoInEndingScenes() }
 
@@ -42,7 +45,8 @@ struct TightbeamTunerVisionApp: App {
             ImmersiveSpotlightHUD(
                 model: model, trackingCoordinator: SpatialTrackingCoordinator(),
                 onOpenAgent: model.openAgent,
-                onExitImmersive: {}, onOpenSettings: {}, onTileRow: {}, onRotateTurntableStep: { _ in }
+                onExitImmersive: {}, onOpenSettings: {}, onTileRow: {}, onRotateTurntableStep: { _ in },
+                visibility: testAgentBarVisibility
             )
         } else {
             VisionMainSceneView(model: model)

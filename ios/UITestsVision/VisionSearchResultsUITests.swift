@@ -94,6 +94,7 @@ final class VisionAgentBarIdleUITests: ImmersiveControlsTestCase {
         let circle = app.buttons["Open Agent Search"]
         XCTAssertTrue(circle.waitForExistence(timeout: 15))
         pause(3.5)
+        XCTAssertFalse(app.buttons["Menu"].exists, "The idle Menu should not be a target")
         let before = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         before.name = "Agent Bar circle before tapping"
         before.lifetime = .keepAlways
@@ -112,6 +113,11 @@ final class VisionAgentBarIdleUITests: ImmersiveControlsTestCase {
         after.name = "Agent search results after tapping the circle"
         after.lifetime = .keepAlways
         add(after)
+
+        let menu = app.buttons["Menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        XCTAssertTrue(app.buttons["Exit Immersive"].waitForExistence(timeout: 5))
     }
 
     func testVisualHoverFocusAndQuerySurviveTheMorph() throws {
@@ -121,6 +127,8 @@ final class VisionAgentBarIdleUITests: ImmersiveControlsTestCase {
         shot("circle")
         try press("Show agent bar hover")
         XCTAssertNil(controls.report?.keyboard, "Visual hover must leave keyboard focus alone")
+        try press("Menu")
+        XCTAssertFalse(controls.report?.buttons.contains("Exit Immersive") == true, "Gaze alone should leave Menu closed")
         shot("expanded")
         try press("Pulse agent bar hover")
         shot("during-idle-delay", for: 1)

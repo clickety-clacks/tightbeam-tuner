@@ -654,9 +654,8 @@ final class VisionGatherDragUITests: XCTestCase {
         }
 
         gather("leaving Immersive")
-        hands.press("Menu")
-        XCTAssertTrue(waitUntil(10) { hands.buttons.contains("Exit Immersive") }, "The menu did not open")
-        hands.press("Exit Immersive")
+        // The system can exit while a fist is held. The Agent Bar is suppressed during the grab.
+        hands.press("End the Immersive visit")
         XCTAssertTrue(app.buttons["Immersive"].waitForExistence(timeout: 30), "Exit Immersive did not leave")
         hands.set { ($0.left, $0.right) = (.open, .open) }
         // The window is back a little before the space has closed, and the space reports until it has.

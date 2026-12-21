@@ -15,6 +15,7 @@ import simd
 @MainActor
 struct UITestArmList {
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_ARM_LIST"]
+    private static let startingQuery = ProcessInfo.processInfo.environment["TUNER_UITEST_ARM_LIST_START_QUERY"]
 
     private enum Pose {
         case open
@@ -77,6 +78,7 @@ struct UITestArmList {
     private var time: Float = 0
     private var untilReport: Float = 0
     private var reportedStep: String?
+    private var reportedFadeSample = false
     private var targetPosition: SIMD3<Float>?
     private var bones: [ModelEntity] = []
 
@@ -92,7 +94,10 @@ struct UITestArmList {
     /// Holds the hands where they are this frame, and draws them on `parent`, which is in the room.
     mutating func step(deltaTime: Float, tracking: SpatialTrackingCoordinator, on parent: Entity) {
         guard Self.address != nil else { return }
-        time += deltaTime
+        if time > 0 || Self.startingQuery == nil ||
+            (KeyboardHolder.currentField as? UITextField)?.text == Self.startingQuery {
+            time += deltaTime
+        }
         let (step, held) = current
         let head = HeadSpace.leveled(tracking.headTransform)
         func hand(_ side: HandSide, _ pose: Pose?) -> HandJointSample? {
@@ -175,8 +180,11 @@ struct UITestArmList {
         untilReport -= deltaTime
         let (step, held) = current
         let isFirstFrameOfStep = reportedStep != step.name
-        guard untilReport <= 0 || isFirstFrameOfStep else { return }
+        if isFirstFrameOfStep { reportedFadeSample = false }
+        let isFading = inputOpacity > 0 && inputOpacity < 1
+        guard untilReport <= 0 || isFirstFrameOfStep || (isFading && !reportedFadeSample) else { return }
         reportedStep = step.name
+        if isFading { reportedFadeSample = true }
         untilReport = 0.1
         func opacity(_ entity: Entity) -> Float { entity.components[OpacityComponent.self]?.opacity ?? 1 }
         let drawn = windows.map(opacity)
