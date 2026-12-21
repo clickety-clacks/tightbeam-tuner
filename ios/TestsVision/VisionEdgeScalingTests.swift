@@ -160,6 +160,13 @@ final class VisionEdgeScalingTests: XCTestCase {
             SpatialTurntableController.aim(&shown, at: eye)
             controller.drawn["panel"]?.snapPose(to: shown)
             controller.depthDistance = 0.4
+            // This ray is in the unscaled outline, outside the smaller panel being drawn.
+            controller.drawn["panel"]?.viewEffects = SIMD2(0.6, 0)
+            let outline = SpatialTurntableController.quad(of: shown)
+            let outside = outline.center + outline.right * (outline.halfWidth * 0.8)
+            controller.latestHeadTransform = head(toward: outside)
+            controller.stepViewEffects(deltaTime: 1.0 / 90)
+            XCTAssertEqual(controller.drawn["panel"]?.viewEffects?.y, 0)
             func stepView(toward position: SIMD3<Float>) throws -> Float {
                 controller.latestHeadTransform = head(toward: position)
                 for _ in 0..<240 { controller.stepViewEffects(deltaTime: 1.0 / 90) }
