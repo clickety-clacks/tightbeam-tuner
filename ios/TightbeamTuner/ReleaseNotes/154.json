@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 154,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "circle",
+      "title": "The Agent Bar collapses in sync",
+      "detail": "The search outline now contracts smoothly into the idle circle as Menu slides inward and the drag handle fades.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Activate the Agent Bar, move focus to a chat, and watch the search outline, Menu, and drag handle collapse together. Pinch the circle to open search again.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
