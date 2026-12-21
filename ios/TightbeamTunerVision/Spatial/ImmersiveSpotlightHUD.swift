@@ -9,10 +9,41 @@ final class AgentBarVisibility {
     nonisolated static let idleTransitionDuration: Double = 0.25
 
     var value: Float = 1
-    var showsControls = false
+    private(set) var showsControls = false
+    private(set) var reveal: CGFloat = 0
     var isDragging = false
     var isSuppressed: Bool { value < 1 }
-    var controlsAreInteractive: Bool { showsControls && !isSuppressed }
+    var controlsAreInteractive: Bool { showsControls && reveal > 0 && !isSuppressed }
+
+    @ObservationIgnored private var transitionStart: TimeInterval = 0
+    @ObservationIgnored private var initialReveal: CGFloat = 0
+
+    func showControls(_ shown: Bool) {
+        guard shown != showsControls else { return }
+        let now = CACurrentMediaTime()
+        updateReveal(at: now)
+        initialReveal = reveal
+        transitionStart = now
+        showsControls = shown
+    }
+
+    /// The outline, Menu and RealityKit handle use the same sample of this curve.
+    @discardableResult
+    func updateReveal(at time: TimeInterval = CACurrentMediaTime()) -> Bool {
+        let target: CGFloat = showsControls ? 1 : 0
+        guard reveal != target else { return false }
+        let elapsed = (time - transitionStart) / Self.idleTransitionDuration
+        let amount = UnitCurve.easeInOut.value(at: min(1, max(0, elapsed)))
+        reveal = initialReveal + (target - initialReveal) * amount
+        return reveal != target
+    }
+
+    func reset() {
+        value = 1
+        showsControls = false
+        reveal = 0
+        isDragging = false
+    }
 }
 
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
@@ -208,11 +239,11 @@ struct ImmersiveSpotlightHUD: View {
         }
         .task(id: keepsControlsExpanded) {
             if keepsControlsExpanded {
-                visibility.showsControls = true
+                visibility.showControls(true)
             } else {
                 do {
                     try await Task.sleep(for: .seconds(idleDelay))
-                    visibility.showsControls = false
+                    visibility.showControls(false)
                 } catch {
                     return
                 }
@@ -337,16 +368,16 @@ struct ImmersiveSpotlightHUD: View {
                 }
                 #endif
             ZStack {
-                if visibility.showsControls {
+                if visibility.showsControls || visibility.reveal > 0 {
                     HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
                         guard visibility.controlsAreInteractive else { return }
                         isMenuShown = true
                     }
-                    .transition(.offset(x: -(Self.width - 2 * Self.fieldHeight - Self.spacing) / 2).combined(with: .opacity))
+                    .offset(x: -(1 - visibility.reveal) * (Self.width - 2 * Self.fieldHeight - Self.spacing) / 2)
+                    .opacity(Double(visibility.reveal))
                 }
             }
             .frame(width: Self.fieldHeight, height: Self.fieldHeight)
-            .animation(.easeInOut(duration: AgentBarVisibility.idleTransitionDuration), value: visibility.showsControls)
             .allowsHitTesting(visibility.controlsAreInteractive)
             .accessibilityHidden(!visibility.controlsAreInteractive)
         }
@@ -412,13 +443,8 @@ struct ImmersiveSpotlightHUD: View {
         #else
         let phase: HoverEffectPhaseOverride? = nil
         #endif
-        let keepExpanded = keepsControlsExpanded
-        let hover = AgentBarHover(
-            namespace: searchHover,
-            phase: phase,
-            keepExpanded: keepExpanded,
-            delay: idleDelay
-        )
+        let reveal = visibility.reveal
+        let hover = AgentBarHover(namespace: searchHover, phase: phase, delay: idleDelay)
         return HStack(spacing: Self.spacing) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: Self.iconSize, weight: .medium))
@@ -450,27 +476,19 @@ struct ImmersiveSpotlightHUD: View {
         .padding(.horizontal, Self.horizontalPadding)
         .frame(height: Self.fieldHeight)
         .compositingGroup()
-        .hoverEffect(hover.effect { $0.opacity($1 ? 1 : 0) }, in: hover.followingGroup)
-        .background {
-            AgentBarOutline(hover: hover, stroke: Self.strokeWidth)
-                .allowsHitTesting(false)
-        }
-        // Keep the outline's hover target outside the contents' fully transparent idle layer.
-        .contentShape(.hoverEffect, Capsule(style: .circular))
-        .hoverEffect(hover.aperture, in: hover.targetGroup)
+        .hoverEffect(hover.effect { $0.opacity($1 ? 1 : Double(reveal)) }, in: hover.followingGroup)
         .overlay {
-            if !keepExpanded {
-                Button(action: focusSearch) {
-                    Circle()
-                        .strokeBorder(.white, lineWidth: Self.strokeWidth)
-                        .frame(width: Self.fieldHeight, height: Self.fieldHeight)
-                        .hoverEffect(hover.effect { $0.opacity($1 ? 0 : 1) }, in: hover.followingGroup)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open Agent Search")
+            Button(action: focusSearch) {
+                AgentBarOutline(hover: hover, reveal: reveal, stroke: Self.strokeWidth)
+                    .contentShape(Circle().size(width: Self.fieldHeight, height: Self.fieldHeight, anchor: .center))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open Agent Search")
+            .allowsHitTesting(!keepsControlsExpanded)
+            .accessibilityHidden(keepsControlsExpanded)
         }
+        .contentShape(.hoverEffect, Capsule(style: .circular))
+        .hoverEffect(hover.aperture(reveal: reveal), in: hover.targetGroup)
         #if DEBUG
         .pressedInUITests(as: "Open Agent Search", focusSearch)
         .pressedInUITests(as: "End the Immersive visit", onExitImmersive)
@@ -544,11 +562,10 @@ struct ImmersiveSpotlightHUD: View {
     }
 }
 
-/// The same system phase and timing drive the outline and the field contents.
+/// Native hover adds visual expansion to the app's current outline and contents.
 private struct AgentBarHover {
     let namespace: Namespace.ID
     let phase: HoverEffectPhaseOverride?
-    let keepExpanded: Bool
     let delay: Double
 
     var targetGroup: HoverEffectGroup? {
@@ -559,12 +576,13 @@ private struct AgentBarHover {
         phase == nil ? HoverEffectGroup(namespace, behavior: .followsGroup) : nil
     }
 
-    var aperture: some CustomHoverEffect {
+    func aperture(reveal: CGFloat) -> some CustomHoverEffect {
         ContentHoverEffect.hoverEffect { effect, isActive, geometry in
-            let expanded = isActive || keepExpanded
+            let expanded = isActive
             let size = geometry.size
             return effect.animation(transition(expanded: expanded)) {
-                $0.clipShape(Rectangle().size(width: expanded ? size.width : size.height, height: size.height, anchor: .center))
+                let width = size.height + (size.width - size.height) * (expanded ? 1 : reveal)
+                return $0.clipShape(Rectangle().size(width: width, height: size.height, anchor: .center))
             }
         }
         .hoverEffectPhaseOverride(phase)
@@ -578,7 +596,7 @@ private struct AgentBarHover {
         _ transform: @escaping (EmptyHoverEffectContent, Bool) -> Effect
     ) -> some CustomHoverEffect {
         ContentHoverEffect.hoverEffect { effect, isActive, _ in
-            let expanded = isActive || keepExpanded
+            let expanded = isActive
             return effect.animation(transition(expanded: expanded)) {
                 transform($0, expanded)
             }
@@ -590,6 +608,7 @@ private struct AgentBarHover {
 /// A capsule's semicircles slide together as its straight edges shorten at the same rate.
 private struct AgentBarOutline: View {
     let hover: AgentBarHover
+    let reveal: CGFloat
     let stroke: CGFloat
 
     var body: some View {
@@ -602,7 +621,7 @@ private struct AgentBarOutline: View {
                     Rectangle().frame(height: stroke)
                 }
                 .frame(width: straight)
-                .hoverEffect(hover.effect { $0.scaleEffect(x: $1 ? 1 : 0) }, in: hover.followingGroup)
+                .hoverEffect(hover.effect { $0.scaleEffect(x: $1 ? 1 : reveal) }, in: hover.followingGroup)
                 cap(.leading, diameter: diameter, travel: -straight / 2)
                 cap(.trailing, diameter: diameter, travel: straight / 2)
             }
@@ -617,7 +636,7 @@ private struct AgentBarOutline: View {
             .strokeBorder(lineWidth: stroke)
             .frame(width: diameter, height: diameter)
             .clipShape(Rectangle().size(width: diameter / 2, height: diameter, anchor: side))
-            .hoverEffect(hover.effect { $0.offset(x: $1 ? travel : 0) }, in: hover.followingGroup)
+            .hoverEffect(hover.effect { $0.offset(x: ($1 ? 1 : reveal) * travel) }, in: hover.followingGroup)
     }
 }
 
