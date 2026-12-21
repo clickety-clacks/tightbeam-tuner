@@ -61,7 +61,8 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
         let search = "Search agents or URL"
         try typeIn(search, "")
         typeFirst("q", "Search field before the grab") { self.controls.report?.fields[search] == "q" }
-        type("uartz")
+        // Set the exact fixture query after proving that the field receives real keys.
+        try perform(controls.next(paste: "quartz"), "The focused search did not accept the fixture query")
         wait("the query before the fist grab") { $0.fields[search] == "quartz" }
 
         let end = Date().addingTimeInterval(90)
