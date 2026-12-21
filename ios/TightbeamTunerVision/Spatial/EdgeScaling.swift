@@ -186,3 +186,5 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         return Float(defaults.double(forKey: defaultsKey))
     }
 }
+
+// Disposable edge PR check probe; no behavior change.
