@@ -941,7 +941,8 @@ final class SpatialTurntableController {
             window.localPosition = Self.pushed(window.localPosition, by: pushed, about: level)
             return window
         })
-        paging = RowPaging(rows: ending.map { ($0.height - level.y) / pushed }, velocity: speed.z, pull: rowPull)
+        paging = RowPaging(rows: ending.map { ($0.height - level.y) / pushed },
+                           velocity: speed.z, pull: rowPull, followsGrab: true)
     }
 
     /// `velocity`, or zero once it has come to rest.
@@ -1058,12 +1059,14 @@ final class SpatialTurntableController {
         guard clampedDt > 0 else { return }
         headStability.step(raw: headTransform, isTracked: isHeadTracked, deadZone: headStabilityZone,
                            ramp: headStabilityRamp, deltaTime: clampedDt)
+        // Depth stays off through the frame that advances a coast to its final resting pose.
+        let allowsDepth = !isDraggingOrCoasting
         stepTurntable(deltaTime: clampedDt)
         stepWindowCoasts(deltaTime: clampedDt)
         faceLiveEye()
         stepCarries(deltaTime: clampedDt)
         settlePutDown()
-        let depthTarget = stepViewEffects(deltaTime: clampedDt)
+        let depthTarget = stepViewEffects(deltaTime: clampedDt, allowsDepth: allowsDepth)
         followHand()
         makeRoomForOpenedWindows()
         stepHold(deltaTime: clampedDt)
@@ -1074,6 +1077,14 @@ final class SpatialTurntableController {
     /// True while the fists, a coast, the rotate buttons or a swing to the front move the windows.
     var isTurntableManipulated: Bool {
         isTurntableGrabbed || pushCoast != 0 || pullGive > 0 || !rowTurns.isEmpty || paging != nil || swing != nil
+    }
+
+    /// Motion driven by a drag, including the coast and row settling handed off at release.
+    /// Button turns, explicit focus, resizing and changes to the resting row level are separate.
+    private var isDraggingOrCoasting: Bool {
+        windows.contains { $0.activity == .dragging } || !windowCoasts.isEmpty
+            || isTurntableGrabbed || pushCoast != 0 || pullGive > 0
+            || rowTurns.contains { $0.remaining == nil } || paging?.followsGrab == true
     }
 
     private func stepTurntable(deltaTime: Float) {
