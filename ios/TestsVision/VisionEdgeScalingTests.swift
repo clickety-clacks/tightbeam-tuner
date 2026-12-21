@@ -766,7 +766,11 @@ final class VisionEdgeScalingTests: XCTestCase {
         controller.endHandMoves()
         let put = try XCTUnwrap(controller.window(for: "held"))
         XCTAssertLessThan(simd_distance(try drawn(grip, of: "held", in: controller), shownGrip), 1e-4)
-        XCTAssertEqual(put.localPosition, real.localPosition)
+        // Put down where it is seen, at its Depth-free distance: no Depth is saved.
+        XCTAssertEqual(simd_distance(put.localPosition, eye), simd_distance(real.localPosition, eye), accuracy: 1e-3)
+        settle(controller, head: head())
+        XCTAssertLessThan(simd_distance(try drawn(grip, of: "held", in: controller), shownGrip), 1e-3,
+                          "The released window stays where it was let go")
     }
 
     func testPickingUpAndResizingUseTheDrawnDepthWithoutSavingIt() throws {
