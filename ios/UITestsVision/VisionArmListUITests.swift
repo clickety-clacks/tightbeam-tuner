@@ -1,4 +1,5 @@
 import XCTest
+import simd
 
 /// Enters Immersive with twelve chats floating and raises a hand, palm to the face, which the app
 /// does when launched for this test since the simulator tracks no hands. The app reports how faint
@@ -73,6 +74,26 @@ final class VisionArmListUITests: XCTestCase {
                 XCTAssertGreaterThan(report.indicators, 0.99, step)
             }
         }
+        // A curl dismisses the list, but the same hand moves and turns while the rows fly back.
+        let raised = try XCTUnwrap(settled("raised").last)
+        let lowered = reports.all.filter { $0.step == "lowered" }.sorted { $0.held < $1.held }
+        let moving = try XCTUnwrap(lowered.last { $0.held < 0.5 && $0.isListEnabled && !$0.isListShown })
+        XCTAssertGreaterThan(simd_distance(moving.listPosition, raised.listPosition), 0.07, "The fading list froze in place")
+        XCTAssertGreaterThan(simd_distance(moving.listUp, raised.listUp), 0.2, "The fading list stopped turning")
+
+        // The sample is lost halfway through the usual roughly one-second fly-back.
+        let untracked = lowered.filter { $0.held > 0.55 && $0.held < 0.95 }
+        let firstUntracked = try XCTUnwrap(untracked.first)
+        XCTAssertGreaterThan(untracked.count, 1)
+        for report in untracked {
+            XCTAssertTrue(report.isListEnabled)
+            XCTAssertLessThan(simd_distance(report.listPosition, firstUntracked.listPosition), 0.001)
+            XCTAssertLessThan(simd_distance(report.listUp, firstUntracked.listUp), 0.001)
+        }
+        let hidden = try XCTUnwrap(lowered.first { !$0.isListEnabled })
+        XCTAssertGreaterThan(hidden.held, 0.95)
+        XCTAssertLessThan(hidden.held, 1.25)
+
         for step in ["raised", "raised again", "raised halfway out", "straight to the list"] {
             for report in settled(step) {
                 XCTAssertTrue(report.isListShown, step)
@@ -108,6 +129,9 @@ private struct ArmListReport: Decodable {
     var indicators: Float
     var list: Float
     var isListShown: Bool
+    var isListEnabled: Bool
+    var listPosition: SIMD3<Float>
+    var listUp: SIMD3<Float>
     var isGathering: Bool
     var isRingDrawn: Bool
     var badges: Int

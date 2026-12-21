@@ -638,8 +638,11 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
 
     func openSceneLink(_ url: URL) -> Bool {
         guard case let .ready(_, sessionKey) = phase else { return false }
-        guard sceneHost?.open(url, sessionKey: sessionKey) == true else { return false }
-        return shouldShowSceneLinks()
+        switch sceneHost?.open(url, sessionKey: sessionKey) {
+        case .command: return true
+        case .scene: return shouldShowSceneLinks()
+        case nil: return false
+        }
     }
 
     private func commandFailed(_ correlationId: String) {
@@ -929,11 +932,15 @@ struct ChatHostLink {
     }
 }
 
+enum ChatSceneLinkKind {
+    case scene, command
+}
+
 @MainActor
 protocol ChatSceneHost: AnyObject {
     var foldedLanguages: [String] { get }
     func received(_ link: ChatHostLink, chatOpened: Date)
-    func open(_ href: URL, sessionKey: String?) -> Bool
+    func open(_ href: URL, sessionKey: String?) -> ChatSceneLinkKind?
     /// What goes at the end of a new message to this conversation.
     func addition(to sessionKey: String) -> String?
     /// Chat took the message with this addition, or it may not have reached the agent.

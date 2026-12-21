@@ -100,8 +100,14 @@ final class UITestGatherDrag {
     private var landed: (entity: Entity, role: SpatialDragTargetComponent.Role, point: SIMD3<Float>, spot: SIMD3<Float>)?
     private var offHand: Float = 0
     private var moved: SIMD3<Float> = .zero
-    /// Where the pinch on an indicator began, while it lasts.
-    private var carryStart: SIMD3<Float>?
+    private struct IndicatorPinch {
+        let agentID: String
+        let model: PeripheralIndicatorModel
+        let id: UUID
+        let start: SIMD3<Float>
+    }
+
+    private var indicatorPinch: IndicatorPinch?
     private var nearest: [String: Float] = [:]
 
     /// Holds the hands as the test has them, low in front of the head, each to its own side.
@@ -150,21 +156,33 @@ final class UITestGatherDrag {
 
     /// What the pinch on an indicator does this frame, as its own gesture tells it: where the hand is
     /// on the indicator, wherever that is now.
-    func indicatorPinch(on indicators: [String: (entity: Entity, model: PeripheralIndicatorModel)]) -> (agentID: String, event: IndicatorPinchEvent)? {
-        guard let carry = hands.carry, let indicator = indicators[carry.indicator] else {
-            carryStart = nil
-            return nil
+    func indicatorPinchEvents(
+        on indicators: [String: (entity: Entity, model: PeripheralIndicatorModel)]
+    ) -> [(agentID: String, indicator: PeripheralIndicatorModel, event: IndicatorPinchEvent)] {
+        var events: [(String, PeripheralIndicatorModel, IndicatorPinchEvent)] = []
+        let target = hands.carry.flatMap { indicators[$0.indicator] }
+        if let pinch = indicatorPinch, target?.model !== pinch.model {
+            events.append((pinch.agentID, pinch.model, IndicatorPinchEvent(id: pinch.id, phase: .cancelled)))
+            indicatorPinch = nil
         }
-        guard let start = carryStart ?? (carry.phase == .held ? indicator.entity.position(relativeTo: nil) : nil) else { return nil }
-        carryStart = carry.phase == .held ? start : nil
-        let hand = indicator.entity.convert(position: start + SIMD3(carry.moved[0], carry.moved[1], carry.moved[2]), from: nil)
-        let location = SIMD3(hand.x, -hand.y, hand.z) * IndicatorCarryMath.pointsPerMeter, size = indicator.model.viewSize
-        let event: IndicatorPinchEvent = switch carry.phase {
+        guard let carry = hands.carry, let target else { return events }
+        let began = indicatorPinch == nil
+        guard !began || carry.phase == .held else { return events }
+        let pinch = indicatorPinch ?? IndicatorPinch(
+            agentID: carry.indicator, model: target.model, id: UUID(), start: target.entity.position(relativeTo: nil)
+        )
+        let hand = target.entity.convert(position: pinch.start + SIMD3(carry.moved[0], carry.moved[1], carry.moved[2]), from: nil)
+        let location = SIMD3(hand.x, -hand.y, hand.z) * IndicatorCarryMath.pointsPerMeter
+        let size = target.model.viewSize
+        let phase: IndicatorPinchEvent.Phase = switch carry.phase {
+        case .held where began: .began(location: location, flagSize: size)
         case .held: .changed(location: location, flagSize: size)
-        case .opened: .ended(location: location, flagSize: size)
+        case .opened: .ended(location: location)
         case .cancelled: .cancelled
         }
-        return (carry.indicator, event)
+        indicatorPinch = carry.phase == .held ? pinch : nil
+        events.append((pinch.agentID, pinch.model, IndicatorPinchEvent(id: pinch.id, phase: phase)))
+        return events
     }
 
     private func end() -> PinchEvent? {
