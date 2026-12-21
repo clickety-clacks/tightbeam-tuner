@@ -117,7 +117,7 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
 
         try showOnTheRight(Self.message)
         message.focus()
-        app.typeKey("v", modifierFlags: .command)
+        app.typeKey(XCUIKeyboardKey(rawValue: "v"), modifierFlags: .command)
         XCTAssertTrue(waitFor { (message.value as? String)?.contains("Tuner keyboard trace v1") == true })
         let pasted = try XCTUnwrap(message.value as? String)
         let traceStart = try XCTUnwrap(pasted.range(of: "Tuner keyboard trace v1")).lowerBound
