@@ -104,6 +104,41 @@ final class VisionPlanUsageTests: XCTestCase {
         XCTAssertNil(try left(Self.capacity(observedAt: Self.ago(0), subscription: "lapsed")))
     }
 
+    func testAntigravityQuotaGroupsApplyOnlyToTheirModelFamilies() throws {
+        let windows = """
+            [
+              {"model":"Gemini Models","usedPercent":12,"resetsAt":\(Self.later)},
+              {"model":"Gemini Models","usedPercent":20,"resetsAt":\(Self.ago(-300))},
+              {"model":"Claude and GPT models","usedPercent":85,"resetsAt":\(Self.later)},
+              {"model":"Claude and GPT models","usedPercent":40,"resetsAt":\(Self.ago(-300))},
+              {"model":"Gemini Pro","usedPercent":55},
+              {"model":null,"usedPercent":10}
+            ]
+            """
+        let json = """
+            {"accounts":{"accounts":[
+              {"id":"grouped","harness":"antigravity","host":"one","serving":true},
+              {"id":"other","harness":"codex","host":"one","serving":true}
+            ]},"capacity":{"results":[
+              {"accountId":"grouped","sample":{"observedAt":\(Self.ago(0)),"windows":\(windows)}},
+              {"accountId":"other","sample":{"observedAt":\(Self.ago(0)),"windows":\(windows)}}
+            ]}}
+            """
+        let usage = try PlanUsage(json: Data(json.utf8))
+        func left(_ model: String, harness: String = "antigravity") throws -> Double? {
+            let agent = try makeAgent(model, harness: harness, model: model)
+            return usage.remaining(for: agent).map { ($0 * 100).rounded() }
+        }
+        XCTAssertEqual(try left("gemini-flash"), 80)
+        XCTAssertEqual(try left("claude-sonnet"), 15)
+        XCTAssertEqual(try left("gpt-5"), 15)
+        XCTAssertEqual(try left("gemini-pro"), 45, "The more restrictive literal limit still counts")
+        XCTAssertEqual(try left("other-gemini-flash"), 90, "Only the account-wide limit applies")
+        XCTAssertEqual(try left("gemini-flash", harness: "codex"), 90)
+        XCTAssertEqual(try left("gpt-5", harness: "codex"), 90)
+        XCTAssertEqual(try left("gemini-pro", harness: "codex"), 45, "Non-Antigravity still uses literal labels")
+    }
+
     /// While every later read fails, the pie stays until its reading is 30 minutes old, and then the
     /// model changes, which is what redraws the window.
     func testReadingIsDroppedWhenItGetsTooOldWhileReadsFail() async throws {
