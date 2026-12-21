@@ -39,8 +39,11 @@ struct ImmersiveSpotlightHUD: View {
     @State private var isMenuShown = false
     @AppStorage(AgentBarIdleDelay.key) private var idleDelay = AgentBarIdleDelay.defaultValue
     @Namespace private var searchHover
+    @State private var searchHeading: SIMD3<Float>?
+    @State private var lastSearchEdit = ContinuousClock.now
     #if DEBUG
     @State private var searchHoverOverride: HoverEffectPhaseOverride?
+    @State private var testHead: SIMD3<Float>?
     #endif
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
@@ -173,6 +176,20 @@ struct ImmersiveSpotlightHUD: View {
         .task {
             model.startIfNeeded()
         }
+        .onChange(of: searchFocused) { _, focused in
+            searchHeading = focused ? headForward : nil
+        }
+        .onChange(of: query) {
+            lastSearchEdit = .now
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
+            if searchFocused, note.object is ComposerPasteInput.Input {
+                searchFocused = false
+            }
+        }
+        .task(id: canReleaseSearchFocus) {
+            if canReleaseSearchFocus { await releaseSearchFocusWhenAway() }
+        }
         .onChange(of: matches.map(\.id)) { old, new in
             announceMotion(from: old, to: new)
             onListReach(Self.listReach(lines: new.count))
@@ -304,6 +321,49 @@ struct ImmersiveSpotlightHUD: View {
         ] + model.playground.menuItems)
     }
 
+    private var canReleaseSearchFocus: Bool {
+        scenePhase == .active && searchFocused && query.isEmpty
+    }
+
+    private var headForward: SIMD3<Float>? {
+        #if DEBUG
+        if let testHead { return testHead == .zero ? nil : testHead }
+        #endif
+        guard trackingCoordinator.isHeadTracked else { return nil }
+        let back = trackingCoordinator.headTransform.columns.2
+        return -SIMD3(back.x, back.y, back.z)
+    }
+
+    private func releaseSearchFocusWhenAway() async {
+        // The HUD follows the head, so compare with the heading when search took focus.
+        // This is a head-direction approximation for cleanup. The system handles visual hover.
+        let lookBackThreshold = cos(Float.pi / 9)
+        var awaySince: ContinuousClock.Instant?
+        while !Task.isCancelled && canReleaseSearchFocus {
+            if let forward = headForward {
+                if searchHeading == nil { searchHeading = forward }
+                if let searchHeading, simd_dot(searchHeading, forward) < lookBackThreshold {
+                    let now = ContinuousClock.now
+                    let start = max(awaySince ?? now, lastSearchEdit)
+                    awaySince = start
+                    if now - start >= .seconds(12) {
+                        searchFocused = false
+                        return
+                    }
+                } else {
+                    awaySince = nil
+                }
+            } else {
+                awaySince = nil
+            }
+            do {
+                try await Task.sleep(for: .milliseconds(200))
+            } catch {
+                return
+            }
+        }
+    }
+
     private var searchField: some View {
         #if DEBUG
         let phase = searchHoverOverride
@@ -313,7 +373,7 @@ struct ImmersiveSpotlightHUD: View {
         let hover = AgentBarHover(
             group: phase == nil ? HoverEffectGroup(searchHover) : nil,
             phase: phase,
-            keepExpanded: !matches.isEmpty,
+            keepExpanded: searchFocused || !query.isEmpty || !matches.isEmpty,
             delay: idleDelay
         )
         return HStack(spacing: Self.spacing) {
@@ -335,14 +395,13 @@ struct ImmersiveSpotlightHUD: View {
             .pressedInUITests(as: "Submit HUD query", submitQuery)
 
             if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
+                Button(action: clearSearch) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: Self.iconSize))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
+                .pressedInUITests(as: "Clear search", clearSearch)
             }
         }
         .padding(.horizontal, Self.horizontalPadding)
@@ -357,10 +416,17 @@ struct ImmersiveSpotlightHUD: View {
         #if DEBUG
         .pressedInUITests(as: "Show agent bar hover") { searchHoverOverride = .active }
         .pressedInUITests(as: "End agent bar hover") { searchHoverOverride = .inactive }
+        .pressedInUITests(as: "Head toward agent bar") { testHead = SIMD3(0, 0, -1) }
+        .pressedInUITests(as: "Head away from agent bar") { testHead = SIMD3(1, 0, 0) }
+        .pressedInUITests(as: "Head tracking unavailable for agent bar") { testHead = .zero }
         .pressedInUITests(as: "Pulse agent bar hover") {
             searchHoverOverride = .activeTemporarily(trigger: UUID())
         }
         #endif
+    }
+
+    private func clearSearch() {
+        query = ""
     }
 
     /// Only the native destination accepts a drop. Starting or ending a drag in the

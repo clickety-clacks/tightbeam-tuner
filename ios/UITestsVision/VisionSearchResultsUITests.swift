@@ -75,7 +75,7 @@ final class VisionAgentBarIdleUITests: ImmersiveControlsTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         let controls = controls
-        server = try await PageServer.start(pages: [:], routes: [
+        server = try await PageServer.start(pages: ["/chat": UITestChat.page], routes: [
             "/controls": { PageServer.Response(body: controls.answer($0.query["state"] ?? "")) },
         ])
         app = XCUIApplication()
@@ -88,41 +88,100 @@ final class VisionAgentBarIdleUITests: ImmersiveControlsTestCase {
         server?.stop()
     }
 
-    func testQuerySurvivesCollapseAndResultsKeepBarExpanded() throws {
+    func testVisualHoverFocusAndQuerySurviveTheMorph() throws {
+        try enterImmersive()
+        try press("End agent bar hover")
+        pause(3.5)
+        shot("circle")
+        try press("Show agent bar hover")
+        XCTAssertNil(controls.report?.keyboard, "Visual hover must leave keyboard focus alone")
+        shot("expanded")
+        try press("Pulse agent bar hover")
+        shot("during-idle-delay", for: 1)
+        pause(3)
+        shot("after-idle-delay")
+
+        try press("Show agent bar hover")
+        try press("Head toward agent bar")
+        try typeIn(search, "")
+        try press("End agent bar hover")
+        pause(3.5)
+        XCTAssertEqual(controls.report?.keyboard, search)
+        shot("focused-without-hover")
+        typeFirst("q", "The agent bar") { controls.report?.fields[search] == "q" }
+        type("uartz")
+        wait("the unmatched query") { $0.fields[search] == "quartz" }
+
+        try press("Head away from agent bar")
+        pause(13)
+        XCTAssertEqual(controls.report?.keyboard, search, "A nonempty query must keep its focus")
+        try typeIn("Message", "")
+        wait("the composer to own focus without clearing the query") {
+            $0.keyboard == "Message" && $0.fields[search] == "quartz"
+        }
+        shot("query-with-composer-focus")
+        try typeIn(search, ".com")
+        wait("the address result") { $0.fields[search] == "quartz.com" }
+        try typeIn("Message", "")
+        shot("results")
+        XCTAssertEqual(controls.report?.fields[search], "quartz.com")
+        XCTAssertEqual(controls.report?.keyboard, "Message")
+
+        try typeIn(search, "")
+        try press("Clear search")
+        wait("the empty focused search") { $0.keyboard == search && $0.fields[search] == "" }
+        try typeIn("Message", "")
+        pause(3.5)
+        XCTAssertEqual(controls.report?.keyboard, "Message", "The search must leave the composer's keyboard alone")
+        shot("circle-with-composer-focus")
+        try press("Show agent bar hover")
+        XCTAssertEqual(controls.report?.keyboard, "Message", "Visual expansion cannot take the keyboard")
+        XCTAssertEqual(controls.report?.fields[search], "")
+    }
+
+    func testEmptySearchFocusExpiresOnlyAfterContinuousLookAway() throws {
+        try enterImmersive()
+        try press("Show agent bar hover")
+        try press("Head toward agent bar")
+        try typeIn(search, "")
+        try press("End agent bar hover")
+
+        try press("Head away from agent bar")
+        pause(8)
+        try press("Head toward agent bar")
+        pause(1)
+        try press("Head away from agent bar")
+        pause(6)
+        XCTAssertEqual(controls.report?.keyboard, search, "Looking back resets the away interval")
+
+        typeFirst("q", "The agent bar while looking away") { controls.report?.fields[search] == "q" }
+        try press("Clear search")
+        wait("the search to become empty") { $0.fields[search] == "" }
+        pause(7)
+        XCTAssertEqual(controls.report?.keyboard, search, "Typing and clearing restarts the away interval")
+
+        try press("Head tracking unavailable for agent bar")
+        pause(13)
+        XCTAssertEqual(controls.report?.keyboard, search, "Unavailable tracking cannot release focus")
+        let start = Date()
+        try press("Head away from agent bar")
+        wait("the empty search to release its own focus", timeout: 16) { $0.keyboard == nil }
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 11.5)
+        XCTAssertEqual(controls.report?.fields[search], "")
+    }
+
+    private func enterImmersive() throws {
+        app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 30))
         immersive.tap()
         XCTAssertTrue(immersive.waitForNonExistence(timeout: 20))
+    }
 
-        try press("Show agent bar hover")
-        XCTAssertNil(controls.report?.keyboard, "Visual hover must leave keyboard focus alone")
-        try typeIn(search, "")
-        typeFirst("q", "The agent bar") { controls.report?.fields[search] == "q" }
-        // This query has no matches. Appending .com adds an address result.
-        type("uartz")
-        wait("the unmatched query") { $0.fields[search] == "quartz" }
-
-        shot("expanded")
-        try press("End agent bar hover")
-        wait("the query while idle") { $0.fields[search] == "quartz" }
-        shot("circle")
-        // A temporary active phase returns to normal hover handling when its animation completes.
-        try press("Pulse agent bar hover")
-        shot("during-idle-delay", for: 1)
-        RunLoop.current.run(until: Date().addingTimeInterval(3))
-        shot("after-idle-delay")
-        XCTAssertEqual(controls.report?.fields[search], "quartz")
-
-        try press("Show agent bar hover")
-        shot("expanded-again")
-        XCTAssertEqual(controls.report?.fields[search], "quartz")
-        type(".com")
-        wait("the matched query") { $0.fields[search] == "quartz.com" }
-        try press("End agent bar hover")
-        RunLoop.current.run(until: Date().addingTimeInterval(3.5))
-        shot("results")
-        XCTAssertEqual(controls.report?.fields[search], "quartz.com")
+    private func pause(_ duration: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(duration))
     }
 
     func testIdleDelayIsExposedInFollowingSettings() {
