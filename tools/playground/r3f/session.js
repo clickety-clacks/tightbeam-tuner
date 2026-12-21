@@ -4,6 +4,35 @@ import { load } from './runtime.jsx'
 const marker = object => object.userData.tuner
 const matrixPosition = object => new THREE.Vector3().setFromMatrixPosition(object.matrix)
 
+function triangleMesh(geometry) {
+  function vectors(attribute, name) {
+    if (!attribute || attribute.itemSize !== 3) {
+      throw new Error(`BufferGeometry needs three components per ${name}`)
+    }
+    return Array.from({ length: attribute.count }, (_, i) => {
+      const vector = [attribute.getX(i), attribute.getY(i), attribute.getZ(i)]
+      if (!vector.every(Number.isFinite)) throw new Error(`BufferGeometry has a nonfinite ${name}`)
+      return vector
+    })
+  }
+
+  const positions = vectors(geometry.getAttribute('position'), 'position')
+  const normal = geometry.getAttribute('normal')
+  const normals = normal ? vectors(normal, 'normal') : undefined
+  if (normals && normals.length !== positions.length) {
+    throw new Error('BufferGeometry needs one normal per position')
+  }
+  const index = geometry.getIndex()
+  if (index && index.itemSize !== 1) throw new Error('BufferGeometry needs one value per index')
+  const indices = index ? Array.from(index.array) : undefined
+  const count = indices?.length ?? positions.length
+  if (count < 3 || count % 3 !== 0) throw new Error('BufferGeometry needs complete triangles')
+  if (indices?.some(i => !Number.isInteger(i) || i < 0 || i >= positions.length)) {
+    throw new Error('BufferGeometry has an index outside its positions')
+  }
+  return { positions, normals, indices }
+}
+
 export async function openScene(source, moves, honorReset = false) {
   const runtime = await load(source)
   const { scene, flush } = runtime
@@ -107,23 +136,26 @@ export async function openScene(source, moves, honorReset = false) {
         if (object.isMesh) {
           const geometry = object.geometry
           const material = object.material
-          if (!['SphereGeometry', 'CircleGeometry', 'PlaneGeometry'].includes(geometry.type)) {
-            throw new Error(`${geometry.type} is not available`)
-          }
-          const parameters = geometry.parameters
-          if (geometry.type === 'CircleGeometry' && parameters.thetaLength < 2 * Math.PI) {
-            throw new Error('Partial CircleGeometry is not available')
-          }
-          if (geometry.type === 'SphereGeometry' &&
-              (parameters.phiLength < 2 * Math.PI || parameters.thetaStart !== 0 || parameters.thetaLength < Math.PI)) {
-            throw new Error('Partial SphereGeometry is not available')
-          }
           if (!material.color || material.map || material.alphaMap) {
             throw new Error(`${material.type} with this material configuration is not available`)
           }
-          part = { kind: geometry.type, radius: geometry.parameters.radius,
-            width: geometry.parameters.width, height: geometry.parameters.height,
-            opacity: material.opacity, color: material.color }
+          const parameters = geometry.parameters
+          if (['SphereGeometry', 'CircleGeometry', 'PlaneGeometry'].includes(geometry.type)) {
+            if (geometry.type === 'CircleGeometry' && parameters.thetaLength < 2 * Math.PI) {
+              throw new Error('Partial CircleGeometry is not available')
+            }
+            if (geometry.type === 'SphereGeometry' &&
+                (parameters.phiLength < 2 * Math.PI || parameters.thetaStart !== 0 || parameters.thetaLength < Math.PI)) {
+              throw new Error('Partial SphereGeometry is not available')
+            }
+            part = { kind: geometry.type, radius: parameters.radius, width: parameters.width, height: parameters.height }
+          } else if (geometry.isBufferGeometry) {
+            part = { kind: 'BufferGeometry', triangles: triangleMesh(geometry) }
+          } else {
+            throw new Error(`${geometry.type} is not available`)
+          }
+          part.opacity = material.opacity
+          part.color = material.color
         } else if (!object.isScene && !object.isGroup && !object.isLight && object.type !== 'Object3D') {
           throw new Error(`${object.type} is not available`)
         }

@@ -6,6 +6,11 @@ import simd
 /// Applies one complete script frame in a single main-actor turn.
 @MainActor
 final class SceneDrawing {
+    struct Frame {
+        let script: SceneScript.Frame
+        let meshes: [String: MeshResource]
+    }
+
     private struct Drawing {
         var part: SceneScript.Part
         let entity: Entity
@@ -16,7 +21,8 @@ final class SceneDrawing {
     private var drawings: [String: Drawing] = [:]
     private(set) var handles: [String: Entity] = [:]
 
-    func apply(_ frame: SceneScript.Frame, grab: @escaping (String, RoomGrab.Phase) -> Void) {
+    func apply(_ prepared: Frame, grab: @escaping (String, RoomGrab.Phase) -> Void) {
+        let frame = prepared.script
         let ids = Set(frame.parts.map(\.id))
         for id in drawings.keys where !ids.contains(id) {
             drawings.removeValue(forKey: id)?.entity.removeFromParent()
@@ -45,10 +51,10 @@ final class SceneDrawing {
                 label = nil
                 if let existing, existing.part.kind == part.kind {
                     entity = existing.entity
-                    update(entity, from: existing.part, to: part)
+                    update(entity, from: existing.part, to: part, mesh: prepared.meshes[part.id])
                 } else {
                     existing?.entity.removeFromParent()
-                    entity = make(part)
+                    entity = make(part, mesh: prepared.meshes[part.id])
                 }
             }
             let matrix = Self.matrix(part.matrix)
@@ -80,6 +86,12 @@ final class SceneDrawing {
             let parts = frame.parts.filter { $0.handle == name }
             let shapes = parts.flatMap { part -> [ShapeResource] in
                 let pose = Self.matrix(part.matrix)
+                if let mesh = prepared.meshes[part.id] {
+                    let bounds = mesh.bounds.transformed(by: pose)
+                    let minimum = SIMD3<Float>(repeating: 2 * RoomGrab.smallestReach)
+                    return [.generateBox(size: simd_max(bounds.extents, minimum))
+                        .offsetBy(translation: bounds.center - handle.position)]
+                }
                 if let radius = part.radius {
                     let size = radius * max(
                         simd_length(pose.columns.0.xyz),
@@ -122,14 +134,62 @@ final class SceneDrawing {
         }
     }
 
-    func validate(_ frame: SceneScript.Frame) -> Result<SceneScript.Frame, SceneScript.Failure> {
+    func validate(_ frame: SceneScript.Frame) -> Result<Frame, SceneScript.Failure> {
+        var meshes: [String: MeshResource] = [:]
         for part in frame.parts {
             if let name = part.icon, UIImage(systemName: name) == nil {
                 return .failure(.init(message: "SF Symbols has no icon named '\(name)'"))
             }
+            guard let triangles = part.triangles else { continue }
+            if let drawn = drawings[part.id], drawn.part.triangles == triangles,
+               let mesh = (drawn.entity as? ModelEntity)?.model?.mesh {
+                meshes[part.id] = mesh
+                continue
+            }
+            do {
+                meshes[part.id] = try makeTriangleMesh(triangles)
+            } catch {
+                return .failure(.init(message: "Could not draw BufferGeometry: \(error.localizedDescription)"))
+            }
         }
-        return .success(frame)
+        return .success(Frame(script: frame, meshes: meshes))
     }
+
+    private func makeTriangleMesh(_ triangles: SceneScript.Triangles) throws -> MeshResource {
+        var descriptor = MeshDescriptor(name: "Scene triangles")
+        descriptor.positions = MeshBuffers.Positions(triangles.positions.map(Self.point))
+        if let normals = triangles.normals {
+            descriptor.normals = MeshBuffers.Normals(normals.map(Self.point))
+        }
+        descriptor.primitives = .triangles(triangles.indices ?? triangles.positions.indices.map(UInt32.init))
+        return try .generate(from: [descriptor])
+    }
+
+    #if DEBUG
+    struct TriangleReport: Encodable {
+        let resource: String
+        let position: [Float]
+        let vertices: [[Float]]
+        let normals: [[Float]]?
+        let indices: [UInt32]?
+    }
+
+    var uiTestTriangles: [TriangleReport] {
+        drawings.values.compactMap { drawing in
+            guard drawing.part.triangles != nil,
+                  let mesh = (drawing.entity as? ModelEntity)?.model?.mesh,
+                  let part = mesh.contents.models.first?.parts.first else { return nil }
+            func vector(_ v: SIMD3<Float>) -> [Float] { [v.x, v.y, v.z] }
+            return TriangleReport(
+                resource: String(describing: ObjectIdentifier(mesh)),
+                position: vector(drawing.entity.position(relativeTo: root)),
+                vertices: part.positions.map(vector),
+                normals: part.normals?.map(vector),
+                indices: part.triangleIndices.map { Array($0) }
+            )
+        }
+    }
+    #endif
 
     private func sameLabel(_ a: SceneScript.Part, _ b: SceneScript.Part) -> Bool {
         a.kind == b.kind && a.color == b.color && a.opacity == b.opacity && a.size == b.size &&
@@ -142,7 +202,7 @@ final class SceneDrawing {
         for handle in handles.values { RoomGrab.shared.letGo(handle) }
     }
 
-    private func make(_ part: SceneScript.Part) -> Entity {
+    private func make(_ part: SceneScript.Part, mesh native: MeshResource?) -> Entity {
         switch part.kind {
         case "billboard":
             let entity = Entity()
@@ -151,17 +211,19 @@ final class SceneDrawing {
         case "line":
             return LineEntity(curve: curve(part), style: style(part))
         default:
-            return ModelEntity(mesh: mesh(part), materials: [material(part)])
+            return ModelEntity(mesh: native ?? mesh(part), materials: [material(part)])
         }
     }
 
-    private func update(_ entity: Entity, from old: SceneScript.Part, to part: SceneScript.Part) {
+    private func update(_ entity: Entity, from old: SceneScript.Part, to part: SceneScript.Part, mesh native: MeshResource?) {
         if let line = entity as? LineEntity {
             if old.points != part.points { line.curve = curve(part) }
             if old.color != part.color || old.width != part.width || old.opacity != part.opacity
                 || old.worldUnits != part.worldUnits || old.softness != part.softness || old.glow != part.glow { line.style = style(part) }
         } else if let model = entity as? ModelEntity {
-            if old.radius != part.radius || old.width != part.width || old.height != part.height { model.model?.mesh = mesh(part) }
+            if old.triangles != part.triangles || old.radius != part.radius || old.width != part.width || old.height != part.height {
+                model.model?.mesh = native ?? mesh(part)
+            }
             if old.color != part.color || old.opacity != part.opacity { model.model?.materials = [material(part)] }
         }
     }

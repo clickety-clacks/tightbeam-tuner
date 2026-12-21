@@ -54,6 +54,33 @@ Give each `DragControls` a unique name and keep that name when you edit the file
 
 Tuner checks a visible scene's file about once a second. It runs each edited version separately and replays the person's moves in their original order. A new version appears when it is ready and the person's hands are free. A broken edit leaves the last working scene in place. Export `const reset = true` to start fresh when the file changes. Removing a scene also removes its saved moves.
 
+## Static triangle meshes
+
+Pass a Three.js `BufferGeometry` to `<mesh geometry={geometry}>`. Supply an XYZ `position` attribute and optional XYZ `normal` attribute with one normal per vertex. Use `setIndex` for shared vertices or supply three consecutive positions per triangle. Tuner draws all triangles in the buffers using the mesh's existing color and opacity material. Positions use local meters and follow the mesh's position, rotation and scale. Animate those transforms or the material and keep the geometry static.
+
+This shallow curved strip uses four triangles with shared vertices and authored normals.
+
+```jsx
+import { BufferGeometry, Float32BufferAttribute } from 'three'
+
+const strip = new BufferGeometry()
+strip.setAttribute('position', new Float32BufferAttribute([
+  -0.1, -0.08, 0,   0, -0.08, 0.05,   0.1, -0.08, 0,
+  -0.1,  0.08, 0,   0,  0.08, 0.05,   0.1,  0.08, 0,
+], 3))
+strip.setIndex([0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+strip.setAttribute('normal', new Float32BufferAttribute([
+  -0.6, 0, 0.8,   0, 0, 1,   0.6, 0, 0.8,
+  -0.6, 0, 0.8,   0, 0, 1,   0.6, 0, 0.8,
+], 3))
+
+export default function Scene() {
+  return <mesh geometry={strip} rotation={[0, 0.35, 0]}>
+    <meshBasicMaterial color="cyan" />
+  </mesh>
+}
+```
+
 ## Labels and animation
 
 Import these helpers from `@react-three/drei`:

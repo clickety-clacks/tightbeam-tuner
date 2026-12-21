@@ -30,7 +30,7 @@ final class PlaygroundScene {
     @ObservationIgnored private var script: SceneScript?
     @ObservationIgnored private var candidate: SceneScript?
     @ObservationIgnored private var restoring: SceneScript?
-    @ObservationIgnored private var ready: (script: SceneScript, frame: SceneScript.Frame, base: [SceneScript.Move], text: String, preserveError: Bool)?
+    @ObservationIgnored private var ready: (script: SceneScript, frame: SceneDrawing.Frame, base: [SceneScript.Move], text: String, preserveError: Bool)?
     private struct Hold {
         let id: UUID
         let start: SIMD3<Float>
@@ -259,6 +259,7 @@ final class PlaygroundScene {
 
     #if DEBUG
     var uiTestScale: SIMD3<Float> { drawing.root.scale }
+    var uiTestTriangles: [SceneDrawing.TriangleReport] { drawing.uiTestTriangles }
     #endif
 
     func step(head: simd_float4x4) {
@@ -318,7 +319,7 @@ final class PlaygroundScene {
     private func swapWhenIdle() {
         guard holds.isEmpty, waiting.isEmpty, !running, let ready else { return }
         self.ready = nil
-        if ready.frame.resetsMoves {
+        if ready.frame.script.resetsMoves {
             record.moves = []
             install(ready.script, frame: ready.frame, text: ready.text)
             if !ready.preserveError { setError(nil) }
@@ -352,7 +353,7 @@ final class PlaygroundScene {
         }
     }
 
-    private func install(_ next: SceneScript, frame: SceneScript.Frame, text: String) {
+    private func install(_ next: SceneScript, frame: SceneDrawing.Frame, text: String) {
         script = next
         candidate = nil
         restoring = nil
@@ -362,9 +363,9 @@ final class PlaygroundScene {
         onChange()
     }
 
-    private func apply(_ frame: SceneScript.Frame) {
-        usesFrames = frame.hasFrames
-        record.positions = frame.positions.compactMapValues { values in
+    private func apply(_ frame: SceneDrawing.Frame) {
+        usesFrames = frame.script.hasFrames
+        record.positions = frame.script.positions.compactMapValues { values in
             guard values.count == 3 else { return nil }
             return SIMD3(values[0], values[1], values[2])
         }

@@ -130,3 +130,44 @@ try {
   await worker.terminate()
 }
 console.log('Playground engine trial passed')
+
+const strip = `
+  import { BufferAttribute, BufferGeometry } from 'three'
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array([
+    -0.125, -0.125, 0, 0, -0.125, 0.0625, 0.125, -0.125, 0,
+    -0.125,  0.125, 0, 0,  0.125, 0.0625, 0.125,  0.125, 0,
+  ]), 3))
+  geometry.setAttribute('normal', new BufferAttribute(new Float32Array([
+    -0.6, 0, 0.8, 0, 0, 1, 0.6, 0, 0.8,
+    -0.6, 0, 0.8, 0, 0, 1, 0.6, 0, 0.8,
+  ]), 3))
+  geometry.setIndex([0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+  export default function Scene() {
+    return <group position={[1, 2, 3]}>
+      <mesh geometry={geometry} position={[0.25, 0, 0]}><meshBasicMaterial color="cyan" /></mesh>
+      <mesh><sphereGeometry args={[0.125]} /><meshBasicMaterial /></mesh>
+    </group>
+  }`
+const stripFrame = frame(await load(strip))
+const [mesh, primitive] = stripFrame.parts
+assert.equal(mesh.kind, 'BufferGeometry')
+assert.deepEqual(mesh.triangles.positions, [
+  [-0.125, -0.125, 0], [0, -0.125, 0.0625], [0.125, -0.125, 0],
+  [-0.125, 0.125, 0], [0, 0.125, 0.0625], [0.125, 0.125, 0],
+])
+assert.deepEqual(mesh.triangles.indices, [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+assert.deepEqual(mesh.triangles.normals, [
+  [-0.6, 0, 0.8], [0, 0, 1], [0.6, 0, 0.8],
+  [-0.6, 0, 0.8], [0, 0, 1], [0.6, 0, 0.8],
+].map(vector => vector.map(Math.fround)))
+assert.deepEqual(mesh.matrix.slice(12, 15), [1.25, 2, 3])
+assert.equal(primitive.kind, 'SphereGeometry')
+assert.equal(primitive.triangles, undefined)
+const plain = strip.replace(/  geometry.setAttribute\('normal'[\s\S]*?\n  export default/, '\n  export default')
+assert.deepEqual(frame(await load(plain)).parts[0].triangles, { positions: mesh.triangles.positions })
+await assert.rejects(() => load(strip.replace('0, 1, 3,', '0, 1, 99,')), /index outside its positions/)
+await assert.rejects(() => load(strip.replace('2, 5, 4]', '2, 5]')), /complete triangles/)
+await assert.rejects(() => load(strip.replace("geometry.setIndex", "geometry.getAttribute('normal').count = 4; geometry.setIndex")),
+  /one normal per position/)
+console.log('Static BufferGeometry trial passed')
