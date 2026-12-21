@@ -74,9 +74,10 @@ struct ImmersiveSpotlightHUD: View {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The page to open when the field holds a web address rather than an agent search.
+    /// The web or native address to open instead of searching for an agent.
     private var queryURL: URL? {
-        BrowserAddress.url(from: query)
+        if let url = URL(string: trimmedQuery), TunerLink.isNative(url) { return url }
+        return BrowserAddress.url(from: query)
     }
 
     private var rows: [Agent] {
@@ -187,8 +188,10 @@ struct ImmersiveSpotlightHUD: View {
     private func matchRow(_ match: Match) -> some View {
         switch match {
         case .address(let url):
-            ImmersiveWebRow(title: "Open in Browser", url: url) { openAddress(url) }
+            let title = TunerLink.isNative(url) ? "Open in Tuner" : "Open in Browser"
+            ImmersiveWebRow(title: title, url: url) { openAddress(url) }
                 .accessibilityIdentifier("OpenAddress")
+                .pressedInUITests(as: title) { openAddress(url) }
         case .page(let entry):
             ImmersiveWebRow(title: entry.title ?? entry.url.host() ?? entry.url.absoluteString, url: entry.url) {
                 openAddress(entry.url)
@@ -311,7 +314,11 @@ struct ImmersiveSpotlightHUD: View {
 
     private func openAddress(_ url: URL) {
         query = ""
-        model.openBrowser(url)
+        if TunerLink.isNative(url) {
+            model.openNativeURL(url)
+        } else {
+            model.openBrowser(url)
+        }
     }
 
     private var rotateButtons: some View {

@@ -1,5 +1,18 @@
 import Foundation
 
+enum TunerLink {
+    static func isNative(_ url: URL) -> Bool { url.scheme?.lowercased() == "tuner" }
+
+    static func agentSession(in url: URL) -> String? {
+        guard isNative(url), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.host?.lowercased() == "agent", parts.path == "/open" else { return nil }
+        // URLComponents decodes query items once, including any escaped percent signs in the key.
+        let sessions = parts.queryItems?.filter { $0.name == "session" } ?? []
+        guard sessions.count == 1, let key = sessions.first?.value, !key.isEmpty else { return nil }
+        return key
+    }
+}
+
 /// Where Tuner is connected. Earlier builds also saved how to reach the agent list over SSH; what
 /// they saved still loads, without it.
 struct Connection: Codable, Equatable, Sendable {
@@ -71,6 +84,7 @@ final class TunerStore {
     var connection: Connection
     var agents: [Agent] = []
     var selectedID: String?
+    var pendingAgentLink: String?
     var recentIDs: [String]
     var error: String?
     var isLoading = false
@@ -107,6 +121,16 @@ final class TunerStore {
     }
 
     var selectedAgent: Agent? { agents.first { $0.id == selectedID } }
+    var linkedAgent: Agent? {
+        guard let pendingAgentLink else { return nil }
+        return agents.first { $0.id.utf8.elementsEqual(pendingAgentLink.utf8) }
+    }
+
+    func takeLinkedAgent() -> Agent? {
+        guard let agent = linkedAgent else { return nil }
+        pendingAgentLink = nil
+        return agent
+    }
     /// Recent agents that are still active, newest first.
     var recentAgents: [Agent] {
         recentIDs.compactMap { id in agents.first { $0.id == id } }

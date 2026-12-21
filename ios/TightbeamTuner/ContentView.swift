@@ -189,7 +189,17 @@ struct ContentView: View {
         .sheet(isPresented: Binding(get: { !whatsNew.isEmpty }, set: { if !$0 { whatsNew = [] } })) {
             WhatsNewView(notes: whatsNew)
         }
-        .onOpenURL(perform: receiveSharedFile)
+        .onOpenURL { url in
+            if TunerLink.isNative(url) {
+                if let key = TunerLink.agentSession(in: url) {
+                    store.pendingAgentLink = key
+                    openLinkedAgentIfReady()
+                }
+            } else {
+                receiveSharedFile(url)
+            }
+        }
+        .onChange(of: store.linkedAgent?.id, initial: true) { openLinkedAgentIfReady() }
         // A cold launch from a share can arrive before the agent list has loaded the open chat.
         .onChange(of: store.selectedAgent?.id) { stageSharedFiles() }
         // Opening a chat in compact width, including the one already selected.
@@ -285,6 +295,10 @@ struct ContentView: View {
             // Side by side again in landscape: bring the list back if it was closed in portrait.
             if scenePhase == .active && wouldShowSidebar { columnVisibility = .automatic }
         }
+    }
+
+    private func openLinkedAgentIfReady() {
+        if let agent = store.takeLinkedAgent() { openRepliedAgent(agent.id) }
     }
 }
 
