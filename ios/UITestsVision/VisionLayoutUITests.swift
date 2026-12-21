@@ -48,6 +48,7 @@ final class VisionLayoutUITests: XCTestCase {
             /// Each indicator in sight: its center, where its point grows from, the point's tip, and the
             /// lower left and upper right corners of its body, followed by its layout angles in degrees.
             var indicators: [String: [Double]]
+            var indicatorOpacity: [String: Double]
         }
 
         private let lock = NSLock()
@@ -64,7 +65,8 @@ final class VisionLayoutUITests: XCTestCase {
             lock.withLock {
                 places.append(Place(
                     windows: windows, drawn: drawn, scales: (read("scales") ?? [:]).compactMapValues(\.first), eye: eye, rows: rows, isMoving: query["moving"] == "true", time: time, level: level,
-                    bar: read("bar")?["bar"] ?? [], indicators: read("indicators") ?? [:]
+                    bar: read("bar")?["bar"] ?? [], indicators: read("indicators") ?? [:],
+                    indicatorOpacity: (read("indicatorOpacity") ?? [:]).compactMapValues(\.first)
                 ))
                 places.sort { $0.time < $1.time }
             }
@@ -90,6 +92,7 @@ final class VisionLayoutUITests: XCTestCase {
             var fists: Fists?
             var tap: String?
             var safeArea: [Double]?
+            var indicatorAppearance: [Double]?
         }
 
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
@@ -116,6 +119,9 @@ final class VisionLayoutUITests: XCTestCase {
         func tap(_ window: String) { lock.withLock { step = Step(number: step.number + 1, tap: window) } }
         /// Sets how far out the indicators stand, as Settings does: top, bottom and sides in degrees.
         func setSafeArea(_ angles: [Double]) { lock.withLock { step = Step(number: step.number + 1, safeArea: angles) } }
+        func setIndicatorAppearance(horizontal: Double, vertical: Double) {
+            lock.withLock { step = Step(number: step.number + 1, indicatorAppearance: [horizontal, vertical]) }
+        }
         var isPressed: Bool { lock.withLock { report.map { $0.done == step.number && $0.found } ?? false } }
 
         func answer(_ state: String) -> String {
@@ -668,6 +674,58 @@ final class VisionLayoutUITests: XCTestCase {
         // Gathered, each still points at its window from where it stands round the fist.
         launchTileRow(chats: Self.allRound.chats, pages: Self.allRound.pages, around: eye, environment: ["TUNER_UITEST_FORCE_GATHER": "1"])
         try checkIndicators("gathered", count: 9, areInPlace: false)
+    }
+
+    func testIndicatorAppearanceThresholdsChangeLiveWithoutMovingTheSafeArea() throws {
+        launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0])
+        XCTAssertTrue(waitFor(timeout: 30) { self.places.resting != nil })
+        let eye = try XCTUnwrap(places.resting).eye
+        launchTileRow(
+            chats: [Left(azimuth: 42, elevation: 0, distance: 1.55)],
+            pages: [Left(azimuth: 0, elevation: 27, distance: 1.55)],
+            around: eye, every: 0.1
+        )
+        XCTAssertTrue(waitFor(timeout: 30) { self.places.resting?.windows.count == 2 })
+        let original = try XCTUnwrap(places.resting)
+        let chat = "s_uitest"
+        let page = try XCTUnwrap(original.windows.keys.first { $0 != chat })
+        XCTAssertTrue(original.indicatorOpacity.isEmpty, "Both windows are below the default thresholds")
+
+        func opacity(
+            at horizontal: Double, _ vertical: Double, chat chatRange: ClosedRange<Double>, page pageRange: ClosedRange<Double>
+        ) throws -> Places.Place {
+            buttons.setIndicatorAppearance(horizontal: horizontal, vertical: vertical)
+            XCTAssertTrue(waitFor(timeout: 8) { self.buttons.isPressed })
+            XCTAssertTrue(waitFor(timeout: 8) {
+                let frames = self.places.all.suffix(3)
+                guard frames.count == 3 else { return false }
+                func settled(_ key: String, in range: ClosedRange<Double>) -> Bool {
+                    let opacity = frames.map { $0.indicatorOpacity[key] ?? 0 }
+                    return opacity.allSatisfy { range.contains($0) } && opacity.max()! - opacity.min()! < 0.02
+                }
+                return settled(chat, in: chatRange) && settled(page, in: pageRange)
+            }, "At \(horizontal)°, \(vertical)°: \(places.all.last?.indicatorOpacity ?? [:])")
+            let last = try XCTUnwrap(places.all.last)
+            XCTAssertEqual(last.windows, original.windows)
+            return last
+        }
+
+        _ = try opacity(at: 38, 30, chat: 0.08...0.85, page: 0...0.01)
+        let chatShown = try opacity(at: 25, 30, chat: 0.99...1, page: 0...0.01)
+        _ = try opacity(at: 25, 23, chat: 0.99...1, page: 0.08...0.9)
+        let both = try opacity(at: 25, 14, chat: 0.99...1, page: 0.99...1)
+        let pageShown = try opacity(at: 55, 14, chat: 0...0.01, page: 0.99...1)
+        _ = try opacity(at: 55, 40, chat: 0...0.01, page: 0...0.01)
+
+        // The two indicators reach their same safe-area locations when the other threshold changes.
+        for (key, first, next) in [(chat, chatShown, both), (page, both, pageShown)] {
+            let angles = try XCTUnwrap(first.indicators[key]).suffix(2)
+            let laterAngles = try XCTUnwrap(next.indicators[key]).suffix(2)
+            for (was, now) in zip(angles, laterAngles) { XCTAssertEqual(was, now, accuracy: 0.2) }
+        }
+
+        // Restore preferences for the other layout fixtures in this simulator.
+        _ = try opacity(at: 45, 30, chat: 0...0.01, page: 0...0.01)
     }
 
     /// With nine windows out of view and the safe area set to its default, smallest, largest and

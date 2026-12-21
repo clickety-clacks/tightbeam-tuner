@@ -37,6 +37,8 @@ final class UITestControls {
         var drag: Drag?
         /// The safe area in degrees: top, bottom, and sides. Empty for one never set.
         var safeArea: [Double]?
+        /// Appearance thresholds in degrees: horizontal and vertical.
+        var indicatorAppearance: [Double]?
         var resize: Resize?
     }
 
@@ -165,6 +167,12 @@ final class UITestControls {
             if let angles = step.safeArea {
                 for (index, edge) in ViewSafeArea.Edge.allCases.enumerated() {
                     UserDefaults.standard.set(angles.isEmpty ? nil : angles[index], forKey: edge.defaultsKey)
+                }
+                report.found = true
+            }
+            if let angles = step.indicatorAppearance {
+                for (axis, angle) in zip(IndicatorAppearanceAxis.allCases, angles) {
+                    UserDefaults.standard.set(angle, forKey: axis.defaultsKey)
                 }
                 report.found = true
             }

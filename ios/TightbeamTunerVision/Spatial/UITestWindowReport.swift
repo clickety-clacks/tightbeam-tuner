@@ -70,6 +70,7 @@ struct UITestWindowReport {
             "drawn": report { turntable.worldPosition(for: turntable.drawnWindow($0)) },
             "scales": Dictionary(uniqueKeysWithValues: turntable.windows.map { ($0.agentID, [Double(turntable.drawnScale($0.agentID))]) }),
             "indicators": indicatorPlaces,
+            "indicatorOpacity": turntable.indicators.items.mapValues { [Double($0.opacity)] },
             "bar": ["bar": [Double(field.x), Double(field.y), Double(field.z)]],
             "eye": ["eye": [Double(eye.x), Double(eye.y), Double(eye.z), Double(facing)]],
         ]

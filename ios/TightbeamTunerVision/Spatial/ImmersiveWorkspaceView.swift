@@ -793,6 +793,7 @@ struct ImmersiveWorkspaceView: View {
             head: leveledHead,
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
             safeArea: ViewSafeArea(),
+            appearanceHalfAngles: IndicatorAppearanceAxis.halfAngles(),
             windows: windows,
             agentList: agentBar,
             flags: flags,

@@ -154,6 +154,8 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         app.launchArguments += [
             "-settingsTab", "general",
             "-safeArea.top", "21.25",
+            "-indicatorAppearance.horizontal", "52.5",
+            "-indicatorAppearance.vertical", "24.75",
             "-immersiveEdgeScaling.sidewaysCurve", "0.375",
             "-immersiveEdgeScaling.depthCurve", "0.625",
         ]
@@ -184,7 +186,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         let pasted = try XCTUnwrap(field.value as? String)
         let sections = pasted.components(separatedBy: "\n\n").map { $0.components(separatedBy: "\n") }
         XCTAssertEqual(sections.compactMap(\.first), [
-            "General", "Sounds", "Flames", "Gestures", "Safe Area", "Following", "Window Scaling",
+            "General", "Sounds", "Flames", "Gestures", "Indicators", "Following", "Window Scaling",
         ])
         let names = sections.flatMap { section in
             section.dropFirst().map { line in
@@ -197,7 +199,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out",
             "Distance", "Speed", "Size", "Flicker", "Brightness",
             "Turntable, following the fists", "Row height", "Force to switch rows", "Hold to make room",
-            "Top", "Bottom", "Sides", "Search field", "Off-screen window indicators", "Arm list",
+            "Horizontal threshold", "Vertical threshold", "Top", "Bottom", "Sides", "Search field", "Off-screen window indicators", "Arm list",
             "Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth", "Depth curve", "Dead Zone",
         ])
         let lines = sections.flatMap { $0 }
@@ -205,7 +207,8 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Theme: Dark", "  Chat server URL: https://chat.invalid",
             "  Gateway URL: http://127.0.0.1:9", "  Tightbeam user: tester",
             "  Thickness: 0.005 m", "Master: 1.0×", "Distance: 114.0 pt",
-            "Hold to make room: 4.0 s", "Top: 21.25°", "Bottom: 18.0°",
+            "Hold to make room: 4.0 s", "Horizontal threshold: 52.5°", "Vertical threshold: 24.75°",
+            "Top: 21.25°", "Bottom: 18.0°",
             "Search field: 6.0 rad/s", "Sideways curve: 0.375", "Up and down curve: 0.5",
             "Depth curve: 0.625", "Dead Zone: 10.0°",
         ] {

@@ -65,7 +65,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
 
     /// The safe area sliders move and are remembered the same way.
     func testEachSafeAreaSliderMovesAndIsRemembered() throws {
-        try openSettings(tab: "Safe Area")
+        try openSettings(tab: "Indicators")
         var left: [String: String] = [:]
         for (index, title) in ["Top", "Bottom", "Sides"].enumerated() {
             let slider = try safeAreaSlider(title)
@@ -80,19 +80,46 @@ final class VisionSoundVolumeUITests: XCTestCase {
         XCTAssertNotEqual(left["Top"], left["Bottom"], "Top and Bottom moved together")
         app.terminate()
 
-        try openSettings(tab: "Safe Area")
+        try openSettings(tab: "Indicators")
         for title in ["Top", "Bottom", "Sides"] {
             XCTAssertEqual(try safeAreaSlider(title).value as? String, left[title], "\(title) was not remembered")
         }
     }
 
+    func testIndicatorAppearanceSlidersAreIndependentAndRemembered() throws {
+        try openSettings(tab: "Indicators")
+        let horizontal = "indicatorAppearance.horizontal", vertical = "indicatorAppearance.vertical"
+        let top = "safeArea.top"
+        let originalTop = try indicatorSlider(top).value as? String
+        let originalVertical = try indicatorSlider(vertical).value as? String
+        drag(try indicatorSlider(horizontal), to: 0.8)
+        let horizontalAngle = try XCTUnwrap(try indicatorSlider(horizontal).value as? String)
+        XCTAssertNotEqual(horizontalAngle, "45°")
+        XCTAssertEqual(try indicatorSlider(vertical).value as? String, originalVertical)
+        drag(try indicatorSlider(vertical), to: 0.25)
+        let verticalAngle = try XCTUnwrap(try indicatorSlider(vertical).value as? String)
+        XCTAssertNotEqual(verticalAngle, originalVertical)
+        XCTAssertEqual(try indicatorSlider(horizontal).value as? String, horizontalAngle)
+        XCTAssertEqual(try indicatorSlider(top).value as? String, originalTop)
+
+        app.terminate()
+        try openSettings(tab: "Indicators", selectTab: false)
+        XCTAssertEqual(try indicatorSlider(horizontal).value as? String, horizontalAngle)
+        XCTAssertEqual(try indicatorSlider(vertical).value as? String, verticalAngle)
+        XCTAssertEqual(try indicatorSlider(top).value as? String, originalTop)
+    }
+
     private func safeAreaSlider(_ title: String) throws -> XCUIElement {
-        let slider = app.sliders["safeArea.\(title.lowercased())"]
+        try indicatorSlider("safeArea.\(title.lowercased())")
+    }
+
+    private func indicatorSlider(_ identifier: String) throws -> XCUIElement {
+        let slider = app.sliders[identifier]
         let form = try XCTUnwrap(app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
             .allElementsBoundByIndex.last)
         let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
         // The title bar lies over the top of the form; a knob under it cannot be dragged.
-        let barBottom = app.navigationBars["Safe Area"].frame.maxY
+        let barBottom = app.navigationBars["Indicators"].frame.maxY
         func knobIsVisible() -> Bool {
             guard slider.exists, slider.isHittable, knob.exists else { return false }
             return knob.frame.minY > barBottom && form.frame.contains(knob.frame)
@@ -106,12 +133,12 @@ final class VisionSoundVolumeUITests: XCTestCase {
         }
         XCTAssertTrue(
             knobIsVisible(),
-            "No visible slider knob for \(title). Bar bottom \(barBottom), knob \(knob.exists ? knob.frame : .zero). \(form.debugDescription)"
+            "No visible slider knob for \(identifier). Bar bottom \(barBottom), knob \(knob.exists ? knob.frame : .zero). \(form.debugDescription)"
         )
         return slider
     }
 
-    private func openSettings(tab: String, firstSlider: String? = nil) throws {
+    private func openSettings(tab: String, firstSlider: String? = nil, selectTab: Bool = true) throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_SETTINGS_SLIDER"] = firstSlider
@@ -122,7 +149,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
         settings.tap()
         let tabButton = settingsTab(tab, in: app)
         XCTAssertTrue(tabButton.waitForExistence(timeout: 10), "Settings has no \(tab) tab")
-        tabButton.tap()
+        if selectTab { tabButton.tap() }
         XCTAssertTrue(app.navigationBars[tab].waitForExistence(timeout: 10))
         if let firstSlider {
             XCTAssertTrue(app.sliders[firstSlider].waitForExistence(timeout: 10),
