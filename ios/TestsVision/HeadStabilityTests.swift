@@ -257,7 +257,9 @@ final class HeadStabilityTests: XCTestCase {
         let held = try XCTUnwrap(controller.window(for: "held"))
         let drawnGrip = controller.drawnWindow(held).localPosition
             + controller.drawnOrientation(held).act(bar * controller.drawnScale("held"))
-        XCTAssertLessThan(simd_distance(drawnGrip, next), 1e-4)
+        let error = simd_distance(drawnGrip, next)
+        print("WINDOW_BOB held grip error \(error) m")
+        XCTAssertLessThan(error, 1e-4)
         XCTAssertEqual(controller.effectEye, eye)
         controller.endHandMoves()
         XCTAssertTrue(controller.windowCoasts.isEmpty)

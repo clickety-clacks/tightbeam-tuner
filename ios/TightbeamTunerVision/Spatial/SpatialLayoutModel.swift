@@ -1655,9 +1655,12 @@ extension SpatialTurntableController {
     func followHand() {
         guard let held = handHold, held.resizing == nil, window(for: held.agentID)?.activity == .dragging else { return }
         let eye = localEyePoint(from: latestHeadTransform)
+        let pivot = effectEye
         let middle = Self.middle(holding: held.spot * drawnScale(held.agentID), at: held.hand - turntableOrigin, facing: eye)
-        let position = Self.pulling(middle, by: -held.depthAtPickup, toward: effectEye)
-        moveWindow(agentID: held.agentID, toLocalPosition: position, headTransform: latestHeadTransform)
+        let position = Self.pulling(middle, by: -held.depthAtPickup, toward: pivot)
+        // When the pull and grip use different eyes, face the real eye from the displayed center.
+        let drawnCenter = pivot != eye && held.depthAtPickup > 0 ? middle : nil
+        moveWindow(agentID: held.agentID, toLocalPosition: position, headTransform: latestHeadTransform, facingFrom: drawnCenter)
     }
 
     /// Start the release spring from the visible pose, without saving the depth or grip correction.
