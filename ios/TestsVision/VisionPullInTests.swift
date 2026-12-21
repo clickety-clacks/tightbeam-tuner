@@ -789,6 +789,21 @@ final class VisionPullInTests: XCTestCase {
         }
     }
 
+    /// With no row at the level, a zoom alone, with the fists neither raised nor lowered, leaves every
+    /// row at its height once they let go: only a lift pages the rows.
+    func testAZoomAloneLeavesRowsOffTheLevelWhereTheyAre() {
+        let controller = workspace(stacked.mapValues { $0 + SIMD3(0, 0.2, 0) })
+        let watch = ZoomWatch(controller)
+        for to in [Float(0.7), 1.3] {
+            controller.beginTwoHandGrab(headTransform: head())
+            pull(controller, to: to) { watch(controller) }
+            controller.endTwoHandGrab()
+            for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+            XCTAssertFalse(controller.isTurntableManipulated)
+        }
+        watch.check("zoomed with no row at the level")
+    }
+
     /// A quick zoom let go at speed coasts on, in and out, with every height and row as it was.
     func testAZoomThatCoastsKeepsEveryHeightAndRow() {
         let controller = workspace(stacked)
