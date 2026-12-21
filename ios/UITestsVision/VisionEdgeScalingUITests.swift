@@ -154,21 +154,21 @@ final class VisionEdgeScalingUITests: XCTestCase {
         + (1...14).map { "<p style='font-size:\($0 % 3 == 0 ? 22 : 17)px'>\($0). The quick brown fox jumps over the lazy dog, 0123456789.</p>" }.joined()
         + "</body></html>"
 
-    /// The default settings share a 10-degree cone and reduce size outside it.
+    /// Expected sizes for the 10° zones, 10° ramps and default endpoint sizes used in this fixture.
     private static func scale(at degrees: SIMD2<Double>) -> Double {
-        let radians = degrees * .pi / 180
-        let cosine = cos(radians.x) * cos(radians.y)
-        let angle = acos(max(-1, min(1, cosine))) * 180 / .pi
-        let fraction = angle > 10 ? (angle - 10) / angle : 0
-        func out(_ axis: Double, _ edge: Double) -> Double { min(abs(axis) * fraction / (edge - 10), 1) }
-        let projection = min(max(cos(radians.y) / cos(.pi / 4), 0), 1)
-        return (1 - 0.4 * pow(out(degrees.x, 90), 2) * projection) * (1 - 0.25 * pow(out(degrees.y, 45), 2))
+        func shrink(_ axis: Double, atEnd amount: Double) -> Double {
+            let travel = min(max(abs(axis) - 10, 0), 80)
+            let distance = travel <= 10 ? travel * travel / 20 : travel - 5
+            return amount * distance / 75
+        }
+        let projection = min(max(cos(degrees.y * .pi / 180) / cos(.pi / 4), 0), 1)
+        return (1 - shrink(degrees.x, atEnd: 0.4) * projection) * (1 - shrink(degrees.y, atEnd: 0.25))
     }
 
     /// Opens Immersive with chats left at these angles, right and up, in degrees, from an eye at `height`.
     private func launch(
         _ chats: [SIMD2<Double>], height: Double, distance: Double = 1.55,
-        sidewaysAmount: String = "0.4", sidewaysCurve: String = "0.5", editingCurves: Bool = false, depthDistance: Float = 0,
+        sidewaysEndpoint: String = "60", sidewaysRamp: String = "10", editingCurves: Bool = false, depthDistance: Float = 0,
         environment: [String: String]
     ) {
         app?.terminate()
@@ -187,13 +187,13 @@ final class VisionEdgeScalingUITests: XCTestCase {
         }.joined() + "</dict></plist>"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: chats.indices.dropFirst().map { "Edge Agent \($0 + 1)" })
         app.launchArguments += ["-immersiveChatLayout.v1", layout, "-immersiveBrowserLayout.v1", "{}", "-immersiveWindowOverlaps.v1", "{}"]
-        // Set the same falloff for each run, independent of what another test left in Settings.
-        let strengths = [("sidewaysAmount", sidewaysAmount), ("upDownAmount", "0.25"),
-                         ("depthDistance", String(depthDistance)), ("deadZone", "10")]
-        // The editor test must be able to write the curve values through AppStorage.
-        let curves = editingCurves ? [] : [("sidewaysCurve", sidewaysCurve), ("upDownCurve", "0.5")]
-        for (setting, value) in strengths + curves {
-            app.launchArguments += ["-immersiveEdgeScaling.\(setting)", value]
+        app.launchArguments += ["-immersiveEdgeScaling.depthDistance", String(depthDistance)]
+        // The settings interaction test must be able to write through AppStorage.
+        if !editingCurves {
+            for (setting, value) in [("sidewaysZone", "10"), ("sidewaysRamp", sidewaysRamp), ("sidewaysEndpoint", sidewaysEndpoint),
+                                     ("upDownZone", "10"), ("upDownRamp", "10"), ("upDownEndpoint", "75")] {
+                app.launchArguments += ["-immersiveEdgeScaling.\(setting)", value]
+            }
         }
         app.launchArguments += ["-immersiveRows.hold", "4"]
         app.launch()
@@ -396,7 +396,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
     /// the windows it faces grow, and the others make room and settle back.
     func testTilingARowAndTurningAlongIt() throws {
         let chats = (0..<7).map { SIMD2<Double>(Double($0) * 27 - 81, -5) }
-        launch(chats, height: try eyeHeight(), sidewaysAmount: "0.8", sidewaysCurve: "0",
+        launch(chats, height: try eyeHeight(), sidewaysEndpoint: "20", sidewaysRamp: "1",
                environment: ["TUNER_UITEST_HEAD_LOOK": "40"])
         wait("the windows", for: 60) { self.space.seen.last?.windows.count == chats.count }
         for button in ["Menu", "Tile Row"] {

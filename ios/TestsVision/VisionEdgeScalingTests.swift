@@ -244,16 +244,35 @@ final class VisionEdgeScalingTests: XCTestCase {
         controller.overlaps = [:]
         (controller.edgeScaling.sideways.endpointPercent, controller.edgeScaling.upDown.endpointPercent) = (100, 100)
         settle(controller, head: head())
-        let homes = controller.savedCustomPlacements
+        let homes = controller.windows.map(\.localPosition)
+        let saved = controller.savedCustomPlacements
         let pull = controller.nearestPull()
-        let front = try XCTUnwrap(controller.window(for: "w0"))
-        let radius = simd_distance(controller.drawnWindow(front).localPosition, eye)
+        let radii = Dictionary(uniqueKeysWithValues: controller.windows.map {
+            ($0.agentID, simd_distance(controller.drawnWindow($0).localPosition, eye))
+        })
+        func recordDrops() -> [String: [String: Float]] {
+            controller.overlaps = [:]
+            controller.putDown = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, .released) })
+            controller.settlePutDown()
+            return controller.savedOverlaps
+        }
+        let overlaps = recordDrops()
+        XCTAssertFalse(overlaps["w0", default: [:]].isEmpty, "The fixture must record a real overlap")
 
         controller.depthDistance = 0.25
-        settle(controller, head: head())
-        XCTAssertEqual(controller.nearestPull(), pull, accuracy: 1e-5)
-        XCTAssertEqual(controller.savedCustomPlacements, homes)
-        XCTAssertLessThan(simd_distance(controller.drawnWindow(front).localPosition, eye), radius - 0.15)
+        for (target, yaw) in [("w0", Float(0)), ("w2", -90)] {
+            controller.overlaps = [:]
+            settle(controller, head: head(turned: yaw))
+            XCTAssertEqual(controller.nearestPull(), pull, accuracy: 1e-5)
+            for window in controller.windows {
+                let radius = simd_distance(controller.drawnWindow(window).localPosition, eye)
+                let expected = try XCTUnwrap(radii[window.agentID]) - (window.agentID == target ? 0.25 : 0)
+                XCTAssertEqual(radius, expected, accuracy: 1e-4, window.agentID)
+            }
+            XCTAssertEqual(recordDrops(), overlaps)
+            XCTAssertEqual(controller.windows.map(\.localPosition), homes)
+            XCTAssertEqual(controller.savedCustomPlacements, saved)
+        }
     }
 
     func testDraggingThroughDepthKeepsTheGripOnTheHandRay() throws {
