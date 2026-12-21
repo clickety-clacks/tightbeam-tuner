@@ -1575,7 +1575,8 @@ final class VisionLayoutModelTests: XCTestCase {
         func sectors(_ degrees: [Float]) -> [RowCircle.Gap] {
             degrees.map { .init(start: 0, end: $0 * (.pi / 180)) }
         }
-        XCTAssertNil(RowCircle.openSector(in: sectors([20, 45])))
+        let exactThreshold = [Float.pi / 9, .pi / 4].map { RowCircle.Gap(start: 0, end: $0) }
+        XCTAssertNil(RowCircle.openSector(in: exactThreshold))
         XCTAssertNil(RowCircle.openSector(in: sectors([30, 60])))
         XCTAssertEqual(RowCircle.openSector(in: sectors([30, 61])), 1)
         XCTAssertNil(RowCircle.openSector(in: sectors([38, 41, 43, 44, 46, 47])))
