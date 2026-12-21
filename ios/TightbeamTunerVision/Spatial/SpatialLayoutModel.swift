@@ -271,7 +271,7 @@ extension SpatialTurntableController {
         edgeScaling.scale(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform), head: latestHeadTransform)
     }
 
-    /// Advance the effects from the real position, before row spacing or peek can move it.
+    /// Advance size from the real anchors and Depth from the rendered hit before updating placement.
     @discardableResult
     func stepViewEffects(deltaTime: Float) -> String? {
         let eye = localEyePoint(from: latestHeadTransform), forward = -latestHeadTransform.columns.2
@@ -898,7 +898,7 @@ extension SpatialTurntableController {
     ///   things are still about where they were then, it only goes to a place that would have been
     ///   right there too, home included. Once no such scene is left, home is as good as before.
     /// - Two windows change places in the order only once one is clearly the nearer.
-    func updateTemporaryPlaces(depthTarget: String? = nil) {
+    func updateTemporaryPlaces(depthTarget: String?) {
         let eye = localEyePoint(from: latestHeadTransform)
         let restingWindows = windows.filter { $0.activity == .resting }
         var rows = standingRows(restingWindows)
