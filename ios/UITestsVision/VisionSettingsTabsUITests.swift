@@ -157,7 +157,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
     }
 
     func testDepthDistanceStartsOffAndIsRemembered() throws {
-        let depth = app.sliders["immersiveEdgeScaling.depthDistance"]
+        var depth: XCUIElement { app.sliders["immersiveEdgeScaling.depthDistance"] }
         func dragDepth(to position: CGFloat) throws {
             let knob = knob(of: depth)
             try bringScalingControlIntoView(knob)
