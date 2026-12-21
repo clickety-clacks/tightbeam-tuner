@@ -17,6 +17,8 @@ import simd
 final class UITestGatherDrag {
     struct Hands: Codable, Equatable {
         struct Pinch: Codable, Equatable {
+            enum End: String, Codable { case release, cancel }
+
             /// The window it aims at, and where on it from its center, in meters.
             var window: String
             var at: [Float]
@@ -25,6 +27,8 @@ final class UITestGatherDrag {
             var cancelled: Bool?
             /// Keeps the recorded target so opening can inject a late release after it disappeared.
             var releaseAfterTargetDisappears: Bool?
+            /// End this pinch on arrival, with the recent hand samples still available.
+            var end: End?
         }
 
         enum Hand: String, Codable { case none, open, fist }
@@ -57,7 +61,12 @@ final class UITestGatherDrag {
             /// The window's resting position in turntable space, independent of simulated gaze.
             var restingPosition: [Float]
             var isDragged: Bool
+            var isCoasting: Bool
             var isCarried: Bool
+            var anchor: [Float]
+            var saved: [Float]?
+            var drawnStrips: Float?
+            var anchorStrips: Float?
             /// The nearest its center has been to the eye in any frame since the last report, in meters.
             var nearest: Float
             var opacity: Float
@@ -91,6 +100,7 @@ final class UITestGatherDrag {
         var pinched: String?
         var pinchedIsActive: Bool?
         var aimed: String?
+        var pinchDown: Bool
         /// The farthest the spot the pinch took was drawn from the hand in any frame since the last
         /// report, in meters.
         var offHand: Float
@@ -99,12 +109,13 @@ final class UITestGatherDrag {
     enum PinchEvent {
         /// Where the pinch began and is now, in the space.
         case moved(entity: Entity, role: SpatialDragTargetComponent.Role, start: SIMD3<Float>, current: SIMD3<Float>)
-        case ended(entity: Entity, start: SIMD3<Float>, current: SIMD3<Float>)
+        case ended(entity: Entity, start: SIMD3<Float>, current: SIMD3<Float>, tracksMotion: Bool)
         case cancelled
     }
 
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_GATHER_DRAG"]
     static var isOn: Bool { address != nil }
+    nonisolated static let layoutSuite = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_MOMENTUM_STORE"]
     /// How fast the pinching hand moves, in meters a second.
     private static let handSpeed: Float = 0.4
 
@@ -181,6 +192,9 @@ final class UITestGatherDrag {
             return pinch.releaseAfterTargetDisappears == true ? nil : end(cancelled: true)
         }
         let left = SIMD3(pinch.moved[0], pinch.moved[1], pinch.moved[2]) - moved
+        if left == .zero, let ending = pinch.end {
+            return end(cancelled: ending == .cancel, tracksMotion: true)
+        }
         let step = Self.handSpeed * deltaTime
         moved += simd_length(left) > step ? simd_normalize(left) * step : left
         return .moved(entity: landed.entity, role: landed.role, start: landed.point, current: landed.point + moved)
@@ -231,10 +245,10 @@ final class UITestGatherDrag {
         return events
     }
 
-    private func end(cancelled: Bool) -> PinchEvent? {
+    private func end(cancelled: Bool, tracksMotion: Bool = false) -> PinchEvent? {
         guard let landed else { return nil }
         self.landed = nil
-        return cancelled ? .cancelled : .ended(entity: landed.entity, start: landed.point, current: landed.point + moved)
+        return cancelled ? .cancelled : .ended(entity: landed.entity, start: landed.point, current: landed.point + moved, tracksMotion: tracksMotion)
     }
 
     func report(
@@ -253,6 +267,27 @@ final class UITestGatherDrag {
         untilReport = 0.2
         func array(_ point: SIMD3<Float>) -> [Float] { [point.x, point.y, point.z] }
         let eye = Self.eye(head)
+        var drawnQuads: [String: WindowQuad] = [:], anchorQuads: [String: WindowQuad] = [:]
+        if Self.layoutSuite != nil {
+            for window in turntable.windows {
+                guard let entity = windows[window.agentID] else { continue }
+                let scale = CGFloat(entity.scale.x)
+                let size = CGSize(width: window.size.width * scale, height: window.size.height * scale)
+                drawnQuads[window.agentID] = WindowQuad(
+                    position: entity.position(relativeTo: nil), orientation: entity.orientation(relativeTo: nil), size: size
+                )
+                anchorQuads[window.agentID] = WindowQuad(
+                    position: turntable.worldPosition(for: window), orientation: SpatialTurntableController.orientation(of: window),
+                    size: size
+                )
+            }
+        }
+        func strips(of key: String, in quads: [String: WindowQuad]) -> Float? {
+            guard let panel = quads[key] else { return nil }
+            let occluders = quads.filter { $0.key != key }.map(\.value)
+            return WindowOcclusion.visibleArea(of: panel, past: occluders, from: eye)
+                / WindowOcclusion.peekArea(of: panel, from: eye)
+        }
         let report = Report(
             eye: array(eye), headForward: array(-SIMD3(head.columns.2.x, head.columns.2.y, head.columns.2.z)),
             isGathering: isGathering, areHandsHidden: areHandsHidden,
@@ -264,7 +299,12 @@ final class UITestGatherDrag {
                 return Report.Window(
                     key: window.agentID, position: array(position),
                     restingPosition: array(window.restingWindow.localPosition), isDragged: window.activity == .dragging,
-                    isCarried: window.activity.carry != nil, nearest: nearest[window.agentID] ?? .infinity,
+                    isCoasting: turntable.windowCoasts[window.agentID] != nil, isCarried: window.activity.carry != nil,
+                    anchor: array(turntable.worldPosition(for: window)),
+                    saved: turntable.savedCustomPlacements[window.agentID].map { array(turntable.turntableOrigin + $0) },
+                    drawnStrips: strips(of: window.agentID, in: drawnQuads),
+                    anchorStrips: strips(of: window.agentID, in: anchorQuads),
+                    nearest: nearest[window.agentID] ?? .infinity,
                     opacity: entity.components[OpacityComponent.self]?.opacity ?? 1,
                     isCovered: !Self.targets(from: eye, through: position, in: entity.scene).isEmpty,
                     scale: entity.scale.x, size: [Float(window.size.width), Float(window.size.height)]
@@ -277,7 +317,7 @@ final class UITestGatherDrag {
                     nextDistance: Self.targets(from: eye, through: position, in: entity.scene).first?.distance
                 )
             },
-            pinched: landed?.entity.name, pinchedIsActive: landed?.entity.isActive, aimed: aimed, offHand: offHand
+            pinched: landed?.entity.name, pinchedIsActive: landed?.entity.isActive, aimed: aimed, pinchDown: isPinching, offHand: offHand
         )
         nearest = [:]
         offHand = 0

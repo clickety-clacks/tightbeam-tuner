@@ -68,6 +68,7 @@ final class VisionGatherDragUITests: XCTestCase {
         XCTAssertEqual(try position(of: key).y, before.y, accuracy: 0.015)
         XCTAssertLessThan(simd_distance(try position(of: "s_uitest3"), above), 0.015)
         XCTAssertLessThan(simd_distance(try position(of: "s_uitest4"), below), 0.015)
+        XCTAssertFalse(hands.reports.contains { $0.window(key)?.isCoasting == true })
     }
 
     func testATapSwitchesToAHigherRow() throws {
@@ -171,8 +172,9 @@ final class VisionGatherDragUITests: XCTestCase {
         pinchGatherSurface(of: key)
         XCTAssertLessThan(simd_distance(try position(of: key), start), 0.01, "Focus must wait for release")
         XCTAssertEqual(hands.report?.window(key)?.isDragged, false)
-        hands.set { $0.pinch = nil }
+        hands.set { $0.pinch?.end = .release }
         wait("the tap to release", for: 5) { $0.pinched == nil }
+        hands.set { $0.pinch = nil }
     }
 
     private func isAhead(_ key: String, in report: DragReport) -> Bool {
@@ -187,6 +189,151 @@ final class VisionGatherDragUITests: XCTestCase {
         for window in hands.reports.compactMap({ $0.window(key) }) {
             XCTAssertLessThan(simd_distance(point(window.position), start), tolerance)
         }
+    }
+
+    func testBarFlingCanBeCaughtAndFlungAgainAndSavesItsSettledAnchor() throws {
+        app.launchEnvironment["TUNER_UITEST_WINDOW_MOMENTUM_STORE"] = "WindowMomentumTests.\(UUID())"
+        app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] = server.url("/page").absoluteString
+        app.launchArguments = UITestChat.seededDefaults()
+        app.launch()
+        enterImmersive()
+        let window = try XCTUnwrap(hands.report?.windows.first)
+        let key = window.key
+        let bar = [Float(0), -window.size[1] / 2 / 1360 - 0.012]
+        let start = point(window.anchor)
+        hands.set { $0.pinch = .init(window: key, at: bar, moved: [0.55, 0, 0], end: .release) }
+        wait("the bar to be picked up", for: 5) { $0.pinched == "chat-grab-handle-\(key)" && $0.window(key)?.isDragged == true }
+        wait("the bar fling to coast", for: 5) { $0.window(key)?.isCoasting == true }
+        let firstCoast = try XCTUnwrap(hands.report?.window(key))
+        XCTAssertGreaterThan(firstCoast.anchor[0] - start.x, 0.53)
+        XCTAssertGreaterThan(firstCoast.anchor[0], try XCTUnwrap(firstCoast.saved?.first))
+
+        hands.set { $0.pinch = nil }
+        wait("the first pinch to finish while coasting", for: 5) { !$0.pinchDown && $0.window(key)?.isCoasting == true }
+        hands.set { $0.pinch = .init(window: key, at: bar, moved: [0, 0, 0]) }
+        wait("the second pinch to catch the bar", for: 5) { $0.window(key)?.isDragged == true }
+        let catchReport = try XCTUnwrap(hands.report)
+        let caught = try XCTUnwrap(catchReport.window(key))
+        XCTAssertFalse(caught.isCoasting)
+        XCTAssertLessThan(catchReport.offHand, 0.012, "The bar jumped away from the catch point")
+        let atCatch = point(caught.anchor)
+
+        hands.set {
+            $0.pinch?.moved = [-0.28, 0, 0]
+            $0.pinch?.end = .release
+        }
+        wait("the second release to coast back", for: 5) { $0.window(key)?.isCoasting == true }
+        wait("the second coast to settle", for: 7) {
+            guard let window = $0.window(key) else { return false }
+            return !window.isDragged && !window.isCoasting
+        }
+        let settled = try XCTUnwrap(hands.report?.window(key))
+        XCTAssertGreaterThan(atCatch.x - settled.anchor[0], 0.36)
+        XCTAssertEqual(settled.saved, settled.anchor)
+        print("MOMENTUM bar anchor x \(start.x), caught x \(atCatch.x), settled x \(settled.anchor[0])")
+        hands.set { $0.pinch = nil }
+        app.terminate()
+        hands.clearReports()
+        app.launch()
+        enterImmersive()
+        let reopened = try XCTUnwrap(hands.report?.windows.first)
+        XCTAssertNotEqual(reopened.key, key, "The new visit opens a new request for the same page")
+        XCTAssertLessThan(simd_distance(point(reopened.anchor), point(settled.anchor)), 0.005)
+    }
+
+    func testGatherSurfaceFlingRescalesAndStationaryOrCancelledReleasesDoNotCoast() throws {
+        app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] = server.url("/page").absoluteString
+        app.launchArguments += UITestChat.seededDefaults()
+        app.launch()
+        enterImmersive()
+        let window = try XCTUnwrap(hands.report?.windows.first)
+        let key = window.key
+        hands.set { $0.left = .fist }
+        wait("the gather surface", for: 10) { $0.isGathering && $0.window(key)?.isCovered == true }
+        let start = point(window.anchor)
+        hands.set { $0.pinch = .init(window: key, at: [0.02, -0.15], moved: [0.85, 0, 0], end: .release) }
+        wait("the G4 surface to be dragged", for: 5) { $0.window(key)?.isDragged == true && $0.pinched?.hasPrefix("gather-") == true }
+        wait("the G4 release to coast", for: 5) { $0.window(key)?.isCoasting == true }
+        let early = try XCTUnwrap(hands.report?.window(key))
+        wait("the G4 window to keep moving while scaling", for: 5) {
+            guard let window = $0.window(key) else { return false }
+            return window.isCoasting && window.anchor[0] > early.anchor[0] + 0.07 && window.scale < early.scale
+        }
+        hands.set { $0.pinch = nil }
+        wait("the G4 coast to settle", for: 7) { $0.window(key)?.isCoasting == false }
+        let settled = try XCTUnwrap(hands.report?.window(key))
+        XCTAssertGreaterThan(settled.anchor[0] - start.x, 0.95)
+        print("MOMENTUM G4 anchor x \(start.x) → \(settled.anchor[0]), scale \(early.scale) → \(settled.scale)")
+
+        for end in [Hands.Held.Pinch.End.release, .cancel] {
+            hands.clearReports()
+            let moved: [Float] = [-0.20, 0, 0]
+            hands.set {
+                $0.pinch = .init(window: key, at: [0.02, -0.15], moved: moved, end: end == .cancel ? end : nil)
+            }
+            wait("the gather surface to be picked up again", for: 5) { $0.window(key)?.isDragged == true }
+            if end == .release {
+                // Same explicit release and sampling path as the fling, after the hand stops.
+                RunLoop.current.run(until: Date().addingTimeInterval(1))
+                hands.set { $0.pinch?.end = end }
+            }
+            wait("the \(end.rawValue) to put the window down", for: 5) { $0.window(key)?.isDragged == false && $0.pinched == nil }
+            XCTAssertFalse(hands.reports.contains { $0.window(key)?.isCoasting == true })
+            hands.set { $0.pinch = nil }
+            wait("the injected hand to open", for: 5) { !$0.pinchDown }
+        }
+    }
+
+    func testOverlappingFlingLeavesAPeekStripAfterRelaunch() throws {
+        app.launchEnvironment["TUNER_UITEST_WINDOW_MOMENTUM_STORE"] = "WindowMomentumTests.\(UUID())"
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchArguments = UITestChat.seededDefaults(extraAgentNames: ["Behind"])
+        app.launch()
+        enterImmersive()
+        wait("the two chat windows", for: 10) { $0.windows.count == 2 }
+        let first = try XCTUnwrap(hands.report)
+        let key = "s_uitest", behind = "s_uitest2"
+        let front = try XCTUnwrap(first.window(key))
+        let eye = point(first.eye)
+        let overlap = eye + (point(try XCTUnwrap(first.window(behind)).anchor) - eye) * 0.54
+        let approach = overlap - SIMD3<Float>(0.23, 0, 0)
+        var travel = approach - point(front.anchor)
+        let bar = [Float(0), -front.size[1] / 2 / 1360 - 0.012]
+        hands.set { $0.pinch = .init(window: key, at: bar, moved: [travel.x, travel.y, travel.z]) }
+        wait("the front bar to be dragged", for: 8) { $0.window(key)?.isDragged == true }
+        RunLoop.current.run(until: Date().addingTimeInterval(Double(simd_length(travel)) / 0.4 + 0.5))
+        travel += approach - point(try XCTUnwrap(hands.report?.window(key)).anchor)
+        hands.set { $0.pinch?.moved = [travel.x, travel.y, travel.z] }
+        wait("the front panel to reach the launch point", for: 5) {
+            guard let window = $0.window(key) else { return false }
+            return simd_distance(self.point(window.anchor), approach) < 0.015
+        }
+        hands.set {
+            $0.pinch?.moved = [travel.x + 0.05, travel.y, travel.z]
+            $0.pinch?.end = .release
+        }
+        wait("the front panel to coast across the back panel", for: 5) { $0.window(key)?.isCoasting == true }
+        wait("the front panel to settle", for: 8) { $0.window(key)?.isCoasting == false }
+
+        func showsOverlapAndPeek(_ report: DragReport) -> Bool {
+            guard let back = report.window(behind), let atAnchor = back.anchorStrips, let drawn = back.drawnStrips else { return false }
+            return atAnchor < 0.45 && drawn >= 0.45 && (report.window(key)?.drawnStrips ?? 0) >= 0.45
+        }
+
+        wait("both panels to remain visible with overlapping anchors", for: 8, until: showsOverlapAndPeek)
+        let settled = try XCTUnwrap(hands.report)
+        hands.set { $0.pinch = nil }
+        app.terminate()
+        hands.clearReports()
+        app.launch()
+        enterImmersive()
+        wait("the overlap and visible peek to return on relaunch", for: 10, until: showsOverlapAndPeek)
+        let restored = try XCTUnwrap(hands.report)
+        for id in [key, behind] {
+            XCTAssertLessThan(simd_distance(point(try XCTUnwrap(settled.window(id)).anchor),
+                                            point(try XCTUnwrap(restored.window(id)).anchor)), 0.005)
+        }
+        print("MOMENTUM overlap anchor/drawn strips \(settled.window(behind)?.anchorStrips ?? -1)/\(settled.window(behind)?.drawnStrips ?? -1), restored \(restored.window(behind)?.anchorStrips ?? -1)/\(restored.window(behind)?.drawnStrips ?? -1)")
     }
 
     /// A window brought right up behind one of the gathered indicators leaves it its pinch.
@@ -617,7 +764,14 @@ private struct DragReport: Decodable {
         var position: [Float]
         var restingPosition: [Float]
         var isDragged: Bool
+        var isCoasting: Bool
         var isCarried: Bool
+        var anchor: [Float]
+        var saved: [Float]?
+        var drawnStrips: Float?
+        var anchorStrips: Float?
+        var scale: Float
+        var size: [Float]
         var nearest: Float
         var opacity: Float
         var isCovered: Bool
@@ -642,6 +796,8 @@ private struct DragReport: Decodable {
     var pinched: String?
     var pinchedIsActive: Bool?
     var aimed: String?
+    var pinchDown: Bool
+    var offHand: Float
 
     func window(_ key: String) -> Window? { windows.first { $0.key == key } }
 }
@@ -656,11 +812,14 @@ private final class Hands: @unchecked Sendable {
 
     struct Held: Encodable {
         struct Pinch: Encodable {
+            enum End: String, Encodable { case release, cancel }
+
             var window: String
             var at: [Float]
             var moved: [Float]
             var cancelled: Bool? = nil
             var releaseAfterTargetDisappears: Bool? = nil
+            var end: End? = nil
         }
 
         enum Hand: String, Encodable { case none, open, fist }
