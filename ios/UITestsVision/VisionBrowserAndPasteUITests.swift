@@ -159,9 +159,11 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "-agentBarIdleDelay", "7.0",
             "-immersiveEdgeScaling.sidewaysZone", "12",
             "-immersiveEdgeScaling.sidewaysRamp", "14",
+            "-immersiveEdgeScaling.sidewaysShape", "72",
             "-immersiveEdgeScaling.sidewaysEndpoint", "63",
             "-immersiveEdgeScaling.upDownZone", "19",
             "-immersiveEdgeScaling.upDownRamp", "24",
+            "-immersiveEdgeScaling.upDownShape", "31",
             "-immersiveEdgeScaling.upDownEndpoint", "81",
             "-immersiveEdgeScaling.depthDistance", "1.0",
         ]
@@ -208,8 +210,8 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Turntable, following the fists", "Row height", "Force to switch rows", "Hold to make room",
             "Horizontal threshold", "Vertical threshold",
             "Top", "Bottom", "Sides", "Agent bar idle delay", "Search field", "Off-screen window indicators", "Arm list",
-            "Sideways keep full size for", "Sideways ease into shrinking over", "Sideways size at a 90° turn",
-            "Up and down keep full size for", "Up and down ease into shrinking over", "Up and down size at a 90° turn", "Depth",
+            "Sideways keep full size for", "Sideways ease into shrinking over", "Sideways shrink sooner or later", "Sideways size at a 90° turn",
+            "Up and down keep full size for", "Up and down ease into shrinking over", "Up and down shrink sooner or later", "Up and down size at a 90° turn", "Depth",
         ])
         let lines = sections.flatMap { $0 }
         for expected in [
@@ -218,8 +220,8 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Master: 1.0×", "Distance: 114.0 pt",
             "Hold to make room: 4.0 s", "Top: 21.25°", "Bottom: 18.0°",
             "Search field: 6.0 rad/s",
-            "Sideways keep full size for: 12°", "Sideways ease into shrinking over: 14°", "Sideways size at a 90° turn: 63%",
-            "Up and down keep full size for: 19°", "Up and down ease into shrinking over: 24°", "Up and down size at a 90° turn: 81%",
+            "Sideways keep full size for: 12°", "Sideways ease into shrinking over: 14°", "Sideways shrink sooner or later: 72", "Sideways size at a 90° turn: 63%",
+            "Up and down keep full size for: 19°", "Up and down ease into shrinking over: 24°", "Up and down shrink sooner or later: 31", "Up and down size at a 90° turn: 81%",
             "Depth: 100 cm",
         ] {
             XCTAssertTrue(lines.contains(expected), "Missing \(expected)")

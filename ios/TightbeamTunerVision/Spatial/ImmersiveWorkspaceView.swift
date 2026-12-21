@@ -208,6 +208,7 @@ private final class ImmersiveSceneRig {
     var draggedWindowFades = GatherBadgeFades()
     /// Each badge's drawn size in points, once laid out.
     var gatherBadgeSizes: [String: CGSize] = [:]
+    let scalingHeadPreview = WindowScalingHeadPreview()
     var gatherBadgeOffsets = GatherBadgeOffsets()
     #if DEBUG
     var uiTestGather = UITestGather()
@@ -373,6 +374,7 @@ struct ImmersiveWorkspaceView: View {
             turntableController.comeToRest()
             saveChatLayout()
             trackingCoordinator.stop()
+            rig.scalingHeadPreview.update(angles: nil)
             trackingCoordinator.onTwoHandGrab = nil
             turntableController.windows = []
             turntableController.indicators.reset()
@@ -520,7 +522,7 @@ struct ImmersiveWorkspaceView: View {
             rig.uiTestReport.step(
                 deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
                 bar: shownSpotlightHUDOffset, indicators: rig.indicatorEntities.mapValues(\.model),
-                settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey]
+                settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], scalingHeadPreview: rig.scalingHeadPreview
             ) {
                 rig.chatPanelStates[$0]?.size ?? .zero
             }
@@ -564,6 +566,7 @@ struct ImmersiveWorkspaceView: View {
             }
         }
         turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform)
+        updateScalingHeadPreview()
         if turntableController.takeLayoutChange() { saveChatLayout() }
         resizeToHand()
         finishCarries()
@@ -575,6 +578,19 @@ struct ImmersiveWorkspaceView: View {
         let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
         rig.wasTurntableMoving = turntableMoving
+    }
+
+    private func updateScalingHeadPreview() {
+        guard trackingCoordinator.isHeadTracked,
+              let settings = turntableController.window(for: VisionAppModel.settingsWindowKey) else {
+            rig.scalingHeadPreview.update(angles: nil)
+            return
+        }
+        let head = trackingCoordinator.headTransform
+        // The fitted or depth-shifted drawing would move the target as the person looks away.
+        let center = turntableController.worldPosition(for: settings.restingWindow)
+        let eye = SpatialTurntableController.eyePoint(from: head)
+        rig.scalingHeadPreview.update(angles: EdgeScaling.angles(ofWindowAt: center, from: eye, head: head))
     }
 
     private func sampleSceneSource(_ source: SceneSource) -> Any {
@@ -1620,7 +1636,8 @@ struct ImmersiveWorkspaceView: View {
         // view: the two would keep each other for good.
         let soundSource = Entity()
         container.addChild(soundSource)
-        add("chat-attachment-", ImmersiveSettingsPanel(model: model, state: state, cornerRadius: Self.chatCornerRadius)
+        add("chat-attachment-", ImmersiveSettingsPanel(model: model, state: state, cornerRadius: Self.chatCornerRadius,
+                                                        scalingHeadPreview: rig.scalingHeadPreview)
             .environment(\.soundPreviewSource, soundSource))
         add("chat-tabs-", VisionSettingsTabStrip())
         add("chat-title-", ImmersiveSettingsTitle(model: model, state: state, inset: Self.chatCornerRadius))
@@ -2242,6 +2259,7 @@ private struct ImmersiveSettingsPanel: View {
     let model: VisionAppModel
     let state: ImmersiveChatPanelState
     let cornerRadius: CGFloat
+    let scalingHeadPreview: WindowScalingHeadPreview
 
     var body: some View {
         IndicatorMorphFrame(
@@ -2257,7 +2275,7 @@ private struct ImmersiveSettingsPanel: View {
             SettingsView(store: model.store, showing: Binding(
                 get: { model.isSettingsFloating },
                 set: { if !$0 { model.closeFloatingSettings() } }
-            ), windowDrawsTabs: true)
+            ), windowDrawsTabs: true, scalingHeadPreview: scalingHeadPreview)
             .frame(width: state.size.width, height: state.size.height)
             .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
             .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius, style: .continuous))
