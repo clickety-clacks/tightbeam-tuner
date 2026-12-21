@@ -22,6 +22,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
         var facing: Double
         var level: Double
         var isMoving: Bool
+        var isGrabbed: Bool
+        var depthTarget: String?
         var time: Double
         var scalingPreview: [String: [Double]]
 
@@ -91,6 +93,14 @@ final class VisionEdgeScalingUITests: XCTestCase {
         var report: HandReport? { lock.withLock { hand } }
         /// The farthest the spot under the hand was from it since the last `reset`, in meters.
         var offHand: Float { lock.withLock { worst } }
+        func resetInputForLaunch() {
+            lock.withLock {
+                held = Hands()
+                hand = nil
+                step = Step(number: step.number + 1)
+                controls = nil
+            }
+        }
         func reset() { lock.withLock { (all, worst) = ([], 0) } }
         func gather() { lock.withLock { held.left = "fist" } }
         func pinch(_ pinch: Hands.Pinch?) { lock.withLock { held.pinch = pinch } }
@@ -124,6 +134,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
                     windows: windows, eye: SIMD3(eye[0], eye[1], eye[2]),
                     indicatorOpacity: read("indicatorOpacity").compactMapValues { $0.first }, facing: eye[3],
                     level: query["level"].flatMap(Double.init) ?? eye[1], isMoving: query["moving"] == "true",
+                    isGrabbed: query["grabbed"] == "true",
+                    depthTarget: query["depthTarget"].flatMap { $0.isEmpty ? nil : $0 },
                     time: query["time"].flatMap(Double.init) ?? 0, scalingPreview: read("scalingPreview")
                 ))
                 all.sort { $0.time < $1.time }
@@ -190,6 +202,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
     ) {
         app?.terminate()
         space.reset()
+        space.resetInputForLaunch()
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_WINDOW_REPORT"] = server.url("/windows").absoluteString
@@ -636,99 +649,82 @@ final class VisionEdgeScalingUITests: XCTestCase {
         }
     }
 
-    func testDepthRetainsOutsidePanelDuringBarDragAndClearsPastPadding() throws {
-        let bar = Self.ownSize.y / 2 / 1360 + 0.012
-        launch([[24, 0]], height: try eyeHeight(), depthDistance: 0.25,
-               environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
-        let id = key(0)
-        wait("the window beside the head ray to appear", for: 20) {
-            self.space.report?.windows.contains { $0.key == id } == true && self.depthTravel(id) != nil
+    func testDepthStopsForWindowBarAndGatherDragAndCoast() throws {
+        let height = try eyeHeight()
+        for gather in [false, true] {
+            launch([[0, 0]], height: height, depthDistance: 0.25,
+                   environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString,
+                                 "TUNER_UITEST_HEAD_LOOK": "45"])
+            let id = key(0)
+            wait("idle Depth to pull", for: 15) { self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true }
+            if gather {
+                space.gather()
+                wait("the one-fist gather to keep idle Depth", for: 10) {
+                    self.space.report?.isGathering == true && self.space.seen.last?.depthTarget == id
+                }
+            }
+            let bar = Float(Self.ownSize.y / 2 / 1360 + 0.012)
+            let grip: [Float] = [0, gather ? -0.08 : -bar]
+            // A gather pinch remains a tap until the hand passes its drag threshold.
+            let pickup: [Float] = [gather ? 0.055 : 0, 0, 0]
+            space.pinch(.init(window: id, at: grip, moved: pickup))
+            wait("the held window to return to its anchor", for: 10) {
+                let hit = self.space.report?.pinched
+                return (gather ? hit?.hasPrefix("gather-grab-") == true : hit == "chat-grab-handle-\(id)")
+                    && self.space.report?.windows.first?.isDragged == true
+                    && self.space.seen.last?.depthTarget == nil
+                    && self.depthTravel(id).map { abs($0) < 0.005 } == true
+            }
+            let held = try XCTUnwrap(space.seen.last?.windows[id]?.drawnAt)
+            let release: [Float] = [pickup[0] + 0.09, 0, 0]
+            space.pinch(.init(window: id, at: grip, moved: release, end: "release"))
+            wait("motion to coast with no Depth target", for: 10) {
+                self.space.report?.windows.first?.isCoasting == true && self.space.seen.last?.depthTarget == nil
+                    && self.space.seen.last?.windows[id].map { simd_distance($0.drawnAt, held) > 0.09 } == true
+            }
+            let coast = try XCTUnwrap(depthTravel(id))
+            XCTAssertLessThan(abs(coast), 0.04)
+            space.pinch(nil)
+            wait("the window coast to finish", for: 15) { self.space.report?.windows.first?.isCoasting == false }
+            try lookAtDepthWindow(id)
+            wait("ordinary Depth to return after coasting", for: 15) {
+                self.space.report?.windows.first?.isCoasting == false && self.space.seen.last?.depthTarget == id
+                    && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
+            }
+            print("DEPTH_MOTION UI \(gather ? "gather drag" : "window bar") coast rendered travel \(coast) m, resumed \(try XCTUnwrap(depthTravel(id))) m")
         }
-        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [0, 0, 0]))
-        wait("the real window bar to be picked up", for: 10) {
-            self.space.report?.pinched == "chat-grab-handle-\(id)"
-                && self.space.report?.windows.first?.isDragged == true
-        }
-        XCTAssertEqual(try XCTUnwrap(depthTravel(id)), 0, accuracy: 0.005)
-        let picked = try XCTUnwrap(space.seen.last)
-        let window = try XCTUnwrap(picked.windows[id])
-        let fromEye = window.drawnAt - picked.eye
-        let distance = simd_length(fromEye)
-        let sideways = Float(-fromEye.x)
-        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [sideways, 0, 0]))
-        wait("the held panel to move onto the fixed head ray and acquire Depth", for: 15) {
-            self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } ?? false
-        }
-        // The head stays level. Measure where its ray passes the lower edge of the drawn panel.
-        func gapBelowPanel(in scene: Seen) -> Double? {
-            guard let window = scene.windows[id] else { return nil }
-            let fromEye = window.drawnAt - scene.eye
-            let distance = simd_length(fromEye)
-            let halfHeight = window.size.y * window.scale / (2 * 1360)
-            return fromEye.y - halfHeight * distance / hypot(fromEye.x, fromEye.z)
-        }
-        func reportedAnchor() throws -> SIMD3<Float> {
-            let point = try XCTUnwrap(space.report?.windows.first?.anchor)
-            return SIMD3(point[0], point[1], point[2])
-        }
-        // Raise the physical grip just above eye height so the head ray is clearly below the panel.
-        // Live Depth draws the grip on the same sight ray as the hand.
-        let barBelowEye = -fromEye.y + window.scale * (bar * hypot(fromEye.x, fromEye.z) + 0.008 * fromEye.y) / distance
-        let rise = Float(barBelowEye + 0.008)
-        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [sideways, rise, 0]))
-        wait("the head ray to pass below the drawn panel while Depth stays active", for: 10) {
-            guard let scene = self.space.seen.last, let gap = gapBelowPanel(in: scene) else { return false }
-            return gap > 0.002 && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
-        }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
-        let gap = try XCTUnwrap(space.seen.last.flatMap(gapBelowPanel(in:)))
-        let pulled = try XCTUnwrap(depthTravel(id))
-        XCTAssertGreaterThan(gap, 0.002)
-        XCTAssertEqual(pulled, 0.25, accuracy: 0.005)
-        let aboveHead: [Float] = [sideways, rise + 0.12, 0]
-        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: aboveHead))
-        wait("Depth to unwind past the padding while still held", for: 10) {
-            self.space.report?.windows.first?.isDragged == true
-                && self.depthTravel(id).map { abs($0) < 0.005 } == true
-        }
-        let anchor = try reportedAnchor()
-        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: aboveHead, end: "release"))
-        wait("the stationary grip to open", for: 10) {
-            self.space.report?.windows.first.map { !$0.isDragged && !$0.isCoasting } ?? false
-        }
-        XCTAssertLessThan(simd_distance(try reportedAnchor(), anchor), 0.005)
-        print("DEPTH_DRAG UI bar: \(gap) m past the drawn panel, \(pulled) m retained, \(try XCTUnwrap(depthTravel(id))) m after release")
     }
 
-    func testDepthFollowsAOneFistSurfaceDragIntoACoast() throws {
-        launch([[24, 0]], height: try eyeHeight(), depthDistance: 0.25,
-               environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
+    func testDepthStopsForCarouselGrabAndCoast() throws {
+        launch([[0, 0]], height: try eyeHeight(), depthDistance: 0.25, environment: ["TUNER_UITEST_HEAD_LOOK": "45"])
         let id = key(0)
-        space.gather()
-        wait("the one-fist surface to be ready", for: 20) {
-            self.space.report?.isGathering == true && self.depthTravel(id) != nil
+        wait("idle Depth to pull", for: 15) { self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true }
+        space.reset()
+        space.fists(.init(turn: 0.12, seconds: 0.7))
+        wait("the carousel grab", for: 10) {
+            self.space.seen.contains { $0.isGrabbed && $0.depthTarget == nil }
         }
-        XCTAssertEqual(try XCTUnwrap(depthTravel(id)), 0, accuracy: 0.005)
-        space.pinch(.init(window: id, at: [0, -0.08], moved: [-0.5, 0, 0]))
-        wait("the gaze to meet the moving panel while it is held", for: 10) {
-            self.space.report?.pinched?.hasPrefix("gather-grab-") == true
-                && self.space.report?.windows.first?.isDragged == true
+        wait("the moving carousel after release", for: 8) {
+            self.space.seen.last.map { $0.isMoving && !$0.isGrabbed && $0.depthTarget == nil } == true
+        }
+        let coast = try XCTUnwrap(depthTravel(id))
+        XCTAssertLessThan(abs(coast), 0.04)
+        wait("the carousel coast to settle", for: 20) { self.space.seen.last?.isMoving == false }
+        try lookAtDepthWindow(id)
+        wait("ordinary Depth to return after the carousel settles", for: 20) {
+            self.space.seen.last.map { !$0.isMoving && $0.depthTarget == id } == true
                 && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
         }
-        let held = try XCTUnwrap(space.seen.last?.windows[id]?.place)
-        space.pinch(.init(window: id, at: [0, -0.08], moved: [-0.61, 0, 0], end: "release"))
-        wait("the focused window to coast after the moving release", for: 10) {
-            self.space.report?.windows.first?.isCoasting == true
-                && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
-        }
-        let first = try XCTUnwrap(space.seen.last?.windows[id]?.place)
-        XCTAssertGreaterThan(held.x - first.x, 0.05)
-        wait("the focused coast to move farther along its real path", for: 5) {
-            guard let real = self.space.seen.last?.windows[id]?.place else { return false }
-            return first.x - real.x > 0.05 && self.space.report?.windows.first?.isCoasting == true
-                && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
-        }
-        print("DEPTH_DRAG UI gather coast from \(first), current \(try XCTUnwrap(space.seen.last?.windows[id]?.place)), pull \(try XCTUnwrap(depthTravel(id))) m")
+        XCTAssertTrue(space.seen.filter { $0.isMoving }.allSatisfy { $0.depthTarget == nil })
+        print("DEPTH_MOTION UI carousel coast rendered travel \(coast) m, resumed \(try XCTUnwrap(depthTravel(id))) m")
+    }
+
+    private func lookAtDepthWindow(_ id: String) throws {
+        let scene = try XCTUnwrap(space.seen.last)
+        let offset = try XCTUnwrap(scene.windows[id]).drawnAt - scene.eye
+        let yaw = atan2(offset.x, -offset.z) * 180 / .pi
+        let pitch = atan2(offset.y, hypot(offset.x, offset.z)) * 180 / .pi
+        space.look([Float(-yaw)], pitch: Float(pitch))
     }
 
     private func depthTravel(_ id: String) -> Double? {
