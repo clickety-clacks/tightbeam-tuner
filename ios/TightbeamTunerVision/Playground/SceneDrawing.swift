@@ -1,3 +1,4 @@
+import Combine
 import Lines3D
 import RealityKit
 import UIKit
@@ -43,7 +44,7 @@ final class SceneDrawing {
     private var manipulations: [String: Manipulation] = [:]
     private var groupedHandles: Set<String> = []
     private var heldManipulations: Set<Entity.ID> = []
-    private var manipulationEvents: [EventSubscription] = []
+    private var manipulationEvents: [any Cancellable] = []
     var isManipulating: Bool { !heldManipulations.isEmpty }
 
     func observeManipulation(onEnd: @escaping () -> Void) {
