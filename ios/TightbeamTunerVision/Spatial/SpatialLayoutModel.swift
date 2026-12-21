@@ -1209,6 +1209,7 @@ extension SpatialTurntableController {
         let eye = localEyePoint(from: headTransform), ahead = Self.headForwardAzimuth(from: headTransform)
         guard let current = currentRow(eye: eye) else { return }
         stopTurning(current.agentIDs)
+        finishWindowCoasts(current.agentIDs)
 
         // From where they stand, which is not in their own places while the turntable is pulled in.
         let shown = spread(standingRows())
@@ -1268,6 +1269,7 @@ extension SpatialTurntableController {
         for item in row {
             Self.aim(&windows[item.index], at: eye)
             windows[item.index].hasCustomPlacement = true
+            putDown[windows[item.index].agentID] = nil
             savedCustomPlacements[windows[item.index].agentID] = windows[item.index].localPosition
         }
         rebaseGrab(row.map { windows[$0.index].agentID })

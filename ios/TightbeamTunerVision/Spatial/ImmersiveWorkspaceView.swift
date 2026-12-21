@@ -11,6 +11,47 @@ private enum ActiveSpatialDrag {
     case spotlightHUD(startOffset: SIMD3<Float>, startGesturePoint: SIMD3<Float>)
 }
 
+/// Recent hand points in scene meters. The window, its attachment and the head can all move
+/// independently of these points. Including the release sample lets a pause erase old motion.
+private struct WindowDragMotion {
+    struct Sample {
+        let position: SIMD3<Float>
+        let time: TimeInterval
+    }
+
+    let entity: Entity
+    private var samples: [Sample] = []
+    private static let history: TimeInterval = 0.08
+
+    init(entity: Entity) { self.entity = entity }
+
+    mutating func record(_ sample: Sample) {
+        if let last = samples.last {
+            if sample.time < last.time { return }
+            if sample.time == last.time { samples.removeLast() }
+        }
+        samples.append(sample)
+        let cutoff = sample.time - Self.history
+        if let first = samples.lastIndex(where: { $0.time <= cutoff }), first > 0 {
+            samples.removeFirst(first)
+        }
+    }
+
+    mutating func release(at sample: Sample) -> SIMD3<Float>? {
+        guard let recorded = samples.last, sample.time >= recorded.time else { return nil }
+        record(sample)
+        guard samples.count > 1, let first = samples.first, let last = samples.last else { return nil }
+        let cutoff = last.time - Self.history
+        let startTime = max(first.time, cutoff)
+        let next = samples[1]
+        let fraction = Float((startTime - first.time) / (next.time - first.time))
+        let start = first.position + (next.position - first.position) * fraction
+        let moved = last.position - start
+        guard simd_length(moved) >= GatherGrabSurface.pickUpDistance else { return nil }
+        return moved / Float(last.time - startTime)
+    }
+}
+
 /// One off-screen indicator and the entity that carries it.
 @MainActor
 private struct IndicatorEntity {
@@ -56,17 +97,24 @@ private enum ImmersiveChatLayoutStore {
     /// window (`SpatialTurntableController.savedOverlaps`).
     static let overlapsKey = "immersiveWindowOverlaps.v1"
 
+    private static var defaults: UserDefaults {
+        #if DEBUG
+        if let suite = UITestGatherDrag.layoutSuite, let isolated = UserDefaults(suiteName: suite) { return isolated }
+        #endif
+        return .standard
+    }
+
     static func loadOverlaps() -> [String: [String: Float]] {
-        let stored = UserDefaults.standard.dictionary(forKey: overlapsKey) as? [String: [String: Double]] ?? [:]
+        let stored = defaults.dictionary(forKey: overlapsKey) as? [String: [String: Double]] ?? [:]
         return stored.mapValues { $0.mapValues { Float($0) } }
     }
 
     static func saveOverlaps(_ overlaps: [String: [String: Float]]) {
-        UserDefaults.standard.set(overlaps.mapValues { $0.mapValues { Double($0) } }, forKey: overlapsKey)
+        defaults.set(overlaps.mapValues { $0.mapValues { Double($0) } }, forKey: overlapsKey)
     }
 
     static func load(_ key: String) -> [String: Placement] {
-        let stored = UserDefaults.standard.dictionary(forKey: key) as? [String: [Double]] ?? [:]
+        let stored = defaults.dictionary(forKey: key) as? [String: [Double]] ?? [:]
         return stored.compactMapValues { v in
             guard v.count == 5 else { return nil }
             return Placement(position: SIMD3(Float(v[0]), Float(v[1]), Float(v[2])), size: CGSize(width: v[3], height: v[4]))
@@ -77,7 +125,7 @@ private enum ImmersiveChatLayoutStore {
         let stored = placements.mapValues { p in
             [Double(p.position.x), Double(p.position.y), Double(p.position.z), p.size.width, p.size.height]
         }
-        UserDefaults.standard.set(stored, forKey: key)
+        defaults.set(stored, forKey: key)
     }
 }
 
@@ -164,6 +212,7 @@ private final class ImmersiveSceneRig {
     var updateSubscription: EventSubscription?
     var hasArrangedWindows = false
     var activeDrag: ActiveSpatialDrag?
+    var windowDragMotion: WindowDragMotion?
     /// Saved chat window placements, read when the visit starts and updated as windows settle.
     var chatLayout: [String: ImmersiveChatLayoutStore.Placement] = [:]
     /// Saved browser window placements, by the address each window was opened with.
@@ -205,6 +254,7 @@ private final class ImmersiveSceneRig {
         palmFollower.reset()
         palmDetector.reset()
         activeDrag = nil
+        windowDragMotion = nil
     }
 
     /// Takes `entity` out of the scene and lets go of its views. A view's closures can hold its
@@ -656,10 +706,11 @@ struct ImmersiveWorkspaceView: View {
         guard rig.hasArrangedWindows else { return }
         #if DEBUG
         // The tests that run next start with their windows where they expect them.
-        if UITestGatherDrag.isOn { return }
+        if UITestGatherDrag.isOn, UITestGatherDrag.layoutSuite == nil { return }
         #endif
         rig.browserLayout = rig.browserLayout.filter { !BrowserWindowRequest.isWindowKey($0.key) }
-        for window in turntableController.windows.map(\.restingWindow) {
+        for open in turntableController.windows {
+            let window = turntableController.placementForSaving(open)
             if BrowserWindowRequest.isWindowKey(window.agentID) {
                 // A browser window closed a moment ago has nothing to save under.
                 guard let request = model.browserRequest(forWindowKey: window.agentID) else { continue }
@@ -846,13 +897,20 @@ struct ImmersiveWorkspaceView: View {
         #if DEBUG
         switch rig.uiTestGatherDrag.pinch(deltaTime: deltaTime, head: head, windows: rig.chatPanelEntities) {
         case .moved(let entity, let role, let start, let current):
+            let motion = WindowDragMotion.Sample(position: current, time: CACurrentMediaTime())
             let start = rig.turntableRoot.convert(position: start, from: nil), current = rig.turntableRoot.convert(position: current, from: nil)
             switch role {
-            case .chatWindow(let agentID): dragChatWindow(agentID: agentID, pinched: entity, from: start, to: current)
+            case .chatWindow(let agentID):
+                dragChatWindow(agentID: agentID, pinched: entity, from: start, to: current)
+                recordWindowDrag(motion, pinched: entity)
             case .chatResize(let agentID, let corner): resizeChatWindow(agentID: agentID, corner: corner, from: start, to: current)
             case .spotlightHUD, .playgroundScene: break
             }
         case .ended: finishSpatialDrag()
+        case .releasedWithMotion(let entity, let current):
+            let motion = WindowDragMotion.Sample(position: current, time: CACurrentMediaTime())
+            finishSpatialDrag(release: windowDragRelease(at: motion, pinched: entity))
+        case .cancelled: finishSpatialDrag(committingSpace: false)
         case nil: break
         }
         for pinch in rig.uiTestGatherDrag.indicatorPinchEvents(on: rig.indicatorEntities.mapValues { ($0.entity, $0.model) }) {
@@ -1633,11 +1691,13 @@ struct ImmersiveWorkspaceView: View {
 
                 switch target.role {
                 case .chatWindow(let agentID):
+                    let motion = dragMotionSample(value)
                     dragChatWindow(
                         agentID: agentID, pinched: value.entity,
                         from: value.convert(value.startLocation3D, from: .local, to: rig.turntableRoot),
                         to: value.convert(value.location3D, from: .local, to: rig.turntableRoot)
                     )
+                    recordWindowDrag(motion, pinched: value.entity)
                 case .chatResize(let agentID, let corner):
                     resizeChatWindow(
                         agentID: agentID, corner: corner,
@@ -1655,13 +1715,38 @@ struct ImmersiveWorkspaceView: View {
                     handleSpotlightHUDDrag(value: value)
                 }
             }
-            .onEnded { _ in finishSpatialDrag() }
+            .onEnded { value in
+                let motion = dragMotionSample(value)
+                let release = windowDragRelease(at: motion, pinched: value.entity)
+                if release != nil {
+                    turntableController.moveHand(to: value.convert(value.location3D, from: .local, to: rig.turntableRoot))
+                }
+                finishSpatialDrag(release: release)
+            }
+    }
+
+    private func dragMotionSample(_ value: EntityTargetValue<DragGesture.Value>) -> WindowDragMotion.Sample {
+        WindowDragMotion.Sample(position: value.convert(value.location3D, from: .local, to: .scene),
+                                time: value.time.timeIntervalSinceReferenceDate)
+    }
+
+    private func recordWindowDrag(_ sample: WindowDragMotion.Sample, pinched entity: Entity) {
+        guard rig.windowDragMotion?.entity === entity else { return }
+        rig.windowDragMotion?.record(sample)
+    }
+
+    private func windowDragRelease(at sample: WindowDragMotion.Sample, pinched entity: Entity) -> SpatialTurntableController.WindowDragRelease? {
+        guard rig.windowDragMotion?.entity === entity,
+              case .chatWindow(let agentID) = rig.activeDrag,
+              turntableController.window(for: agentID)?.activity == .dragging,
+              let velocity = rig.windowDragMotion?.release(at: sample) else { return nil }
+        return .init(agentID: agentID, velocity: velocity)
     }
 
     /// Lets go of whatever the drag held, when the hand opens or the system cancels the drag.
-    private func finishSpatialDrag(committingSpace: Bool = true) {
+    private func finishSpatialDrag(committingSpace: Bool = true, release: SpatialTurntableController.WindowDragRelease? = nil) {
         // Every held window is released, including an earlier drag whose end never came.
-        turntableController.endHandMoves(committingSpace: committingSpace)
+        turntableController.endHandMoves(committingSpace: committingSpace, release: release)
         model.playground.releaseRoomHandles()
         switch rig.activeDrag {
         case .chatWindow, .chatResize: saveChatLayout()
@@ -1669,6 +1754,7 @@ struct ImmersiveWorkspaceView: View {
         case nil: break
         }
         rig.activeDrag = nil
+        rig.windowDragMotion = nil
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand
     }
 
@@ -1691,6 +1777,7 @@ struct ImmersiveWorkspaceView: View {
             // Taken from where it is drawn: a peeking window's drawn place becomes its own (V4).
             guard turntableController.beginDrag(agentID: agentID, at: taken) else { return }
             rig.activeDrag = .chatWindow(agentID: agentID)
+            rig.windowDragMotion = WindowDragMotion(entity: entity)
             trackingCoordinator.isDraggingIndividualWindow = true
             model.recordWindowInteraction(for: agentID)
         }
@@ -1708,6 +1795,7 @@ struct ImmersiveWorkspaceView: View {
         if !isUnderWay || turntableController.window(for: agentID)?.activity != .resizing {
             guard turntableController.beginResize(agentID: agentID, corner: corner, at: isUnderWay ? currentPoint : firstPoint) else { return }
             rig.activeDrag = .chatResize(agentID: agentID)
+            rig.windowDragMotion = nil
             trackingCoordinator.isDraggingIndividualWindow = true
             model.recordWindowInteraction(for: agentID)
         }

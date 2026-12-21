@@ -58,6 +58,97 @@ final class VisionGatherDragUITests: XCTestCase {
         try dragFromTheMiddle()
     }
 
+    func testBarFlingCanBeCaughtAndFlungAgainAndSavesItsSettledAnchor() throws {
+        app.launchEnvironment["TUNER_UITEST_WINDOW_MOMENTUM_STORE"] = "WindowMomentumTests.\(UUID())"
+        app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] = server.url("/page").absoluteString
+        app.launchArguments = UITestChat.seededDefaults()
+        app.launch()
+        enterImmersive()
+        let window = try XCTUnwrap(hands.report?.windows.first)
+        let key = window.key
+        let bar = [Float(0), -window.size[1] / 2 / 1360 - 0.012]
+        let start = point(window.anchor)
+        hands.set { $0.pinch = .init(window: key, at: bar, moved: [0.55, 0, 0], end: .release) }
+        wait("the bar to be picked up", for: 5) { $0.pinched == "chat-grab-handle-\(key)" && $0.window(key)?.isDragged == true }
+        wait("the bar fling to coast", for: 5) { $0.window(key)?.isCoasting == true }
+        let firstCoast = try XCTUnwrap(hands.report?.window(key))
+        XCTAssertGreaterThan(firstCoast.anchor[0] - start.x, 0.53)
+        XCTAssertGreaterThan(firstCoast.anchor[0], try XCTUnwrap(firstCoast.saved?.first))
+
+        hands.set { $0.pinch = nil }
+        wait("the first pinch to finish while coasting", for: 5) { !$0.pinchDown && $0.window(key)?.isCoasting == true }
+        hands.set { $0.pinch = .init(window: key, at: bar, moved: [0, 0, 0]) }
+        wait("the second pinch to catch the bar", for: 5) { $0.window(key)?.isDragged == true }
+        let caught = try XCTUnwrap(hands.report?.window(key))
+        XCTAssertFalse(caught.isCoasting)
+        wait("the caught grip to stay at the pinch", for: 3) { $0.window(key)?.isDragged == true && $0.offHand < 0.012 }
+        let atCatch = point(caught.anchor)
+
+        hands.set {
+            $0.pinch?.moved = [-0.28, 0, 0]
+            $0.pinch?.end = .release
+        }
+        wait("the second release to coast back", for: 5) { $0.window(key)?.isCoasting == true }
+        wait("the second coast to settle", for: 7) {
+            guard let window = $0.window(key) else { return false }
+            return !window.isDragged && !window.isCoasting
+        }
+        let settled = try XCTUnwrap(hands.report?.window(key))
+        XCTAssertGreaterThan(atCatch.x - settled.anchor[0], 0.36)
+        XCTAssertEqual(settled.saved, settled.anchor)
+        print("MOMENTUM bar anchor x \(start.x), caught x \(atCatch.x), settled x \(settled.anchor[0])")
+        hands.set { $0.pinch = nil }
+        app.terminate()
+        hands.clearReports()
+        app.launch()
+        enterImmersive()
+        let reopened = try XCTUnwrap(hands.report?.window(key))
+        XCTAssertLessThan(simd_distance(point(reopened.anchor), point(settled.anchor)), 0.005)
+    }
+
+    func testGatherSurfaceFlingRescalesAndStationaryOrCancelledReleasesDoNotCoast() throws {
+        app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] = server.url("/page").absoluteString
+        app.launchArguments += UITestChat.seededDefaults()
+        app.launch()
+        enterImmersive()
+        let window = try XCTUnwrap(hands.report?.windows.first)
+        let key = window.key
+        hands.set { $0.left = .fist }
+        wait("the gather surface", for: 10) { $0.isGathering && $0.window(key)?.isCovered == true }
+        let start = point(window.anchor)
+        hands.set { $0.pinch = .init(window: key, at: [0.02, -0.15], moved: [0.85, 0, 0], end: .release) }
+        wait("the G4 surface to be dragged", for: 5) { $0.window(key)?.isDragged == true && $0.pinched?.hasPrefix("gather-") == true }
+        wait("the G4 release to coast", for: 5) { $0.window(key)?.isCoasting == true }
+        let early = try XCTUnwrap(hands.report?.window(key))
+        wait("the G4 window to keep moving while scaling", for: 5) {
+            guard let window = $0.window(key) else { return false }
+            return window.isCoasting && window.anchor[0] > early.anchor[0] + 0.07 && window.scale < early.scale
+        }
+        hands.set { $0.pinch = nil }
+        wait("the G4 coast to settle", for: 7) { $0.window(key)?.isCoasting == false }
+        let settled = try XCTUnwrap(hands.report?.window(key))
+        XCTAssertGreaterThan(settled.anchor[0] - start.x, 0.95)
+        print("MOMENTUM G4 anchor x \(start.x) → \(settled.anchor[0]), scale \(early.scale) → \(settled.scale)")
+
+        for end in [Hands.Held.Pinch.End.release, .cancel] {
+            hands.clearReports()
+            let moved: [Float] = [-0.20, 0, 0]
+            hands.set {
+                $0.pinch = .init(window: key, at: [0.02, -0.15], moved: moved, end: end == .cancel ? end : nil)
+            }
+            wait("the gather surface to be picked up again", for: 5) { $0.window(key)?.isDragged == true }
+            if end == .release {
+                // Same explicit release and sampling path as the fling, after the hand stops.
+                RunLoop.current.run(until: Date().addingTimeInterval(1))
+                hands.set { $0.pinch?.end = end }
+            }
+            wait("the \(end.rawValue) to put the window down", for: 5) { $0.window(key)?.isDragged == false && $0.pinched == nil }
+            XCTAssertFalse(hands.reports.contains { $0.window(key)?.isCoasting == true })
+            hands.set { $0.pinch = nil }
+            wait("the injected hand to open", for: 5) { !$0.pinchDown }
+        }
+    }
+
     /// A window brought right up behind one of the gathered indicators leaves it its pinch.
     func testAnIndicatorJustInFrontOfAWindowKeepsItsPinch() throws {
         // Two centimeters behind it.
@@ -352,7 +443,12 @@ private struct DragReport: Decodable {
         var key: String
         var position: [Float]
         var isDragged: Bool
+        var isCoasting: Bool
         var isCarried: Bool
+        var anchor: [Float]
+        var saved: [Float]?
+        var scale: Float
+        var size: [Float]
         var nearest: Float
         var opacity: Float
         var isCovered: Bool
@@ -371,6 +467,8 @@ private struct DragReport: Decodable {
     var windows: [Window]
     var flags: [Flag]
     var pinched: String?
+    var pinchDown: Bool
+    var offHand: Float
 
     func window(_ key: String) -> Window? { windows.first { $0.key == key } }
 }
@@ -385,9 +483,12 @@ private final class Hands: @unchecked Sendable {
 
     struct Held: Encodable {
         struct Pinch: Encodable {
+            enum End: String, Encodable { case release, cancel }
+
             var window: String
             var at: [Float]
             var moved: [Float]
+            var end: End? = nil
         }
 
         enum Hand: String, Encodable { case none, open, fist }

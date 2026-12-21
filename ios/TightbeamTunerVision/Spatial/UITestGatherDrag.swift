@@ -17,11 +17,15 @@ import simd
 final class UITestGatherDrag {
     struct Hands: Codable, Equatable {
         struct Pinch: Codable, Equatable {
+            enum End: String, Codable { case release, cancel }
+
             /// The window it aims at, and where on it from its center, in meters.
             var window: String
             var at: [Float]
             /// How far the hand has gone since, in meters in the space.
             var moved: [Float]
+            /// End this pinch on arrival, with the recent hand samples still available.
+            var end: End?
         }
 
         enum Hand: String, Codable { case none, open, fist }
@@ -49,7 +53,10 @@ final class UITestGatherDrag {
             /// Where its center is in the space, in meters.
             var position: [Float]
             var isDragged: Bool
+            var isCoasting: Bool
             var isCarried: Bool
+            var anchor: [Float]
+            var saved: [Float]?
             /// The nearest its center has been to the eye in any frame since the last report, in meters.
             var nearest: Float
             var opacity: Float
@@ -77,6 +84,7 @@ final class UITestGatherDrag {
         var flags: [Flag]
         /// What the pinch landed on, while it lasts.
         var pinched: String?
+        var pinchDown: Bool
         /// The farthest the spot the pinch took was drawn from the hand in any frame since the last
         /// report, in meters.
         var offHand: Float
@@ -86,10 +94,13 @@ final class UITestGatherDrag {
         /// Where the pinch began and is now, in the space.
         case moved(entity: Entity, role: SpatialDragTargetComponent.Role, start: SIMD3<Float>, current: SIMD3<Float>)
         case ended
+        case releasedWithMotion(entity: Entity, current: SIMD3<Float>)
+        case cancelled
     }
 
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_GATHER_DRAG"]
     static var isOn: Bool { address != nil }
+    nonisolated static let layoutSuite = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_MOMENTUM_STORE"]
     /// How fast the pinching hand moves, in meters a second.
     private static let handSpeed: Float = 0.4
 
@@ -147,8 +158,18 @@ final class UITestGatherDrag {
             }
         }
         guard let landed else { return nil }
-        guard landed.entity.isActive else { return end() }
+        guard landed.entity.isActive else {
+            self.landed = nil
+            return .cancelled
+        }
         let left = SIMD3(pinch.moved[0], pinch.moved[1], pinch.moved[2]) - moved
+        if left == .zero, let ending = pinch.end {
+            self.landed = nil
+            switch ending {
+            case .release: return .releasedWithMotion(entity: landed.entity, current: landed.point + moved)
+            case .cancel: return .cancelled
+            }
+        }
         let step = Self.handSpeed * deltaTime
         moved += simd_length(left) > step ? simd_normalize(left) * step : left
         return .moved(entity: landed.entity, role: landed.role, start: landed.point, current: landed.point + moved)
@@ -214,7 +235,10 @@ final class UITestGatherDrag {
                 let position = entity.position(relativeTo: nil)
                 return Report.Window(
                     key: window.agentID, position: array(position), isDragged: window.activity == .dragging,
-                    isCarried: window.activity.carry != nil, nearest: nearest[window.agentID] ?? .infinity,
+                    isCoasting: turntable.windowCoasts[window.agentID] != nil, isCarried: window.activity.carry != nil,
+                    anchor: array(turntable.worldPosition(for: window)),
+                    saved: turntable.savedCustomPlacements[window.agentID].map { array(turntable.turntableOrigin + $0) },
+                    nearest: nearest[window.agentID] ?? .infinity,
                     opacity: entity.components[OpacityComponent.self]?.opacity ?? 1,
                     isCovered: !Self.targets(from: eye, through: position, in: entity.scene).isEmpty,
                     scale: entity.scale.x, size: [Float(window.size.width), Float(window.size.height)]
@@ -227,7 +251,7 @@ final class UITestGatherDrag {
                     nextDistance: Self.targets(from: eye, through: position, in: entity.scene).first?.distance
                 )
             },
-            pinched: landed?.entity.name, offHand: offHand
+            pinched: landed?.entity.name, pinchDown: isPinching, offHand: offHand
         )
         nearest = [:]
         offHand = 0

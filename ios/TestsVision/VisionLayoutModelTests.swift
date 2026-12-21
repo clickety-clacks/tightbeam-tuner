@@ -141,6 +141,52 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertNil(controller.peeks["b"])
     }
 
+    func testCoastingWindowUsesLivePeekAndSavesOnlyTheSettledRealAnchor() throws {
+        let head = self.head()
+        let controller = workspace(["a", "b"], head: head)
+        let eye = self.eye(controller, head)
+        let neighbour = try home(controller, "b")
+        let under = eye + (neighbour.localPosition - eye) * 0.55
+        controller.setSize(CGSize(width: 1400, height: 1400), for: "a")
+        let grip = try drawn(controller, "a").localPosition
+        XCTAssertTrue(controller.beginDrag(agentID: "a", at: grip))
+        controller.moveHand(to: under)
+        settle(controller, seconds: 0.7, head: head)
+        XCTAssertNotNil(controller.peeks["b"])
+
+        let released = try home(controller, "a").localPosition
+        let velocity = SIMD3<Float>(1.4, 0.2, -0.3)
+        controller.endHandMoves(release: .init(agentID: "a", velocity: velocity))
+        controller.step(deltaTime: 1.0 / 90, headTransform: head)
+        XCTAssertNotNil(controller.windowCoasts["a"])
+        XCTAssertNotNil(controller.peeks["b"], "The neighbour still peeks around the moving panel")
+        XCTAssertEqual(try home(controller, "b").localPosition, neighbour.localPosition)
+        let advancing = try home(controller, "a")
+        XCTAssertGreaterThan(advancing.localPosition.x, released.x)
+        XCTAssertEqual(controller.placementForSaving(advancing).localPosition, released)
+
+        settle(controller, head: head)
+        XCTAssertNil(controller.windowCoasts["a"])
+        XCTAssertNil(controller.peeks["b"])
+        XCTAssertEqual(try home(controller, "b").localPosition, neighbour.localPosition)
+        let stopped = try home(controller, "a").localPosition
+        XCTAssertGreaterThan(stopped.x, released.x + 0.6)
+        XCTAssertEqual(controller.savedCustomPlacements["a"], stopped)
+    }
+
+    func testFastInwardCoastStopsAtTheExistingHeadClearance() throws {
+        let head = self.head()
+        let controller = workspace(["a"], head: head)
+        let eye = self.eye(controller, head)
+        let ahead = eye + SIMD3<Float>(0, 0, -0.5)
+        XCTAssertTrue(controller.beginDrag(agentID: "a", at: try drawn(controller, "a").localPosition))
+        controller.moveHand(to: ahead)
+        controller.endHandMoves(release: .init(agentID: "a", velocity: SIMD3(0, 0, 10)))
+        controller.step(deltaTime: 0.1, headTransform: head)
+        XCTAssertNil(controller.windowCoasts["a"])
+        XCTAssertEqual(try home(controller, "a").localPosition.z, -SpatialTurntableController.headClearance, accuracy: 0.001)
+    }
+
     func testAWindowInFrontOfTheDraggedOneMovesUntilItIsClear() throws {
         let head = self.head()
         let controller = workspace(["a", "b"], head: head)
