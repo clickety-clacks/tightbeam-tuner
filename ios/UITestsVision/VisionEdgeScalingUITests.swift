@@ -22,6 +22,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         var level: Double
         var isMoving: Bool
         var time: Double
+        var scalingPreview: [String: [Double]]
 
         /// How far round and up from the way the eye faces a window's own place is, in degrees.
         func angles(of key: String) -> SIMD2<Double> {
@@ -38,16 +39,20 @@ final class VisionEdgeScalingUITests: XCTestCase {
 
     /// What the app last told of its hands (`UITestGatherDrag.Report`).
     private struct HandReport: Decodable {
-        struct Window: Decodable { var key: String, position: [Float], isDragged: Bool, scale: Float, size: [Float] }
+        struct Window: Decodable {
+            var key: String, position: [Float], anchor: [Float], isDragged: Bool, isCoasting: Bool, scale: Float, size: [Float]
+        }
 
         var eye: [Float]
+        var isGathering: Bool
         var windows: [Window]
         var pinched: String?
+        var aimed: String?
         var offHand: Float
     }
 
     private struct Hands: Encodable {
-        struct Pinch: Encodable { var window: String, at: [Float], moved: [Float] }
+        struct Pinch: Encodable { var window: String, at: [Float], moved: [Float], end: String? = nil }
 
         var left = "none", right = "none"
         var pinch: Pinch?
@@ -59,6 +64,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
         var number = 0
         var fists: Fists?
         var look: [Float]?
+        var lookPitch: Float?
+        var sceneTracking: Bool?
         var press: String?
     }
 
@@ -83,8 +90,12 @@ final class VisionEdgeScalingUITests: XCTestCase {
         /// The farthest the spot under the hand was from it since the last `reset`, in meters.
         var offHand: Float { lock.withLock { worst } }
         func reset() { lock.withLock { (all, worst) = ([], 0) } }
+        func gather() { lock.withLock { held.left = "fist" } }
         func pinch(_ pinch: Hands.Pinch?) { lock.withLock { held.pinch = pinch } }
-        func look(_ ways: [Float]) { lock.withLock { step = Step(number: step.number + 1, look: ways) } }
+        func look(_ ways: [Float], pitch: Float? = nil) {
+            lock.withLock { step = Step(number: step.number + 1, look: ways, lookPitch: pitch) }
+        }
+        func trackHead(_ active: Bool) { lock.withLock { step = Step(number: step.number + 1, sceneTracking: active) } }
         func fists(_ fists: Step.Fists) { lock.withLock { step = Step(number: step.number + 1, fists: fists) } }
         func press(_ name: String) { lock.withLock { step = Step(number: step.number + 1, press: name) } }
         func shows(_ name: String) -> Bool { lock.withLock { controls?.buttons.contains(name) ?? false } }
@@ -107,7 +118,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
                 all.append(Seen(
                     windows: windows, eye: SIMD3(eye[0], eye[1], eye[2]), facing: eye[3],
                     level: query["level"].flatMap(Double.init) ?? eye[1], isMoving: query["moving"] == "true",
-                    time: query["time"].flatMap(Double.init) ?? 0
+                    time: query["time"].flatMap(Double.init) ?? 0, scalingPreview: read("scalingPreview")
                 ))
                 all.sort { $0.time < $1.time }
             }
@@ -211,10 +222,9 @@ final class VisionEdgeScalingUITests: XCTestCase {
         return try XCTUnwrap(space.seen.last).eye.y
     }
 
-    func testPreviewLeavesWindowsAloneAndEndpointEditsChangeLiveScale() throws {
-        launch([[55, 0], [-8, 28]], height: try eyeHeight(), editingCurves: true, environment: [:])
+    func testLiveGraphFollowsYawAndPitchAndMatchesWindowScaling() throws {
+        launch([.zero], height: try eyeHeight(), editingCurves: true, environment: ["TUNER_UITEST_HEAD_LOOK": "45"])
         func press(_ label: String) {
-            // The existing Immersive test driver scrolls until the requested control appears.
             space.press(label)
             wait("\(label) to be pressed", for: 20) { self.space.isPressed }
         }
@@ -222,42 +232,52 @@ final class VisionEdgeScalingUITests: XCTestCase {
         press("Menu")
         press("Settings…")
         press("Window Scaling tab")
-        // Opening Settings can move panels it covers. Measure the real positions after it opens.
-        RunLoop.current.run(until: Date().addingTimeInterval(3))
-
-        let side = key(0), up = key(1)
-        func radius(_ scene: Seen, _ key: String) -> Double {
-            scene.windows[key].map { simd_distance($0.drawnAt, scene.eye) } ?? 0
+        wait("the Settings preview to get a tracked head angle", for: 10) {
+            self.space.seen.last?.scalingPreview["sideways"] != nil
         }
         let original = try XCTUnwrap(space.seen.last)
-        let sideScale = try XCTUnwrap(original.windows[side]).scale
-        let upScale = try XCTUnwrap(original.windows[up]).scale
+        let center = try XCTUnwrap(original.windows["settings"]).place
 
-        press("Preview a head turn")
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        let preview = try XCTUnwrap(space.seen.last)
-        for id in [side, up] {
-            XCTAssertEqual(try XCTUnwrap(preview.windows[id]).scale, try XCTUnwrap(original.windows[id]).scale, accuracy: 0.002)
-            let drawn = try XCTUnwrap(preview.windows[id]?.drawnAt)
-            let before = try XCTUnwrap(original.windows[id]?.drawnAt)
-            XCTAssertLessThan(simd_distance(drawn, before), 0.002)
+        func settled(_ axis: String, from initial: Double) throws -> (angle: Double, scale: Double) {
+            wait("the \(axis) reading and real window scale to settle after turning", for: 15) {
+                guard let frames = self.space.seen.suffix(5).first, let last = self.space.seen.last,
+                      let previous = frames.scalingPreview[axis], let live = last.scalingPreview[axis],
+                      let window = last.windows["settings"] else { return false }
+                return abs(live[0] - initial) > 12 && abs(live[0] - previous[0]) < 0.1
+                    && abs(window.scale - live[1]) < 0.005
+            }
+            let scene = try XCTUnwrap(space.seen.last)
+            let point = try XCTUnwrap(scene.scalingPreview[axis])
+            let window = try XCTUnwrap(scene.windows["settings"])
+            XCTAssertEqual(window.scale, point[1], accuracy: 0.005)
+            XCTAssertLessThan(simd_distance(window.place, center), 0.01)
+            print("SCALING SAMPLE \(axis): angle \(point[0]), graph \(point[1]), drawn window \(window.scale)")
+            return (point[0], point[1])
         }
 
+        space.look([36])
+        let sideways = try settled("sideways", from: try XCTUnwrap(original.scalingPreview["sideways"]?.first))
+        print("SCALING_CAPTURE sideways")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
         press("Set sideways endpoint to 20 percent")
-        wait("the sideways panel to shrink", for: 10) {
-            self.space.seen.last?.windows[side].map { $0.scale < sideScale - 0.02 } ?? false
+        wait("editing the endpoint to shrink the live Settings window", for: 10) {
+            self.space.seen.last?.windows["settings"].map { $0.scale < sideways.scale - 0.02 } ?? false
         }
+
         press("Choose Up and down")
+        space.look([0], pitch: 32)
+        let vertical = try settled("upDown", from: try XCTUnwrap(original.scalingPreview["upDown"]?.first))
+        print("SCALING_CAPTURE vertical")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+
+        space.trackHead(false)
+        wait("tracking loss to clear the preview", for: 10) { self.space.seen.last?.scalingPreview.isEmpty == true }
         press("Set vertical endpoint to 20 percent")
-        wait("the upper panel to shrink", for: 10) {
-            self.space.seen.last?.windows[up].map { $0.scale < upScale - 0.01 } ?? false
-        }
-        RunLoop.current.run(until: Date().addingTimeInterval(3))
-        let resized = try XCTUnwrap(space.seen.last)
-        for id in [side, up] {
-            XCTAssertEqual(radius(resized, id), radius(original, id), accuracy: 0.01)
-            XCTAssertEqual(resized.windows[id]?.place, original.windows[id]?.place)
-            XCTAssertEqual(resized.windows[id]?.size, Self.ownSize)
+        XCTAssertEqual(space.seen.last?.scalingPreview.isEmpty, true)
+        space.trackHead(true)
+        wait("returning tracking to show the edited vertical response", for: 10) {
+            guard let point = self.space.seen.last?.scalingPreview["upDown"] else { return false }
+            return abs(point[0] - vertical.angle) < 0.1 && point[1] < vertical.scale - 0.02
         }
     }
 
@@ -572,6 +592,106 @@ final class VisionEdgeScalingUITests: XCTestCase {
             if name == "full" { XCTAssertGreaterThan(out.min()!, 1.02, "The turntable did not go out") }
             XCTAssertEqual(app.state, .runningForeground)
         }
+    }
+
+    func testDepthRetainsOutsidePanelDuringBarDragAndClearsPastPadding() throws {
+        let bar = Self.ownSize.y / 2 / 1360 + 0.012
+        launch([[24, 0]], height: try eyeHeight(), depthDistance: 0.25,
+               environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
+        let id = key(0)
+        wait("the window beside the head ray to appear", for: 20) {
+            self.space.report?.windows.contains { $0.key == id } == true && self.depthTravel(id) != nil
+        }
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [0, 0, 0]))
+        wait("the real window bar to be picked up", for: 10) {
+            self.space.report?.pinched == "chat-grab-handle-\(id)"
+                && self.space.report?.windows.first?.isDragged == true
+        }
+        XCTAssertEqual(try XCTUnwrap(depthTravel(id)), 0, accuracy: 0.005)
+        let picked = try XCTUnwrap(space.seen.last)
+        let window = try XCTUnwrap(picked.windows[id])
+        let fromEye = window.drawnAt - picked.eye
+        let distance = simd_length(fromEye)
+        let sideways = Float(-fromEye.x)
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [sideways, 0, 0]))
+        wait("the held panel to move onto the fixed head ray and acquire Depth", for: 15) {
+            self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } ?? false
+        }
+        // The head stays level. Measure where its ray passes the lower edge of the drawn panel.
+        func gapBelowPanel(in scene: Seen) -> Double? {
+            guard let window = scene.windows[id] else { return nil }
+            let fromEye = window.drawnAt - scene.eye
+            let distance = simd_length(fromEye)
+            let halfHeight = window.size.y * window.scale / (2 * 1360)
+            return fromEye.y - halfHeight * distance / hypot(fromEye.x, fromEye.z)
+        }
+        func reportedAnchor() throws -> SIMD3<Float> {
+            let point = try XCTUnwrap(space.report?.windows.first?.anchor)
+            return SIMD3(point[0], point[1], point[2])
+        }
+        // Raise the physical grip just above eye height so the head ray is clearly below the panel.
+        // Live Depth draws the grip on the same sight ray as the hand.
+        let barBelowEye = -fromEye.y + window.scale * (bar * hypot(fromEye.x, fromEye.z) + 0.008 * fromEye.y) / distance
+        let rise = Float(barBelowEye + 0.008)
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [sideways, rise, 0]))
+        wait("the head ray to pass below the drawn panel while Depth stays active", for: 10) {
+            guard let scene = self.space.seen.last, let gap = gapBelowPanel(in: scene) else { return false }
+            return gap > 0.002 && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        let gap = try XCTUnwrap(space.seen.last.flatMap(gapBelowPanel(in:)))
+        let pulled = try XCTUnwrap(depthTravel(id))
+        XCTAssertGreaterThan(gap, 0.002)
+        XCTAssertEqual(pulled, 0.25, accuracy: 0.005)
+        let aboveHead: [Float] = [sideways, rise + 0.12, 0]
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: aboveHead))
+        wait("Depth to unwind past the padding while still held", for: 10) {
+            self.space.report?.windows.first?.isDragged == true
+                && self.depthTravel(id).map { abs($0) < 0.005 } == true
+        }
+        let anchor = try reportedAnchor()
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: aboveHead, end: "release"))
+        wait("the stationary grip to open", for: 10) {
+            self.space.report?.windows.first.map { !$0.isDragged && !$0.isCoasting } ?? false
+        }
+        XCTAssertLessThan(simd_distance(try reportedAnchor(), anchor), 0.005)
+        print("DEPTH_DRAG UI bar: \(gap) m past the drawn panel, \(pulled) m retained, \(try XCTUnwrap(depthTravel(id))) m after release")
+    }
+
+    func testDepthFollowsAOneFistSurfaceDragIntoACoast() throws {
+        launch([[24, 0]], height: try eyeHeight(), depthDistance: 0.25,
+               environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
+        let id = key(0)
+        space.gather()
+        wait("the one-fist surface to be ready", for: 20) {
+            self.space.report?.isGathering == true && self.depthTravel(id) != nil
+        }
+        XCTAssertEqual(try XCTUnwrap(depthTravel(id)), 0, accuracy: 0.005)
+        space.pinch(.init(window: id, at: [0, -0.08], moved: [-0.5, 0, 0]))
+        wait("the gaze to meet the moving panel while it is held", for: 10) {
+            self.space.report?.pinched?.hasPrefix("gather-grab-") == true
+                && self.space.report?.windows.first?.isDragged == true
+                && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
+        }
+        let held = try XCTUnwrap(space.seen.last?.windows[id]?.place)
+        space.pinch(.init(window: id, at: [0, -0.08], moved: [-0.61, 0, 0], end: "release"))
+        wait("the focused window to coast after the moving release", for: 10) {
+            self.space.report?.windows.first?.isCoasting == true
+                && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
+        }
+        let first = try XCTUnwrap(space.seen.last?.windows[id]?.place)
+        XCTAssertGreaterThan(held.x - first.x, 0.05)
+        wait("the focused coast to move farther along its real path", for: 5) {
+            guard let real = self.space.seen.last?.windows[id]?.place else { return false }
+            return first.x - real.x > 0.05 && self.space.report?.windows.first?.isCoasting == true
+                && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
+        }
+        print("DEPTH_DRAG UI gather coast from \(first), current \(try XCTUnwrap(space.seen.last?.windows[id]?.place)), pull \(try XCTUnwrap(depthTravel(id))) m")
+    }
+
+    private func depthTravel(_ id: String) -> Double? {
+        guard let scene = space.seen.last, let window = scene.windows[id] else { return nil }
+        return simd_distance(window.place, scene.eye) - simd_distance(window.drawnAt, scene.eye)
     }
 
     /// The room between neighbours of `keys`, or of every window, round to the right from straight behind, in

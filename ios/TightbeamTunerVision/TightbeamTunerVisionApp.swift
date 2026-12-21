@@ -11,7 +11,7 @@ struct TightbeamTunerVisionApp: App {
     var body: some Scene {
         // Outside the Immersive Space, one standard window like the iPad app's.
         WindowGroup(id: VisionWindowID.main) {
-            VisionMainSceneView(model: model)
+            mainWindow
                 .tint(Color(.accent))
                 .preferredColorScheme(preferredScheme)
         }
@@ -31,6 +31,25 @@ struct TightbeamTunerVisionApp: App {
         // Digital Crown raise the system Environment as the background.
         .immersionStyle(selection: $immersionStyle, in: .mixed)
         .immersiveEnvironmentBehavior(.coexist)
+    }
+
+    @ViewBuilder
+    private var mainWindow: some View {
+        #if DEBUG
+        // Immersive attachments are outside XCTest's hit-testing surface. Host the same HUD
+        // in a standard window for a physical simulator tap and keyboard input.
+        if ProcessInfo.processInfo.environment["TUNER_UITEST_AGENT_BAR_WINDOW"] != nil {
+            ImmersiveSpotlightHUD(
+                model: model, trackingCoordinator: SpatialTrackingCoordinator(),
+                onOpenAgent: model.openAgent,
+                onExitImmersive: {}, onOpenSettings: {}, onTileRow: {}, onRotateTurntableStep: { _ in }
+            )
+        } else {
+            VisionMainSceneView(model: model)
+        }
+        #else
+        VisionMainSceneView(model: model)
+        #endif
     }
 
     private var preferredScheme: ColorScheme? {
