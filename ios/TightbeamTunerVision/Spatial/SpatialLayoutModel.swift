@@ -1292,23 +1292,26 @@ extension SpatialTurntableController {
 
     func headDirectedGap(retaining pair: WindowPair?) -> GapCloser? {
         let (eye, direction) = headRay
-        let windowHit = firstVisibleWindowHit(from: eye, along: direction) != nil
-        return Self.headDirectedGap(in: gapClosers(), from: eye, along: direction, retaining: pair, windowHit: windowHit)
+        let visible = windows.filter { drawnOpacity($0.agentID) > 0 }
+        guard firstVisibleWindowHit(from: eye, along: direction, among: visible, includingTabs: true) == nil else { return nil }
+        return Self.headDirectedGap(in: gapClosers(), from: eye, along: direction, retaining: pair)
     }
 
-    private func firstVisibleWindowHit(from eye: SIMD3<Float>, along ray: SIMD3<Float>) -> String? {
-        windows.compactMap { window -> (String, Float)? in
-            guard drawnOpacity(window.agentID) > 0 else { return nil }
-            return heldFootprint(window).quads.compactMap { $0.hitDistance(from: eye, along: ray) }
-                .min().map { (window.agentID, $0) }
-        }.min { $0.1 < $1.1 }?.0
+    /// The precise rendered hit, before a caller's settings or retention policy.
+    private func firstVisibleWindowHit(
+        from eye: SIMD3<Float>, along ray: SIMD3<Float>, among candidates: [SpatialChatWindow], includingTabs: Bool
+    ) -> (id: String, distance: Float)? {
+        candidates.compactMap { window -> (id: String, distance: Float)? in
+            let footprint = heldFootprint(window)
+            let quads = includingTabs ? footprint.quads : [footprint.panel]
+            return quads.compactMap { $0.hitDistance(from: eye, along: ray) }.min().map { (window.agentID, $0) }
+        }.min { $0.distance < $1.distance }
     }
 
     nonisolated static func headDirectedGap(
         in gaps: [GapCloser], from eye: SIMD3<Float>, along direction: SIMD3<Float>,
-        retaining pair: WindowPair?, windowHit: Bool
+        retaining pair: WindowPair?
     ) -> GapCloser? {
-        guard !windowHit else { return nil }
         let entry = gaps.compactMap { gap in
             gap.hitDistance(from: eye, along: direction).map { (gap, $0) }
         }.min { $0.1 < $1.1 }?.0
