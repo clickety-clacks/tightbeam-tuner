@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 153,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "rectangle.dashed",
+      "title": "See which gaps you can collapse",
+      "detail": "Gap Closer now shows a centered “collapse” label that adjusts to the available space. Narrow gaps keep the dotted outline when the word would be too small to read.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Face gaps of different widths. Look for a centered label in wider gaps and the dotted outline alone in narrow gaps. Tap a Gap Closer to close the gap in its row.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
