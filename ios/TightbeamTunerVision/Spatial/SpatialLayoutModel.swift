@@ -1104,14 +1104,22 @@ extension SpatialTurntableController {
         let sorted = windows.sorted { ($0.localPosition.y, $0.agentID) < ($1.localPosition.y, $1.agentID) }
         let heights = sorted.map(\.localPosition.y)
         let halfHeights = sorted.map { Float($0.size.height) / WindowOcclusion.pointsPerMeter / 2 }
+        var topBelow = zip(heights, halfHeights).map { $0 + $1 }
+        var bottomAbove = zip(heights, halfHeights).map { $0 - $1 }
+        for index in topBelow.indices.dropFirst() {
+            topBelow[index] = max(topBelow[index], topBelow[index - 1])
+        }
+        for index in bottomAbove.indices.dropLast().reversed() {
+            bottomAbove[index] = min(bottomAbove[index], bottomAbove[index + 1])
+        }
         // The best way to part the first `count` windows: how many groups, how loose they are, and
         // where the last one starts.
         var best: [(groups: Int, looseness: Float, start: Int)] = [(0, 0, 0)]
         var first = 0
         for count in 1..<(sorted.count + 1) {
             let last = count - 1
-            // A clear space between these panels cannot be filled by taller ones elsewhere.
-            if last > 0, heights[last] - heights[last - 1] > halfHeights[last] + halfHeights[last - 1] {
+            // Only a clear band across every panel is a boundary. A taller panel can bridge it.
+            if last > 0, bottomAbove[last] > topBelow[last - 1] {
                 first = last
             }
             var choice = (groups: Int.max, looseness: Float.infinity, start: count - 1)

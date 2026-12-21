@@ -1427,6 +1427,13 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(controller.rows().map(\.agentIDs), [Set(["0"]), Set(["1"]), Set(["2", "3", "4"])])
     }
 
+    func testAnOverlappingPanelBridgesTheSpaceBetweenShortNeighbours() {
+        XCTAssertEqual(rows([
+            ("A", 1.30, 760), ("B", 1.31, 420), ("C", 1.63, 420), ("D", 2.50, 760), ("E", 2.50, 760),
+        ]), ["ABC", "DE"])
+        XCTAssertEqual(rows([("a", 0, 680), ("b", 0.5, 680)], distance: 2.5), ["ab"])
+    }
+
     // MARK: - Tile Row
 
     /// Any windows anywhere, with the turntable turned, pushed out and raised and the user turned and
