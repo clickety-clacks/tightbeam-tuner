@@ -50,6 +50,7 @@ final class UITestControls {
         var translation: [Float]
         var yaw: Float
         var scale: Float
+    var planeHitSize: [Float]
     }
 
     struct Drag: Codable, Equatable {
@@ -205,7 +206,8 @@ final class UITestControls {
             if let change = step.manipulation {
                 let scene = Self.playground?.scenes.first { $0.name == change.scene }
                 report.found = scene?.uiTestManipulate(change.name, translation: SIMD3(change.translation),
-                                                       yaw: change.yaw, scale: change.scale) ?? false
+                                                       yaw: change.yaw, scale: change.scale,
+                                                       planeHitSize: SIMD3(change.planeHitSize)) ?? false
             }
             if let angles = step.safeArea {
                 for (index, edge) in ViewSafeArea.Edge.allCases.enumerated() {

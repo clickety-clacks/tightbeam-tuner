@@ -280,10 +280,11 @@ final class PlaygroundScene {
     var uiTestScale: SIMD3<Float> { drawing.root.scale }
     var uiTestTriangles: [SceneDrawing.TriangleReport] { drawing.uiTestTriangles }
 
-    func uiTestManipulate(_ name: String, translation: SIMD3<Float>, yaw: Float, scale: Float) -> Bool {
+    func uiTestManipulate(_ name: String, translation: SIMD3<Float>, yaw: Float, scale: Float,
+                          planeHitSize: SIMD3<Float>) -> Bool {
         let pose = Transform(scale: SIMD3(repeating: scale),
                              rotation: simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)), translation: translation)
-        guard root.isEnabled, drawing.uiTestManipulate(name, pose: pose) else { return false }
+        guard root.isEnabled, drawing.uiTestManipulate(name, pose: pose, planeHitSize: planeHitSize) else { return false }
         manipulationEnded()
         return true
     }

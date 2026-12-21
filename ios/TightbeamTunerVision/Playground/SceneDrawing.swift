@@ -200,7 +200,13 @@ final class SceneDrawing {
         if hit?.redirectedEntity === target, old?.points == part.points, old?.width == part.width,
            old?.height == part.height, old?.radius == part.radius, old?.size == part.size,
            old?.text == part.text, old?.triangles == part.triangles { return }
-        let shapes = hitShapes(part, mesh: mesh, pose: matrix_identity_float4x4, origin: .zero)
+        let shapes: [ShapeResource]
+        if part.kind == "PlaneGeometry", let width = part.width, let height = part.height {
+            // A broad, thin surface should only catch a pinch near its face.
+            shapes = [.generateBox(width: width, height: height, depth: 2 * RoomGrab.smallestReach)]
+        } else {
+            shapes = hitShapes(part, mesh: mesh, pose: matrix_identity_float4x4, origin: .zero)
+        }
         entity.components.set(CollisionComponent(shapes: shapes, filter: CollisionFilter(group: [], mask: [])))
         entity.components.set(InputTargetComponent(allowedInputTypes: .all))
         entity.components.set(ManipulationComponent.HitTarget(redirectedEntity: target))
@@ -294,7 +300,7 @@ final class SceneDrawing {
     }
 
     /// Inject the result of a manipulation. The simulator does not supply tracked hands.
-    func uiTestManipulate(_ name: String, pose: Transform) -> Bool {
+    func uiTestManipulate(_ name: String, pose: Transform, planeHitSize: SIMD3<Float>) -> Bool {
         guard let group = manipulations[name]?.moved,
               let component = group.components[ManipulationComponent.self],
               component.releaseBehavior == .stay,
@@ -307,7 +313,9 @@ final class SceneDrawing {
               group.children.contains(where: {
                   $0.components[ManipulationComponent.HitTarget.self]?.redirectedEntity === group
                       && $0.components.has(InputTargetComponent.self)
-                      && $0.components.has(CollisionComponent.self)
+                      && $0.components[CollisionComponent.self]?.shapes.contains(where: {
+                          simd_distance($0.bounds.extents, planeHitSize) < 0.001
+                      }) == true
               })
         else { return false }
         group.transform = pose

@@ -47,6 +47,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var translation: [Float]
             var yaw: Float
             var scale: Float
+    var planeHitSize: [Float]
         }
 
         struct Drag: Codable {

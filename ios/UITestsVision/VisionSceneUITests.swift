@@ -358,6 +358,10 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
                         </bufferGeometry>
                         <meshBasicMaterial color="orange" />
                     </mesh>
+                    <mesh position={[0, -0.1, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={0.064}>
+                        <planeGeometry args={[8.6, 0.12]} />
+                        <meshBasicMaterial color="gray" />
+                    </mesh>
                     <DragControls name="child">
                         <mesh position={[0.12, 0.1, 0]}>
                             <sphereGeometry args={[0.01]} />
@@ -379,8 +383,9 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         XCTAssertEqual(controls.report?.sceneTriangles[name]?.first?.position[0] ?? 0, 0.4, accuracy: 0.001)
 
         try perform(controls.next(manipulation: .init(scene: name, name: "model",
-                                                      translation: [0.05, 0.02, 0.03], yaw: .pi / 2, scale: 2)),
-                    "the model has no native manipulation target")
+                                                      translation: [0.05, 0.02, 0.03], yaw: .pi / 2, scale: 2,
+                                                      planeHitSize: [8.6, 0.12, 0.04])),
+                    "the model has no native manipulation target with a thin plane hit shape")
         wait("the injected native pose") { report in
             guard let z = report.sceneTriangles[name]?.first?.position[2] else { return false }
             return abs(z + 0.37) < 0.001
