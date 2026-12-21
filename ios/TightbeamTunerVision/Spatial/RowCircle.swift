@@ -71,12 +71,16 @@ struct RowCircle: Equatable, Sendable {
     }
 
     /// How far each window reaches to either side with the row `multiplier` times as far away, drawn at
-    /// the given size and distance factors.
+    /// the given size and forward travel in meters.
     func reaches(times multiplier: Float, nearest: Float, effects: [SIMD2<Float>]) -> [(left: Double, right: Double)] {
         zip(windows, effects).map { window, view in
             let place = Self.place(window.offset, times: window.isFixed ? 1 : multiplier, nearest: nearest)
+            let distance = hypot(place.x, place.z), rise = place.y - eyeHeight
+            let radius = hypot(distance, rise)
+            let travel = min(max(view.y, 0), max(radius - SpatialTurntableController.headClearance, 0))
+            let factor = radius > 0 ? 1 - travel / radius : 1
             let reach = Self.reach(window.half * view.x, leadingWidth: window.leadingWidth * view.x,
-                                   distance: hypot(place.x, place.z) * view.y, rise: (place.y - eyeHeight) * view.y)
+                                   distance: distance * factor, rise: rise * factor)
             return (Double(reach.left), Double(reach.right))
         }
     }

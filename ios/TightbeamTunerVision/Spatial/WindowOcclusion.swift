@@ -46,6 +46,13 @@ struct WindowQuad: Equatable, Sendable {
         return SIMD2(simd_dot(offset, right), simd_dot(offset, up))
     }
 
+    func hitDistance(from eye: SIMD3<Float>, along direction: SIMD3<Float>) -> Float? {
+        let distance = simd_dot(center - eye, normal) / simd_dot(direction, normal)
+        guard distance.isFinite, distance > 0 else { return nil }
+        let point = planeCoordinates(of: eye + direction * distance)
+        return abs(point.x) <= halfWidth && abs(point.y) <= halfHeight ? distance : nil
+    }
+
     /// The panel's own rectangle, in its plane coordinates.
     var rectangle: [SIMD2<Float>] {
         [SIMD2(-halfWidth, -halfHeight), SIMD2(halfWidth, -halfHeight),

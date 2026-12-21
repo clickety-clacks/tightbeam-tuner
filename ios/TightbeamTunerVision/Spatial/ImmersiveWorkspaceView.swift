@@ -475,6 +475,7 @@ struct ImmersiveWorkspaceView: View {
         updatePalmPanel(deltaTime: deltaTime)
         turntableController.grabSpringStiffness = ImmersiveFollowSpring.turntable.stiffness()
         turntableController.edgeScaling = .current()
+        turntableController.depthDistance = ImmersiveEdgeSetting.depthDistance.value()
         for window in turntableController.windows {
             if let size = rig.chatPanelStates[window.agentID]?.size {
                 turntableController.setSize(size, for: window.agentID)

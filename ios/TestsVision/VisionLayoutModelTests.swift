@@ -22,8 +22,8 @@ final class VisionLayoutModelTests: XCTestCase {
     private func workspace(_ ids: [String], head: simd_float4x4, scaling: Bool = true) -> SpatialTurntableController {
         let controller = SpatialTurntableController()
         if !scaling {
-            controller.edgeScaling.sideways.amount = 0
-            controller.edgeScaling.upDown.amount = 0
+            controller.edgeScaling.sideways.endpointPercent = 100
+            controller.edgeScaling.upDown.endpointPercent = 100
         }
         // These fixtures isolate the ordinary peeking behaviour. VisionPullInTests exercises the
         // hold timer and the transition from peeking to an open space.
@@ -118,6 +118,9 @@ final class VisionLayoutModelTests: XCTestCase {
         try dragInFront(controller, of: "b", by: "a", head: head)
         let held = try home(controller, "a").localPosition
 
+        // Start the peek with the held window's settled size. When size changes during a peek,
+        // the existing stay rule keeps a shorter strip visible instead of shifting again.
+        for _ in 0..<360 { controller.stepViewEffects(deltaTime: 1.0 / 90) }
         controller.step(deltaTime: 1.0 / 90, headTransform: head)
         let peek = try XCTUnwrap(controller.peeks["b"], "b is all but hidden, so it peeks")
         XCTAssertLessThan(simd_distance(try drawn(controller, "b").localPosition, homeBefore.localPosition),
@@ -1368,7 +1371,6 @@ final class VisionLayoutModelTests: XCTestCase {
                 XCTAssertGreaterThan(simd_dot(quad.normal, simd_normalize(eye - quad.center)), 0.9999, "\(name): L5")
             }
             let smallest = SpatialTurntableController.tileRowSmallestGap, full = SpatialTurntableController.tileRowGap
-            let width = edges.reduce(0) { $0 + $1.right - $1.left }
             let gap = count > 1 ? edges[1].left - edges[0].right : full
             for (window, next) in zip(edges, edges.dropFirst()) {
                 XCTAssertEqual(next.left - window.right, gap, accuracy: 0.001, name)
@@ -1382,19 +1384,47 @@ final class VisionLayoutModelTests: XCTestCase {
             } else {
                 XCTAssertEqual(distance, middleDistance, accuracy: 0.001, name)
             }
-            // The widest gap that has the most in front, of every one it could be.
-            func inFront(_ gap: Float, slack: Float) -> Int {
-                var edge = -(width + gap * Float(count - 1)) / 2
-                return edges.count { window in
-                    defer { edge += window.right - window.left + gap }
+            // Different gaps put the panels at different head angles. Check the widest gap
+            // with the most in front using the drawn sizes at each alternative's own positions.
+            let facing = SpatialTurntableController.arcPosition(azimuth: ahead, radius: distance, height: height - eye.y)
+            func frontCount(at alternative: Float, slack: Float) -> Int {
+                var widths = edges.map { $0.right - $0.left }
+                for _ in 0..<24 {
+                    var edge = -(widths.reduce(0, +) + alternative * Float(count - 1)) / 2
+                    let next = zip(tiled, widths).map { window, width in
+                        let middle = edge + width / 2
+                        edge += width + alternative
+                        var trial = window
+                        trial.localPosition = eye + SpatialTurntableController.arcPosition(
+                            azimuth: ahead + middle, radius: distance, height: height - eye.y
+                        )
+                        SpatialTurntableController.aim(&trial, at: eye)
+                        let scale = controller.edgeScaling.scale(ofWindowAt: trial.localPosition, from: eye, facing: facing)
+                        let corners = SpatialTurntableController.footprint(of: trial, scale: scale).panel.corners.map {
+                            SpatialTurntableController.shortestAngleDelta(from: middle, to: aside($0))
+                        }
+                        return corners.max()! - corners.min()!
+                    }
+                    let change = zip(widths, next).map { abs($0 - $1) }.max() ?? 0
+                    widths = next
+                    if change < 1e-5 { break }
+                }
+                let width = widths.reduce(0, +)
+                if width + alternative * Float(count) > 2 * .pi + 0.001 { return 0 }
+                var edge = -(width + alternative * Float(count - 1)) / 2
+                return widths.count { width in
+                    defer { edge += width + alternative }
                     return edge > -SpatialTurntableController.tileRowFront - slack
-                        && edge + window.right - window.left < SpatialTurntableController.tileRowFront + slack
+                        && edge + width < SpatialTurntableController.tileRowFront + slack
                 }
             }
-            let possible = stride(from: smallest, through: full, by: 0.0005).filter { width + $0 * Float(count) <= 2 * .pi }
-            XCTAssertGreaterThanOrEqual(inFront(gap, slack: 0.001), possible.map { inFront($0, slack: 0) }.max() ?? 0, "\(name): more fit in front")
+            let actual = edges.count {
+                $0.left > -SpatialTurntableController.tileRowFront - 0.001 && $0.right < SpatialTurntableController.tileRowFront + 0.001
+            }
+            let possible = stride(from: smallest, through: full, by: 0.0005)
+            XCTAssertGreaterThanOrEqual(actual, possible.map { frontCount(at: $0, slack: 0) }.max() ?? 0, "\(name): more fit in front")
             for wider in possible where wider > gap + 0.002 {
-                XCTAssertLessThan(inFront(wider, slack: -0.001), inFront(gap, slack: 0.001), "\(name): squeezed for nothing")
+                XCTAssertLessThan(frontCount(at: wider, slack: -0.001), actual, "\(name): squeezed for nothing")
             }
             squeezed += gap > smallest + 0.002 && gap < full - 0.002 ? 1 : 0
 

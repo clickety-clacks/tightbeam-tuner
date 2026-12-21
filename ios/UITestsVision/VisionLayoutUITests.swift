@@ -281,11 +281,12 @@ final class VisionLayoutUITests: XCTestCase {
         "-immersiveRows.height", "<plist version=\"1.0\"><real>-0.15</real></plist>", "-immersiveRows.force", "1.5",
     ]
 
-    /// These fixtures use the shipped scaling curves, including after another test edits them.
+    /// These fixtures use the shipped scaling response, including after another test edits them.
     private static let usualScalingSettings = [
-        "-immersiveEdgeScaling.sidewaysAmount", "0.4", "-immersiveEdgeScaling.sidewaysCurve", "0.5",
-        "-immersiveEdgeScaling.upDownAmount", "0.25", "-immersiveEdgeScaling.upDownCurve", "0.5",
-        "-immersiveEdgeScaling.depth", "0", "-immersiveEdgeScaling.deadZone", "10",
+        "-immersiveEdgeScaling.sidewaysZone", "10", "-immersiveEdgeScaling.sidewaysRamp", "10",
+        "-immersiveEdgeScaling.sidewaysEndpoint", "60", "-immersiveEdgeScaling.upDownZone", "10",
+        "-immersiveEdgeScaling.upDownRamp", "10", "-immersiveEdgeScaling.upDownEndpoint", "75",
+        "-immersiveEdgeScaling.depthDistance", "0",
     ]
 
     /// Opens Immersive with windows left at these places around `eye` in an earlier visit, or, with
