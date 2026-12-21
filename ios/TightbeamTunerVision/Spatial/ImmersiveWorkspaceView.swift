@@ -1150,22 +1150,26 @@ struct ImmersiveWorkspaceView: View {
         // An attachment that went away can still send a terminal callback.
         guard rig.indicatorEntities[agentID]?.model === indicator else { return }
         if case .began(let location, let flagSize) = event.phase {
-            if var previous = rig.pinchHolds[agentID], previous.cancel() == .cancel {
-                turntableController.cancelCarry(agentID: agentID)
-            }
-            clearIndicatorPinch(agentID)
+            var hold = IndicatorPinchHold(id: event.id, since: CACurrentMediaTime(), source: event.source)
+            guard canUseIndicatorPinch(&hold) else { return }
+            if let previous = rig.pinchHolds[agentID] { cancelIndicatorPinch(previous, agentID: agentID) }
             guard turntableController.carriedWindow == nil,
                   turntableController.indicators.targets[agentID] != nil else { return }
-            rig.pinchHolds[agentID] = IndicatorPinchHold(id: event.id, since: CACurrentMediaTime())
+            rig.pinchHolds[agentID] = hold
             rig.pinchLocations[agentID] = (location, flagSize)
             return
         }
 
         guard var hold = rig.pinchHolds[agentID], hold.id == event.id else { return }
+        guard event.phase != .cancelled, canUseIndicatorPinch(&hold) else {
+            cancelIndicatorPinch(hold, agentID: agentID)
+            return
+        }
         switch event.phase {
         case .began:
             break
         case .changed(let location, let flagSize):
+            rig.pinchHolds[agentID] = hold
             rig.pinchLocations[agentID] = (location, flagSize)
             if hold.phase == .carrying, let hand = pinchPoint(agentID: agentID, location: location) {
                 turntableController.moveCarry(agentID: agentID, hand: hand)
@@ -1180,9 +1184,32 @@ struct ImmersiveWorkspaceView: View {
             default: break
             }
         case .cancelled:
-            clearIndicatorPinch(agentID)
-            if hold.cancel() == .cancel { turntableController.cancelCarry(agentID: agentID) }
+            break
         }
+    }
+
+    /// Fists already own their input. An identified hand can still use system pinches when
+    /// joint tracking is unavailable, but losing previously tracked joints ends its active pinch.
+    private func canUseIndicatorPinch(_ hold: inout IndicatorPinchHold) -> Bool {
+        guard case .hand(let side) = hold.source else { return true }
+        guard !trackingCoordinator.isTwoHandFistEngaged else { return false }
+        let left = trackingCoordinator.latestLeftHand, right = trackingCoordinator.latestRightHand
+        if let side {
+            let sample = side == .left ? left : right
+            guard !rig.fisting.ownsIndicatorInput(on: side, sample: sample) else { return false }
+            if sample == nil { return !hold.hasTrackedHand }
+            hold.hasTrackedHand = true
+            return true
+        }
+        // A hand event can arrive without a side. Only a two-fist claim can disambiguate it.
+        return !rig.fisting.ownsIndicatorInput(on: .left, sample: left)
+            || !rig.fisting.ownsIndicatorInput(on: .right, sample: right)
+    }
+
+    private func cancelIndicatorPinch(_ pinch: IndicatorPinchHold, agentID: String) {
+        clearIndicatorPinch(agentID)
+        var hold = pinch
+        if hold.cancel() == .cancel { turntableController.cancelCarry(agentID: agentID) }
     }
 
     private func clearIndicatorPinch(_ agentID: String) {
@@ -1195,6 +1222,11 @@ struct ImmersiveWorkspaceView: View {
     private func updateIndicatorPinches() {
         let now = CACurrentMediaTime()
         for (agentID, var hold) in rig.pinchHolds {
+            guard canUseIndicatorPinch(&hold) else {
+                cancelIndicatorPinch(hold, agentID: agentID)
+                continue
+            }
+            rig.pinchHolds[agentID] = hold
             guard case .pressing = hold.phase else { continue }
             guard turntableController.indicators.targets[agentID] != nil else {
                 clearIndicatorPinch(agentID)

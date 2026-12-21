@@ -252,6 +252,139 @@ final class VisionGatherDragUITests: XCTestCase {
         return flag.name
     }
 
+    func testFistHandCannotTapOrCarryAnIndicatorButTheOtherHandCanTap() throws {
+        let flag = try gatherAnIndicator()
+        hands.clearReports()
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .tapped, hand: "left") }
+        wait("the injected tap from the fist hand", for: 5) { $0.indicatorPhase == "tapped" }
+        assertNoIndicatorAction(flag)
+
+        hands.set { $0.carry?.phase = .held }
+        wait("the injected hold from the fist hand", for: 5) { $0.indicatorPhase == "held" }
+        assertNoIndicatorAction(flag)
+        hands.set { $0.carry?.phase = .opened }
+        wait("the injected release from the fist hand", for: 5) { $0.indicatorPhase == "opened" }
+        assertNoIndicatorAction(flag)
+
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .tapped, hand: "right") }
+        wait("a tap from the open hand to focus", for: 5) { $0.isFocusing && $0.isGathering }
+        wait("the focused window to arrive in front without being carried", for: 5) {
+            guard let window = $0.window(flag) else { return false }
+            let point = self.point(window.position) - self.point($0.eye)
+            return !$0.isFocusing && !window.isCarried && point.z < 0 && abs(point.x) < 0.01
+        }
+    }
+
+    func testPendingIndicatorPinchCannotCarryOrFocusThroughTwoFists() throws {
+        let flag = try gatherAnIndicator()
+        hands.clearReports()
+        hands.set {
+            $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held, hand: "right", handAfterBegin: .fist)
+        }
+        wait("the other hand to close after the pinch starts and take the turntable", for: 5) { $0.isTurntableGrabbed }
+        assertNoIndicatorAction(flag)
+        hands.set { $0.left = .open }
+        wait("the two-fist grab to end while the injected pinch continues", for: 5) {
+            !$0.isTurntableGrabbed && $0.indicatorPhase == "held"
+        }
+        assertNoIndicatorAction(flag)
+        hands.set { $0.carry?.phase = .opened }
+        wait("the stale pinch's release after the turntable grab", for: 5) { $0.indicatorPhase == "opened" }
+        assertNoIndicatorAction(flag)
+    }
+
+    func testPendingIndicatorPinchDoesNotResumeAfterTrackingLoss() throws {
+        let flag = try gatherAnIndicator()
+        hands.clearReports()
+        hands.set {
+            $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held, hand: "right", handAfterBegin: Hands.Held.Hand.none)
+        }
+        wait("the injected hold with tracking loss after it starts", for: 5) { $0.indicatorPhase == "held" }
+        assertNoIndicatorAction(flag)
+        hands.set { $0.carry?.handAfterBegin = nil }
+        assertNoIndicatorAction(flag)
+        hands.set { $0.carry?.phase = .opened }
+        wait("the stale pinch's release after tracking returns", for: 5) { $0.indicatorPhase == "opened" }
+        assertNoIndicatorAction(flag)
+    }
+
+    func testLookingAroundWithGatherFlickerDoesNotFocusWithoutOrWithAnInjectedFistTap() throws {
+        try checkLookingDuringFistTrackingLoss(injectedPhase: .tapped)
+    }
+
+    func testAnInjectedHoldFromTheLostFistCannotCarryAsGatherReturns() throws {
+        try checkLookingDuringFistTrackingLoss(injectedPhase: .held)
+    }
+
+    private func checkLookingDuringFistTrackingLoss(injectedPhase: Hands.Held.Carry.Phase) throws {
+        app.launchEnvironment["TUNER_UITEST_HEAD_TURN"] = "7"
+        _ = try gatherAnIndicator()
+        let forward = point(try XCTUnwrap(hands.report).headForward)
+        wait("the simulated head to look in another direction", for: 16) {
+            simd_distance(self.point($0.headForward), forward) > 0.05 && $0.isGathering
+        }
+
+        // Only tracking disappears: the next tracked sample is still a fist.
+        let original = try XCTUnwrap(hands.report)
+        hands.clearReports()
+        hands.set { $0.left = .none }
+        wait("the ring to disappear without any indicator callbacks", for: 5) {
+            !$0.isGathering && $0.indicatorPhase == nil
+        }
+        hands.set { $0.left = .fist }
+        wait("the ring to return without any indicator callbacks", for: 5) {
+            $0.isGathering && $0.indicatorPhase == nil
+        }
+        assertNoWindowChange(since: original)
+
+        // Repeat the same gap and inject an indicator event from the lost hand.
+        let beforeInput = try XCTUnwrap(hands.report)
+        let flag = try XCTUnwrap(beforeInput.flags.max { $0.position[1] < $1.position[1] }?.name)
+        hands.clearReports()
+        hands.set {
+            $0.left = .none
+            $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: injectedPhase, hand: "left")
+        }
+        wait("the ring to disappear and the injected event to reach the indicator", for: 5) {
+            !$0.isGathering && $0.indicatorPhase == injectedPhase.rawValue
+        }
+        // Let a falsely accepted long hold cross the existing carry threshold while tracking is lost.
+        assertNoWindowChange(since: beforeInput)
+        hands.set { $0.left = .fist }
+        wait("the ring to gather again", for: 5) { $0.isGathering }
+        if injectedPhase == .held {
+            hands.set { $0.carry?.phase = .opened }
+            wait("the injected hold to release", for: 5) { $0.indicatorPhase == "opened" }
+        }
+        assertNoWindowChange(since: beforeInput)
+    }
+
+    private func assertNoWindowChange(since before: DragReport) {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.9))
+        XCTAssertFalse(hands.reports.contains { $0.isFocusing }, "An indicator focused a window")
+        XCTAssertFalse(hands.reports.contains { $0.windows.contains(where: \.isCarried) }, "An indicator began a carry")
+        guard let last = hands.report else { return XCTFail("Missing final window positions") }
+        for window in before.windows {
+            guard let after = last.window(window.key) else { return XCTFail("The window disappeared: \(window.key)") }
+            XCTAssertLessThan(simd_distance(point(window.restingPosition), point(after.restingPosition)), 0.005)
+        }
+    }
+
+    private func gatherAnIndicator() throws -> String {
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchArguments += UITestChat.seededDefaults(extraAgentNames: (2...7).map { "Drag Agent \($0)" })
+        app.launch()
+        enterImmersive()
+        hands.set { ($0.left, $0.right) = (.fist, .open) }
+        wait("the gather", for: 10) { $0.isGathering && $0.flags.count >= 2 }
+        return try XCTUnwrap(hands.report?.flags.max { $0.position[1] < $1.position[1] }?.name)
+    }
+
+    private func assertNoIndicatorAction(_ flag: String) {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.9))
+        XCTAssertFalse(hands.reports.contains { $0.isFocusing || $0.window(flag)?.isCarried == true })
+    }
+
     /// A long pinch on a gathered indicator brings its window out where the indicator is. With the hand
     /// still, the window grows there, and shrinks back there if the pinch is cancelled, and never comes
     /// at the user's face.
@@ -260,14 +393,14 @@ final class VisionGatherDragUITests: XCTestCase {
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: (2...7).map { "Drag Agent \($0)" })
         app.launch()
         enterImmersive()
-        hands.set { $0.left = .fist }
+        hands.set { ($0.left, $0.right) = (.fist, .open) }
         wait("the gather", for: 10) { $0.isGathering && $0.flags.count >= 2 }
         // The ring needs a moment to come to rest.
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         let flag = try XCTUnwrap(hands.report?.flags.max { $0.position[1] < $1.position[1] })
         for end in [Hands.Held.Carry.Phase.cancelled, .opened] {
             hands.clearReports()
-            hands.set { $0.carry = .init(indicator: flag.name, moved: [0, 0, 0], phase: .held) }
+            hands.set { $0.carry = .init(indicator: flag.name, moved: [0, 0, 0], phase: .held, hand: "right") }
             wait("the window to be picked up", for: 5) { $0.window(flag.name)?.isCarried == true }
             // For it to grow to its full size.
             RunLoop.current.run(until: Date().addingTimeInterval(2))
@@ -482,6 +615,7 @@ private struct DragReport: Decodable {
     struct Window: Decodable {
         var key: String
         var position: [Float]
+        var restingPosition: [Float]
         var isDragged: Bool
         var isCarried: Bool
         var nearest: Float
@@ -497,8 +631,12 @@ private struct DragReport: Decodable {
     }
 
     var eye: [Float]
+    var headForward: [Float]
     var isGathering: Bool
     var areHandsHidden: Bool
+    var isTurntableGrabbed: Bool
+    var isFocusing: Bool
+    var indicatorPhase: String?
     var windows: [Window]
     var flags: [Flag]
     var pinched: String?
@@ -528,11 +666,13 @@ private final class Hands: @unchecked Sendable {
         enum Hand: String, Encodable { case none, open, fist }
 
         struct Carry: Encodable {
-            enum Phase: String, Encodable { case held, opened, cancelled }
+            enum Phase: String, Encodable { case held, opened, cancelled, tapped }
 
             var indicator: String
             var moved: [Float]
             var phase: Phase
+            var hand: String? = nil
+            var handAfterBegin: Hand? = nil
         }
 
         var left = Hand.none

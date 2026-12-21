@@ -369,6 +369,8 @@ final class SpatialTrackingCoordinator {
             for await event in session.events {
                 if case .authorizationChanged(.handTracking, let status) = event, status != .allowed {
                     self?.isHandTrackingUnavailable = true
+                    self?.latestLeftHand = nil
+                    self?.latestRightHand = nil
                 }
             }
         }
@@ -377,7 +379,7 @@ final class SpatialTrackingCoordinator {
             handUpdatesTask = Task { [weak self] in
                 for await update in handTracking.anchorUpdates {
                     let anchor = update.anchor
-                    let sample = HandJointSample.from(handAnchor: anchor)
+                    let sample = update.event == .removed ? nil : HandJointSample.from(handAnchor: anchor)
                     let chirality = anchor.chirality
                     await MainActor.run {
                         guard let self else { return }
