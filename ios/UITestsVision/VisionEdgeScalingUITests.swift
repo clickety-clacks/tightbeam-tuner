@@ -67,6 +67,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         var look: [Float]?
         var headStability: [Double]?
         var lookPitch: Float?
+        var lookOffset: [Float]?
         var sceneTracking: Bool?
         var press: String?
     }
@@ -94,8 +95,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
         func reset() { lock.withLock { (all, worst) = ([], 0) } }
         func gather() { lock.withLock { held.left = "fist" } }
         func pinch(_ pinch: Hands.Pinch?) { lock.withLock { held.pinch = pinch } }
-        func look(_ ways: [Float], pitch: Float? = nil) {
-            lock.withLock { step = Step(number: step.number + 1, look: ways, lookPitch: pitch) }
+        func look(_ ways: [Float], pitch: Float? = nil, offset: [Float]? = nil) {
+            lock.withLock { step = Step(number: step.number + 1, look: ways, lookPitch: pitch, lookOffset: offset) }
         }
         func trackHead(_ active: Bool) { lock.withLock { step = Step(number: step.number + 1, sceneTracking: active) } }
         func stabilize(zone: Double, ramp: Double) {
@@ -356,6 +357,43 @@ final class VisionEdgeScalingUITests: XCTestCase {
         let bypassed = try XCTUnwrap(space.seen.last)
         for id in [near, far] { XCTAssertEqual(bypassed.windows[id]?.place, before.windows[id]?.place) }
         XCTAssertEqual(bypassed.facing, held.facing, accuracy: 0.001)
+    }
+
+    func testMixedHeadBobsLeaveSettledWindowPositionsAndScalesStill() throws {
+        launch([[0, 4], [50, 4]], height: try eyeHeight(), depthDistance: 0.4,
+               environment: ["TUNER_UITEST_HEAD_LOOK": "24"])
+        let front = key(0), side = key(1)
+        space.stabilize(zone: 3, ramp: 4)
+        wait("one focused and one scaled window to settle", for: 15) {
+            self.space.isPressed && self.depthTravel(front).map { abs($0 - 0.4) < 0.005 } == true
+                && self.space.seen.last?.windows[side].map { $0.scale < 0.9 } == true
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let original = try XCTUnwrap(space.seen.last)
+        for sign: Float in [1, -1, 1] {
+            let offset: [Float] = [sign * 0.011, sign * 0.006, -0.006]
+            let moved = SIMD3(Double(offset[0]), Double(offset[1]), Double(offset[2]))
+            space.look([sign * 1.25], pitch: sign, offset: offset)
+            wait("the raw eye and yaw to reach the bob", for: 10) {
+                guard let latest = self.space.seen.last else { return false }
+                return simd_distance(latest.eye, original.eye + moved) < 0.001
+                    && abs(latest.facing * 180 / .pi + Double(sign) * 1.25) < 0.1
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            let held = try XCTUnwrap(space.seen.last)
+            for id in [front, side] {
+                let old = try XCTUnwrap(original.windows[id]), current = try XCTUnwrap(held.windows[id])
+                XCTAssertLessThan(simd_distance(old.drawnAt, current.drawnAt), 0.0001)
+                XCTAssertEqual(old.scale, current.scale, accuracy: 0.0001)
+                XCTAssertEqual(old.place, current.place)
+            }
+        }
+        space.stabilize(zone: 0, ramp: 4)
+        let start = try XCTUnwrap(original.windows[front])
+        wait("an identical translated eye to affect the draw when bypassed", for: 10) {
+            self.space.seen.last?.windows[front].map { simd_distance($0.drawnAt, start.drawnAt) > 0.001 } == true
+        }
+        XCTAssertEqual(space.seen.last?.windows[front]?.place, start.place)
     }
 
     func testWindowsScaleAsTheHeadTurnsPastThem() throws {

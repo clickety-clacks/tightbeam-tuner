@@ -21,10 +21,12 @@ final class HeadStabilityTests: XCTestCase {
     func testSettledWindowWorldPosesAndSizeHoldAcrossSmallHeadBobs() throws {
         let eye = SIMD3<Float>(0, 1.4, 0)
         let rest = head(yaw: 0, at: eye)
-        for (name, turns, translates) in [("rotation", true, false), ("translation", false, true), ("mixed", true, true)] {
+        let cases = [("rotation", true, false, true), ("translation", false, true, true),
+                     ("mixed", true, true, true), ("off", true, true, false)]
+        for (name, turns, translates, stable) in cases {
             let controller = SpatialTurntableController()
             let ids = ["front", "neighbor", "rear", "side"]
-            controller.headStabilityZone = 3 * radians
+            controller.headStabilityZone = stable ? 3 * radians : 0
             controller.headStabilityRamp = 4 * radians
             controller.depthDistance = 0.4
             controller.arrangeAroundHead(agentIDs: ids, headTransform: rest)
@@ -56,25 +58,30 @@ final class HeadStabilityTests: XCTestCase {
                 }
             }
             print("WINDOW_BOB \(name): \(peakPosition) m, scale \(peakScale), facing \(peakFacing) rad")
-            XCTAssertEqual(peakPosition, 0, accuracy: 1e-5, name)
-            XCTAssertEqual(peakFacing, 0, accuracy: 1e-5, name)
-            XCTAssertEqual(peakScale, 0, accuracy: 1e-6, name)
+            if stable {
+                XCTAssertEqual(peakPosition, 0, accuracy: 1e-5, name)
+                XCTAssertEqual(peakFacing, 0, accuracy: 1e-5, name)
+                XCTAssertEqual(peakScale, 0, accuracy: 1e-6, name)
+            } else {
+                XCTAssertGreaterThan(peakPosition, 0.001)
+                XCTAssertGreaterThan(peakScale, 0.001)
+            }
             XCTAssertEqual(controller.savedCustomPlacements, anchors)
         }
     }
 
-    func testRestingConeHoldsDirectionButNotEyePosition() throws {
+    func testRestingConeHoldsDirectionAndEffectEye() throws {
         var filter = HeadStability()
-        let rest = head(yaw: 112, pitch: -29)
+        let rest = head(yaw: 112, pitch: -29, at: [0, 1.6, 0])
         filter.step(raw: rest, isTracked: true, deadZone: 3 * radians, ramp: 4 * radians, deltaTime: 1 / 90)
-        let direction = ray(try XCTUnwrap(filter.transform(from: rest)))
+        let direction = ray(try XCTUnwrap(filter.transform))
         for frame in 0..<90 {
             let bob = sin(Float(frame) / 8)
             let raw = head(yaw: 112 + 1.25 * bob, pitch: -29 - 1.75 * bob, at: [0.015 * bob, 1.6, 0])
             filter.step(raw: raw, isTracked: true, deadZone: 3 * radians, ramp: 4 * radians, deltaTime: 1 / 90)
-            let effect = try XCTUnwrap(filter.transform(from: raw))
+            let effect = try XCTUnwrap(filter.transform)
             XCTAssertEqual(ray(effect), direction)
-            XCTAssertEqual(effect.columns.3, raw.columns.3)
+            XCTAssertEqual(effect.columns.3, rest.columns.3)
         }
     }
 
@@ -86,7 +93,7 @@ final class HeadStabilityTests: XCTestCase {
             let rest = head(yaw: 63, pitch: 27)
             func step(_ raw: simd_float4x4) throws -> SIMD3<Float> {
                 filter.step(raw: raw, isTracked: true, deadZone: 3 * radians, ramp: 5 * radians, deltaTime: dt)
-                return ray(try XCTUnwrap(filter.transform(from: raw)))
+                return ray(try XCTUnwrap(filter.transform))
             }
             let start = try step(rest)
             let edge = try step(head(yaw: 63, pitch: 30.1))
@@ -115,23 +122,97 @@ final class HeadStabilityTests: XCTestCase {
         let initial = head(yaw: 25, pitch: -10)
         let resumed = head(yaw: -135, pitch: 55, at: [0.2, 1.5, 0.3])
         filter.step(raw: initial, isTracked: true, deadZone: 3 * radians, ramp: 4 * radians, deltaTime: 1 / 90)
-        let first = ray(try XCTUnwrap(filter.transform(from: initial)))
+        let first = ray(try XCTUnwrap(filter.transform))
         filter.step(raw: resumed, isTracked: false, deadZone: 3 * radians, ramp: 4 * radians, deltaTime: 1 / 90)
-        XCTAssertEqual(ray(try XCTUnwrap(filter.transform(from: resumed))), first)
+        XCTAssertEqual(ray(try XCTUnwrap(filter.transform)), first)
         filter.step(raw: resumed, isTracked: true, deadZone: 3 * radians, ramp: 4 * radians, deltaTime: 1 / 90)
-        XCTAssertLessThan(simd_distance(ray(try XCTUnwrap(filter.transform(from: resumed))), ray(resumed)), 1e-5)
+        XCTAssertLessThan(simd_distance(ray(try XCTUnwrap(filter.transform)), ray(resumed)), 1e-5)
         let snap = head(yaw: -111, pitch: 40)
         filter.step(raw: snap, isTracked: true, deadZone: 3 * radians, ramp: 0, deltaTime: 1 / 90)
-        XCTAssertLessThan(simd_distance(ray(try XCTUnwrap(filter.transform(from: snap))), ray(snap)), 1e-5)
+        XCTAssertLessThan(simd_distance(ray(try XCTUnwrap(filter.transform)), ray(snap)), 1e-5)
         filter.step(raw: initial, isTracked: true, deadZone: 0, ramp: 12 * radians, deltaTime: 1 / 90)
-        XCTAssertNil(filter.transform(from: initial))
+        XCTAssertNil(filter.transform)
+    }
+
+    func testResumeInsideZoneAndTranslationOutsideIt() throws {
+        var filter = HeadStability()
+        let eye = SIMD3<Float>(0, 1.4, 0)
+        let rest = head(yaw: 20, at: eye)
+        func step(_ pose: simd_float4x4, tracked: Bool = true) {
+            filter.step(raw: pose, isTracked: tracked, deadZone: 3 * radians, ramp: 4 * radians, deltaTime: 1 / 90)
+        }
+        step(rest)
+        let held = try XCTUnwrap(filter.transform)
+        let smallBob = head(yaw: 21, at: eye + [0.01, 0.005, 0])
+        step(smallBob, tracked: false)
+        step(smallBob)
+        XCTAssertEqual(filter.transform?.columns.3, held.columns.3)
+        XCTAssertEqual(ray(try XCTUnwrap(filter.transform)), ray(held))
+
+        let moved = head(yaw: 20, at: eye + [0.065, 0, 0])
+        step(moved)
+        let first = try XCTUnwrap(filter.transform).columns.3.x
+        XCTAssertGreaterThan(first, held.columns.3.x)
+        XCTAssertLessThan(first, moved.columns.3.x)
+        for _ in 0..<180 { step(moved) }
+        XCTAssertEqual(filter.transform?.columns.3, moved.columns.3)
+        step(head(yaw: 21, at: eye + [0.075, 0.005, 0]))
+        XCTAssertEqual(filter.transform?.columns.3, moved.columns.3)
+    }
+
+    func testRealHeadClearanceOverridesAFixedEffectEye() throws {
+        let controller = SpatialTurntableController()
+        let eye = SIMD3<Float>(0, 1.4, 0)
+        let rest = head(yaw: 0, at: eye)
+        controller.headStabilityZone = 3 * radians
+        controller.headStabilityRamp = 4 * radians
+        controller.depthDistance = 0.4
+        controller.arrangeAroundHead(agentIDs: ["near"], headTransform: rest)
+        controller.moveWindow(agentID: "near", toLocalPosition: eye + [0, 0, -0.46], headTransform: rest)
+        for _ in 0..<500 { controller.step(deltaTime: 1 / 90, headTransform: rest) }
+        let closerEye = eye + SIMD3<Float>(0, 0, -0.01)
+        controller.step(deltaTime: 1 / 90, headTransform: head(yaw: 0, at: closerEye))
+        XCTAssertEqual(controller.effectEye, eye)
+        let near = try XCTUnwrap(controller.window(for: "near"))
+        XCTAssertEqual(simd_distance(controller.drawnWindow(near).localPosition, closerEye), 0.35, accuracy: 1e-5)
+        XCTAssertEqual(controller.savedCustomPlacements["near"], near.localPosition)
+    }
+
+    func testHeldWindowKeepsTheRawHandGripWithAStabilizedEye() throws {
+        let controller = SpatialTurntableController()
+        let eye = SIMD3<Float>(0, 1.4, 0)
+        let rest = head(yaw: 0, at: eye)
+        controller.headStabilityZone = 3 * radians
+        controller.headStabilityRamp = 4 * radians
+        controller.depthDistance = 0.4
+        controller.arrangeAroundHead(agentIDs: ["held"], headTransform: rest)
+        controller.moveWindow(agentID: "held", toLocalPosition: eye + [0, 0, -1.5], headTransform: rest)
+        for _ in 0..<540 { controller.step(deltaTime: 1 / 90, headTransform: rest) }
+        let bob = head(yaw: 1, at: eye + [0.011, 0.006, -0.006])
+        controller.step(deltaTime: 1 / 90, headTransform: bob)
+        let window = try XCTUnwrap(controller.window(for: "held"))
+        let before = controller.drawnWindow(window).localPosition
+        let bar = SIMD3<Float>(0.02, -0.23, ChatWindowControlLayout.frontOffset)
+        let grip = before + controller.drawnOrientation(window).act(bar * controller.drawnScale("held"))
+        XCTAssertTrue(controller.beginDrag(agentID: "held", at: grip))
+        let picked = try XCTUnwrap(controller.window(for: "held"))
+        XCTAssertEqual(controller.drawnWindow(picked).localPosition, before)
+        let next = grip + SIMD3<Float>(0.05, 0.02, 0)
+        controller.moveHand(to: next)
+        let held = try XCTUnwrap(controller.window(for: "held"))
+        let drawnGrip = controller.drawnWindow(held).localPosition
+            + controller.drawnOrientation(held).act(bar * controller.drawnScale("held"))
+        XCTAssertLessThan(simd_distance(drawnGrip, next), 1e-4)
+        XCTAssertEqual(controller.effectEye, eye)
+        controller.endHandMoves()
+        XCTAssertTrue(controller.windowCoasts.isEmpty)
     }
 
     func testATurnJustBeyondTheZoneStillFinishesAndEstablishesItsNewRest() throws {
         var filter = HeadStability()
         func step(_ raw: simd_float4x4) throws -> SIMD3<Float> {
             filter.step(raw: raw, isTracked: true, deadZone: 3 * radians, ramp: 12 * radians, deltaTime: 1 / 90)
-            return ray(try XCTUnwrap(filter.transform(from: raw)))
+            return ray(try XCTUnwrap(filter.transform))
         }
         _ = try step(head(yaw: 0))
         let rest = head(yaw: 3.1)
@@ -152,7 +233,7 @@ final class HeadStabilityTests: XCTestCase {
             for frame in 1...(fps * 3 / 10) {
                 filter.step(raw: target, isTracked: true, deadZone: 2 * radians, ramp: 4 * radians, deltaTime: dt)
                 if frame.isMultiple(of: fps / 10) {
-                    let direction = ray(try XCTUnwrap(filter.transform(from: target)))
+                    let direction = ray(try XCTUnwrap(filter.transform))
                     readings.append(atan2(direction.x, -direction.z) / radians)
                 }
             }

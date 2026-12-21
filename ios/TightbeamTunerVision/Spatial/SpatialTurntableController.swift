@@ -178,7 +178,8 @@ final class SpatialTurntableController {
     @ObservationIgnored var headStabilityZone: Float = 0
     @ObservationIgnored var headStabilityRamp: Float = 0
 
-    var stabilizedHeadTransform: simd_float4x4? { headStability.transform(from: latestHeadTransform) }
+    var stabilizedHeadTransform: simd_float4x4? { headStability.transform }
+    var effectEye: SIMD3<Float> { localEyePoint(from: stabilizedHeadTransform ?? latestHeadTransform) }
     /// Where each window is drawn, on its spring. Never saved: a window's real place is its
     /// `localPosition`, `localYaw` and `localPitch` (its home).
     var drawn: [String: DrawnWindow] = [:]
@@ -1220,9 +1221,9 @@ final class SpatialTurntableController {
         }
     }
 
-    /// Every resting window faces the user's head from where it is, wherever they go.
+    /// Every resting window faces the viewpoint used by the layout and its effects.
     private func faceLiveEye() {
-        let eye = localEyePoint(from: latestHeadTransform)
+        let eye = effectEye
         for index in windows.indices where windows[index].activity == .resting {
             Self.aim(&windows[index], at: eye)
         }
