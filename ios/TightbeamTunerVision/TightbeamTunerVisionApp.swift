@@ -48,6 +48,13 @@ struct TightbeamTunerVisionApp: App {
                 onExitImmersive: {}, onOpenSettings: {}, onTileRow: {}, onRotateTurntableStep: { _ in },
                 visibility: testAgentBarVisibility
             )
+            .task(id: testAgentBarVisibility.showsControls) {
+                // The window fixture has no RealityKit scene frame to advance the shared reveal.
+                while testAgentBarVisibility.updateReveal() {
+                    try? await Task.sleep(for: .milliseconds(16))
+                    if Task.isCancelled { return }
+                }
+            }
         } else {
             VisionMainSceneView(model: model)
         }
