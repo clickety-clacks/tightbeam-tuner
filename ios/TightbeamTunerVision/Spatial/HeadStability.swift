@@ -20,7 +20,7 @@ enum HeadStabilitySetting: String, CaseIterable, Identifiable {
 /// Filters the viewpoint for app-driven window effects. Tracking keeps its own pose.
 struct HeadStability {
     private static let turnRate: Float = 24
-    private static let settledAngle: Float = 1e-4
+    private static let settledAngle: Float = 1e-3
 
     private var rest: simd_float4x4?
     private(set) var transform: simd_float4x4?
@@ -58,7 +58,10 @@ struct HeadStability {
         let previous = Self.forward(transform)
         let remaining = Self.separation(from: transform, to: raw, ahead: ahead)
         if remaining < Self.settledAngle {
-            settle(at: raw)
+            // Reseat on the current effect pose so ordinary sway can finish a turn
+            // without an eye-position or direction jump.
+            self.rest = transform
+            gain = 0
             return
         }
         // Integrate the rising response over this frame. A fixed target compounds the same

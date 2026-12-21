@@ -70,6 +70,60 @@ final class HeadStabilityTests: XCTestCase {
         }
     }
 
+    func testTurnReseatsWithoutASnapWhileHeadSwayContinues() throws {
+        let controller = SpatialTurntableController()
+        let eye = SIMD3<Float>(0, 1.4, 0)
+        let start = head(yaw: 0, at: eye)
+        controller.headStabilityZone = 3 * radians
+        controller.headStabilityRamp = 4 * radians
+        controller.depthDistance = 0.4
+        controller.arrangeAroundHead(agentIDs: ["front", "side"], headTransform: start)
+        controller.moveWindow(agentID: "front", toLocalPosition: eye + [0, 0, -1.5], headTransform: start)
+        controller.moveWindow(agentID: "side", toLocalPosition: eye + [1.1, 0, -1.1], headTransform: start)
+        for _ in 0..<540 { controller.step(deltaTime: 1 / 90, headTransform: start) }
+        for frame in 1...27 {
+            let t = Float(frame) / 27
+            let turn = 5 * t * t * (3 - 2 * t)
+            controller.step(deltaTime: 1 / 90, headTransform: head(yaw: turn, at: eye))
+        }
+        func sway(_ frame: Int, amplitude: Float = 0.003) {
+            let phase = Float(frame) / 90 * 2 * Float.pi
+            let offset = amplitude * SIMD3(sin(0.23 * phase), sin(0.31 * phase + 1.3), sin(0.41 * phase + 2.1))
+            let pose = head(yaw: 5 + 0.03 * sin(0.17 * phase), pitch: 0.04 * sin(0.29 * phase + 1), at: eye + offset)
+            controller.step(deltaTime: 1 / 90, headTransform: pose)
+        }
+        var previous = try XCTUnwrap(controller.stabilizedHeadTransform), reseated: Int?
+        for frame in 1...180 {
+            sway(frame)
+            let current = try XCTUnwrap(controller.stabilizedHeadTransform)
+            if ray(current) == ray(previous), current.columns.3 == previous.columns.3,
+               simd_distance(ray(current), ray(head(yaw: 5))) < 0.0015 {
+                reseated = frame
+                break
+            }
+            previous = current
+        }
+        let settledFrame = try XCTUnwrap(reseated, "A 5° turn must reseat within two seconds under continued 3 mm sway")
+        let effect = try XCTUnwrap(controller.stabilizedHeadTransform)
+        XCTAssertEqual(effect.columns.3, previous.columns.3)
+        XCTAssertEqual(ray(effect), ray(previous))
+        print("WINDOW_BOB reseated after \(Float(settledFrame) / 90) s of continued sway")
+        // Allow the existing layout and size springs to catch up to the reseated pose.
+        for frame in (settledFrame + 1)...(settledFrame + 360) { sway(frame) }
+        let anchors = controller.savedCustomPlacements
+        let poses = controller.windows.map { controller.worldPosition(for: controller.drawnWindow($0)) }
+        let scales = controller.windows.map { controller.drawnScale($0.agentID) }
+        for frame in (settledFrame + 361)...(settledFrame + 520) {
+            sway(frame, amplitude: 0.007)
+            XCTAssertEqual(controller.stabilizedHeadTransform?.columns.3, effect.columns.3)
+            for (i, window) in controller.windows.enumerated() {
+                XCTAssertLessThan(simd_distance(controller.worldPosition(for: controller.drawnWindow(window)), poses[i]), 1e-5)
+                XCTAssertEqual(controller.drawnScale(window.agentID), scales[i], accuracy: 1e-6)
+            }
+        }
+        XCTAssertEqual(controller.savedCustomPlacements, anchors)
+    }
+
     func testRestingConeHoldsDirectionAndEffectEye() throws {
         var filter = HeadStability()
         let rest = head(yaw: 112, pitch: -29, at: [0, 1.6, 0])
@@ -109,7 +163,7 @@ final class HeadStabilityTests: XCTestCase {
             let newRest = head(yaw: 163, pitch: -33)
             for _ in 0..<Int(fps) { _ = try step(newRest) }
             let settled = try step(newRest)
-            XCTAssertLessThan(simd_distance(settled, ray(newRest)), 1e-5)
+            XCTAssertLessThan(simd_distance(settled, ray(newRest)), 0.001)
             XCTAssertEqual(try step(head(yaw: 164, pitch: -32)), settled)
         }
         for tracked in finalDuringTurn.dropFirst() {
@@ -155,9 +209,10 @@ final class HeadStabilityTests: XCTestCase {
         XCTAssertGreaterThan(first, held.columns.3.x)
         XCTAssertLessThan(first, moved.columns.3.x)
         for _ in 0..<180 { step(moved) }
-        XCTAssertEqual(filter.transform?.columns.3, moved.columns.3)
+        let settled = try XCTUnwrap(filter.transform).columns.3
+        XCTAssertLessThan(simd_distance(settled, moved.columns.3), 0.00035)
         step(head(yaw: 21, at: eye + [0.075, 0.005, 0]))
-        XCTAssertEqual(filter.transform?.columns.3, moved.columns.3)
+        XCTAssertEqual(filter.transform?.columns.3, settled)
     }
 
     func testRealHeadClearanceOverridesAFixedEffectEye() throws {
@@ -218,7 +273,7 @@ final class HeadStabilityTests: XCTestCase {
         let rest = head(yaw: 3.1)
         for _ in 0..<135 { _ = try step(rest) }
         let direction = try step(rest)
-        XCTAssertLessThan(simd_distance(direction, ray(rest)), 1e-5)
+        XCTAssertLessThan(simd_distance(direction, ray(rest)), 0.001)
         XCTAssertEqual(try step(head(yaw: 5)), direction)
     }
 
