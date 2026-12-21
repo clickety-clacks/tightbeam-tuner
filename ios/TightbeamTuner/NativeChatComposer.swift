@@ -206,6 +206,7 @@ struct NativeChatComposer: View {
                                 .presentationCompactAdaptation(.popover)
                         }
 #if os(visionOS)
+                        .pressedInUITests(as: "Composer connection status", showConnectionDetails)
                         .onGeometryChange(for: CGRect.self) {
                             $0.frame(in: .named(ComposerPopoverHost.coordinateSpace))
                         } action: { statusButtonFrame = $0 }
@@ -368,6 +369,9 @@ struct NativeChatComposer: View {
             .buttonStyle(.plain)
             .disabled(!canAddAttachment)
             .accessibilityLabel("Add attachment")
+            .pressedInUITests(as: "Open composer attachments") {
+                if canAddAttachment { showAttachmentOptions(in: popoverHost) }
+            }
             .onGeometryChange(for: CGRect.self) {
                 $0.frame(in: .named(ComposerPopoverHost.coordinateSpace))
             } action: { addButtonFrame = $0 }
@@ -694,7 +698,7 @@ extension ChatHostBridge.Connection {
 }
 
 #if os(visionOS)
-/// Shows the message field's popovers where SwiftUI cannot present them: in an Immersive Space.
+/// Presents the message field's popovers from a RealityKit attachment in Immersive.
 /// `present` gets the popover and the frame of the button it belongs to, in the coordinate space
 /// named `coordinateSpace` that the host sets up.
 struct ComposerPopoverHost {
@@ -736,17 +740,23 @@ private struct AttachmentOptions: View {
             }
             .photosPickerStyle(.inline)
             .frame(width: min(560, room.width), height: min(520, room.height))
+            .pressedInUITests(as: "Inline Photo Library") {}
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 PasteButton(supportedContentTypes: [.image], payloadAction: onPaste)
                     .disabled(!offersPhotos)
-                Button("Photo Library", systemImage: "photo.on.rectangle") { showingLibrary = true }
+                Button("Photo Library", systemImage: "photo.on.rectangle", action: showLibrary)
                     .disabled(!offersPhotos)
+                    .pressedInUITests(as: "Popover Photo Library", showLibrary)
                 Button("Files", systemImage: "folder", action: onFiles)
                     .disabled(!offersFiles)
             }
             .padding()
         }
+    }
+
+    private func showLibrary() {
+        if offersPhotos { showingLibrary = true }
     }
 }
 #endif
@@ -782,10 +792,10 @@ private struct ConnectionDetails: View {
             }
             .font(TunerTypography.compactBody)
             if bridge.offersConnect {
-                Button("Connect", systemImage: "arrow.clockwise") {
-                    dismiss()
-                    bridge.reconnect()
-                }
+                Button("Connect", systemImage: "arrow.clockwise", action: connect)
+                #if os(visionOS)
+                .pressedInUITests(as: "Popover Connect", connect)
+                #endif
                 .tunerProminentButtonStyle()
                 .tint(Color.chatAccent)
             }
@@ -793,6 +803,11 @@ private struct ConnectionDetails: View {
         .foregroundStyle(Color.nordicText)
         .padding()
         .frame(idealWidth: 320)
+    }
+
+    private func connect() {
+        dismiss()
+        bridge.reconnect()
     }
 
     private func row(_ name: String, _ value: String?) -> some View {
