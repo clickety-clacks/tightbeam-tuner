@@ -1,5 +1,12 @@
 import SwiftUI
 
+/// The attachment reads the grab fade without rebuilding the search field or its focus state.
+@MainActor
+@Observable
+final class SpotlightSearchOpacity {
+    var value: Float = 1
+}
+
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
 /// the field outlined in white and a button beside it with a menu: leave Immersive, open Settings,
 /// or spread the windows around the user. While something is typed, up to ten matching agents float above it in white text, the best match nearest the
@@ -22,6 +29,8 @@ struct ImmersiveSpotlightHUD: View {
     var onItemMotion: (ListItemMotionPoints) -> Void = { _ in }
     /// Called with how far the matches now reach above the field's center, in points: `0` with none.
     var onListReach: (CGFloat) -> Void = { _ in }
+
+    var grabOpacity: SpotlightSearchOpacity? = nil
 
     @State private var query = ""
     @State private var isLinkDropTargeted = false
@@ -273,6 +282,7 @@ struct ImmersiveSpotlightHUD: View {
                     }
                 }
                 #endif
+                .opacity(Double(grabOpacity?.value ?? 1))
             HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
                 isMenuShown = true
             }
