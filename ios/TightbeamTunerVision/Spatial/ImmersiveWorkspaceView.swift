@@ -456,7 +456,7 @@ struct ImmersiveWorkspaceView: View {
                     let place = head * window.transformMatrix(relativeTo: nil)
                     return [place.columns.3, place.columns.2].flatMap { [$0.x, $0.y, $0.z] }
                 }
-            }, resize: { resizeChatWindow($0.window, to: CGSize(width: $0.width, height: $0.height)) })
+            }, tracking: trackingCoordinator, resize: { resizeChatWindow($0.window, to: CGSize(width: $0.width, height: $0.height)) })
         }
         #endif
         turntableController.setRowLevel(ImmersiveRowSetting.height.value())
@@ -486,13 +486,90 @@ struct ImmersiveWorkspaceView: View {
         finishCarries()
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
+        // Sample the presented layout. A pinch confirmed now takes effect in the next presentation.
+        let room = model.playground.sampleRoom(using: sampleSceneSource)
         updateIndicatorPinches()
         rig.curve.step(deltaTime: deltaTime, head: trackingCoordinator.headTransform)
-        model.playground.step(head: trackingCoordinator.headTransform)
+        model.playground.step(head: trackingCoordinator.headTransform, room: room)
 
         let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
         rig.wasTurntableMoving = turntableMoving
+    }
+
+    private func sampleSceneSource(_ source: SceneSource) -> Any {
+        func vector(_ v: SIMD3<Float>) -> [Float] { [v.x, v.y, v.z] }
+        func quaternion(_ q: SIMD4<Float>) -> [Float] { [q.x, q.y, q.z, q.w] }
+        func hand(_ sample: HandJointSample?) -> Any {
+            guard let sample else { return NSNull() }
+            return [
+                "anchorRotation": quaternion(sample.anchorRotation),
+                "jointsM": [
+                    "wrist": vector(sample.wrist), "palmCenter": vector(sample.palmCenter),
+                    "indexKnuckle": vector(sample.indexKnuckle), "indexTip": vector(sample.indexTip),
+                    "middleKnuckle": vector(sample.middleKnuckle), "middleTip": vector(sample.middleTip),
+                    "ringKnuckle": vector(sample.ringKnuckle), "ringTip": vector(sample.ringTip),
+                    "littleKnuckle": vector(sample.littleKnuckle), "littleTip": vector(sample.littleTip),
+                ],
+            ] as [String: Any]
+        }
+        switch source {
+        case .windows:
+            return rig.chatPanelEntities.keys.sorted().compactMap { id -> [String: Any]? in
+                guard let entity = rig.chatPanelEntities[id], entity.parent != nil,
+                      let state = rig.chatPanelStates[id] else { return nil }
+                let size = IndicatorWindowMorph.outlineSize(state.morph, flag: state.morphFlagSize, window: state.size)
+                let scale = entity.scale(relativeTo: nil)
+                return [
+                    "id": id,
+                    "centerM": vector(entity.position(relativeTo: nil)),
+                    "rotation": quaternion(entity.orientation(relativeTo: nil).vector),
+                    "sizeM": [Float(size.width) * scale.x / Self.pointsPerMeter,
+                              Float(size.height) * scale.y / Self.pointsPerMeter],
+                ]
+            }
+        case .rows:
+            let order = turntableController.windows.map { window in
+                (id: window.agentID, azimuth: SpatialTurntableController.horizontalAzimuth(
+                    of: window.localPosition - turntableController.levelMiddle
+                ))
+            }.sorted { ($0.azimuth, $0.id) < ($1.azimuth, $1.id) }
+            return turntableController.rows().map { row in
+                [
+                    "windowIDs": order.filter { row.agentIDs.contains($0.id) }.map { $0.id },
+                    "heightM": row.height + turntableController.turntableOrigin.y,
+                ] as [String: Any]
+            }
+        case .turntable:
+            return [
+                "originM": vector(rig.turntableRoot.position(relativeTo: nil)),
+                "moving": turntableController.isTurntableManipulated,
+            ] as [String: Any]
+        case .indicators:
+            return rig.indicatorEntities.keys.sorted().compactMap { id -> [String: Any]? in
+                guard let indicator = rig.indicatorEntities[id], indicator.entity.parent != nil,
+                      indicator.model.outline != nil,
+                      (indicator.entity.components[OpacityComponent.self]?.opacity ?? 1) > 0 else { return nil }
+                return ["windowID": id, "positionM": vector(indicator.entity.position(relativeTo: nil))]
+            }
+        case .head:
+            guard trackingCoordinator.hasHeadPose else { return NSNull() }
+            let transform = trackingCoordinator.headTransform
+            let position = transform.columns.3
+            return [
+                "positionM": [position.x, position.y, position.z],
+                "rotation": quaternion(simd_quatf(transform).vector),
+                "tracked": trackingCoordinator.isHeadTracked,
+            ] as [String: Any]
+        case .hands:
+            let hands = trackingCoordinator.sceneHands
+            return [
+                "left": hand(hands.left),
+                "right": hand(hands.right),
+                "twoHandGrabEngaged": trackingCoordinator.isTwoHandFistEngaged,
+                "armListHand": rig.palmDetector.shownHand.map { $0.rawValue as Any } ?? NSNull(),
+            ]
+        }
     }
 
     private func handleTwoHandGrab(_ event: TwoHandGrabEvent) {

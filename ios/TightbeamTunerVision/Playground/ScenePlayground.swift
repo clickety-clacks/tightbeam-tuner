@@ -61,8 +61,14 @@ final class ScenePlayground: ChatSceneHost {
         for scene in scenes { scene.releaseRoomHandle() }
     }
 
-    func step(head: simd_float4x4) {
-        for scene in scenes { scene.step(head: head) }
+    func sampleRoom(using sample: (SceneSource) -> Any) -> SceneRoomSample {
+        var sources: Set<SceneSource> = []
+        for scene in scenes where scene.isShown { sources.formUnion(scene.subscriptions) }
+        return SceneRoomSample(values: Dictionary(uniqueKeysWithValues: sources.map { ($0, sample($0)) }))
+    }
+
+    func step(head: simd_float4x4, room: SceneRoomSample) {
+        for scene in scenes { scene.step(head: head, room: room) }
     }
 
     func remove(_ scene: PlaygroundScene) {

@@ -130,3 +130,46 @@ try {
   await worker.terminate()
 }
 console.log('Playground engine trial passed')
+
+// Run a linked component against the same immutable sample for all of its callbacks.
+const telemetry = `
+  import { useRef } from 'react'
+  import { useFrame } from '@react-three/fiber'
+  import { DragControls } from '@react-three/drei'
+  import { Matrix4, Vector3 } from 'three'
+  export const draggable = true
+  export const subscribe = ['windows', 'head', 'hands', 'head']
+  export default function Scene({ getTunerFrame }) {
+    if (getTunerFrame() !== null) throw new Error('frame before the first tick')
+    const mesh = useRef(null)
+    const first = useRef(null)
+    useFrame(() => { first.current = getTunerFrame() })
+    useFrame(() => {
+      const data = getTunerFrame()
+      if (data === null) return
+      if (data !== first.current || !Object.isFrozen(data.sources.windows[0].centerM)) {
+        throw new Error('callbacks did not receive one immutable sample')
+      }
+      const { windows, head, hands } = data.sources
+      const place = new Vector3(...windows[0].centerM).applyMatrix4(new Matrix4().fromArray(data.sceneFromRoom))
+      mesh.current.position.set(place.x, head == null ? -1 : Number(head.tracked), hands.left?.jointsM.indexTip[2] ?? 0)
+    })
+    return <DragControls name="live"><mesh ref={mesh}>
+      <sphereGeometry args={[0.01]} /><meshBasicMaterial />
+    </mesh></DragControls>
+  }`
+const live = await load(telemetry)
+assert.deepEqual(frame(live).subscribe, ['windows', 'head', 'hands'])
+assert.equal(frame(live).draggable, true)
+const input = (centerM, head, left) => JSON.stringify({
+  sources: { windows: [{ centerM }], head, hands: { left, right: null } },
+  sceneFromRoom: [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -4, 0, 0, 1],
+})
+live.advance(0.1, input([3, 1, 0], null, null))
+close(at(live, 'live'), [2, -1, 0])
+live.advance(0.2, input([3.5, 1, 0], { tracked: true }, { jointsM: { indexTip: [0, 0, -0.5] } }))
+close(at(live, 'live'), [3, 1, -0.5])
+live.advance(0.3, input([4, 1, 0], { tracked: false }, null))
+close(at(live, 'live'), [4, 0, 0])
+await assert.rejects(() => load(telemetry.replace("['windows', 'head', 'hands', 'head']", "'head'")), /subscribe must be an array/)
+console.log('Live scene frame trial passed')
