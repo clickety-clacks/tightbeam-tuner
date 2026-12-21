@@ -76,6 +76,7 @@ private struct IndicatorEntity {
 private final class ImmersiveChatPanelState {
     var size: CGSize
     var reloadRequests = 0
+    var heldResizeCorner: ChatResizeCorner?
     var popover: ImmersiveChatPopover?
     /// While a fist gathers the indicators, a pinch drags the window instead of pressing in it.
     var isGathering = false
@@ -1558,7 +1559,7 @@ struct ImmersiveWorkspaceView: View {
             ViewAttachmentComponent(
                 rootView: ChatWindowControlButton(
                     systemImage: "xmark",
-                    accessibilityLabel: "Close Chat"
+                    accessibilityLabel: "Close Chat", isClose: true
                 ) { [model] in
                     model.closeChatWindow(for: agentID)
                 }
@@ -1582,7 +1583,7 @@ struct ImmersiveWorkspaceView: View {
         container.addChild(reloadButton)
 
         for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
-            container.addChild(makeResizeHandleEntity(agentID: agentID, corner: corner))
+            container.addChild(makeResizeHandleEntity(agentID: agentID, corner: corner, state: state))
         }
         layOutChatWindowControls(in: container, agentID: agentID, size: state.size)
     }
@@ -1608,11 +1609,11 @@ struct ImmersiveWorkspaceView: View {
         container.addChild(makeGrabHandleEntity(
             name: "chat-grab-handle-\(key)", width: ChatWindowControlLayout.barWidth, role: .chatWindow(agentID: key)
         ))
-        add("chat-close-", ChatWindowControlButton(systemImage: "xmark", accessibilityLabel: "Close Settings") { [model] in
+        add("chat-close-", ChatWindowControlButton(systemImage: "xmark", accessibilityLabel: "Close Settings", isClose: true) { [model] in
             model.closeFloatingSettings()
         })
         for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
-            container.addChild(makeResizeHandleEntity(agentID: key, corner: corner))
+            container.addChild(makeResizeHandleEntity(agentID: key, corner: corner, state: state))
         }
         layOutChatWindowControls(in: container, agentID: key, size: state.size)
     }
@@ -1674,7 +1675,7 @@ struct ImmersiveWorkspaceView: View {
             ViewAttachmentComponent(
                 rootView: ChatWindowControlButton(
                     systemImage: "xmark",
-                    accessibilityLabel: "Close Browser"
+                    accessibilityLabel: "Close Browser", isClose: true
                 ) { [model] in
                     model.closeBrowser(key)
                 }
@@ -1698,7 +1699,7 @@ struct ImmersiveWorkspaceView: View {
         container.addChild(reloadButton)
 
         for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
-            container.addChild(makeResizeHandleEntity(agentID: key, corner: corner))
+            container.addChild(makeResizeHandleEntity(agentID: key, corner: corner, state: state))
         }
         layOutChatWindowControls(in: container, agentID: key, size: state.size)
     }
@@ -1747,78 +1748,20 @@ struct ImmersiveWorkspaceView: View {
         )
     }
 
-    /// A bottom-corner resize handle: an arc following the window's rounded corner, faint until
-    /// looked at, as on standard windows.
-    private func makeResizeHandleEntity(agentID: String, corner: ChatResizeCorner) -> ModelEntity {
-        let cornerRadius = Float(Self.chatCornerRadius) / Self.pointsPerMeter
-        let radius = cornerRadius + ChatWindowControlLayout.controlGap
-        // Bottom to the side, around the corner's center.
-        let start: Float = corner == .bottomTrailing ? -.pi / 2 : .pi
-        let mesh = Self.arcMesh(
-            radius: radius,
-            thickness: ChatWindowControlLayout.strokeWidth,
-            from: start,
-            to: start + .pi / 2
-        )
-        var material = UnlitMaterial(color: .white)
-        material.blending = .transparent(opacity: .init(scale: 0.3))
-        material.faceCulling = .none
-
-        let handle = ModelEntity(mesh: mesh ?? .generateSphere(radius: 0.004), materials: [material])
+    /// The same entity receives the corner drag and hosts the system's hover renderer.
+    private func makeResizeHandleEntity(
+        agentID: String, corner: ChatResizeCorner, state: ImmersiveChatPanelState
+    ) -> Entity {
+        let handle = Entity()
         handle.name = Self.resizeHandleName(agentID: agentID, corner: corner)
-        // Centered on the arc's midpoint, just outside the window's corner.
-        let diagonal = SIMD2<Float>(corner.outward, -1) * (radius / Float(2).squareRoot())
-        handle.components.set(
-            CollisionComponent(
-                shapes: [
-                    .generateBox(size: SIMD3<Float>(0.06, 0.06, 0.03))
-                        .offsetBy(translation: SIMD3(diagonal.x, diagonal.y, 0))
-                ]
-            )
-        )
+        let rects = ChatWindowControlLayout.resizeTargetRects(corner, radius: Self.chatCornerRadius)
+        handle.components.set(CollisionComponent(shapes: rects.map { ChatWindowControlLayout.collider($0) }))
         handle.components.set(InputTargetComponent(allowedInputTypes: .all))
-        handle.components.set(HoverEffectComponent(.highlight(.init(color: .white, strength: 3))))
         handle.components.set(SpatialDragTargetComponent(role: .chatResize(agentID: agentID, corner: corner)))
+        handle.components.set(ViewAttachmentComponent(rootView: ResizeCornerAttachment(
+            targetName: handle.name, corner: corner, cornerRadius: Self.chatCornerRadius, hitRects: rects, state: state
+        )))
         return handle
-    }
-
-    /// A flat ring segment facing +Z with rounded ends.
-    private static func arcMesh(radius: Float, thickness: Float, from start: Float, to end: Float) -> MeshResource? {
-        let segments = 24
-        var positions: [SIMD3<Float>] = []
-        var indices: [UInt32] = []
-        let inner = radius - thickness / 2
-        let outer = radius + thickness / 2
-        for step in 0...segments {
-            let angle = start + (end - start) * Float(step) / Float(segments)
-            let direction = SIMD3(cos(angle), sin(angle), 0)
-            positions.append(direction * inner)
-            positions.append(direction * outer)
-            if step > 0 {
-                let base = UInt32(step * 2)
-                indices += [base - 2, base - 1, base + 1, base - 2, base + 1, base]
-            }
-        }
-        // Round caps: a fan of a half disc at each end.
-        for (angle, sweep) in [(start, -Float.pi), (end, Float.pi)] {
-            let center = SIMD3(cos(angle), sin(angle), 0) * radius
-            let centerIndex = UInt32(positions.count)
-            positions.append(center)
-            let capSegments = 8
-            for step in 0...capSegments {
-                let a = angle + sweep * Float(step) / Float(capSegments)
-                positions.append(center + SIMD3(cos(a), sin(a), 0) * (thickness / 2))
-                if step > 0 {
-                    let current = UInt32(positions.count - 1)
-                    indices += [centerIndex, current - 1, current]
-                }
-            }
-        }
-        var descriptor = MeshDescriptor(name: "resize-arc")
-        descriptor.positions = MeshBuffers.Positions(positions)
-        descriptor.normals = MeshBuffers.Normals(Array(repeating: SIMD3<Float>(0, 0, 1), count: positions.count))
-        descriptor.primitives = .triangles(indices)
-        return try? MeshResource.generate(from: [descriptor])
     }
 
     // MARK: - Spatial 3D Drag Gesture
@@ -1919,7 +1862,10 @@ struct ImmersiveWorkspaceView: View {
         turntableController.endHandMoves(committingSpace: committingSpace, release: release)
         model.playground.releaseRoomHandles()
         switch rig.activeDrag {
-        case .chatWindow, .chatResize: saveChatLayout()
+        case .chatResize(let agentID):
+            rig.chatPanelStates[agentID]?.heldResizeCorner = nil
+            saveChatLayout()
+        case .chatWindow: saveChatLayout()
         case .spotlightHUD: turntableController.saveSpotlightHUDOffset()
         case nil: break
         }
@@ -1976,6 +1922,7 @@ struct ImmersiveWorkspaceView: View {
         if !isUnderWay || turntableController.window(for: agentID)?.activity != .resizing {
             guard turntableController.beginResize(agentID: agentID, corner: corner, at: isUnderWay ? currentPoint : firstPoint) else { return }
             rig.activeDrag = .chatResize(agentID: agentID)
+            rig.chatPanelStates[agentID]?.heldResizeCorner = corner
             rig.windowDragMotion = nil
             trackingCoordinator.isDraggingIndividualWindow = true
             model.recordWindowInteraction(for: agentID)
@@ -2079,6 +2026,32 @@ enum ChatWindowControlLayout {
     static let titleHeight: CGFloat = 120
     /// From the window's top edge to the title's, in meters.
     static let titleTop = titleGap + Float(titleHeight) / 1360
+
+    /// Coordinates in attachment points relative to the center of the control, with y down.
+    static let closeTarget = CGRect(x: -38, y: -16, width: 57, height: 60)
+    static let barTarget = CGRect(x: -84, y: -15, width: 168, height: 70)
+    static let reloadTarget = CGRect(x: -20, y: -20, width: 40, height: 40)
+    static let reloadContentEdge: CGFloat = -16
+
+    /// An exterior L and the small cutout at the tip of the rounded window corner. The legs
+    /// leave the content rectangle clear. The cutout ends before the rounded window itself.
+    static func resizeTargetRects(_ corner: ChatResizeCorner, radius: CGFloat) -> [CGRect] {
+        let cutout = radius / 4
+        let rects = [
+            CGRect(x: radius, y: 0, width: 40, height: radius + 44),
+            CGRect(x: 0, y: radius, width: radius, height: 44),
+            CGRect(x: radius - cutout, y: radius - cutout, width: cutout, height: cutout),
+        ]
+        return corner == .bottomTrailing ? rects : rects.map {
+            CGRect(x: -$0.maxX, y: $0.minY, width: $0.width, height: $0.height)
+        }
+    }
+
+    static func collider(_ rect: CGRect) -> ShapeResource {
+        let ppm = ImmersiveSpotlightHUD.pointsPerMeter
+        return .generateBox(size: SIMD3(Float(rect.width) / ppm, Float(rect.height) / ppm, 0.012))
+            .offsetBy(translation: SIMD3(Float(rect.midX) / ppm, -Float(rect.midY) / ppm, 0))
+    }
 }
 
 /// A chat window's flame, mounted behind its panel.
@@ -2305,6 +2278,76 @@ private struct ImmersiveChatPopoverCard: View {
     }
 }
 
+/// A shared set of attachment-local hit rectangles, centered on the renderer's origin.
+private enum WindowControlHitShape: Shape {
+    case rectangles([CGRect])
+    case reload
+
+    func path(in rect: CGRect) -> Path {
+        switch self {
+        case .rectangles(let areas):
+            return Path { path in
+                for area in areas {
+                    path.addRect(area.offsetBy(dx: rect.midX, dy: rect.midY))
+                }
+            }
+        case .reload:
+            return Circle().path(in: rect).intersection(Path(CGRect(
+                x: rect.minX, y: rect.midY + ChatWindowControlLayout.reloadContentEdge,
+                width: rect.width, height: rect.height
+            )))
+        }
+    }
+}
+
+private struct ResizeCornerAttachment: View {
+    let targetName: String
+    let corner: ChatResizeCorner
+    let cornerRadius: CGFloat
+    let hitRects: [CGRect]
+    let state: ImmersiveChatPanelState
+    #if DEBUG
+    @State private var testPhase: HoverEffectPhaseOverride?
+    #endif
+
+    var body: some View {
+        let held = state.heldResizeCorner == corner
+        #if DEBUG
+        let phase = held ? .active : testPhase
+        #else
+        let phase: HoverEffectPhaseOverride? = held ? .active : nil
+        #endif
+        let diameter = 2 * hitRects.reduce(CGFloat.zero) { extent, rect in
+            max(extent, abs(rect.minX), abs(rect.maxX), rect.maxY)
+        }
+        let ppm = CGFloat(ImmersiveSpotlightHUD.pointsPerMeter)
+        let radius = cornerRadius + CGFloat(ChatWindowControlLayout.controlGap) * ppm
+        Canvas { context, size in
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let start = Angle.degrees(corner == .bottomTrailing ? 0 : 90)
+            let arc = Path { path in
+                path.addArc(center: center, radius: radius, startAngle: start,
+                            endAngle: start + .degrees(90), clockwise: false)
+            }
+            context.stroke(arc, with: .color(.white),
+                           style: StrokeStyle(lineWidth: CGFloat(ChatWindowControlLayout.strokeWidth) * ppm, lineCap: .round))
+        }
+        .frame(width: diameter, height: diameter)
+        .contentShape(.hoverEffect, WindowControlHitShape.rectangles(hitRects))
+        .hoverEffect(
+            ContentHoverEffect.hoverEffect { effect, active, _ in
+                effect.animation(.easeInOut(duration: 0.2)) { $0.opacity(active ? 1 : 0) }
+            }
+            .hoverEffectPhaseOverride(phase)
+        )
+        .accessibilityHidden(true)
+        #if DEBUG
+        .pressedInUITests(as: "Reveal \(targetName)") { testPhase = .active }
+        .pressedInUITests(as: "Hide \(targetName)") { testPhase = .inactive }
+        #endif
+    }
+}
+
 /// A button beside a window's bar, like the standard window close button: a small white dot the
 /// width of the bar's stroke that grows and shows its symbol while it is looked at.
 private struct ChatWindowControlButton: View {
@@ -2312,12 +2355,18 @@ private struct ChatWindowControlButton: View {
     static let dotDiameter = CGFloat(ChatWindowControlLayout.strokeWidth * ImmersiveSpotlightHUD.pointsPerMeter)
     /// The dot while it is looked at.
     static let hoverDiameter: CGFloat = 28
-    /// What can be looked at and tapped, larger than the dot so it is easy to hit.
-    static let targetDiameter: CGFloat = 40
-
     let systemImage: String
     let accessibilityLabel: String
+    var isClose = false
     let action: () -> Void
+
+    private var target: CGRect {
+        isClose ? ChatWindowControlLayout.closeTarget : ChatWindowControlLayout.reloadTarget
+    }
+
+    private var hitShape: WindowControlHitShape {
+        isClose ? .rectangles([target]) : .reload
+    }
 
     var body: some View {
         Button(action: action) {
@@ -2338,9 +2387,10 @@ private struct ChatWindowControlButton: View {
                         $0.scaleEffect(isActive ? 1 : Self.dotDiameter / Self.hoverDiameter)
                     }
             }
-            .frame(width: Self.targetDiameter, height: Self.targetDiameter)
-            .contentShape(.circle)
-            .contentShape(.hoverEffect, .circle)
+            .frame(width: 2 * max(abs(target.minX), target.maxX),
+                   height: 2 * max(abs(target.minY), target.maxY))
+            .contentShape(hitShape)
+            .contentShape(.hoverEffect, hitShape)
             .hoverEffectGroup()
         }
         // A style of its own, so the system's button highlight is not drawn around the whole

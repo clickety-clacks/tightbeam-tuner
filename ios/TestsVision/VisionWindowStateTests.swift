@@ -11,6 +11,44 @@ import simd
 @MainActor
 final class VisionWindowStateTests: XCTestCase {
 
+    func testChromeTargetsKeepContentAndAdjacentControlsClearAtMinimumWidth() {
+        let ppm = CGFloat(ImmersiveSpotlightHUD.pointsPerMeter)
+        let gap = CGFloat(ChatWindowControlLayout.controlGap) * ppm
+        let buttonX = CGFloat(ChatWindowControlLayout.barWidth / 2 + ChatWindowControlLayout.buttonOffset) * ppm
+        let radius: CGFloat = 28
+        let content = CGRect(x: -180, y: -420, width: 360, height: 420)
+        let close = ChatWindowControlLayout.closeTarget.offsetBy(dx: -buttonX, dy: gap)
+        let bar = ChatWindowControlLayout.barTarget.offsetBy(dx: 0, dy: gap)
+        let reload = ChatWindowControlLayout.reloadTarget.offsetBy(dx: buttonX, dy: gap)
+        XCTAssertFalse(close.intersects(bar))
+        XCTAssertFalse(bar.intersects(reload))
+        XCTAssertFalse(close.intersects(content))
+        XCTAssertFalse(bar.intersects(content))
+        XCTAssertGreaterThan(gap + ChatWindowControlLayout.reloadContentEdge, 0)
+        XCTAssertGreaterThan(bar.width * bar.height, 0.13 * 0.04 * ppm * ppm)
+        XCTAssertGreaterThan(close.width * close.height, 40 * 40)
+
+        for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
+            let origin = CGFloat(corner.outward) * (180 - radius)
+            let targets = ChatWindowControlLayout.resizeTargetRects(corner, radius: radius).map {
+                $0.offsetBy(dx: origin, dy: -radius)
+            }
+            for target in targets {
+                for neighbor in [close, bar, reload] { XCTAssertFalse(target.intersects(neighbor)) }
+            }
+            XCTAssertFalse(targets[0].intersects(content.insetBy(dx: 0.01, dy: 0.01)))
+            XCTAssertFalse(targets[1].intersects(content.insetBy(dx: 0.01, dy: 0.01)))
+            let cornerCutout = targets[2].offsetBy(dx: -origin, dy: radius)
+            let nearest = min(abs(cornerCutout.minX), abs(cornerCutout.maxX))
+            XCTAssertGreaterThan(hypot(nearest, cornerCutout.minY), radius)
+        }
+
+        let menu = ImmersiveSpotlightHUD.menuTarget
+        XCTAssertGreaterThan(menu.minX, -ImmersiveSpotlightHUD.fieldHeight / 2 - ImmersiveSpotlightHUD.spacing)
+        XCTAssertGreaterThanOrEqual(menu.minY, -ImmersiveSpotlightHUD.fieldHeight / 2)
+        XCTAssertGreaterThan(menu.width * menu.height, pow(ImmersiveSpotlightHUD.fieldHeight, 2))
+    }
+
     // MARK: - Fixtures
 
     private func head(_ position: SIMD3<Float>, yaw: Float = 0) -> simd_float4x4 {

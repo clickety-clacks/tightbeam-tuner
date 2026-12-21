@@ -44,6 +44,8 @@ struct ImmersiveSpotlightHUD: View {
     /// The field and the menu button beside it. The field is wider than at first, even at the
     /// smaller scale.
     static let width: CGFloat = 440
+    /// A larger Menu target in points relative to the unchanged glyph center, with y down.
+    static let menuTarget = CGRect(x: -22, y: -16.5, width: 56, height: 60)
     /// Room under the field for the grab handle, before the rotate buttons.
     static let handleGap: CGFloat = 40 * scale
     /// Tall enough to leave over half the height of a row's text clear between one row and the next.
@@ -155,6 +157,7 @@ struct ImmersiveSpotlightHUD: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .overlay(alignment: .bottomTrailing) { menu }
+        .padding(.horizontal, Self.menuTarget.maxX - Self.fieldHeight / 2)
         .foregroundStyle(.white)
         .onChange(of: scenePhase) { oldPhase, newPhase in
             if oldPhase != .active && newPhase == .active {
@@ -282,9 +285,14 @@ struct ImmersiveSpotlightHUD: View {
                 }
                 #endif
                 .opacity(Double(grabOpacity?.value ?? 1))
-            HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
-                isMenuShown = true
-            }
+            Color.clear
+                .frame(width: Self.fieldHeight, height: Self.fieldHeight)
+                .allowsHitTesting(false)
+                .overlay {
+                    HUDIconButton(systemImage: "line.3.horizontal", label: "Menu", target: Self.menuTarget) {
+                        isMenuShown = true
+                    }
+                }
         }
     }
 
@@ -401,22 +409,39 @@ struct ImmersiveListBorder: View {
 struct HUDIconButton: View {
     let systemImage: String
     let label: String
+    var target: CGRect?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: ImmersiveSpotlightHUD.iconSize, weight: .semibold))
-                .frame(width: ImmersiveSpotlightHUD.fieldHeight, height: ImmersiveSpotlightHUD.fieldHeight)
-                .background {
-                    Circle().strokeBorder(.white, lineWidth: ImmersiveSpotlightHUD.strokeWidth)
-                }
-                .contentShape(Circle())
-                .hoverEffect()
+            if let target {
+                glyph
+                    .padding(.leading, -target.minX - ImmersiveSpotlightHUD.fieldHeight / 2)
+                    .padding(.trailing, target.maxX - ImmersiveSpotlightHUD.fieldHeight / 2)
+                    .padding(.bottom, target.maxY - ImmersiveSpotlightHUD.fieldHeight / 2)
+                    .contentShape(Rectangle())
+                    .contentShape(.hoverEffect, Rectangle())
+                    .hoverEffect { effect, _, _ in effect }
+                    .hoverEffectGroup()
+                    .offset(x: target.midX, y: target.midY)
+            } else {
+                glyph
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .pressedInUITests(as: label, action)
+    }
+
+    private var glyph: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: ImmersiveSpotlightHUD.iconSize, weight: .semibold))
+            .frame(width: ImmersiveSpotlightHUD.fieldHeight, height: ImmersiveSpotlightHUD.fieldHeight)
+            .background {
+                Circle().strokeBorder(.white, lineWidth: ImmersiveSpotlightHUD.strokeWidth)
+            }
+            .contentShape(Circle())
+            .hoverEffect()
     }
 }
 

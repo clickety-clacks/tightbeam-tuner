@@ -40,6 +40,77 @@ final class VisionGatherDragUITests: XCTestCase {
         server?.stop()
     }
 
+    func testWindowChromeTargetsAndResizeHoverInImmersive() throws {
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchArguments += UITestChat.seededDefaults()
+        app.launch()
+        enterImmersive()
+        let key = "s_uitest"
+        let leading = "chat-resize-leading-\(key)"
+        let trailing = "chat-resize-trailing-\(key)"
+        let bar = "chat-grab-handle-\(key)"
+
+        func press(_ label: String) {
+            XCTAssertTrue(waitUntil(10) { hands.buttons.contains(label) }, label)
+            hands.press(label)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        }
+
+        func shot(_ name: String) {
+            print("W8_SHOT \(name)")
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        }
+
+        func aim(_ x: Float, _ y: Float, expecting name: String?) {
+            hands.set { $0.pinch = .init(window: key, at: [x, y], moved: [0, 0, 0]) }
+            wait("the injected pinch at \(x), \(y) to aim at \(name ?? "no collider")", for: 5) {
+                $0.pinchDown && $0.aimed == name
+            }
+        }
+
+        func release() {
+            hands.set { $0.pinch = nil }
+            wait("the injected pinch to end", for: 5) { !$0.pinchDown && $0.pinched == nil }
+        }
+
+        press("Hide \(leading)")
+        press("Hide \(trailing)")
+        shot("idle")
+        press("Reveal \(leading)")
+        shot("revealed")
+        press("Hide \(leading)")
+        shot("faded")
+
+        let before = try XCTUnwrap(hands.report?.window(key))
+        let halfWidth = before.size[0] / 2720
+        let halfHeight = before.size[1] / 2720
+        aim(-halfWidth + 0.018, -halfHeight + 0.018, expecting: nil)
+        release()
+        aim(0, -halfHeight - 0.043, expecting: bar)
+        release()
+        aim(-halfWidth - 0.014, -halfHeight + 0.008, expecting: leading)
+        hands.set { $0.pinch?.moved = [-0.07, -0.04, 0] }
+        wait("the leading corner to resize the window while hover stays inactive", for: 8) {
+            $0.pinched == leading && ($0.window(key)?.size[0] ?? 0) > before.size[0] + 12
+        }
+        shot("resizing")
+        release()
+        shot("released")
+
+        let resized = try XCTUnwrap(hands.report?.window(key))
+        aim(resized.size[0] / 2720 + 0.014, -resized.size[1] / 2720 + 0.008, expecting: trailing)
+        release()
+        wait("the chat page to load", for: 10) { _ in self.hands.events.contains("loaded") }
+        hands.clearEvents()
+        press("Reload Chat")
+        wait("Reload Chat to reload the page", for: 10) { _ in self.hands.events.contains("loaded") }
+        press("Menu")
+        XCTAssertTrue(waitUntil(10) { hands.buttons.contains("Exit Immersive") }, "The right-hand Menu did not open")
+        press("Close Chat")
+        wait("the close action to close the chat", for: 10) { $0.window(key) == nil }
+    }
+
     func testAChatIsDraggedFromItsMiddleDuringAGather() throws {
         app.launchArguments += UITestChat.seededDefaults()
         app.launch()
