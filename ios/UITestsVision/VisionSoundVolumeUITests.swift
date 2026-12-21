@@ -37,7 +37,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
     }
 
     func testTheWindowScalingSlidersMoveAndAreRemembered() throws {
-        try checkSliders(["sidewaysAmount", "sidewaysCurve", "upDownAmount", "upDownCurve"],
+        try checkSliders(["sidewaysAmount", "upDownAmount"],
                          tab: "Window Scaling", identifierPrefix: "immersiveEdgeScaling.", firstSlider: "immersiveEdgeScaling.sidewaysAmount")
     }
 

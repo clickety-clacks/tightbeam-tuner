@@ -67,7 +67,7 @@ private struct VisionMainSceneView: View {
             }
         }
         .onOpenURL { url in
-            if model.playground.open(url), !model.isImmersiveActive {
+            if model.playground.open(url) == .scene, !model.isImmersiveActive {
                 model.startIfNeeded()
                 enterImmersive()
             }

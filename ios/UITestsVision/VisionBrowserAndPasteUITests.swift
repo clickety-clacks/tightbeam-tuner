@@ -150,6 +150,74 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
                       "Got \(String(describing: field.value))")
     }
 
+    func testCopySettingsPastesAllTabsWithSavedConnectionAndEffectiveValues() throws {
+        app.launchArguments += [
+            "-settingsTab", "general",
+            "-safeArea.top", "21.25",
+            "-immersiveEdgeScaling.sidewaysCurve", "0.375",
+            "-immersiveEdgeScaling.depthCurve", "0.625",
+        ]
+        let field = try openChat()
+
+        app.buttons["Settings"].tap()
+        let dark = app.buttons["Dark"]
+        XCTAssertTrue(dark.waitForExistence(timeout: 10))
+        dark.tap()
+        let user = app.textFields["Tightbeam user"]
+        XCTAssertTrue(user.waitForExistence(timeout: 5))
+        user.tap()
+        user.typeText("-draft")
+        let draft = try XCTUnwrap(user.value as? String)
+        XCTAssertTrue(draft.contains("-draft"))
+
+        let copy = app.buttons["Copy Settings"]
+        if !copy.isHittable { app.swipeDown() }
+        XCTAssertTrue(copy.isHittable)
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["Settings copied to clipboard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(dark.isSelected)
+        XCTAssertEqual(user.value as? String, draft, "Copy leaves the draft alone")
+        app.buttons["Cancel"].tap()
+
+        paste(into: field)
+        XCTAssertTrue(waitFor { (field.value as? String)?.hasSuffix("Dead Zone: 10.0°") == true })
+        let pasted = try XCTUnwrap(field.value as? String)
+        let sections = pasted.components(separatedBy: "\n\n").map { $0.components(separatedBy: "\n") }
+        XCTAssertEqual(sections.compactMap(\.first), [
+            "General", "Sounds", "Flames", "Gestures", "Safe Area", "Following", "Window Scaling",
+        ])
+        let names = sections.flatMap { section in
+            section.dropFirst().map { line in
+                String(line.prefix(while: { $0 != ":" })).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        XCTAssertEqual(names, [
+            "Theme", "Device connection (saved)", "Chat server URL", "Gateway URL", "Tightbeam user",
+            "Immersive curve", "Thickness", "Glow", "Softness",
+            "Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out",
+            "Distance", "Speed", "Size", "Flicker", "Brightness",
+            "Turntable, following the fists", "Row height", "Force to switch rows", "Hold to make room",
+            "Top", "Bottom", "Sides", "Search field", "Off-screen window indicators", "Arm list",
+            "Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth", "Depth curve", "Dead Zone",
+        ])
+        let lines = sections.flatMap { $0 }
+        for expected in [
+            "Theme: Dark", "  Chat server URL: https://chat.invalid",
+            "  Gateway URL: http://127.0.0.1:9", "  Tightbeam user: tester",
+            "  Thickness: 0.005 m", "Master: 1.0×", "Distance: 114.0 pt",
+            "Hold to make room: 4.0 s", "Top: 21.25°", "Bottom: 18.0°",
+            "Search field: 6.0 rad/s", "Sideways curve: 0.375", "Up and down curve: 0.5",
+            "Depth curve: 0.625", "Dead Zone: 10.0°",
+        ] {
+            XCTAssertTrue(lines.contains(expected), "Missing \(expected)")
+        }
+
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(user.waitForExistence(timeout: 5))
+        XCTAssertEqual(user.value as? String, "tester", "Copy uses the saved connection and leaves it alone")
+        XCTAssertTrue(dark.isSelected, "Copy leaves the selected theme alone")
+    }
+
     // MARK: - Hardware keyboard Return
 
     /// The visionOS simulator sends hardware keys without their modifiers, so Shift+Return and

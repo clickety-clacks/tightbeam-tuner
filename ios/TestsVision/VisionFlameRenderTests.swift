@@ -111,7 +111,7 @@ final class VisionFlameRenderTests: XCTestCase {
         try attach(sheet(other, columns: 4), "flame-ignition-and-answered")
     }
 
-    // MARK: - Always Alight Somewhere
+    // MARK: - Perimeter Coverage
 
     /// Just the flame of a window with `content` inside, on black: what the shader draws.
     private func flameOnly(
@@ -140,84 +140,36 @@ final class VisionFlameRenderTests: XCTestCase {
         return (pixels, width, height)
     }
 
-    /// The share of the flame band's pixels that are visibly alight.
-    private func litFraction(content: CGSize, time: Float) throws -> Double {
-        let scale: CGFloat = 0.5
-        let (pixels, width, height) = try pixels(flameOnly(content: content, time: time), scale: scale)
-        let band = Int(Self.haloWidth * scale)
-        var lit = 0, total = 0
-        for y in 0..<height {
-            for x in 0..<width where x < band || y < band || x >= width - band || y >= height - band {
-                let o = (y * width + x) * 4
-                total += 1
-                if max(pixels[o], pixels[o + 1], pixels[o + 2]) > 90 { lit += 1 }
-            }
-        }
-        return Double(lit) / Double(max(total, 1))
-    }
-
-    /// Uneven, with little or no fire in places, but a burning window always burns somewhere:
-    /// fifteen minutes of flame, a frame each second, at the smallest and the default window
-    /// size, never has the whole outline out. The quietest moment at each size is attached.
-    func testBurningWindowIsAlwaysAlightSomewhereAtEverySize() throws {
-        let sizes: [(name: String, content: CGSize)] = [
-            ("minimum 360x420", CGSize(width: 360, height: 420)),
-            ("default 680x760", CGSize(width: 680, height: 760)),
+    func testActiveFlameCoversEverySideAndRoundedCorner() throws {
+        let cases: [(content: CGSize, scale: CGFloat, reach: CGFloat, look: Look, minimumLight: UInt8)] = [
+            (CGSize(width: 360, height: 420), 1, Self.haloWidth, Look(), 30),
+            (CGSize(width: 1300, height: 1000), 0.55, Self.haloWidth, Look(), 30),
+            (CGSize(width: 680, height: 760), 0.55, 38, Look(size: 0.5, flicker: 3, brightness: 0.25), 9),
         ]
-        // Less than this share of the band alight reads as no flame at all.
-        let outThreshold = 0.005
-        var quietest: [Frame] = []
-        var quietestContent: [CGSize] = []
-        for size in sizes {
-            var outSeconds = 0, run = 0, longestRun = 0
-            var lowest = (fraction: 1.0, time: Self.start)
-            var fractions: [Double] = []
-            for second in 0..<900 {
-                let time = Self.start + Float(second)
-                let fraction = try litFraction(content: size.content, time: time)
-                fractions.append(fraction)
-                if fraction < lowest.fraction { lowest = (fraction, time) }
-                if fraction < outThreshold {
-                    outSeconds += 1
-                    run += 1
-                    longestRun = max(longestRun, run)
-                } else {
-                    run = 0
+        for (content, scale, reach, look, minimumLight) in cases {
+            for index in 0..<12 {
+                let time = Self.start + Float(index) * 2.7
+                let frame = try pixels(flameOnly(content: content, time: time, reach: reach, look: look), scale: scale)
+                let radius = Self.cornerRadius
+                var darkest = UInt8.max
+                var samples = 0
+                for y in 0..<frame.height {
+                    for x in 0..<frame.width {
+                        let dx = abs((CGFloat(x) + 0.5 - CGFloat(frame.width) / 2) / scale) - content.width / 2 + radius
+                        let dy = abs((CGFloat(y) + 0.5 - CGFloat(frame.height) / 2) / scale) - content.height / 2 + radius
+                        let distance = hypot(max(dx, 0), max(dy, 0)) + min(max(dx, dy), 0) - radius
+                        guard distance >= 3, distance <= 6 else { continue }
+                        let offset = 4 * (y * frame.width + x)
+                        darkest = min(darkest, max(frame.bytes[offset], frame.bytes[offset + 1], frame.bytes[offset + 2]))
+                        samples += 1
+                    }
                 }
+                XCTAssertGreaterThan(samples, 1000)
+                XCTAssertGreaterThanOrEqual(
+                    darkest, minimumLight,
+                    "Dark gap at \(content), scale \(scale), reach \(reach), time \(time)"
+                )
             }
-            let sorted = fractions.sorted()
-            print(String(
-                format: "FLAME %@: out %.2f%% of the time, longest out %d s, band alight min %.1f%% p10 %.1f%% median %.1f%% p90 %.1f%% max %.1f%%",
-                size.name, Double(outSeconds) / 9, longestRun, sorted[0] * 100, sorted[90] * 100,
-                sorted[450] * 100, sorted[810] * 100, sorted[899] * 100
-            ))
-            XCTAssertEqual(outSeconds, 0, "\(size.name): the whole outline went out for \(outSeconds) s (longest \(longestRun) s)")
-            quietest.append(Frame(
-                title: String(format: "%@ quietest (%.1f%% alight)", size.name, lowest.fraction * 100),
-                time: lowest.time
-            ))
-            quietestContent.append(size.content)
-        }
-        for (frame, content) in zip(quietest, quietestContent) {
-            try attach(flameOnly(content: content, time: frame.time).overlay(alignment: .topLeading) {
-                Text(frame.title).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white).padding(10)
-            }, "flame-quietest-\(Int(content.width))x\(Int(content.height))")
-        }
-        // A few seconds apart at each size, to show the unevenness drifting.
-        for (_, content) in sizes {
-            let frames = (0..<4).map { index in
-                (title: "+\(index * 3) s", time: Self.start + Float(index) * 3)
-            }
-            let row = HStack(spacing: 0) {
-                ForEach(0..<frames.count, id: \.self) { index in
-                    self.flameOnly(content: content, time: frames[index].time)
-                        .overlay(alignment: .topLeading) {
-                            Text(frames[index].title).font(.system(size: 22, weight: .semibold))
-                                .foregroundStyle(.white).padding(10)
-                        }
-                }
-            }
-            try attach(row, "flame-drift-\(Int(content.width))x\(Int(content.height))")
         }
     }
 

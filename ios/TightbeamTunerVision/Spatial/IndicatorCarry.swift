@@ -28,27 +28,27 @@ struct IndicatorPinchHold: Sendable {
         case cancel
     }
 
-    private(set) var phase: Phase = .idle
+    let id: UUID
+    private(set) var phase: Phase
 
-    mutating func press(at time: TimeInterval) {
-        if phase == .idle { phase = .pressing(since: time) }
+    init(id: UUID, since time: TimeInterval) {
+        self.id = id
+        phase = .pressing(since: time)
     }
 
-    /// Called every frame and on every movement, so a still hand picks the window up on time.
+    /// Called every frame, so a still hand picks the window up on time.
     mutating func update(at time: TimeInterval) -> Outcome {
         guard case .pressing(let since) = phase, time - since >= Self.holdDuration else { return .none }
         phase = .carrying
         return .carryBegan
     }
 
-    mutating func release(at time: TimeInterval) -> Outcome {
+    mutating func release() -> Outcome {
         defer { phase = .idle }
         switch phase {
         case .idle: return .none
         case .carrying: return .place
-        case .pressing(let since):
-            // Opened before a frame noticed the hold: still a long pinch.
-            return time - since >= Self.holdDuration ? .place : .tap
+        case .pressing: return .tap
         }
     }
 

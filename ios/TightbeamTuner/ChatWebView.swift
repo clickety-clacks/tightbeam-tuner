@@ -318,6 +318,9 @@ struct ChatWebView: UIViewControllerRepresentable {
 
         // Text size set by pinching, shared by every chat and kept across launches.
         private static let zoomKey = "chatTextZoom"
+        #if os(visionOS)
+        private static let textZoomDidChange = Notification.Name("ChatTextZoomDidChange")
+        #endif
         static let zoomRange: ClosedRange<Double> = 0.7...2.0
 
         var savedZoom: Double {
@@ -394,6 +397,9 @@ struct ChatWebView: UIViewControllerRepresentable {
                   let zoom = (body["zoom"] as? NSNumber)?.doubleValue,
                   Self.zoomRange.contains(zoom) else { return }
             UserDefaults.standard.set(zoom, forKey: Self.zoomKey)
+            #if os(visionOS)
+            NotificationCenter.default.post(name: Self.textZoomDidChange, object: nil)
+            #endif
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -438,6 +444,14 @@ struct ChatWebView: UIViewControllerRepresentable {
                                                    name: UIApplication.didBecomeActiveNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(pageZoomChanged),
                                                    name: Self.pageZoomDidChange, object: nil)
+            #if os(visionOS)
+            NotificationCenter.default.addObserver(self, selector: #selector(applySavedTextZoom),
+                                                   name: Self.textZoomDidChange, object: nil)
+            #endif
+        }
+
+        @objc private func applySavedTextZoom() {
+            webView?.evaluateJavaScript("window.__tunerSetTextZoom?.(\(savedZoom))")
         }
 
         @objc private func willResignActive() {
@@ -488,7 +502,7 @@ struct ChatWebView: UIViewControllerRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             // A reload starts from the size chosen when this view opened; reapply the latest.
-            webView.evaluateJavaScript("window.__tunerSetTextZoom?.(\(savedZoom))")
+            applySavedTextZoom()
             webView.evaluateJavaScript("window.__tunerSetPageZoom?.(\(Self.webViewPageZoom))")
             if isReadyAndConnected {
                 cancelRecovery(resetBackoff: true)

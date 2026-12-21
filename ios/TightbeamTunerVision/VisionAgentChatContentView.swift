@@ -46,7 +46,12 @@ struct VisionAgentChatContentView: View {
     }
 
     private var chatURL: URL? {
-        model.chatURL(for: agentID)
+        let url = model.chatURL(for: agentID)
+        #if DEBUG
+        return url.map { UITestZoomKeys.chatURL($0, immersive: panelWebPages != nil) }
+        #else
+        return url
+        #endif
     }
 
     private var flameState: ChatFlameState {
