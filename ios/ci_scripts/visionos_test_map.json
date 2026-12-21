@@ -1,0 +1,77 @@
+[
+  {
+    "paths": [
+      "ios/TightbeamTunerVision/Spatial/EdgeScaling.swift",
+      "ios/TightbeamTunerVision/VisionEdgeScalingSettings.swift",
+      "ios/TightbeamTunerVision/Spatial/UITestHeadTurn.swift"
+    ],
+    "tests": [
+      "TightbeamTunerVisionTests/VisionEdgeScalingTests",
+      "TightbeamTunerVisionUITests/VisionEdgeScalingUITests"
+    ]
+  },
+  {
+    "paths": [
+      "ios/TightbeamTunerVision/Playground/*",
+      "tools/playground/bezier.jsx",
+      "tools/playground/orrery.jsx",
+      "tools/playground/r3f/*",
+      "ios/Packages/Lines3D/*"
+    ],
+    "tests": [
+      "TightbeamTunerVisionUITests/VisionSceneUITests",
+      "TightbeamTunerVisionUITests/VisionCurveUITests"
+    ]
+  },
+  {
+    "paths": [
+      "ios/TightbeamTunerVision/Curve/*"
+    ],
+    "tests": [
+      "TightbeamTunerVisionUITests/VisionCurveUITests",
+      "TightbeamTunerVisionUITests/VisionSceneUITests"
+    ]
+  },
+  {
+    "paths": [
+      "ios/TightbeamTunerVision/Shaders/*"
+    ],
+    "tests": [
+      "TightbeamTunerVisionTests/VisionFlameRenderTests",
+      "TightbeamTunerVisionUITests/VisionSoundVolumeUITests"
+    ]
+  },
+  {
+    "paths": [
+      "ios/TightbeamTunerVision/Sound/*",
+      "ios/TightbeamTunerVision/Spatial/FlameWhoosh.swift"
+    ],
+    "tests": [
+      "TightbeamTunerVisionTests/SoundEngineTests",
+      "TightbeamTunerVisionTests/FistingSoundTests",
+      "TightbeamTunerVisionTests/FlameWhooshTests",
+      "TightbeamTunerVisionTests/ListItemSwooshTests",
+      "TightbeamTunerVisionUITests/VisionSoundVolumeUITests"
+    ]
+  },
+  {
+    "paths": [
+      "ios/TightbeamTunerVision/Browser/BrowserHistory.swift",
+      "ios/TightbeamTunerVision/Browser/BrowserAddress.swift"
+    ],
+    "tests": [
+      "TightbeamTunerVisionTests/VisionCoreTests",
+      "TightbeamTunerVisionUITests/VisionBrowserHistoryUITests",
+      "TightbeamTunerVisionUITests/VisionBrowserAndPasteUITests"
+    ]
+  },
+  {
+    "paths": [
+      "ios/TightbeamTunerVision/PlanUsage.swift"
+    ],
+    "tests": [
+      "TightbeamTunerVisionTests/VisionPlanUsageTests",
+      "TightbeamTunerVisionUITests/VisionUsagePieUITests"
+    ]
+  }
+]
