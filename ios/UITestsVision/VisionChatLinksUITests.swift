@@ -287,7 +287,7 @@ final class VisionComposerPopoverUITests: ImmersiveControlsTestCase {
 
         try typeIn("Message", "")
         XCTAssertEqual(controls.report?.keyboard, "Message")
-        try press("Menu")
+        try openAgentBarMenu()
         wait("the HUD menu after dismissal") { $0.buttons.contains("Exit Immersive") }
     }
 
