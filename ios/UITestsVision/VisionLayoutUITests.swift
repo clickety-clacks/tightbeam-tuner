@@ -50,6 +50,7 @@ final class VisionLayoutUITests: XCTestCase {
             var indicators: [String: [Double]]
             var gaps: [String: [Double]]
             var visibleGap: String?
+            var crosshair: [String: [Double]]
             var indicatorOpacity: [String: Double]
         }
 
@@ -69,7 +70,7 @@ final class VisionLayoutUITests: XCTestCase {
                     windows: windows, drawn: drawn, scales: (read("scales") ?? [:]).compactMapValues(\.first), eye: eye, rows: rows, isMoving: query["moving"] == "true", time: time, level: level,
                     bar: read("bar")?["bar"] ?? [], indicators: read("indicators") ?? [:],
                     gaps: read("gaps") ?? [:],
-                    visibleGap: query["visibleGap"],
+                    visibleGap: query["visibleGap"], crosshair: read("crosshair") ?? [:],
                     indicatorOpacity: (read("indicatorOpacity") ?? [:]).compactMapValues(\.first)
                 ))
                 places.sort { $0.time < $1.time }
@@ -224,6 +225,82 @@ final class VisionLayoutUITests: XCTestCase {
         init(_ azimuth: Double, up: Double, away: Double = 1.55, size: [Double] = [680, 760]) {
             self.init(azimuth: azimuth, elevation: atan2(up, away) * 180 / .pi, distance: hypot(up, away), size: size)
         }
+    }
+
+    func testCrosshairUsesTheDisplayedSurfacesAndPersists() throws {
+        let headLook = ["TUNER_UITEST_HEAD_LOOK": "55"]
+        let settings = Self.usualScalingSettings + ["-immersiveHeadStability.deadZone", "6"]
+        launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0], every: 0.2,
+                      environment: headLook, scalingSettings: settings)
+        XCTAssertTrue(waitFor(timeout: 45) { self.places.resting != nil })
+        let first = try XCTUnwrap(places.resting)
+        XCTAssertTrue(first.crosshair.isEmpty)
+
+        func press(_ name: String) {
+            XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(name) }, "Missing \(name)")
+            buttons.press(name)
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "Could not press \(name)")
+        }
+
+        func vector(_ values: [Double]?) throws -> SIMD3<Double> {
+            let xyz = try XCTUnwrap(values)
+            XCTAssertEqual(xyz.count, 3)
+            return SIMD3(xyz[0], xyz[1], xyz[2])
+        }
+
+        func check(_ kind: String) throws -> Places.Place {
+            XCTAssertTrue(waitFor(timeout: 25) { self.places.all.last?.crosshair[kind] != nil }, "Missing \(kind) crosshair")
+            let place = try XCTUnwrap(places.all.last)
+            let cursor = place.crosshair
+            let eye = try vector(cursor["eye"])
+            let direction = simd_normalize(try vector(cursor["ray"]))
+            let hit = try vector(cursor[kind])
+            let drawn = try vector(cursor["position"])
+            XCTAssertLessThan(simd_length(simd_cross(direction, hit - eye)), 0.001)
+            XCTAssertLessThan(simd_length(hit - drawn - 0.003 * direction), 0.001)
+            XCTAssertEqual(cursor["input"], [0])
+            return place
+        }
+
+        func capture(_ name: String) {
+            print("CROSSHAIR SHOT \(name)")
+            RunLoop.current.run(until: Date().addingTimeInterval(6))
+        }
+
+        press("Menu")
+        press("Crosshair Off")
+        let window = try check("window")
+        capture("window")
+
+        buttons.look(2)
+        XCTAssertTrue(waitFor(timeout: 15) {
+            guard let last = self.places.all.last else { return false }
+            return abs(last.eye[3] - window.eye[3]) > 1.5 * .pi / 180
+        })
+        let smallTurn = try check("window")
+        XCTAssertLessThan(simd_distance(try vector(window.crosshair["ray"]), try vector(smallTurn.crosshair["ray"])), 0.001)
+        XCTAssertLessThan(simd_distance(try vector(window.crosshair["position"]), try vector(smallTurn.crosshair["position"])), 0.002)
+        capture("stabilized")
+
+        buttons.look(60)
+        let empty = try check("empty")
+        XCTAssertEqual(simd_distance(try vector(empty.crosshair["eye"]), try vector(empty.crosshair["empty"])),
+                       1.55, accuracy: 0.002)
+        capture("empty")
+
+        let fixedFootprint = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100",
+                              "-immersiveEdgeScaling.depthDistance", "0", "-immersiveHeadStability.deadZone", "0"]
+        launchTileRow(chats: [-155, -111, -67, -23, 31, 75, 119, 163].map { Left($0, up: 0) },
+                      around: first.eye, every: 0.2, environment: headLook, scalingSettings: fixedFootprint)
+        let gap = try check("gap")
+        XCTAssertNotNil(gap.visibleGap)
+        capture("gap")
+        // This is the existing gap action, with the cursor enabled.
+        _ = try closeMarkedGap()
+        buttons.look(0)
+        press("Menu")
+        press("Crosshair On")
+        XCTAssertTrue(waitFor(timeout: 15) { self.places.all.last?.crosshair.isEmpty == true })
     }
 
     func testRowGapCloserMarksTheGapAndMovesOnlyItsRow() throws {

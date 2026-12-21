@@ -273,6 +273,7 @@ private final class ImmersiveSceneRig {
     /// The turntable root and a container for each chat and browser window on it.
     let windowEntities = TurntableWindowEntities()
     let gapClosers = GapCloserEntities()
+    let crosshair = HeadRayCrosshair()
     var turntableRoot: Entity { windowEntities.root }
     /// Chat and browser windows, by agent ID or browser window key.
     var chatPanelEntities: [String: Entity] { windowEntities.containers }
@@ -638,6 +639,7 @@ struct ImmersiveWorkspaceView: View {
         rig.hudHead.addChild(rig.spotlightContainer)
 
         rig.turntableRoot.addChild(rig.gapClosers.root)
+        rig.turntableRoot.addChild(rig.crosshair.root)
         applySceneTransforms()
 
         rig.chatLayout = ImmersiveChatLayoutStore.load(ImmersiveChatLayoutStore.chatKey)
@@ -663,7 +665,7 @@ struct ImmersiveWorkspaceView: View {
                 deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
                 bar: shownSpotlightHUDOffset, indicators: rig.indicatorEntities.mapValues(\.model),
                 settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], visibleGap: rig.gapClosers.visiblePair,
-                scalingHeadPreview: rig.scalingHeadPreview
+                scalingHeadPreview: rig.scalingHeadPreview, crosshair: rig.crosshair.testReport
             ) {
                 rig.chatPanelStates[$0]?.size ?? .zero
             }
@@ -958,6 +960,9 @@ struct ImmersiveWorkspaceView: View {
         let gap = turntableController.headDirectedGap(retaining: rig.gapClosers.visiblePair)
         rig.gapClosers.apply(gap.map { [$0] } ?? [], eye: turntableController.headRay.eye,
                              peeks: gap == nil ? [] : turntableController.gapMarkerPeeks())
+        rig.crosshair.update(enabled: UserDefaults.standard.bool(forKey: HeadRayCrosshair.preference),
+                             turntable: turntableController,
+                             gap: gap.flatMap { $0.pair == rig.gapClosers.visiblePair ? $0 : nil })
         let offset = shownSpotlightHUDOffset
         rig.spotlightContainer.position = offset
         rig.spotlightContainer.orientation = HeadSpace.levelOrientationFacingHead(
