@@ -79,9 +79,10 @@ final class VisionGatherDragUITests: XCTestCase {
         wait("the first pinch to finish while coasting", for: 5) { !$0.pinchDown && $0.window(key)?.isCoasting == true }
         hands.set { $0.pinch = .init(window: key, at: bar, moved: [0, 0, 0]) }
         wait("the second pinch to catch the bar", for: 5) { $0.window(key)?.isDragged == true }
-        let caught = try XCTUnwrap(hands.report?.window(key))
+        let catchReport = try XCTUnwrap(hands.report)
+        let caught = try XCTUnwrap(catchReport.window(key))
         XCTAssertFalse(caught.isCoasting)
-        wait("the caught grip to stay at the pinch", for: 3) { $0.window(key)?.isDragged == true && $0.offHand < 0.012 }
+        XCTAssertLessThan(catchReport.offHand, 0.012, "The bar jumped away from the catch point")
         let atCatch = point(caught.anchor)
 
         hands.set {
@@ -102,7 +103,8 @@ final class VisionGatherDragUITests: XCTestCase {
         hands.clearReports()
         app.launch()
         enterImmersive()
-        let reopened = try XCTUnwrap(hands.report?.window(key))
+        let reopened = try XCTUnwrap(hands.report?.windows.first)
+        XCTAssertNotEqual(reopened.key, key, "The new visit opens a new request for the same page")
         XCTAssertLessThan(simd_distance(point(reopened.anchor), point(settled.anchor)), 0.005)
     }
 
