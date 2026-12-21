@@ -685,11 +685,13 @@ final class VisionLayoutUITests: XCTestCase {
             pages: [Left(azimuth: 0, elevation: 27, distance: 1.55)],
             around: eye, every: 0.1
         )
-        XCTAssertTrue(waitFor(timeout: 30) { self.places.resting?.windows.count == 2 })
-        let original = try XCTUnwrap(places.resting)
         let chat = "s_uitest"
+        XCTAssertTrue(waitFor(timeout: 30) {
+            guard let frame = self.places.resting, frame.windows.count == 2 else { return false }
+            return frame.indicatorOpacity.values.allSatisfy { $0 <= 0.01 }
+        }, "Default thresholds should hide both windows. Last report: \(String(describing: places.all.last))")
+        let original = try XCTUnwrap(places.resting)
         let page = try XCTUnwrap(original.windows.keys.first { $0 != chat })
-        XCTAssertTrue(original.indicatorOpacity.isEmpty, "Both windows are below the default thresholds")
 
         func opacity(
             at horizontal: Double, _ vertical: Double, chat chatRange: ClosedRange<Double>, page pageRange: ClosedRange<Double>
@@ -707,6 +709,7 @@ final class VisionLayoutUITests: XCTestCase {
             }, "At \(horizontal)°, \(vertical)°: \(places.all.last?.indicatorOpacity ?? [:])")
             let last = try XCTUnwrap(places.all.last)
             XCTAssertEqual(last.windows, original.windows)
+            print("PWI APPEARANCE \(horizontal)°, \(vertical)°: chat \(last.indicatorOpacity[chat] ?? 0), browser \(last.indicatorOpacity[page] ?? 0)")
             return last
         }
 

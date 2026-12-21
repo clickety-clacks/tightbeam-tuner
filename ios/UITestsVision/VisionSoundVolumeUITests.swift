@@ -129,7 +129,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
             return knob.frame.minY > barBottom && form.frame.contains(knob.frame)
         }
         for _ in 0..<12 where !knobIsVisible() {
-            if knob.exists && knob.frame.minY <= barBottom {
+            if knob.exists ? knob.frame.minY <= barBottom : identifier.hasPrefix("indicatorAppearance.") {
                 form.swipeDown(velocity: .slow)
             } else {
                 form.swipeUp(velocity: .slow)
