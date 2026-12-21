@@ -1643,18 +1643,18 @@ final class VisionLayoutModelTests: XCTestCase {
     }
 
     func testGapUsesTheSharedHeadStabilityRayWithDepthOff() {
-        let marker = SpatialTurntableController.GapCloser(
-            pair: WindowPair("left", "right"), gap: RowCircle.Gap(start: -0.08, end: 0.08),
-            border: RowCircle.Gap(start: -0.05, end: 0.05), center: .zero, radius: 1.5, halfHeight: 0.25,
-            plan: RowCircle.GapPlan(index: 0, openSector: nil, reference: 0.06, share: 0.01),
-            moving: [], closingGap: nil
-        )
         let controller = SpatialTurntableController()
         controller.depthDistance = 0
         controller.headStabilityZone = 0.10
         controller.headStabilityRamp = 0.08
-        controller.step(deltaTime: 1 / 90, headTransform: head(.zero))
-        let jitter = head(.zero, yaw: 0.08)
+        controller.step(deltaTime: 1 / 90, headTransform: head())
+        let marker = SpatialTurntableController.GapCloser(
+            pair: WindowPair("left", "right"), gap: RowCircle.Gap(start: -0.08, end: 0.08),
+            border: RowCircle.Gap(start: -0.05, end: 0.05), center: controller.headRay.eye, radius: 1.5, halfHeight: 0.25,
+            plan: RowCircle.GapPlan(index: 0, openSector: nil, reference: 0.06, share: 0.01),
+            moving: [], closingGap: nil
+        )
+        let jitter = head(yaw: 0.08)
         controller.step(deltaTime: 1 / 90, headTransform: jitter)
         func hit() -> WindowPair? {
             let (eye, direction) = controller.headRay
