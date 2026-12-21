@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Vector3, Matrix4, CurvePath, CubicBezierCurve3 } from 'three'
+import { Color, Vector3, Matrix4, CurvePath, CubicBezierCurve3 } from 'three'
 import { DragControls, Line } from '@react-three/drei'
 
 // Each tangent is two free points. The curve passes through their midpoint.
@@ -8,6 +8,14 @@ const START = [
   { in: new Vector3(-0.06, 0.07, 0.04), out: new Vector3(0.06, -0.03, -0.04) },
   { in: new Vector3(0.14, -0.06, -0.02), out: new Vector3(0.22, 0.06, 0.03) },
 ]
+
+const CURVE_STYLE = {
+  color: new Color().setRGB(1, 0.95, 0.85),
+  lineWidth: 0.005,
+  worldUnits: true,
+  softness: 0.2,
+  glow: 0.4,
+}
 
 const middle = t => t.in.clone().add(t.out).multiplyScalar(0.5)
 
@@ -48,7 +56,7 @@ export default function Scene() {
   const curve = buildCurve(tangents)
 
   return <>
-    <Line points={curve.getPoints(64)} color="deepskyblue" lineWidth={0.005} worldUnits />
+    <Line points={curve.getPoints(64)} {...CURVE_STYLE} />
     {tangents.map((t, i) => (
       <group key={i}>
         <Line points={[t.in, t.out]} color="lightgray" lineWidth={0.0015} worldUnits />

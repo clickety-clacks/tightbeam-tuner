@@ -160,8 +160,6 @@ private final class ImmersiveSceneRig {
     var pinchLocations: [String: (location: SIMD3<Float>, flagSize: CGSize)] = [:]
     /// Indicators kept hidden after their window was carried out of them, `0` hidden to `1` shown.
     var indicatorOpacityOverride: [String: Float] = [:]
-    /// The curve the user shapes by hand.
-    let curve = ImmersiveCurve()
     var updateSubscription: EventSubscription?
     var hasArrangedWindows = false
     var activeDrag: ActiveSpatialDrag?
@@ -177,11 +175,10 @@ private final class ImmersiveSceneRig {
     func tearDown() {
         updateSubscription?.cancel()
         updateSubscription = nil
-        for root in [hudHead, indicatorHead, palmPanel, turntableRoot, spotlightContainer, gatherBadgeRoot, curve.root] {
+        for root in [hudHead, indicatorHead, palmPanel, turntableRoot, spotlightContainer, gatherBadgeRoot] {
             for child in Array(root.children) { release(child) }
             root.removeFromParent()
         }
-        curve.tearDown()
         // Its view holds the workspace, and so this rig, which would keep both alive.
         palmList = Entity()
         windowEntities.removeAll()
@@ -283,7 +280,6 @@ struct ImmersiveWorkspaceView: View {
         }
         .upperLimbVisibility(hidesHands ? .hidden : .automatic)
         .gesture(spatialDragGesture)
-        .modifier(CurveHandleGesture(curve: rig.curve))
         .onChange(of: isSpatialDragging) { _, dragging in
             if !dragging { finishSpatialDrag(committingSpace: false) }
         }
@@ -420,9 +416,6 @@ struct ImmersiveWorkspaceView: View {
         rig.spotlightContainer.addChild(spotlightHandle)
         rig.hudHead.addChild(rig.spotlightContainer)
 
-        rig.curve.setUp()
-        content.add(rig.curve.root)
-
         applySceneTransforms()
 
         rig.chatLayout = ImmersiveChatLayoutStore.load(ImmersiveChatLayoutStore.chatKey)
@@ -463,7 +456,7 @@ struct ImmersiveWorkspaceView: View {
         turntableController.setRowLevel(ImmersiveRowSetting.height.value())
         turntableController.rowPull = ImmersiveRowSetting.force.value()
         turntableController.holdTime = ImmersiveRowSetting.hold.value()
-        trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand || rig.curve.isHeld || RoomGrab.shared.isHolding
+        trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand || RoomGrab.shared.isHolding
             || model.playground.isHoldingRoomHandle
         trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
 
@@ -488,7 +481,6 @@ struct ImmersiveWorkspaceView: View {
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
         updateIndicatorPinches()
-        rig.curve.step(deltaTime: deltaTime, head: trackingCoordinator.headTransform)
         model.playground.step(head: trackingCoordinator.headTransform, sample: sampleSceneSource)
 
         let turntableMoving = turntableController.isTurntableManipulated
@@ -848,9 +840,9 @@ struct ImmersiveWorkspaceView: View {
             right: trackingCoordinator.latestRightHand,
             armListHand: rig.palmDetector.shownHand,
             isTurntableGrabbed: trackingCoordinator.isTwoHandFistEngaged,
-            isDraggingWindow: turntableController.draggingWindowAgentID != nil || rig.curve.isHeld || RoomGrab.shared.isHolding
+            isDraggingWindow: turntableController.draggingWindowAgentID != nil || RoomGrab.shared.isHolding
                 || model.playground.isHoldingRoomHandle,
-            keepsRing: turntableController.windows.contains { $0.activity.isMovedByPinch } || rig.curve.isHeld,
+            keepsRing: turntableController.windows.contains { $0.activity.isMovedByPinch },
             timestamp: CACurrentMediaTime()
         )
         #if DEBUG

@@ -106,7 +106,6 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         app.launchArguments = UITestChat.seededDefaults(reopening: reopening)
         if !reopening {
             app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
-            app.launchArguments += ["-immersiveCurve.shown", "NO"]
         }
         app.launch()
         if !reopening {
@@ -146,13 +145,25 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "bezier", withExtension: "jsx"))
         let source = try String(contentsOf: fixture, encoding: .utf8)
         launchIntoImmersive()
+        try press("Menu")
+        wait("the menu") { $0.buttons.contains("Exit Immersive") }
+        let menu = try XCTUnwrap(controls.report)
+        XCTAssertTrue(menu.scenes.isEmpty)
+        for label in ["Hide Curve", "Show Curve", "Bezier", "Remove Bezier"] {
+            XCTAssertFalse(menu.buttons.contains(label), "Unexpected menu entry: \(label)")
+        }
         chat.offer(server.url("/bezier.jsx"), source: source)
         let until = Date().addingTimeInterval(12)
         while !chat.hasEmittedLink, Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
         XCTAssertTrue(chat.hasEmittedLink, "The test page did not emit host-link")
         wait("the linked scene and its handles") { $0.scenes["Bezier"]?.contains("tangent 2 in") == true }
 
+        XCTAssertEqual(controls.report?.scenes.keys.sorted(), ["Bezier"])
         let startingPoints = try places()
+        let handleNames = (1...3).flatMap { index in
+            ["in", "out", "middle"].map { "tangent \(index) \($0)" }
+        }
+        XCTAssertEqual(startingPoints.keys.sorted(), handleNames.sorted())
         let originalPose = try XCTUnwrap(controls.report?.sceneRoomPoses["Bezier"])
         XCTAssertFalse(try XCTUnwrap(controls.report).sceneRoomHandles.contains("Bezier"))
         chat.edit(source + "\nexport const draggable = true")
@@ -249,6 +260,10 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
                   let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8)) else { return false }
             return state.positions["tangent 2 in"] == [-0.06, 0.07, 0.04]
         }
+        try drag("tangent 2 middle", by: [0.03, 0.02, 0.01])
+        let movedPair = try places()
+        XCTAssertEqual(movedPair["tangent 2 in"], [-0.03, 0.09, 0.05])
+        XCTAssertEqual(movedPair["tangent 2 out"], [0.09, -0.01, -0.03])
         try press("Menu")
         try press("Remove Bezier")
         wait("scene removed") { $0.scenes["Bezier"] == nil }

@@ -23,7 +23,7 @@ Agents send these links only when Mike asks. A command runs from a fresh finishe
 | `tuner://scene/move?name=Orrery&position=front&distance=1.2` | Place Orrery 1.2 meters in front of you. |
 | `tuner://scene/move?name=Orrery&position=left` | Place Orrery 0.8 meters to your left. |
 | `tuner://scene/resize?name=Orrery&scale=0.75` | Set Orrery to 75% of its authored size. Use `scale=1` to restore the original size. |
-| `tuner://scene/close-all` | Hide all playground scenes and keep their saved state. Windows and the built-in curve stay as they are. |
+| `tuner://scene/close-all` | Hide all playground scenes and keep their saved state. Windows stay as they are. |
 
 Move uses your current heading and the usual scene height below eye level. Both directions default to 0.8 meters. Move preserves an existing scene's rotation and scale. Resize sets an absolute uniform scale and preserves the room position and rotation. Both changes persist across launches.
 
@@ -125,6 +125,10 @@ If the person moves something or a scene reports an error, the next message they
 ````
 
 Each named position is the center of the handle's drawn contents in the scene's coordinate space. A reported error describes the latest script or fetch failure. Tuner only sends this state with a message the person sends.
+
+## Bézier demo
+
+The [three-tangent Bézier demo](../tools/playground/bezier.jsx) opens as a linked scene. The former built-in demo preferences (`immersiveCurve.shown`, `immersiveCurve.shape.v1`, `immersiveCurve.thickness`, `immersiveCurve.glow`, and `immersiveCurve.softness`) stay in local storage and are ignored. The file defines the stroke defaults. Tuner continues to restore linked scenes and their saved edits by file URL.
 
 ## Rebuild the bundled runtime
 

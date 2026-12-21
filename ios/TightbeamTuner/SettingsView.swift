@@ -58,7 +58,6 @@ struct SettingsView: View {
                 appearanceSettings
             }
             about
-            CurveSettingsSection()
         case .sounds:
             SoundVolumeSection()
         case .flames:
@@ -246,10 +245,6 @@ private enum VisionSettingsExport {
                     "  Chat server URL: \(connection.origin(connection.chatServer)?.absoluteString ?? "Not set")",
                     "  Gateway URL: \(connection.origin(connection.gateway, allowHTTP: true)?.absoluteString ?? "Not set")",
                     "  Tightbeam user: \(connection.tightbeamUser.isEmpty ? "Not set" : connection.tightbeamUser)",
-                    "Immersive curve",
-                    "  Thickness: \(value(CurveSettings.thicknessKey, fallback: CurveSettings.defaultThickness)) m",
-                    "  Glow: \(value(CurveSettings.glowKey, fallback: CurveSettings.defaultGlow)) (0–1)",
-                    "  Softness: \(value(CurveSettings.softnessKey, fallback: CurveSettings.defaultSoftness)) (0–1)",
                 ]
             case .sounds:
                 lines = ["Master: \(volumes.master)×"] + TunerSound.allCases.map { sound in
