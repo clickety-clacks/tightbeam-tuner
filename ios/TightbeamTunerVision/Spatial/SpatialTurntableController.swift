@@ -1081,8 +1081,14 @@ final class SpatialTurntableController {
         let before = swing.left
         LayoutSpring.step(&swing.left, &swing.leftVelocity, toward: .zero, omega: Self.focusSpringStiffness, deltaTime: deltaTime)
         LayoutSpring.step(&turntableOrigin, &swing.originVelocity, toward: swing.origin, omega: Self.focusSpringStiffness, deltaTime: deltaTime)
+        // The visible gap can still widen while Depth eases, after the turn is nearly at rest.
+        let depthIsSettled = swing.agentIDs.allSatisfy { id in
+            guard let state = drawn[id], let travel = state.viewEffects?.y else { return true }
+            return state.viewEffectsVelocity.y == 0 && (travel == 0 || travel == depthDistance)
+        }
         let isOver = abs(swing.left).max() <= focusSnapEpsilon && abs(swing.leftVelocity).max() <= focusSnapEpsilon
             && simd_distance(swing.origin, turntableOrigin) <= focusSnapEpsilon && simd_length(swing.originVelocity) <= focusSnapEpsilon
+            && depthIsSettled
         if isOver {
             swing.left = .zero
             turntableOrigin = swing.origin
