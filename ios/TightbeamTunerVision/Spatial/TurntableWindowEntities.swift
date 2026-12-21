@@ -57,12 +57,17 @@ final class TurntableWindowEntities {
     func apply(_ controller: SpatialTurntableController) {
         root.position = controller.turntableOrigin
         for window in controller.windows {
-            guard let container = containers[window.agentID] else { continue }
-            // Where the layout model draws it, on its spring; where it is is its own business.
-            container.position = controller.drawnWindow(window).localPosition
-            container.orientation = controller.drawnOrientation(window)
-            container.scale = SIMD3(repeating: controller.drawnScale(window.agentID))
+            apply(window, from: controller)
         }
+    }
+
+    /// A new hand sample can pose its own window immediately. The scene frame poses every
+    /// window after the model has updated facing, scale, and the neighbours' peeks.
+    func apply(_ window: SpatialChatWindow, from controller: SpatialTurntableController) {
+        guard let container = containers[window.agentID] else { return }
+        container.position = controller.drawnWindow(window).localPosition
+        container.orientation = controller.drawnOrientation(window)
+        container.scale = SIMD3(repeating: controller.drawnScale(window.agentID))
     }
 
     /// Lets go of every window's container, as the Immersive Space closes.

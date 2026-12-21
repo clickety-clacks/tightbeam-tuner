@@ -9,9 +9,8 @@ import simd
 /// fade, record the simulator with `xcrun simctl io <device> recordVideo` while this test runs; a UI
 /// test's own screenshots are blank on visionOS.
 @MainActor
-final class VisionArmListUITests: XCTestCase {
+final class VisionArmListUITests: ImmersiveControlsTestCase {
     private var server: PageServer!
-    private var app: XCUIApplication!
     private let reports = Reports()
 
     private static let agents = [
@@ -22,7 +21,9 @@ final class VisionArmListUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = true
         let reports = reports
+        let controls = controls
         server = try await PageServer.start(pages: ["/chat": UITestChat.page], routes: [
+            "/controls": { PageServer.Response(body: controls.answer($0.query["state"] ?? "")) },
             "/list": { request in
                 reports.add(request.query["state"] ?? "")
                 return PageServer.Response(body: "")
@@ -39,6 +40,7 @@ final class VisionArmListUITests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchEnvironment["TUNER_UITEST_ARM_LIST"] = server.url("/list").absoluteString
         app.launchArguments += UITestChat.seededDefaults(
             extraAgentNames: Self.agents,
@@ -55,6 +57,12 @@ final class VisionArmListUITests: XCTestCase {
         immersive.tap()
         XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
 
+        let search = "Search agents or URL"
+        try typeIn(search, "")
+        typeFirst("q", "Search field before the grab") { self.controls.report?.fields[search] == "q" }
+        type("uartz")
+        wait("the query before the fist grab") { $0.fields[search] == "quartz" }
+
         let end = Date().addingTimeInterval(90)
         while !reports.all.contains(where: { $0.step == "after" && $0.held > 3 }), Date() < end {
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
@@ -66,11 +74,15 @@ final class VisionArmListUITests: XCTestCase {
             return seen
         }
 
+        XCTAssertEqual(controls.report?.fields[search], "quartz")
+        XCTAssertEqual(controls.report?.keyboard, search)
+
         for step in ["before", "lowered", "dismissed halfway in", "after"] {
             for report in settled(step) {
                 XCTAssertFalse(report.isListShown, step)
                 XCTAssertEqual(report.windows, [1, 1], step)
                 XCTAssertEqual(report.searchField, 1, step)
+                XCTAssertEqual(report.searchInput, 1, step)
                 XCTAssertGreaterThan(report.indicators, 0.99, step)
             }
         }
@@ -90,14 +102,24 @@ final class VisionArmListUITests: XCTestCase {
             XCTAssertLessThan(simd_distance(report.listPosition, firstUntracked.listPosition), 0.001)
             XCTAssertLessThan(simd_distance(report.listUp, firstUntracked.listUp), 0.001)
         }
-        let hidden = try XCTUnwrap(lowered.first { !$0.isListEnabled })
+        let hidden = try XCTUnwrap(lowered.first { $0.flyBackRemaining == nil })
         XCTAssertGreaterThan(hidden.held, 0.95)
         XCTAssertLessThan(hidden.held, 1.25)
+        let samples = reports.all
+        let attachmentID = try XCTUnwrap(raised.attachmentID)
+        XCTAssertTrue(samples.allSatisfy { $0.attachmentID == attachmentID && $0.isListEnabled && $0.isAttachmentActive })
+        for step in ["raised", "raised again", "straight to the list"] {
+            let start = try XCTUnwrap(samples.first { $0.step == step && $0.isFirstFrameOfStep }, step)
+            XCTAssertLessThan(simd_distance(start.listPosition, try XCTUnwrap(start.targetPosition)), 0.001, step)
+        }
+        let reopened = try XCTUnwrap(samples.first { $0.step == "raised halfway out" && $0.isFirstFrameOfStep })
+        XCTAssertGreaterThan(simd_distance(reopened.listPosition, try XCTUnwrap(reopened.targetPosition)), 0.02)
+        print("Recents attachment stayed active across \(samples.count) samples. Fly-back completed at \(hidden.held) s.")
 
         for step in ["raised", "raised again", "raised halfway out", "straight to the list"] {
             for report in settled(step) {
                 XCTAssertTrue(report.isListShown, step)
-                for opacity in report.windows + [report.searchField, report.indicators] {
+                for opacity in report.windows + [report.searchField, report.searchInput, report.indicators] {
                     XCTAssertEqual(opacity, 0.25, accuracy: 0.001, step)
                 }
                 XCTAssertFalse(report.isGathering, step)
@@ -107,9 +129,22 @@ final class VisionArmListUITests: XCTestCase {
         }
         for report in settled("straight to a fist") {
             XCTAssertTrue(report.isGathering)
+            XCTAssertEqual(report.searchInput, 0)
             XCTAssertTrue(report.isRingDrawn)
             XCTAssertGreaterThan(report.badges, 0)
             XCTAssertEqual(report.indicators, 1, accuracy: 0.01)
+        }
+        for report in settled("two fists") {
+            XCTAssertTrue(report.isTurntableGrabbed)
+            XCTAssertFalse(report.isGathering)
+            XCTAssertEqual(report.searchInput, 0)
+            XCTAssertEqual(report.searchField, 1)
+            XCTAssertEqual(report.windows, [1, 1])
+        }
+        for step in ["straight to a fist", "two fists", "after"] {
+            XCTAssertTrue(reports.all.contains {
+                $0.step == step && $0.searchInput > 0 && $0.searchInput < $0.searchField
+            }, "No in-between search opacity during \(step)")
         }
         for report in reports.all where ["straight to a fist", "opening", "straight to the list"].contains(report.step) {
             XCTAssertEqual(report.windows[1], 0.25, accuracy: 0.001, "\(report.step), after \(report.held) s")
@@ -118,18 +153,64 @@ final class VisionArmListUITests: XCTestCase {
         XCTAssertEqual(Set(reports.all.map(\.list)), [1], "The list itself stays opaque")
         XCTAssertEqual(app.state, .runningForeground)
     }
+
+    func testRecentRowOnlyOpensAChatWhenTheListIsShown() throws {
+        app = XCUIApplication()
+        app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchEnvironment["TUNER_UITEST_ARM_LIST"] = server.url("/list").absoluteString
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        app.launchArguments += UITestChat.seededDefaults()
+        app.launchArguments += [
+            "-recentAgents.v1", "<?xml version=\"1.0\"?><plist version=\"1.0\"><array><string>s_uitest</string></array></plist>",
+            "-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}",
+        ]
+        app.launch()
+        let immersive = app.buttons["Immersive"]
+        XCTAssertTrue(immersive.waitForExistence(timeout: 20))
+        immersive.tap()
+        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20))
+        let row = "Recents: \(UITestChat.agentName)"
+
+        // This invokes the same row callback as the button. Immersive buttons are not
+        // available as native simulator targets, so the test cannot prove gaze hit testing.
+        let hidden = Date().addingTimeInterval(30)
+        while !reports.all.contains(where: { $0.step == "lowered" && $0.held > 1.2 }), Date() < hidden {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        let sample = try XCTUnwrap(reports.all.last)
+        XCTAssertEqual(sample.step, "lowered")
+        XCTAssertNil(sample.flyBackRemaining)
+        XCTAssertFalse(sample.isListShown)
+        try press(row)
+        XCTAssertTrue(try XCTUnwrap(controls.report).windowsOpen.isEmpty)
+
+        let shown = Date().addingTimeInterval(15)
+        while !reports.all.contains(where: { $0.step == "raised again" && $0.isListShown }), Date() < shown {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertTrue(try XCTUnwrap(reports.all.last).isListShown)
+        try press(row)
+        wait("the Recents chat to open") { $0.windowsOpen["s_uitest"] != nil }
+    }
 }
 
 /// What the app says it has drawn; see `UITestArmList.Report`.
 private struct ArmListReport: Decodable {
     var step: String
     var held: Float
+    var isFirstFrameOfStep: Bool
     var windows: [Float]
     var searchField: Float
+    var searchInput: Float
+    var isTurntableGrabbed: Bool
     var indicators: Float
     var list: Float
     var isListShown: Bool
     var isListEnabled: Bool
+    var attachmentID: String?
+    var isAttachmentActive: Bool
+    var flyBackRemaining: Float?
+    var targetPosition: SIMD3<Float>?
     var listPosition: SIMD3<Float>
     var listUp: SIMD3<Float>
     var isGathering: Bool
@@ -145,6 +226,12 @@ private final class Reports: @unchecked Sendable {
 
     func add(_ state: String) {
         guard let report = try? JSONDecoder().decode(ArmListReport.self, from: Data(state.utf8)) else { return }
-        lock.withLock { reports.append(report) }
+        lock.withLock {
+            if ["raised", "straight to a fist", "two fists", "after"].contains(report.step),
+               report.held > 2, !reports.contains(where: { $0.step == report.step && $0.held > 2 }) {
+                print("FIST_FADE_SHOT \(report.step) input=\(report.searchInput) hud=\(report.searchField) windows=\(report.windows)")
+            }
+            reports.append(report)
+        }
     }
 }

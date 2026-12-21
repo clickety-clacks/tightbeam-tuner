@@ -67,11 +67,12 @@ private struct VisionMainSceneView: View {
             }
         }
         .onOpenURL { url in
-            if model.playground.open(url) == .scene, !model.isImmersiveActive {
+            if model.openNativeURL(url) {
                 model.startIfNeeded()
                 enterImmersive()
             }
         }
+        .onChange(of: model.store.linkedAgent?.id, initial: true) { model.openLinkedAgentIfReady() }
         .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { windowAppeared() }
@@ -194,7 +195,8 @@ private struct VisionImmersiveSceneView: View {
                 visit = model.immersiveVisit
                 model.playground.setActive(true)
             }
-            .onOpenURL { model.playground.open($0) }
+            .onOpenURL { model.openNativeURL($0) }
+            .onChange(of: model.store.linkedAgent?.id, initial: true) { model.openLinkedAgentIfReady() }
             .onDisappear {
                 model.playground.setActive(false)
                 returnToWindow()

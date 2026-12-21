@@ -29,10 +29,13 @@ struct IndicatorPinchHold: Sendable {
     }
 
     let id: UUID
+    let source: IndicatorPinchEvent.Source
+    var hasTrackedHand = false
     private(set) var phase: Phase
 
-    init(id: UUID, since time: TimeInterval) {
+    init(id: UUID, since time: TimeInterval, source: IndicatorPinchEvent.Source = .other) {
         self.id = id
+        self.source = source
         phase = .pressing(since: time)
     }
 

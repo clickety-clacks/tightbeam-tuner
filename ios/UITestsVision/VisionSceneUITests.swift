@@ -1,4 +1,5 @@
 import XCTest
+import simd
 
 /// A finished reply links to a live scene served by the test's own HTTP server.
 @MainActor
@@ -88,6 +89,8 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             "/link": { _ in PageServer.Response(body: chat.latest()) },
             "/bezier.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/orrery.jsx": { _ in PageServer.Response(body: chat.file()) },
+            "/telemetry.jsx": { _ in PageServer.Response(body: chat.file()) },
+            "/triangles.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/heard": { chat.hear($0.query["command"] ?? ""); return PageServer.Response(body: "") },
         ])
         app = XCUIApplication()
@@ -104,7 +107,6 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         app.launchArguments = UITestChat.seededDefaults(reopening: reopening)
         if !reopening {
             app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
-            app.launchArguments += ["-immersiveCurve.shown", "NO"]
         }
         app.launch()
         if !reopening {
@@ -144,14 +146,31 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "bezier", withExtension: "jsx"))
         let source = try String(contentsOf: fixture, encoding: .utf8)
         launchIntoImmersive()
+        try press("Menu")
+        wait("the menu") { $0.buttons.contains("Exit Immersive") }
+        let menu = try XCTUnwrap(controls.report)
+        XCTAssertTrue(menu.scenes.isEmpty)
+        for label in ["Hide Curve", "Show Curve", "Bezier", "Remove Bezier"] {
+            XCTAssertFalse(menu.buttons.contains(label), "Unexpected menu entry: \(label)")
+        }
         chat.offer(server.url("/bezier.jsx"), source: source)
         let until = Date().addingTimeInterval(12)
         while !chat.hasEmittedLink, Date() < until { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
         XCTAssertTrue(chat.hasEmittedLink, "The test page did not emit host-link")
         wait("the linked scene and its handles") { $0.scenes["Bezier"]?.contains("tangent 2 in") == true }
 
+        XCTAssertEqual(controls.report?.scenes.keys.sorted(), ["Bezier"])
         let startingPoints = try places()
+        let handleNames = (1...3).flatMap { index in
+            ["in", "out", "middle"].map { "tangent \(index) \($0)" }
+        }
+        XCTAssertEqual(startingPoints.keys.sorted(), handleNames.sorted())
         let originalPose = try XCTUnwrap(controls.report?.sceneRoomPoses["Bezier"])
+        XCTAssertFalse(try XCTUnwrap(controls.report).sceneRoomHandles.contains("Bezier"))
+        chat.edit(source + "\nexport const draggable = true")
+        wait("the grab bar after opting in") { $0.sceneRoomHandles.contains("Bezier") }
+        XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], originalPose)
+
         let translation: [Float] = [0.21, 0.08, -0.14]
         try perform(controls.next(drag: .init(scene: "Bezier", thing: "", movesRoom: true, by: translation, seconds: 0)),
                     "the whole-scene bar could not be dragged")
@@ -207,7 +226,10 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             return state.positions["tangent 1 in"]?.first == -0.28
                 && state.positions["tangent 2 in"] == [-0.06, 0.19, 0.14]
                 && state.positions["caption"] == [0, 0.20, 0]
+                && !report.sceneRoomHandles.contains("Bezier")
         }
+
+        XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
 
         chat.edit("export default function Scene() { throw new Error('broken edit') }")
         wait("the broken file error") { $0.scenes["Bezier"]?.contains("broken edit") == true }
@@ -222,6 +244,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         wait("cached scene on relaunch") { $0.scenes["Bezier"]?.contains("0.22") == true }
         XCTAssertEqual(try places()["tangent 2 in"], [-0.06, 0.22, 0.14])
         XCTAssertEqual(try places()["tangent 1 in"]?.first, -0.28)
+        XCTAssertFalse(try XCTUnwrap(controls.report).sceneRoomHandles.contains("Bezier"))
 
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
 
@@ -238,6 +261,10 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
                   let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8)) else { return false }
             return state.positions["tangent 2 in"] == [-0.06, 0.07, 0.04]
         }
+        try drag("tangent 2 middle", by: [0.03, 0.02, 0.01])
+        let movedPair = try places()
+        XCTAssertEqual(movedPair["tangent 2 in"], [-0.03, 0.09, 0.05])
+        XCTAssertEqual(movedPair["tangent 2 out"], [0.09, -0.01, -0.03])
         try press("Menu")
         try press("Remove Bezier")
         wait("scene removed") { $0.scenes["Bezier"] == nil }
@@ -254,6 +281,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         chat.offer(file, source: source, name: name)
         wait("legacy link with its nested query") {
             $0.sceneRoomPoses[name] != nil && $0.scenes[name]?.contains(file.absoluteString) == true
+                && $0.scenes[name]?.contains("tangent 2 in") == true
         }
         let original = try XCTUnwrap(controls.report?.sceneRoomPoses[name])
         let windows = try XCTUnwrap(controls.report?.windowsOpen.keys.sorted())
@@ -317,11 +345,190 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         }
     }
 
+    func testLiveSourcesFollowTheRoomThroughSceneMoveScaleAndTrackingLoss() throws {
+        let source = """
+            import { useRef } from 'react'
+            import { useFrame } from '@react-three/fiber'
+            import { DragControls } from '@react-three/drei'
+            import { Matrix4, Vector3 } from 'three'
+            export const subscribe = ['windows', 'rows', 'turntable', 'indicators', 'head', 'hands']
+            const names = ['window room', 'window local', 'sample', 'tracking', 'finger']
+            export default function Scene({ getTunerFrame }) {
+                const markers = useRef({})
+                useFrame(() => {
+                    const frame = getTunerFrame()
+                    if (!frame) return
+                    const { windows, rows, turntable, indicators, head, hands } = frame.sources
+                    const panel = windows[0]
+                    if (!panel) return
+                    const row = rows.find(row => row.windowIDs.includes(panel.id))
+                    const local = new Vector3(...panel.centerM)
+                        .applyMatrix4(new Matrix4().fromArray(frame.sceneFromRoom))
+                    const mark = (name, xyz) => markers.current[name].position.set(...xyz)
+                    mark('window room', panel.centerM)
+                    mark('window local', local.toArray())
+                    mark('sample', [panel.sizeM[0], row ? 1 : 0, turntable.moving ? 1 : 0])
+                    mark('tracking', [head == null ? -1 : Number(head.tracked),
+                        Number(hands.left !== null), Number(Array.isArray(indicators))])
+                    mark('finger', hands.left?.jointsM.indexTip ?? [0, 0, 0])
+                })
+                return names.map(name => <DragControls key={name} name={name}>
+                    <mesh ref={value => { markers.current[name] = value }}>
+                        <sphereGeometry args={[0.01]} /><meshBasicMaterial />
+                    </mesh>
+                </DragControls>)
+            }
+            """
+        let name = "Telemetry"
+        func positions(_ report: Controls.Report) -> [String: [Double]]? {
+            guard let json = report.scenes[name],
+                  let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8)),
+                  state.error == nil else { return nil }
+            return state.positions
+        }
+        launchIntoImmersive()
+        try perform(controls.next(sceneTracking: true), "could not supply simulator hand")
+        chat.offer(server.url("/telemetry.jsx"), source: source, name: name)
+        wait("the first shared sample with a window, row, head and hand") {
+            guard let markers = positions($0) else { return false }
+            return markers["tracking"] == [1, 1, 1] && markers["sample"]?[1] == 1
+                && markers["finger"] == [-0.2, 1, -0.5]
+        }
+        let before = try places(name)
+        let key = try XCTUnwrap(controls.report?.windowsOpen.keys.first)
+        try perform(controls.next(resize: .init(window: key, width: 780, height: 560)), "could not resize the native window")
+        wait("live applied width and resting row together") {
+            guard let markers = positions($0), let sample = markers["sample"],
+                  let oldWidth = before["sample"]?.first else { return false }
+            return abs(sample[0] - oldWidth) > 0.06 && sample[1] == 1
+        }
+
+        let resized = try places(name)
+        chat.linkTo("tuner://scene/move?name=Telemetry&position=left&distance=1.2")
+        wait("a changed local point and unchanged room point after moving the scene") {
+            guard let markers = positions($0), let local = markers["window local"],
+                  let initial = resized["window local"] else { return false }
+            return abs(local[0] - initial[0]) > 0.5 && markers["window room"] == resized["window room"]
+        }
+        chat.linkTo("tuner://scene/resize?name=Telemetry&scale=0.5")
+        wait("the drawing root inverse includes the room position, rotation and scale") {
+            guard $0.sceneScales[name] == [0.5, 0.5, 0.5], let pose = $0.sceneRoomPoses[name],
+                  let markers = positions($0), let local = markers["window local"],
+                  let room = markers["window room"] else { return false }
+            let rotation = simd_quatf(ix: pose[3], iy: pose[4], iz: pose[5], r: pose[6])
+            let rebuilt = rotation.act(SIMD3(Float(local[0]), Float(local[1]), Float(local[2])) * 0.5)
+                + SIMD3(pose[0], pose[1], pose[2])
+            return simd_distance(rebuilt, SIMD3(Float(room[0]), Float(room[1]), Float(room[2]))) < 0.004
+                && room == resized["window room"]
+        }
+
+        try perform(controls.next(sceneTracking: false), "could not interrupt tracking")
+        wait("the head's last pose is untracked and the hand is absent") {
+            guard let markers = positions($0) else { return false }
+            return markers["tracking"] == [0, 0, 1] && markers["finger"] == [0, 0, 0]
+                && markers["sample"]?[1] == 1
+        }
+    }
+
+    func testIndexedBufferGeometryPreservesNativeMeshAndMovesWithItsHandle() throws {
+        let source = """
+            import { useRef } from 'react'
+            import { useFrame } from '@react-three/fiber'
+            import { BufferAttribute, BufferGeometry } from 'three'
+            import { DragControls } from '@react-three/drei'
+            export const draggable = true
+            export const subscribe = ['head']
+            const geometry = new BufferGeometry()
+            geometry.setAttribute('position', new BufferAttribute(new Float32Array([
+                -0.1, -0.08, 0, 0, -0.08, 0.05, 0.1, -0.08, 0,
+                -0.1,  0.08, 0, 0,  0.08, 0.05, 0.1,  0.08, 0,
+            ]), 3))
+            geometry.setAttribute('normal', new BufferAttribute(new Float32Array([
+                -0.6, 0, 0.8, 0, 0, 1, 0.6, 0, 0.8,
+                -0.6, 0, 0.8, 0, 0, 1, 0.6, 0, 0.8,
+            ]), 3))
+            geometry.setIndex([0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+            export default function Scene({ getTunerFrame }) {
+                const primitive = useRef(null)
+                useFrame(() => {
+                    const frame = getTunerFrame()
+                    if (frame && 'head' in frame.sources) primitive.current.position.z = 0.03
+                })
+                return <>
+                    <DragControls name="curved mesh">
+                        <mesh geometry={geometry} position={[0.02, 0, 0]}>
+                            <meshBasicMaterial color="cyan" />
+                        </mesh>
+                    </DragControls>
+                    <DragControls name="primitive">
+                        <mesh ref={primitive} position={[0.25, 0, 0]}>
+                            <sphereGeometry args={[0.015]} />
+                            <meshBasicMaterial color="white" />
+                        </mesh>
+                    </DragControls>
+                </>
+            }
+            """
+        let name = "Triangles"
+        launchIntoImmersive()
+        chat.offer(server.url("/triangles.jsx"), source: source, name: name)
+        func drawsLivePrimitive(_ report: Controls.Report) -> Bool {
+            guard let json = report.scenes[name],
+                  let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8)) else { return false }
+            return state.positions["primitive"] == [0.25, 0, 0.03]
+        }
+        wait("the indexed mesh, grab bar and telemetry-driven primitive") {
+            $0.sceneTriangles[name]?.first?.position == [0.02, 0, 0]
+                && $0.sceneRoomHandles.contains(name) && drawsLivePrimitive($0)
+        }
+        let mesh = try XCTUnwrap(controls.report?.sceneTriangles[name]?.first)
+        XCTAssertEqual(mesh.vertices, [
+            [-0.1, -0.08, 0], [0, -0.08, 0.05], [0.1, -0.08, 0],
+            [-0.1, 0.08, 0], [0, 0.08, 0.05], [0.1, 0.08, 0],
+        ])
+        XCTAssertEqual(mesh.indices, [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+        XCTAssertEqual(mesh.normals, [
+            [-0.6, 0, 0.8], [0, 0, 1], [0.6, 0, 0.8],
+            [-0.6, 0, 0.8], [0, 0, 1], [0.6, 0, 0.8],
+        ])
+        XCTAssertEqual(try places(name)["primitive"], [0.25, 0, 0.03])
+        try drag("curved mesh", by: [0, 0.12, 0], seconds: 0, in: name)
+        wait("the native mesh moved with the authored handle") {
+            guard let position = $0.sceneTriangles[name]?.first?.position else { return false }
+            return abs(position[1] - 0.12) < 0.001
+        }
+        XCTAssertEqual(controls.report?.sceneTriangles[name]?.first?.resource, mesh.resource)
+
+        let edited = source.replacingOccurrences(of: "[0.02, 0, 0]", with: "[0.04, 0, 0]")
+            .replacingOccurrences(of: "cyan", with: "orange")
+        chat.edit(edited)
+        wait("the transformed mesh after the material edit") {
+            $0.sceneTriangles[name]?.first?.position.first == 0.04
+        }
+        XCTAssertEqual(controls.report?.sceneTriangles[name]?.first?.resource, mesh.resource)
+
+        chat.edit(edited.replacingOccurrences(of: "0, 1, 3,", with: "0, 1, 99,"))
+        wait("the bad index reported by the normal scene edit path") {
+            $0.scenes[name]?.contains("index outside its positions") == true
+        }
+        XCTAssertEqual(controls.report?.sceneTriangles[name]?.first?.resource, mesh.resource)
+
+        app.terminate()
+        controls.startOver()
+        launchIntoImmersive(reopening: true)
+        wait("the cached indexed mesh and live subscription after relaunch") { report in
+            guard let restored = report.sceneTriangles[name]?.first else { return false }
+            return restored.vertices == mesh.vertices && restored.normals == mesh.normals
+                && restored.indices == mesh.indices && abs(restored.position[1] - 0.12) < 0.001
+                && report.sceneRoomHandles.contains(name) && drawsLivePrimitive(report)
+        }
+    }
+
     func testOrreryHasRoomHandle() throws {
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "orrery", withExtension: "jsx"))
         launchIntoImmersive()
         chat.offer(server.url("/orrery.jsx"), source: try String(contentsOf: fixture, encoding: .utf8), name: "Orrery")
-        wait("the orrery and its room handle") { $0.sceneRoomPoses["Orrery"] != nil }
+        wait("the orrery and its room handle") { $0.sceneRoomHandles.contains("Orrery") }
         XCTAssertTrue(try places("Orrery").isEmpty)
         try perform(controls.next(drag: .init(scene: "Orrery", thing: "", movesRoom: true, by: [-0.13, 0.15, 0.04], seconds: 0)),
                     "the orrery could not be dragged")

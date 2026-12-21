@@ -64,3 +64,146 @@ final class VisionSearchResultsUITests: XCTestCase {
         for key in text { app.typeKey(XCUIKeyboardKey(rawValue: String(key)), modifierFlags: []) }
     }
 }
+
+/// Drives the actual custom hover phases in the RealityView attachment. Use simctl to capture
+/// the attachment, which XCTest cannot see in its screenshots.
+@MainActor
+final class VisionAgentBarIdleUITests: ImmersiveControlsTestCase {
+    private var server: PageServer!
+    private let search = "Search agents or URL"
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        let controls = controls
+        server = try await PageServer.start(pages: ["/chat": UITestChat.page], routes: [
+            "/controls": { PageServer.Response(body: controls.answer($0.query["state"] ?? "")) },
+        ])
+        app = XCUIApplication()
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        app.launchArguments += UITestChat.seededDefaults()
+    }
+
+    override func tearDown() async throws {
+        app?.terminate()
+        server?.stop()
+    }
+
+    func testVisualHoverFocusAndQuerySurviveTheMorph() throws {
+        try enterImmersive()
+        try press("End agent bar hover")
+        pause(3.5)
+        shot("circle")
+        try press("Show agent bar hover")
+        XCTAssertNil(controls.report?.keyboard, "Visual hover must leave keyboard focus alone")
+        shot("expanded")
+        try press("Pulse agent bar hover")
+        shot("during-idle-delay", for: 1)
+        pause(3)
+        shot("after-idle-delay")
+
+        try press("Show agent bar hover")
+        try press("Head toward agent bar")
+        try typeIn(search, "")
+        try press("End agent bar hover")
+        pause(3.5)
+        XCTAssertEqual(controls.report?.keyboard, search)
+        shot("focused-without-hover")
+        typeFirst("q", "The agent bar") { controls.report?.fields[search] == "q" }
+        type("uartz")
+        wait("the unmatched query") { $0.fields[search] == "quartz" }
+
+        try press("Head away from agent bar")
+        pause(13)
+        XCTAssertEqual(controls.report?.keyboard, search, "A nonempty query must keep its focus")
+        try typeIn("Message", "")
+        wait("the composer to own focus without clearing the query") {
+            $0.keyboard == "Message" && $0.fields[search] == "quartz"
+        }
+        shot("query-with-composer-focus")
+        try typeIn(search, ".com")
+        wait("the address result") { $0.fields[search] == "quartz.com" }
+        try typeIn("Message", "")
+        shot("results")
+        XCTAssertEqual(controls.report?.fields[search], "quartz.com")
+        XCTAssertEqual(controls.report?.keyboard, "Message")
+
+        try typeIn(search, "")
+        try press("Clear search")
+        wait("the empty focused search") { $0.keyboard == search && $0.fields[search] == "" }
+        try typeIn("Message", "")
+        pause(3.5)
+        XCTAssertEqual(controls.report?.keyboard, "Message", "The search must leave the composer's keyboard alone")
+        shot("circle-with-composer-focus")
+        try press("Show agent bar hover")
+        XCTAssertEqual(controls.report?.keyboard, "Message", "Visual expansion cannot take the keyboard")
+        XCTAssertEqual(controls.report?.fields[search], "")
+    }
+
+    func testEmptySearchFocusExpiresOnlyAfterContinuousLookAway() throws {
+        try enterImmersive()
+        try press("Show agent bar hover")
+        try press("Head toward agent bar")
+        try typeIn(search, "")
+        try press("End agent bar hover")
+
+        try press("Head away from agent bar")
+        pause(8)
+        try press("Head toward agent bar")
+        pause(1)
+        try press("Head away from agent bar")
+        pause(6)
+        XCTAssertEqual(controls.report?.keyboard, search, "Looking back resets the away interval")
+
+        typeFirst("q", "The agent bar while looking away") { controls.report?.fields[search] == "q" }
+        try press("Clear search")
+        wait("the search to become empty") { $0.fields[search] == "" }
+        pause(7)
+        XCTAssertEqual(controls.report?.keyboard, search, "Typing and clearing restarts the away interval")
+
+        try press("Head tracking unavailable for agent bar")
+        pause(13)
+        XCTAssertEqual(controls.report?.keyboard, search, "Unavailable tracking cannot release focus")
+        let start = Date()
+        try press("Head away from agent bar")
+        wait("the empty search to release its own focus", timeout: 16) { $0.keyboard == nil }
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(start), 11.5)
+        XCTAssertEqual(controls.report?.fields[search], "")
+    }
+
+    private func enterImmersive() throws {
+        app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launch()
+        let immersive = app.buttons["Immersive"]
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30))
+        immersive.tap()
+        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20))
+    }
+
+    private func pause(_ duration: TimeInterval) {
+        RunLoop.current.run(until: Date().addingTimeInterval(duration))
+    }
+
+    func testIdleDelayIsExposedInFollowingSettings() {
+        app.launchArguments += ["-settingsTab", "following"]
+        app.launch()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 20))
+        settings.tap()
+        let defaultDelay = app.staticTexts["Agent bar idle delay, 3 s"]
+        let increasedDelay = app.staticTexts["Agent bar idle delay, 4 s"]
+        XCTAssertTrue(defaultDelay.waitForExistence(timeout: 10))
+        app.steppers.buttons["plus"].tap()
+        XCTAssertTrue(increasedDelay.waitForExistence(timeout: 5))
+        app.buttons["Cancel"].tap()
+        settings.tap()
+        XCTAssertTrue(increasedDelay.waitForExistence(timeout: 5))
+        app.steppers.buttons["minus"].tap()
+        XCTAssertTrue(defaultDelay.waitForExistence(timeout: 5))
+    }
+
+    private func shot(_ name: String, for duration: TimeInterval = 3) {
+        print("AGENT_BAR_SHOT \(name)")
+        RunLoop.current.run(until: Date().addingTimeInterval(duration))
+    }
+}

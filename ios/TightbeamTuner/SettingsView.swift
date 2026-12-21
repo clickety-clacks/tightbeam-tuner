@@ -58,7 +58,6 @@ struct SettingsView: View {
                 appearanceSettings
             }
             about
-            CurveSettingsSection()
         case .sounds:
             SoundVolumeSection()
         case .flames:
@@ -246,10 +245,6 @@ private enum VisionSettingsExport {
                     "  Chat server URL: \(connection.origin(connection.chatServer)?.absoluteString ?? "Not set")",
                     "  Gateway URL: \(connection.origin(connection.gateway, allowHTTP: true)?.absoluteString ?? "Not set")",
                     "  Tightbeam user: \(connection.tightbeamUser.isEmpty ? "Not set" : connection.tightbeamUser)",
-                    "Immersive curve",
-                    "  Thickness: \(value(CurveSettings.thicknessKey, fallback: CurveSettings.defaultThickness)) m",
-                    "  Glow: \(value(CurveSettings.glowKey, fallback: CurveSettings.defaultGlow)) (0–1)",
-                    "  Softness: \(value(CurveSettings.softnessKey, fallback: CurveSettings.defaultSoftness)) (0–1)",
                 ]
             case .sounds:
                 lines = ["Master: \(volumes.master)×"] + TunerSound.allCases.map { sound in
@@ -274,17 +269,24 @@ private enum VisionSettingsExport {
                     "\(edge.title): \(value(edge.defaultsKey, fallback: edge.defaultAngle))°"
                 }
             case .following:
-                lines = ImmersiveFollowSpring.allCases.filter { $0 != .turntable }.map(follow)
+                let idleDelay = value(AgentBarIdleDelay.key, fallback: AgentBarIdleDelay.defaultValue)
+                lines = ["Agent bar idle delay: \(idleDelay) s"]
+                    + ImmersiveFollowSpring.allCases.filter { $0 != .turntable }.map(follow)
             case .windowScaling:
-                lines = ImmersiveEdgeSetting.allCases.map { setting in
-                    let unit = switch setting {
-                    case .sidewaysAmount, .upDownAmount: " (fraction of size)"
-                    case .depth: " (fraction of distance)"
-                    case .deadZone: "°"
-                    default: "" // Response curves are unitless coefficients on 0–1.
-                    }
-                    return "\(setting.title): \(setting.value(in: defaults))\(unit)"
+                func scalingValue(_ setting: ImmersiveEdgeSetting, multiplier: Float = 1) -> String {
+                    (setting.value(in: defaults) * multiplier).formatted(
+                        .number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX"))
+                    )
                 }
+                lines = [
+                    "Sideways keep full size for: \(scalingValue(.sidewaysZone))°",
+                    "Sideways ease into shrinking over: \(scalingValue(.sidewaysRamp))°",
+                    "Sideways size at a 90° turn: \(scalingValue(.sidewaysEndpoint))%",
+                    "Up and down keep full size for: \(scalingValue(.upDownZone))°",
+                    "Up and down ease into shrinking over: \(scalingValue(.upDownRamp))°",
+                    "Up and down size at a 90° turn: \(scalingValue(.upDownEndpoint))%",
+                    "Depth: \(scalingValue(.depthDistance, multiplier: 100)) cm",
+                ]
             }
             return ([tab.title] + lines).joined(separator: "\n")
         }.joined(separator: "\n\n")

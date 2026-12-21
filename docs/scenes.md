@@ -6,7 +6,9 @@ A scene is one React Three Fiber JSX file. Publish it at an HTTP or HTTPS addres
 [Bezier](tuner://scene?url=https://example.com/bezier.jsx)
 ```
 
-Everything after `url=` is the file's address, including any query string. Tuner uses that address to identify the scene. A finished reply in an open Immersive chat can show the scene. Tap an older link to show it, or open the same URL from another app. The Immersive menu lets you show, hide, and remove scenes. Pinch and drag the white bar below a scene to move the whole scene in the room. You can still pinch and move any handles inside the scene. Tuner remembers both its room placement and the changes you make inside it across launches.
+Everything after `url=` is the file's address, including any query string. Tuner uses that address to identify the scene. A finished reply in an open Immersive chat can show the scene. Tap an older link to show it, or open the same URL from another app. The Immersive menu lets you show, hide, and remove scenes. Tuner remembers room placement and the changes you make inside a scene across launches.
+
+Export `const draggable = true` to show a white grab bar below the scene. Pinch and drag the bar to move the entire scene in the room. The drawing and its authored handles use scene-local coordinates and move together. Authored `DragControls` work with or without the bar. Adding or removing the declaration in a live edit preserves the saved room placement.
 
 ## Command links
 
@@ -21,9 +23,15 @@ Agents send these links only when Mike asks. A command runs from a fresh finishe
 | `tuner://scene/move?name=Orrery&position=front&distance=1.2` | Place Orrery 1.2 meters in front of you. |
 | `tuner://scene/move?name=Orrery&position=left` | Place Orrery 0.8 meters to your left. |
 | `tuner://scene/resize?name=Orrery&scale=0.75` | Set Orrery to 75% of its authored size. Use `scale=1` to restore the original size. |
-| `tuner://scene/close-all` | Hide all playground scenes and keep their saved state. Windows and the built-in curve stay as they are. |
+| `tuner://scene/close-all` | Hide all playground scenes and keep their saved state. Windows stay as they are. |
 
 Move uses your current heading and the usual scene height below eye level. Both directions default to 0.8 meters. Move preserves an existing scene's rotation and scale. Resize sets an absolute uniform scale and preserves the room position and rotation. Both changes persist across launches.
+
+## Open an agent chat
+
+Use `tuner://agent/open?session=<percent-encoded-session-key>` with the agent's canonical session key. For example, the key `agent:demo assistant` becomes `tuner://agent/open?session=agent%3Ademo%20assistant`.
+
+Open the link from another app on iPhone, iPad, or Vision Pro. In Vision Pro Immersive, you can also type or paste agent and scene links into **Search agents or URL**, then submit the address or select its **Open in Tuner** result. An agent link opens its chat or brings its existing Immersive window forward. Scene links use the separate syntax above and open scenes on Vision Pro.
 
 ## Write a scene
 
@@ -54,6 +62,33 @@ Give each `DragControls` a unique name and keep that name when you edit the file
 
 Tuner checks a visible scene's file about once a second. It runs each edited version separately and replays the person's moves in their original order. A new version appears when it is ready and the person's hands are free. A broken edit leaves the last working scene in place. Export `const reset = true` to start fresh when the file changes. Removing a scene also removes its saved moves.
 
+## Static triangle meshes
+
+Pass a Three.js `BufferGeometry` to `<mesh geometry={geometry}>`. Supply an XYZ `position` attribute and optional XYZ `normal` attribute with one normal per vertex. Use `setIndex` for shared vertices or supply three consecutive positions per triangle. Tuner draws all triangles in the buffers using the mesh's existing color and opacity material. Positions use local meters and follow the mesh's position, rotation and scale. Animate those transforms or the material and keep the geometry static.
+
+This shallow curved strip uses four triangles with shared vertices and authored normals.
+
+```jsx
+import { BufferGeometry, Float32BufferAttribute } from 'three'
+
+const strip = new BufferGeometry()
+strip.setAttribute('position', new Float32BufferAttribute([
+  -0.1, -0.08, 0,   0, -0.08, 0.05,   0.1, -0.08, 0,
+  -0.1,  0.08, 0,   0,  0.08, 0.05,   0.1,  0.08, 0,
+], 3))
+strip.setIndex([0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+strip.setAttribute('normal', new Float32BufferAttribute([
+  -0.6, 0, 0.8,   0, 0, 1,   0.6, 0, 0.8,
+  -0.6, 0, 0.8,   0, 0, 1,   0.6, 0, 0.8,
+], 3))
+
+export default function Scene() {
+  return <mesh geometry={strip} rotation={[0, 0.35, 0]}>
+    <meshBasicMaterial color="cyan" />
+  </mesh>
+}
+```
+
 ## Labels and animation
 
 Import these helpers from `@react-three/drei`:
@@ -63,6 +98,54 @@ Import these helpers from `@react-three/drei`:
 - `<Icon name="star.fill" size={0.02} color="gold" />` draws an SF Symbol facing the viewer. An icon can sit inside `DragControls`.
 
 Import `useFrame` from `@react-three/fiber` for animation. Time and frame deltas are in seconds. A scene with no frame callbacks updates after script activity such as a drag. Tuner reports unsupported objects and props by name. The scene has no browser DOM, Canvas, texture loaders, or custom fonts.
+
+## Follow live room state
+
+A scene can declare the read-only Tuner sources it uses and read them together in its existing `useFrame` callback. This example draws a dot at the room position of the first window.
+
+```jsx
+import { useRef } from 'react'
+import { Matrix4 } from 'three'
+import { useFrame } from '@react-three/fiber'
+
+export const subscribe = ['windows']
+export default function Scene({ getTunerFrame }) {
+  const dot = useRef(null)
+  const fromRoom = useRef(new Matrix4())
+  useFrame(() => {
+    const frame = getTunerFrame()
+    const window = frame?.sources.windows[0]
+    dot.current.visible = Boolean(window)
+    if (window) {
+      fromRoom.current.fromArray(frame.sceneFromRoom)
+      dot.current.position.fromArray(window.centerM).applyMatrix4(fromRoom.current)
+    }
+  })
+  return <mesh ref={dot} visible={false}>
+    <sphereGeometry args={[0.01]} />
+    <meshBasicMaterial color="cyan" />
+  </mesh>
+}
+```
+
+`getTunerFrame()` returns `null` before the first live sample. Each callback pass sees one immutable `{ sources, sceneFromRoom }` value. `sources` contains only the names in `subscribe`. Add or remove names by editing the scene file. The same declaration path reads `draggable` and `subscribe` on load and reload.
+
+| Source | Value |
+| --- | --- |
+| `windows` | Open immersive chat, browser and settings panels as `{ id, centerM, rotation, sizeM: [width, height] }`. Size is the rendered panel outline, including scale and its shape during carry. |
+| `rows` | Reckoned resting rows as `{ windowIDs, heightM }`, lowest first. Window IDs follow azimuth order starting at the rear seam, with IDs breaking ties. A held window can be drawn while it belongs to no row. |
+| `turntable` | `{ originM, moving }`. Motion includes a grab, coast, row turn, page or focus swing. Rotation is reflected in the individual window poses. |
+| `indicators` | Displayed peripheral indicators as `{ windowID, positionM }`. The window and indicator can both appear under the same key. |
+| `head` | `{ positionM, rotation, tracked }` or `null` before a usable pose. During tracking loss the last pose has `tracked: false`. The orientation measures the head. |
+| `hands` | `{ left, right, twoHandGrabEngaged, armListHand }`. Each hand is `{ anchorRotation, jointsM }` or `null` when unavailable or untracked. `armListHand` is `'left'`, `'right'` or `null`. |
+
+`jointsM` contains `wrist`, `palmCenter`, `indexKnuckle`, `indexTip`, `middleKnuckle`, `middleTip`, `ringKnuckle`, `ringTip`, `littleKnuckle` and `littleTip`. These are the joints Tuner already samples. The app supplies its existing two-hand grab and arm-list state.
+
+Source positions and dimensions are room meters, with +Y up and forward along −Z at identity. Rotations are quaternions in `[x, y, z, w]` order. Rotate `[0, 0, -1]` by the head quaternion for head-forward. `sceneFromRoom` is the inverse transform of the native drawing root, in Three.js column-major order. It accounts for scene placement, rotation and scale. To draw a room-aligned outline, put the room pose and dimensions under a Three group with this matrix and `matrixAutoUpdate={false}`. If you nest that group under an authored transform, compensate for that parent as well.
+
+Tuner samples the sources requested by shown scenes once per native workspace tick, nominally 90 Hz on Vision Pro. It copies only each scene's selected sources into its script. Each scene runs one refresh at a time and uses the newest sample available when ready, so a busy scene may skip intermediate updates. Cost depends on the requested sources, number of scenes, and the work they do per refresh. Updating Three objects through refs avoids a React render per sample.
+
+These subscriptions read internal Tuner state. Scene JavaScript has no `fetch`, `WebSocket` or `XMLHttpRequest`.
 
 ## Read scene state
 
@@ -75,6 +158,10 @@ If the person moves something or a scene reports an error, the next message they
 ````
 
 Each named position is the center of the handle's drawn contents in the scene's coordinate space. A reported error describes the latest script or fetch failure. Tuner only sends this state with a message the person sends.
+
+## Bézier demo
+
+The [three-tangent Bézier demo](../tools/playground/bezier.jsx) opens as a linked scene. The former built-in demo preferences (`immersiveCurve.shown`, `immersiveCurve.shape.v1`, `immersiveCurve.thickness`, `immersiveCurve.glow`, and `immersiveCurve.softness`) stay in local storage and are ignored. The file defines the stroke defaults. Tuner continues to restore linked scenes and their saved edits by file URL.
 
 ## Rebuild the bundled runtime
 

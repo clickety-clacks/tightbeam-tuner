@@ -1,6 +1,6 @@
 import XCTest
 
-/// The sound, flame, row, window scaling and Safe Area sliders in Settings outside the Immersive Space. Each slider
+/// The sound, flame, row and Safe Area sliders in Settings outside the Immersive Space. Each slider
 /// moves and is where it was left when Tuner is opened again.
 ///
 /// A UI test hears nothing. The app logs each take it plays and its level (subsystem
@@ -36,13 +36,8 @@ final class VisionSoundVolumeUITests: XCTestCase {
         try checkSliders(["immersiveRows.height", "immersiveRows.force", "immersiveRows.hold"], tab: "Gestures")
     }
 
-    func testTheWindowScalingSlidersMoveAndAreRemembered() throws {
-        try checkSliders(["sidewaysAmount", "upDownAmount"],
-                         tab: "Window Scaling", identifierPrefix: "immersiveEdgeScaling.", firstSlider: "immersiveEdgeScaling.sidewaysAmount")
-    }
-
-    private func checkSliders(_ titles: [String], tab: String, identifierPrefix: String = "", firstSlider: String? = nil) throws {
-        try openSettings(tab: tab, firstSlider: firstSlider)
+    private func checkSliders(_ titles: [String], tab: String, identifierPrefix: String = "") throws {
+        try openSettings(tab: tab)
         var left: [String: String] = [:]
         for (index, title) in titles.enumerated() {
             let slider = try slider(identifierPrefix + title)
@@ -57,7 +52,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
         }
         app.terminate()
 
-        try openSettings(tab: tab, firstSlider: firstSlider)
+        try openSettings(tab: tab)
         for title in titles {
             XCTAssertEqual(try slider(identifierPrefix + title).value as? String, left[title], "\(title) was not remembered")
         }
@@ -111,10 +106,9 @@ final class VisionSoundVolumeUITests: XCTestCase {
         return slider
     }
 
-    private func openSettings(tab: String, firstSlider: String? = nil) throws {
+    private func openSettings(tab: String) throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
-        app.launchEnvironment["TUNER_UITEST_SETTINGS_SLIDER"] = firstSlider
         app.launchArguments += UITestChat.seededDefaults()
         app.launch()
         let settings = app.buttons["Settings"]
@@ -124,10 +118,6 @@ final class VisionSoundVolumeUITests: XCTestCase {
         XCTAssertTrue(tabButton.waitForExistence(timeout: 10), "Settings has no \(tab) tab")
         tabButton.tap()
         XCTAssertTrue(app.navigationBars[tab].waitForExistence(timeout: 10))
-        if let firstSlider {
-            XCTAssertTrue(app.sliders[firstSlider].waitForExistence(timeout: 10),
-                          "Settings has no slider for \(firstSlider). Settings: \(app.sliders.debugDescription)")
-        }
     }
 
     private func slider(_ title: String) throws -> XCUIElement {
