@@ -153,6 +153,18 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertEqual(fullSize.scale(atDegrees: 90), 1)
     }
 
+    func testEachGraphAxisMatchesTheRealWindowResponseAtTheSameAngle() {
+        var scaling = EdgeScaling()
+        scaling.sideways.shape = 81
+        scaling.upDown.shape = 17
+        for angle: Float in [-90, -46, -18, 0, 12, 26, 53, 90] {
+            XCTAssertEqual(scaling.scale(ofWindowAt: place(angle), from: eye, head: head()),
+                           scaling.sideways.scale(atDegrees: angle), accuracy: 1e-5)
+            XCTAssertEqual(scaling.scale(ofWindowAt: place(0, angle), from: eye, head: head()),
+                           scaling.upDown.scale(atDegrees: angle), accuracy: 1e-5)
+        }
+    }
+
     // MARK: - Only How They Are Drawn
 
     /// The head turns past five windows and looks up: each is drawn at its scale, smoothly, and no
@@ -380,10 +392,11 @@ final class VisionEdgeScalingTests: XCTestCase {
 
         defaults.set(40, forKey: ImmersiveEdgeSetting.sidewaysZone.defaultsKey)
         defaults.set(30, forKey: ImmersiveEdgeSetting.sidewaysRamp.defaultsKey)
+        defaults.set(86, forKey: ImmersiveEdgeSetting.sidewaysShape.defaultsKey)
         defaults.set(20, forKey: ImmersiveEdgeSetting.sidewaysEndpoint.defaultsKey)
         defaults.set(0.2, forKey: ImmersiveEdgeSetting.depthDistance.defaultsKey)
         let edited = EdgeScaling.current(in: defaults)
-        XCTAssertEqual(edited.sideways, WindowScalingResponse(zoneDegrees: 40, rampDegrees: 30, endpointPercent: 20))
+        XCTAssertEqual(edited.sideways, WindowScalingResponse(zoneDegrees: 40, rampDegrees: 30, endpointPercent: 20, shape: 86))
         XCTAssertEqual(edited.upDown, WindowScalingResponse(zoneDegrees: 22, rampDegrees: 10, endpointPercent: 50))
         XCTAssertEqual(ImmersiveEdgeSetting.depthDistance.value(in: defaults), 0.2)
     }

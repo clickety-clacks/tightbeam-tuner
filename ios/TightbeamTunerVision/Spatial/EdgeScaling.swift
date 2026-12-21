@@ -56,17 +56,22 @@ struct EdgeScaling: Equatable, Sendable {
 
     /// The size a window is drawn at, as a share of its real size, based on its real position.
     func scale(ofWindowAt middle: SIMD3<Float>, from eye: SIMD3<Float>, head: simd_float4x4) -> Float {
-        let offset = middle - eye
-        guard simd_length_squared(offset) > 0 else { return 1 }
-        var turned = HeadSpace.leveled(head)
-        turned.columns.3 = SIMD4(0, 0, 0, 1)
-        let seen = turned.inverse * SIMD4(offset, 0)
-        let angles = HeadSpace.angles(of: SIMD3(seen.x, seen.y, seen.z))
+        guard let angles = Self.angles(ofWindowAt: middle, from: eye, head: head) else { return 1 }
         let degrees = angles * (180 / Float.pi)
         // Bearing is undefined at the poles. Retain the existing projection fade above 45°.
         let projection = min(max(cos(angles.y) / cos(.pi / 4), 0), 1)
         let horizontal = 1 - (1 - sideways.scale(atDegrees: degrees.x)) * projection
         return horizontal * upDown.scale(atDegrees: degrees.y)
+    }
+
+    /// A window's signed yaw and pitch in the leveled head frame, in radians.
+    static func angles(ofWindowAt middle: SIMD3<Float>, from eye: SIMD3<Float>, head: simd_float4x4) -> SIMD2<Float>? {
+        let offset = middle - eye
+        guard simd_length_squared(offset) > 0 else { return nil }
+        var turned = HeadSpace.leveled(head)
+        turned.columns.3 = SIMD4(0, 0, 0, 1)
+        let seen = turned.inverse * SIMD4(offset, 0)
+        return HeadSpace.angles(of: SIMD3(seen.x, seen.y, seen.z))
     }
 
     /// The same for a head pointing in the given direction.
