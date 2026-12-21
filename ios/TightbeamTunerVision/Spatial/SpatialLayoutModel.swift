@@ -544,7 +544,7 @@ extension SpatialTurntableController {
         still.elapsed += deltaTime
         if still.elapsed >= holdTime {
             still.hand = hand
-            still.openedAt = window(for: agentID)?.localPosition
+            still.openedAt = window(for: agentID).map { placeInHand($0).localPosition }
         }
         hold = still
     }
@@ -1789,16 +1789,26 @@ extension SpatialTurntableController {
         moveWindow(agentID: held.agentID, toLocalPosition: position, headTransform: latestHeadTransform, facingFrom: drawnCenter)
     }
 
-    /// Start the release spring from the visible pose, without saving the depth or grip correction.
+    /// Where a window in the hand would be put down now: where it is drawn, less the Depth it still
+    /// has. Depth eased out after pickup leaves the grip on the hand's sight ray, so this is not where
+    /// the window's middle was pushed back to as it was taken.
+    func placeInHand(_ window: SpatialChatWindow) -> SpatialChatWindow {
+        var shown = drawnWindow(window)
+        shown.localPosition = Self.pulling(shown.localPosition, by: -depthTravel(of: window, from: effectEye), toward: effectEye)
+        return shown
+    }
+
+    /// Put the window down where it is seen, less the Depth it still has, so the release spring starts
+    /// at rest. Its middle as pushed back at pickup sits higher than that for a bar below the panel.
     func finishDrawnGrip(at index: Int) {
         let window = windows[index]
-        let eye = effectEye
-        let travel = depthTravel(of: window, from: eye)
         guard window.activity == .dragging, let held = handHold, held.agentID == window.agentID,
-              travel != held.depthAtPickup else { return }
-        var shown = drawnWindow(window)
-        shown.localPosition = Self.pulling(shown.localPosition, by: -travel, toward: eye)
-        drawn[window.agentID]?.snapPose(to: shown)
+              depthTravel(of: window, from: effectEye) != held.depthAtPickup else { return }
+        let put = placeInHand(window)
+        windows[index].localYaw = put.localYaw
+        windows[index].localPitch = put.localPitch
+        setPlace(index, to: put.localPosition)
+        drawn[window.agentID]?.snapPose(to: put)
     }
 
     /// Where the middle of a window that faces `eye` is when its `spot`, in its own space as it is
