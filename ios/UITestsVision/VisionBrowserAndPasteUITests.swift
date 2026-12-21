@@ -198,7 +198,6 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         }
         XCTAssertEqual(names, [
             "Theme", "Device connection (saved)", "Chat server URL", "Gateway URL", "Tightbeam user",
-            "Immersive curve", "Thickness", "Glow", "Softness",
             "Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out",
             "Distance", "Speed", "Size", "Flicker", "Brightness",
             "Turntable, following the fists", "Row height", "Force to switch rows", "Hold to make room",
@@ -210,7 +209,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         for expected in [
             "Theme: Dark", "  Chat server URL: https://chat.invalid",
             "  Gateway URL: http://127.0.0.1:9", "  Tightbeam user: tester",
-            "  Thickness: 0.005 m", "Master: 1.0×", "Distance: 114.0 pt",
+            "Master: 1.0×", "Distance: 114.0 pt",
             "Hold to make room: 4.0 s", "Top: 21.25°", "Bottom: 18.0°",
             "Search field: 6.0 rad/s",
             "Sideways keep full size for: 12°", "Sideways ease into shrinking over: 14°", "Sideways size at a 90° turn: 63%",

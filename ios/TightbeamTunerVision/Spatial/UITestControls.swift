@@ -40,6 +40,7 @@ final class UITestControls {
         /// The safe area in degrees: top, bottom, and sides. Empty for one never set.
         var safeArea: [Double]?
         var resize: Resize?
+        var sceneTracking: Bool?
     }
 
     struct Drag: Codable, Equatable {
@@ -77,8 +78,10 @@ final class UITestControls {
         var list: [String] = []
         /// The state of each scene in sight, by name, as its agent would get it.
         var scenes: [String: String] = [:]
+        var sceneRoomHandles: [String] = []
         var sceneRoomPoses: [String: [Float]] = [:]
         var sceneScales: [String: [Float]] = [:]
+        var sceneTriangles: [String: [SceneDrawing.TriangleReport]] = [:]
     }
 
     /// The app's scenes, set when its model starts.
@@ -93,8 +96,8 @@ final class UITestControls {
     private var isAsking = false
 
     /// `windows` gives each open window's center as the head sees it, and which way it faces.
-    func step(deltaTime: Float, windows: () -> [String: [Float]], resize: @escaping (Resize) -> Bool,
-              place: @escaping (Placement) -> Bool) {
+    func step(deltaTime: Float, windows: () -> [String: [Float]], tracking: SpatialTrackingCoordinator,
+              resize: @escaping (Resize) -> Bool, place: @escaping (Placement) -> Bool) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
         guard untilNext <= 0, !isAsking else { return }
@@ -108,9 +111,11 @@ final class UITestControls {
         report.scenes = Dictionary(
             (Self.playground?.scenes ?? []).filter(\.isShown).map { ($0.name, $0.state.json) }, uniquingKeysWith: { $1 }
         )
+        report.sceneRoomHandles = (Self.playground?.scenes ?? [])
+            .filter { $0.root.isEnabled && $0.roomHandle.isEnabled }.map(\.name)
         report.sceneRoomPoses = Dictionary(
             (Self.playground?.scenes ?? []).compactMap { scene in
-                guard scene.root.isEnabled, scene.roomHandle.isEnabled else { return nil }
+                guard scene.root.isEnabled else { return nil }
                 let position = scene.root.position
                 let rotation = scene.root.orientation.vector
                 return (scene.name, [position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w])
@@ -121,6 +126,10 @@ final class UITestControls {
                 let scale = scene.uiTestScale
                 return (scene.name, [scale.x, scale.y, scale.z])
             }, uniquingKeysWith: { $1 }
+        )
+        report.sceneTriangles = Dictionary(
+            (Self.playground?.scenes ?? []).filter(\.isShown).map { ($0.name, $0.uiTestTriangles) },
+            uniquingKeysWith: { $1 }
         )
         guard let state = try? JSONEncoder().encode(report) else { return }
         let ask = address.appending(queryItems: [URLQueryItem(name: "state", value: String(decoding: state, as: UTF8.self))])
@@ -161,6 +170,10 @@ final class UITestControls {
             }
             if let placement = step.place {
                 report.found = place(placement)
+            }
+            if let tracked = step.sceneTracking {
+                tracking.uiTestSceneTracking = tracked
+                report.found = true
             }
             if let drag = step.drag {
                 let scene = Self.playground?.scenes.first { $0.name == drag.scene }

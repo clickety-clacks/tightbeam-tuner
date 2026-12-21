@@ -35,7 +35,6 @@ struct ImmersiveSpotlightHUD: View {
     @State private var query = ""
     @State private var isLinkDropTargeted = false
     @State private var isMenuShown = false
-    @AppStorage(CurveSettings.shownKey) private var isCurveShown = true
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
 
@@ -295,7 +294,6 @@ struct ImmersiveSpotlightHUD: View {
             .init(title: "Exit Immersive", systemImage: "arrow.down.right.and.arrow.up.left", action: onExitImmersive),
             .init(title: "Settings…", systemImage: "gearshape", action: onOpenSettings),
             .init(title: "Tile Row", systemImage: "rectangle.split.3x1", action: onTileRow),
-            .init(title: isCurveShown ? "Hide Curve" : "Show Curve", systemImage: "scribble.variable") { isCurveShown.toggle() },
         ] + model.playground.menuItems)
     }
 

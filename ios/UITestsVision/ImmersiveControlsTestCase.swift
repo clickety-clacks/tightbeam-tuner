@@ -18,6 +18,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var fists: Fists?
             var resize: Resize?
             var drag: Drag?
+            var sceneTracking: Bool?
         }
 
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
@@ -47,6 +48,14 @@ class ImmersiveControlsTestCase: XCTestCase {
             var seconds: Float
         }
 
+        struct SceneTriangles: Codable {
+            let resource: String
+            let position: [Float]
+            let vertices: [[Float]]
+            let normals: [[Float]]?
+            let indices: [UInt32]?
+        }
+
         struct Report: Codable {
             var done: Int
             var found: Bool
@@ -57,8 +66,10 @@ class ImmersiveControlsTestCase: XCTestCase {
             /// What the list in front reads out.
             var list: [String]
             var scenes: [String: String]
+            var sceneRoomHandles: [String]
             var sceneRoomPoses: [String: [Float]]
             var sceneScales: [String: [Float]]
+            var sceneTriangles: [String: [SceneTriangles]]
         }
 
         private let lock = NSLock()
@@ -68,10 +79,11 @@ class ImmersiveControlsTestCase: XCTestCase {
         var report: Report? { lock.withLock { latest } }
 
         func next(press: String? = nil, type: String? = nil, paste: String? = nil, place: Placement? = nil,
-                  fists: Fists? = nil, resize: Resize? = nil, drag: Drag? = nil) -> Int {
+                  fists: Fists? = nil, resize: Resize? = nil, drag: Drag? = nil,
+                  sceneTracking: Bool? = nil) -> Int {
             lock.withLock {
                 step = Step(number: step.number + 1, press: press, type: type, paste: paste, place: place,
-                            fists: fists, resize: resize, drag: drag)
+                            fists: fists, resize: resize, drag: drag, sceneTracking: sceneTracking)
                 return step.number
             }
         }

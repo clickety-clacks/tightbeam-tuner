@@ -130,3 +130,87 @@ try {
   await worker.terminate()
 }
 console.log('Playground engine trial passed')
+
+// Run a linked component against the same immutable sample for all of its callbacks.
+const telemetry = `
+  import { useRef } from 'react'
+  import { useFrame } from '@react-three/fiber'
+  import { DragControls } from '@react-three/drei'
+  import { Matrix4, Vector3 } from 'three'
+  export const draggable = true
+  export const subscribe = ['windows', 'head', 'hands', 'head']
+  export default function Scene({ getTunerFrame }) {
+    if (getTunerFrame() !== null) throw new Error('frame before the first tick')
+    const mesh = useRef(null)
+    const first = useRef(null)
+    useFrame(() => { first.current = getTunerFrame() })
+    useFrame(() => {
+      const data = getTunerFrame()
+      if (data === null) return
+      if (data !== first.current || !Object.isFrozen(data.sources.windows[0].centerM)) {
+        throw new Error('callbacks did not receive one immutable sample')
+      }
+      const { windows, head, hands } = data.sources
+      const place = new Vector3(...windows[0].centerM).applyMatrix4(new Matrix4().fromArray(data.sceneFromRoom))
+      mesh.current.position.set(place.x, head == null ? -1 : Number(head.tracked), hands.left?.jointsM.indexTip[2] ?? 0)
+    })
+    return <DragControls name="live"><mesh ref={mesh}>
+      <sphereGeometry args={[0.01]} /><meshBasicMaterial />
+    </mesh></DragControls>
+  }`
+const live = await load(telemetry)
+assert.deepEqual(frame(live).subscribe, ['windows', 'head', 'hands'])
+assert.equal(frame(live).draggable, true)
+const input = (centerM, head, left) => JSON.stringify({
+  sources: { windows: [{ centerM }], head, hands: { left, right: null } },
+  sceneFromRoom: [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -4, 0, 0, 1],
+})
+live.advance(0.1, input([3, 1, 0], null, null))
+close(at(live, 'live'), [2, -1, 0])
+live.advance(0.2, input([3.5, 1, 0], { tracked: true }, { jointsM: { indexTip: [0, 0, -0.5] } }))
+close(at(live, 'live'), [3, 1, -0.5])
+live.advance(0.3, input([4, 1, 0], { tracked: false }, null))
+close(at(live, 'live'), [4, 0, 0])
+await assert.rejects(() => load(telemetry.replace("['windows', 'head', 'hands', 'head']", "'head'")), /subscribe must be an array/)
+console.log('Live scene frame trial passed')
+
+const strip = `
+  import { BufferAttribute, BufferGeometry } from 'three'
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array([
+    -0.125, -0.125, 0, 0, -0.125, 0.0625, 0.125, -0.125, 0,
+    -0.125,  0.125, 0, 0,  0.125, 0.0625, 0.125,  0.125, 0,
+  ]), 3))
+  geometry.setAttribute('normal', new BufferAttribute(new Float32Array([
+    -0.6, 0, 0.8, 0, 0, 1, 0.6, 0, 0.8,
+    -0.6, 0, 0.8, 0, 0, 1, 0.6, 0, 0.8,
+  ]), 3))
+  geometry.setIndex([0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+  export default function Scene() {
+    return <group position={[1, 2, 3]}>
+      <mesh geometry={geometry} position={[0.25, 0, 0]}><meshBasicMaterial color="cyan" /></mesh>
+      <mesh><sphereGeometry args={[0.125]} /><meshBasicMaterial /></mesh>
+    </group>
+  }`
+const stripFrame = frame(await load(strip))
+const [mesh, primitive] = stripFrame.parts
+assert.equal(mesh.kind, 'BufferGeometry')
+assert.deepEqual(mesh.triangles.positions, [
+  [-0.125, -0.125, 0], [0, -0.125, 0.0625], [0.125, -0.125, 0],
+  [-0.125, 0.125, 0], [0, 0.125, 0.0625], [0.125, 0.125, 0],
+])
+assert.deepEqual(mesh.triangles.indices, [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+assert.deepEqual(mesh.triangles.normals, [
+  [-0.6, 0, 0.8], [0, 0, 1], [0.6, 0, 0.8],
+  [-0.6, 0, 0.8], [0, 0, 1], [0.6, 0, 0.8],
+].map(vector => vector.map(Math.fround)))
+assert.deepEqual(mesh.matrix.slice(12, 15), [1.25, 2, 3])
+assert.equal(primitive.kind, 'SphereGeometry')
+assert.equal(primitive.triangles, undefined)
+const plain = strip.replace(/  geometry.setAttribute\('normal'[\s\S]*?\n  export default/, '\n  export default')
+assert.deepEqual(frame(await load(plain)).parts[0].triangles, { positions: mesh.triangles.positions })
+await assert.rejects(() => load(strip.replace('0, 1, 3,', '0, 1, 99,')), /index outside its positions/)
+await assert.rejects(() => load(strip.replace('2, 5, 4]', '2, 5]')), /complete triangles/)
+await assert.rejects(() => load(strip.replace("geometry.setIndex", "geometry.getAttribute('normal').count = 4; geometry.setIndex")),
+  /one normal per position/)
+console.log('Static BufferGeometry trial passed')

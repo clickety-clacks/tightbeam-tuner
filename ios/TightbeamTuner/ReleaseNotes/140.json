@@ -1,0 +1,69 @@
+{
+  "version": "1.0",
+  "build": 140,
+  "date": "December 20, 2026",
+  "items": [
+    {
+      "symbol": "waveform.path",
+      "title": "Use live Immersive data in scenes",
+      "detail": "Scenes can subscribe to window positions and sizes, rows, turntable motion, peripheral indicators, and available head and hand poses. Move or resize a scene and it can still line up with the room.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "hand.pinch",
+      "title": "Drag scenes that provide a room handle",
+      "detail": "A scene can opt in to a grab bar that moves the whole drawing. The Orrery has one. Handles inside individual scenes still work.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "link",
+      "title": "Open the Bézier demo as a linked scene",
+      "detail": "Open the Bézier playground link to edit its three tangents. The stroke appearance is defined by the scene file.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "triangle",
+      "title": "Draw custom triangle meshes",
+      "detail": "Three.js BufferGeometry scenes can draw static meshes with custom vertices, triangle indices and normals in Immersive.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Move the Orrery with its grab bar, then reopen it and check its saved placement. Open the linked Bézier and drag its handles. In a live-data scene, move and resize a window and check alignment after moving or resizing the scene. Open a scene with a custom mesh and check that dragging and reloading preserve the mesh.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "The built-in Bézier demo and its stroke settings are removed from Immersive. Use the linked scene instead. Scenes now declare whether they need a grab bar. Saved linked scene positions and edits are preserved.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None.",
+      "platforms": [
+        "iphone",
+        "ipad"
+      ]
+    }
+  ]
+}
