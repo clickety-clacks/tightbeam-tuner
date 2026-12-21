@@ -28,6 +28,7 @@ final class UITestControls {
         var press: String?
         /// The field's accessibility identifier, placeholder or label.
         var type: String?
+        var paste: String?
         var fists: UITestLayoutScript.Move?
         /// The window key of the indicator to tap.
         var tap: String?
@@ -127,6 +128,12 @@ final class UITestControls {
             }
             if let name = step.type {
                 report.found = await Self.field(name)?.becomeFirstResponder() ?? false
+            }
+            if let text = step.paste, let field = KeyboardHolder.currentField as? UITextField {
+                field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+                UIPasteboard.general.string = text
+                field.paste(nil)
+                report.found = true
             }
             if let move = step.fists {
                 UITestLayoutScript.asked = move

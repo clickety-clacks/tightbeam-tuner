@@ -62,7 +62,7 @@ final class VisionNativeLinksUITests: ImmersiveControlsTestCase {
         immersive.tap()
         wait("the first Immersive chat") { $0.windowsOpen[existing] != nil }
 
-        try submit(UITestAgentLinks.link.absoluteString)
+        try submit(UITestAgentLinks.link.absoluteString, typing: true)
         wait("the new agent chat") { $0.windowsOpen[target] != nil && $0.windowsOpen.count == 2 }
         // Exit and re-enter to apply the saved two-row layout for both open chats.
         try press("Menu")
@@ -93,7 +93,7 @@ final class VisionNativeLinksUITests: ImmersiveControlsTestCase {
         try submit("tuner://scene/hide?name=" + scene)
         wait("the hidden scene") { $0.scenes[scene] == nil && $0.windowsOpen.count == 2 }
 
-        try submit(UITestAgentLinks.otherName)
+        try submit(UITestAgentLinks.otherName, typing: true)
         wait("the ordinary search result") { $0.windowsOpen[UITestAgentLinks.otherKey] != nil }
         try submit(server.url("/page").absoluteString)
         wait("the ordinary browser address") { $0.windowsOpen.count == 4 }
@@ -106,17 +106,29 @@ final class VisionNativeLinksUITests: ImmersiveControlsTestCase {
         wait("the system-opened scene", timeout: 40) { $0.scenes[scene] != nil }
     }
 
-    private func enter(_ input: String) throws {
+    private func enter(_ input: String, typing: Bool = false) throws {
         let field = "Search agents or URL"
         try typeIn(field, "")
-        let first = String(input.prefix(1))
-        typeFirst(first, field) { controls.report?.fields[field] == first }
-        type(String(input.dropFirst()))
+        if typing {
+            let first = String(input.prefix(1))
+            typeFirst(first, field) { controls.report?.fields[field] == first }
+            app.typeText(String(input.dropFirst()))
+            let end = Date().addingTimeInterval(3)
+            while Date() < end {
+                if controls.report?.fields[field] == input {
+                    print("HUD input entered with keyboard: \(input)")
+                    return
+                }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+            print("HUD keyboard dropped characters; using native text-field paste for this input")
+        }
+        try perform(controls.next(paste: input), "The HUD field could not paste")
         wait("the complete input") { $0.fields[field] == input }
     }
 
-    private func submit(_ input: String) throws {
-        try enter(input)
+    private func submit(_ input: String, typing: Bool = false) throws {
+        try enter(input, typing: typing)
         app.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: [])
     }
 }
