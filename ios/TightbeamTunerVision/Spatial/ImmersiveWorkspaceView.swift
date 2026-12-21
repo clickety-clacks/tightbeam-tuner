@@ -1695,7 +1695,9 @@ struct ImmersiveWorkspaceView: View {
             model.recordWindowInteraction(for: agentID)
         }
         turntableController.moveHand(to: currentPoint)
-        applySceneTransforms()
+        if let held = turntableController.window(for: agentID) {
+            rig.windowEntities.apply(held, from: turntableController)
+        }
     }
 
     /// Resizes a window about its center, so the grabbed corner follows the hand and the chat
