@@ -45,9 +45,10 @@ struct FistingGesture: Sendable {
     }
 
     func ownsIndicatorInput(on side: HandSide, sample: HandJointSample?) -> Bool {
-        let wasFist = lastObservedFists.contains(side)
-        guard let sample else { return wasFist }
-        return detector.isClosedFist(sample, wasClosed: wasFist)
+        // Claim immediately on a closed sample. Let the frame observe an opening before
+        // relinquishing ownership, so a terminal input arriving during reopening cannot win.
+        if lastObservedFists.contains(side) { return true }
+        return sample.map { detector.isClosedFist($0) } ?? false
     }
 
     mutating func reset() {
@@ -75,7 +76,7 @@ struct FistingGesture: Sendable {
         var closed: [HandSide: HandJointSample] = [:]
         for (side, hand) in [(HandSide.left, left), (.right, right)] {
             if let hand {
-                if ownsIndicatorInput(on: side, sample: hand) {
+                if detector.isClosedFist(hand, wasClosed: lastObservedFists.contains(side)) {
                     lastObservedFists.insert(side)
                 } else {
                     lastObservedFists.remove(side)

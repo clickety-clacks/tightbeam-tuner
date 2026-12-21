@@ -576,13 +576,107 @@ final class VisionGatherDragUITests: XCTestCase {
         }
     }
 
-    private func gatherAnIndicator() throws -> String {
+    func testAnonymousIndicatorPinchCannotTapOrCarryAcrossGatherAndReopening() throws {
+        let flag = try gatherAnIndicator()
+        let before = try XCTUnwrap(hands.report)
+        hands.clearReports()
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .tapped, hand: "unknown") }
+        wait("a same-frame anonymous begin and release", for: 5) { $0.indicatorPhase == "tapped" }
+        assertNoWindowChange(since: before)
+
+        hands.set { $0.carry?.phase = .held }
+        wait("an anonymous hold during gather", for: 5) { $0.indicatorPhase == "held" }
+        assertNoWindowChange(since: before)
+        hands.set { $0.left = .none }
+        wait("the ring to drop with the continuing hold", for: 5) { !$0.isGathering }
+        assertNoWindowChange(since: before)
+        hands.set { $0.left = .fist }
+        wait("the ring to reacquire", for: 5) { $0.isGathering }
+        hands.set { $0.left = .open }
+        wait("the fist to open while the same event is held", for: 5) { !$0.isGathering }
+        hands.set { $0.carry?.phase = .opened }
+        wait("the same anonymous event to release", for: 5) { $0.indicatorPhase == "opened" }
+        assertNoWindowChange(since: before)
+    }
+
+    func testAnonymousIndicatorPressBeforeFistFormationDoesNotPromote() throws {
+        let flag = try gatherAnIndicator(left: .open)
+        let before = try XCTUnwrap(hands.report)
+        hands.clearReports()
+        hands.set {
+            $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held,
+                             hand: "unknown", handAfterBegin: .fist, trackedSide: "left")
+        }
+        wait("a pinch to begin and be followed by gathering", for: 5) {
+            $0.indicatorPhase == "held" && $0.isGathering
+        }
+        assertNoWindowChange(since: before)
+        hands.set { $0.carry?.phase = .opened }
+        wait("release after fist formation", for: 5) { $0.indicatorPhase == "opened" }
+        assertNoWindowChange(since: before)
+    }
+
+    func testLateHandIdentityEnablesADeliberateQuickTapDuringGather() throws {
+        let flag = try gatherAnIndicator()
+        let before = try XCTUnwrap(hands.report)
+        hands.clearReports()
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held, hand: "unknown") }
+        wait("the unresolved hold", for: 5) { $0.indicatorPhase == "held" }
+        assertNoWindowChange(since: before)
+        hands.set {
+            $0.carry?.hand = "right"
+            $0.carry?.phase = .opened
+        }
+        wait("the identified free hand's release to focus", for: 5) { $0.isFocusing }
+        wait("the focus spring to complete", for: 5) { !$0.isFocusing && self.isAhead(flag, in: $0) }
+        XCTAssertFalse(hands.reports.contains { $0.window(flag)?.isCarried == true })
+    }
+
+    func testCancelledIndicatorIDsDoNotAffectANewCarry() throws {
+        let flag = try gatherAnIndicator()
+        let before = try XCTUnwrap(hands.report)
+        hands.clearReports()
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .aborted, hand: "right") }
+        wait("begin, cancellation and stale release of one ID", for: 5) { $0.indicatorPhase == "aborted" }
+        assertNoWindowChange(since: before)
+        hands.set {
+            $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held, hand: "right", replayPreviousRelease: true)
+        }
+        wait("a new ID to carry despite the other ID's stale release", for: 5) { $0.window(flag)?.isCarried == true }
+        hands.set { $0.carry?.phase = .opened }
+        wait("the new carry to place", for: 5) { $0.indicatorPhase == "opened" && $0.window(flag)?.isCarried == false }
+        XCTAssertFalse(hands.reports.contains(\.isFocusing))
+    }
+
+    func testAnonymousIndicatorTapStillWorksWithoutHandTracking() throws {
+        let flag = try gatherAnIndicator(left: .none, right: .none)
+        hands.clearReports()
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .tapped, hand: "unknown") }
+        wait("the native-input fallback to focus", for: 5) { $0.isFocusing }
+        wait("the focus spring to complete", for: 5) { !$0.isFocusing && self.isAhead(flag, in: $0) }
+    }
+
+    func testTwoFistTakeoverReturnsAnActiveIndicatorCarry() throws {
+        let flag = try gatherAnIndicator()
+        let before = try XCTUnwrap(hands.report?.window(flag)?.restingPosition)
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held, hand: "right") }
+        wait("the indicator to be carried by the free hand", for: 5) { $0.window(flag)?.isCarried == true }
+        hands.set { $0.right = .fist }
+        wait("the grab to take over and return the window", for: 8) {
+            $0.isTurntableGrabbed && $0.window(flag)?.isCarried == false
+        }
+        XCTAssertLessThan(simd_distance(point(try XCTUnwrap(hands.report?.window(flag)?.restingPosition)), point(before)), 0.01)
+    }
+
+    private func gatherAnIndicator(
+        left: Hands.Held.Hand = .fist, right: Hands.Held.Hand = .open
+    ) throws -> String {
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: (2...7).map { "Drag Agent \($0)" })
         app.launch()
         enterImmersive()
-        hands.set { ($0.left, $0.right) = (.fist, .open) }
-        wait("the gather", for: 10) { $0.isGathering && $0.flags.count >= 2 }
+        hands.set { ($0.left, $0.right) = (left, right) }
+        wait("the indicators", for: 10) { (left != .fist || $0.isGathering) && $0.flags.count >= 2 }
         return try XCTUnwrap(hands.report?.flags.max { $0.position[1] < $1.position[1] }?.name)
     }
 
@@ -884,13 +978,15 @@ private final class Hands: @unchecked Sendable {
         enum Hand: String, Encodable { case none, open, fist }
 
         struct Carry: Encodable {
-            enum Phase: String, Encodable { case held, opened, cancelled, tapped }
+            enum Phase: String, Encodable { case held, opened, cancelled, tapped, aborted }
 
             var indicator: String
             var moved: [Float]
             var phase: Phase
             var hand: String? = nil
             var handAfterBegin: Hand? = nil
+            var trackedSide: String? = nil
+            var replayPreviousRelease: Bool? = nil
         }
 
         var left = Hand.none

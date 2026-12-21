@@ -833,6 +833,10 @@ struct ImmersiveWorkspaceView: View {
         case .began:
             // A grab already held while the space opens would undo the first layout.
             guard rig.hasArrangedWindows else { return }
+            // Let a fist take over before the controller puts down windows still in hand.
+            for (agentID, hold) in rig.pinchHolds {
+                if case .hand = hold.source { cancelIndicatorPinch(hold, agentID: agentID) }
+            }
             turntableController.beginTwoHandGrab(headTransform: head)
         case .changed(let rotation, let separationScale, let lift):
             turntableController.updateTwoHandGrab(
@@ -1447,11 +1451,15 @@ struct ImmersiveWorkspaceView: View {
         let indicator = IndicatorEntity(entity: Entity(), model: PeripheralIndicatorModel(side: side))
         indicator.entity.name = "indicator-\(agentID)"
         // Not the entity itself: its view holds this, and would keep both, and a tab's web page, for good.
-        let onTap = { bringForward(agentID) }
+        let indicatorModel = indicator.model
+        let onTap = {
+            guard rig.indicatorEntities[agentID]?.model === indicatorModel,
+                  turntableController.indicators.targets[agentID] != nil else { return }
+            bringForward(agentID)
+        }
 #if DEBUG
         UITestZoomKeys.indicatorTaps[agentID] = onTap
 #endif
-        let indicatorModel = indicator.model
         let onPinch = { (event: IndicatorPinchEvent) in
             handleIndicatorPinch(agentID: agentID, indicator: indicatorModel, event: event)
         }
@@ -1485,10 +1493,14 @@ struct ImmersiveWorkspaceView: View {
     private func handleIndicatorPinch(agentID: String, indicator: PeripheralIndicatorModel, event: IndicatorPinchEvent) {
         // An attachment that went away can still send a terminal callback.
         guard rig.indicatorEntities[agentID]?.model === indicator else { return }
+        let now = CACurrentMediaTime()
         if case .began(let location, let flagSize) = event.phase {
-            var hold = IndicatorPinchHold(id: event.id, since: CACurrentMediaTime(), source: event.source)
-            guard canUseIndicatorPinch(&hold) else { return }
-            if let previous = rig.pinchHolds[agentID] { cancelIndicatorPinch(previous, agentID: agentID) }
+            var hold = IndicatorPinchHold(id: event.id, since: now, source: event.source)
+            guard arbitrateIndicatorPinch(&hold, at: now) else { return }
+            if let previous = rig.pinchHolds[agentID] {
+                guard previous.id != event.id, hold.phase != .awaitingHand else { return }
+                cancelIndicatorPinch(previous, agentID: agentID)
+            }
             guard turntableController.carriedWindow == nil,
                   turntableController.indicators.targets[agentID] != nil else { return }
             rig.pinchHolds[agentID] = hold
@@ -1497,7 +1509,8 @@ struct ImmersiveWorkspaceView: View {
         }
 
         guard var hold = rig.pinchHolds[agentID], hold.id == event.id else { return }
-        guard event.phase != .cancelled, canUseIndicatorPinch(&hold) else {
+        hold.identifyHand(from: event.source)
+        guard event.phase != .cancelled, arbitrateIndicatorPinch(&hold, at: now) else {
             cancelIndicatorPinch(hold, agentID: agentID)
             return
         }
@@ -1514,7 +1527,7 @@ struct ImmersiveWorkspaceView: View {
             clearIndicatorPinch(agentID)
             switch hold.release() {
             case .tap:
-                bringForward(agentID)
+                if turntableController.indicators.targets[agentID] != nil { bringForward(agentID) }
             case .place:
                 turntableController.releaseCarry(agentID: agentID, hand: pinchPoint(agentID: agentID, location: location))
             default: break
@@ -1526,20 +1539,24 @@ struct ImmersiveWorkspaceView: View {
 
     /// Fists already own their input. An identified hand can still use system pinches when
     /// joint tracking is unavailable, but losing previously tracked joints ends its active pinch.
-    private func canUseIndicatorPinch(_ hold: inout IndicatorPinchHold) -> Bool {
+    private func arbitrateIndicatorPinch(_ hold: inout IndicatorPinchHold, at time: TimeInterval) -> Bool {
         guard case .hand(let side) = hold.source else { return true }
         guard !trackingCoordinator.isTwoHandFistEngaged else { return false }
         let left = trackingCoordinator.latestLeftHand, right = trackingCoordinator.latestRightHand
         if let side {
             let sample = side == .left ? left : right
             guard !rig.fisting.ownsIndicatorInput(on: side, sample: sample) else { return false }
-            if sample == nil { return !hold.hasTrackedHand }
-            hold.hasTrackedHand = true
-            return true
+            guard sample != nil || !hold.hasTrackedHand else { return false }
+            if sample != nil { hold.hasTrackedHand = true }
+            hold.confirmHand(at: time)
+        } else if rig.fisting.ownsIndicatorInput(on: .left, sample: left)
+                    || rig.fisting.ownsIndicatorInput(on: .right, sample: right) {
+            // A free hand does not establish who produced an anonymous event. Only evidence
+            // on this event can resume it, even if the fist opens meanwhile.
+            guard hold.phase != .carrying else { return false }
+            hold.awaitHand()
         }
-        // A hand event can arrive without a side. Only a two-fist claim can disambiguate it.
-        return !rig.fisting.ownsIndicatorInput(on: .left, sample: left)
-            || !rig.fisting.ownsIndicatorInput(on: .right, sample: right)
+        return true
     }
 
     private func cancelIndicatorPinch(_ pinch: IndicatorPinchHold, agentID: String) {
@@ -1558,12 +1575,12 @@ struct ImmersiveWorkspaceView: View {
     private func updateIndicatorPinches() {
         let now = CACurrentMediaTime()
         for (agentID, var hold) in rig.pinchHolds {
-            guard canUseIndicatorPinch(&hold) else {
+            guard arbitrateIndicatorPinch(&hold, at: now) else {
                 cancelIndicatorPinch(hold, agentID: agentID)
                 continue
             }
             rig.pinchHolds[agentID] = hold
-            guard case .pressing = hold.phase else { continue }
+            guard hold.phase != .carrying else { continue }
             guard turntableController.indicators.targets[agentID] != nil else {
                 clearIndicatorPinch(agentID)
                 continue
