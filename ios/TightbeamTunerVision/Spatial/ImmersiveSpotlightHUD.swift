@@ -377,10 +377,11 @@ struct ImmersiveSpotlightHUD: View {
         #else
         let phase: HoverEffectPhaseOverride? = nil
         #endif
+        let keepExpanded = searchFocused || !query.isEmpty || !matches.isEmpty
         let hover = AgentBarHover(
-            group: phase == nil ? HoverEffectGroup(searchHover) : nil,
+            namespace: searchHover,
             phase: phase,
-            keepExpanded: searchFocused || !query.isEmpty || !matches.isEmpty,
+            keepExpanded: keepExpanded,
             delay: idleDelay
         )
         return HStack(spacing: Self.spacing) {
@@ -414,12 +415,26 @@ struct ImmersiveSpotlightHUD: View {
         .padding(.horizontal, Self.horizontalPadding)
         .frame(height: Self.fieldHeight)
         .compositingGroup()
-        .hoverEffect(hover.effect { $0.opacity($1 ? 1 : 0) }, in: hover.group)
+        .hoverEffect(hover.effect { $0.opacity($1 ? 1 : 0) }, in: hover.followingGroup)
         .background {
             AgentBarOutline(hover: hover, stroke: Self.strokeWidth)
                 .allowsHitTesting(false)
         }
+        .overlay {
+            if !keepExpanded {
+                Button { searchFocused = true } label: {
+                    Color.clear
+                        .frame(width: Self.fieldHeight, height: Self.fieldHeight)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open Agent Search")
+            }
+        }
+        // The hover target surrounds both the opaque outline and its tap target. Keep it
+        // outside the contents' compositing group, whose opacity reaches zero when idle.
         .contentShape(.hoverEffect, Capsule(style: .circular))
+        .hoverEffect(hover.aperture, in: hover.targetGroup)
         #if DEBUG
         .pressedInUITests(as: "Show agent bar hover") { searchHoverOverride = .active }
         .pressedInUITests(as: "End agent bar hover") { searchHoverOverride = .inactive }
@@ -488,17 +503,40 @@ struct ImmersiveSpotlightHUD: View {
 
 /// The same system phase and timing drive the outline and the field contents.
 private struct AgentBarHover {
-    let group: HoverEffectGroup?
+    let namespace: Namespace.ID
     let phase: HoverEffectPhaseOverride?
     let keepExpanded: Bool
     let delay: Double
+
+    var targetGroup: HoverEffectGroup? {
+        phase == nil ? HoverEffectGroup(namespace) : nil
+    }
+
+    var followingGroup: HoverEffectGroup? {
+        phase == nil ? HoverEffectGroup(namespace, behavior: .followsGroup) : nil
+    }
+
+    var aperture: some CustomHoverEffect {
+        ContentHoverEffect.hoverEffect { effect, isActive, geometry in
+            let expanded = isActive || keepExpanded
+            let size = geometry.size
+            return effect.animation(transition(expanded: expanded)) {
+                $0.clipShape(Rectangle().size(width: expanded ? size.width : size.height, height: size.height, anchor: .center))
+            }
+        }
+        .hoverEffectPhaseOverride(phase)
+    }
+
+    private func transition(expanded: Bool) -> Animation {
+        .easeInOut(duration: 0.25).delay(expanded ? 0 : delay)
+    }
 
     func effect<Effect: HoverEffectContent>(
         _ transform: @escaping (EmptyHoverEffectContent, Bool) -> Effect
     ) -> some CustomHoverEffect {
         ContentHoverEffect.hoverEffect { effect, isActive, _ in
             let expanded = isActive || keepExpanded
-            return effect.animation(.easeInOut(duration: 0.25).delay(expanded ? 0 : delay)) {
+            return effect.animation(transition(expanded: expanded)) {
                 transform($0, expanded)
             }
         }
@@ -521,7 +559,7 @@ private struct AgentBarOutline: View {
                     Rectangle().frame(height: stroke)
                 }
                 .frame(width: straight)
-                .hoverEffect(hover.effect { $0.scaleEffect(x: $1 ? 1 : 0) }, in: hover.group)
+                .hoverEffect(hover.effect { $0.scaleEffect(x: $1 ? 1 : 0) }, in: hover.followingGroup)
                 cap(.leading, diameter: diameter, travel: -straight / 2)
                 cap(.trailing, diameter: diameter, travel: straight / 2)
             }
@@ -536,7 +574,7 @@ private struct AgentBarOutline: View {
             .strokeBorder(lineWidth: stroke)
             .frame(width: diameter, height: diameter)
             .clipShape(Rectangle().size(width: diameter / 2, height: diameter, anchor: side))
-            .hoverEffect(hover.effect { $0.offset(x: $1 ? travel : 0) }, in: hover.group)
+            .hoverEffect(hover.effect { $0.offset(x: $1 ? travel : 0) }, in: hover.followingGroup)
     }
 }
 
