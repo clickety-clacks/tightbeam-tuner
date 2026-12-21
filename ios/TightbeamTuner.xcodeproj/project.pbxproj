@@ -69,6 +69,7 @@
 		55633470DBEA031E8B85A8E9 /* ImmersiveRowSetting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 089D77113DA5FA1648CFD8F9 /* ImmersiveRowSetting.swift */; };
 		5673E65FCAE7BD77E966D605 /* FlameSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35AA2FF2F701B25514BDF775 /* FlameSettingsSection.swift */; };
 		585E3CC0378B8D0F598EAF99 /* scene-runtime.js in Resources */ = {isa = PBXBuildFile; fileRef = A6C2C1DF6A1E063B6A434F88 /* scene-runtime.js */; };
+		45E076B9838AC0EFD829815B /* ForwardFloorRing.usda in Resources */ = {isa = PBXBuildFile; fileRef = 45E076B9838AC0EFD829815A /* ForwardFloorRing.usda */; };
 		59420B91E91D379FC8136C91 /* DM-Sans-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 1002610F5FD92DFCCE889EBE /* DM-Sans-OFL.txt */; };
 		59EF41C2EDF3152552B7BE48 /* NativeChatComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A6346F05A278BDFB5CD929E /* NativeChatComposer.swift */; };
 		5C551D7A19B5092AA94D2FF3 /* IndicatorPoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 257CCB3A65431FE2B26C1638 /* IndicatorPoint.swift */; };
@@ -96,6 +97,8 @@
 		7AF9C5AB698B7836BEF0E5F3 /* FlameHaloShader.metal in Sources */ = {isa = PBXBuildFile; fileRef = 22A0ADB3032180E589E4B8B3 /* FlameHaloShader.metal */; };
 		7B1728743FDAF874DC740D9C /* VisionSettingsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BAD3CC688228DF2B4CD0A1F /* VisionSettingsUITests.swift */; };
 		7B63637C41B084A286D2B9FF /* ImmersiveWorkspaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18B5E41F047CE9E6C322D958 /* ImmersiveWorkspaceView.swift */; };
+		45E076B9838AC0EFD8298159 /* ForwardFloorRing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45E076B9838AC0EFD8298158 /* ForwardFloorRing.swift */; };
+		45E076B9838AC0EFD8298157 /* GeneralForward.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45E076B9838AC0EFD8298156 /* GeneralForward.swift */; };
 		7CF358F713CFFCDBA69B42A2 /* scene-runtime-notices.txt in Resources */ = {isa = PBXBuildFile; fileRef = 8A7AC8B19F95B4B9904BC12E /* scene-runtime-notices.txt */; };
 		7D6C1D46AE6A39791597EEA1 /* BrowserTabIndicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F98A1271D84CE4CAC5DB8FC0 /* BrowserTabIndicator.swift */; };
 		7FB5AAFE3AF6850EA1B7E99C /* ReleaseNotes.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF3D4BC72B500DAFB236E42C /* ReleaseNotes.swift */; };
@@ -233,6 +236,8 @@
 		14B57F2DDEE42B558885EA0C /* VisionSoundVolumeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionSoundVolumeUITests.swift; sourceTree = "<group>"; };
 		167AC2EC332605EAD5CDBFF7 /* VisionGatherArmUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionGatherArmUITests.swift; sourceTree = "<group>"; };
 		18B5E41F047CE9E6C322D958 /* ImmersiveWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveWorkspaceView.swift; sourceTree = "<group>"; };
+		45E076B9838AC0EFD8298158 /* ForwardFloorRing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForwardFloorRing.swift; sourceTree = "<group>"; };
+		45E076B9838AC0EFD8298156 /* GeneralForward.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneralForward.swift; sourceTree = "<group>"; };
 		1A680E3F4EC4C74D5E6CF7AD /* SoundVolumes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundVolumes.swift; sourceTree = "<group>"; };
 		1B475A8C20FA306A0D7042DE /* ImmersivePalmPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersivePalmPanel.swift; sourceTree = "<group>"; };
 		1D9C527E3D2255E179026053 /* VisionFlameRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionFlameRenderTests.swift; sourceTree = "<group>"; };
@@ -332,6 +337,7 @@
 		A25E8652060F43158F6050F6 /* ReleaseNotesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseNotesTests.swift; sourceTree = "<group>"; };
 		A5C6FA1553574B90FADAFF01 /* BrowserAddress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserAddress.swift; sourceTree = "<group>"; };
 		A6C2C1DF6A1E063B6A434F88 /* scene-runtime.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "scene-runtime.js"; sourceTree = "<group>"; };
+		45E076B9838AC0EFD829815A /* ForwardFloorRing.usda */ = {isa = PBXFileReference; lastKnownFileType = text; path = ForwardFloorRing.usda; sourceTree = "<group>"; };
 		A8EE6821E58E7E42C18334B7 /* KeyboardTrace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardTrace.swift; sourceTree = "<group>"; };
 		A90C57D3F05F0FBE52CA7474 /* VisionReopenUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionReopenUITests.swift; sourceTree = "<group>"; };
 		A970A4915A4FA6468BA82429 /* RoomPlacement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomPlacement.swift; sourceTree = "<group>"; };
@@ -464,6 +470,9 @@
 				089D77113DA5FA1648CFD8F9 /* ImmersiveRowSetting.swift */,
 				47ECE0E38055BCFCF3C028F7 /* ImmersiveSpotlightHUD.swift */,
 				18B5E41F047CE9E6C322D958 /* ImmersiveWorkspaceView.swift */,
+				45E076B9838AC0EFD8298158 /* ForwardFloorRing.swift */,
+				45E076B9838AC0EFD829815A /* ForwardFloorRing.usda */,
+				45E076B9838AC0EFD8298156 /* GeneralForward.swift */,
 				EAE2356843C5E5F2AEF0E7E8 /* IndicatorCarry.swift */,
 				6A666A52CAC7700AD1617AB5 /* IndicatorMorphView.swift */,
 				DD986F5673EA15819728FAF8 /* IndicatorPinch.swift */,
@@ -872,6 +881,7 @@
 				102268E60849ED48E2E2CC9A /* ReleaseNotes in Resources */,
 				7CF358F713CFFCDBA69B42A2 /* scene-runtime-notices.txt in Resources */,
 				585E3CC0378B8D0F598EAF99 /* scene-runtime.js in Resources */,
+				45E076B9838AC0EFD829815B /* ForwardFloorRing.usda in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -959,6 +969,8 @@
 				55633470DBEA031E8B85A8E9 /* ImmersiveRowSetting.swift in Sources */,
 				72B0F1D5D89462F52E1ACD03 /* ImmersiveSpotlightHUD.swift in Sources */,
 				7B63637C41B084A286D2B9FF /* ImmersiveWorkspaceView.swift in Sources */,
+				45E076B9838AC0EFD8298159 /* ForwardFloorRing.swift in Sources */,
+				45E076B9838AC0EFD8298157 /* GeneralForward.swift in Sources */,
 				B5233FD0895A88BF3E93F66F /* IndicatorCarry.swift in Sources */,
 				4C6A8768E655CBEAEB854C5A /* IndicatorMorphView.swift in Sources */,
 				3AA0BF9D0327D30F895C1310 /* IndicatorPinch.swift in Sources */,

@@ -272,6 +272,8 @@ private final class ImmersiveSceneRig {
     var palmHideRemaining: Float?
     /// The turntable root and a container for each chat and browser window on it.
     let windowEntities = TurntableWindowEntities()
+    @ObservationIgnored var generalForward = GeneralForward()
+    let forwardFloorRing = ForwardFloorRing()
     let gapClosers = GapCloserEntities()
     var turntableRoot: Entity { windowEntities.root }
     /// Chat and browser windows, by agent ID or browser window key.
@@ -352,6 +354,9 @@ private final class ImmersiveSceneRig {
         // Its view holds the workspace, and so this rig, which would keep both alive.
         palmList = Entity()
         windowEntities.removeAll()
+        generalForward = GeneralForward()
+        forwardFloorRing.entity.isEnabled = false
+        forwardFloorRing.entity.removeFromParent()
         gapClosers.apply([])
         windowsWithCarryLook = []
         chatPanelStates = [:]
@@ -455,6 +460,7 @@ struct ImmersiveWorkspaceView: View {
     var body: some View {
         RealityView { content in
             setupScene(in: content)
+            await rig.forwardFloorRing.prepare()
         }
         .upperLimbVisibility(hidesHands ? .hidden : .automatic)
         .gesture(spatialDragGesture)
@@ -470,6 +476,26 @@ struct ImmersiveWorkspaceView: View {
                 rig.dismissComposerPopover()
             }
         )
+        .simultaneousGesture(
+            SpatialTapGesture().targetedToEntity(where: .has(ForwardFloorRingTarget.self)).onEnded { _ in
+                resetGeneralForward()
+            }
+        )
+        .pressedInUITests(as: "Preview floor ring hover") {
+            #if DEBUG
+            if !rig.forwardFloorRing.previewHover(true) {
+                UITestControls.actions["Floor ring hover preview failed"] = {}
+            }
+            #endif
+        }
+        .pressedInUITests(as: "Tap back of floor ring") {
+            #if DEBUG
+            let eye = SpatialTurntableController.eyePoint(from: trackingCoordinator.headTransform)
+            if rig.forwardFloorRing.testHit(from: eye, relativeAzimuth: .pi) {
+                resetGeneralForward()
+            }
+            #endif
+        }
         .pressedInUITests(as: "Tap outside composer popover") {
             #if DEBUG
             if let owner = rig.composerPopoverOwner, let state = rig.chatPanelStates[owner],
@@ -556,6 +582,7 @@ struct ImmersiveWorkspaceView: View {
         let content = UITestHeadTurn.Room(content: content)
         #endif
         content.add(rig.turntableRoot)
+        content.add(rig.forwardFloorRing.entity)
 
         // Hidden until the head is found, so nothing shows at the floor first.
         for (entity, name) in [(rig.hudHead, "hud-head"), (rig.indicatorHead, "indicator-head")] {
@@ -607,9 +634,7 @@ struct ImmersiveWorkspaceView: View {
                     },
                     onExitImmersive: onExitImmersive,
                     onOpenSettings: { [model] in model.openSettings() },
-                    onTileRow: { [turntableController, trackingCoordinator] in
-                        turntableController.tileRow(headTransform: trackingCoordinator.headTransform)
-                    },
+                    onTileRow: { tileRow() },
                     onRotateTurntableStep: { rotateTurntable(by: $0) },
                     onItemMotion: { [weak spotlightPanel] motion in
                         guard let spotlightPanel else { return }
@@ -663,7 +688,8 @@ struct ImmersiveWorkspaceView: View {
                 deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
                 bar: shownSpotlightHUDOffset, indicators: rig.indicatorEntities.mapValues(\.model),
                 settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], visibleGap: rig.gapClosers.visiblePair,
-                scalingHeadPreview: rig.scalingHeadPreview
+                scalingHeadPreview: rig.scalingHeadPreview,
+                forwardRing: rig.forwardFloorRing.entity, generalForward: generalForwardYaw
             ) {
                 rig.chatPanelStates[$0]?.size ?? .zero
             }
@@ -690,6 +716,7 @@ struct ImmersiveWorkspaceView: View {
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand || RoomGrab.shared.isHolding
             || model.playground.isHoldingContent
         trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
+        rig.generalForward.step(rawYaw: rawTrackedYaw, seconds: deltaTime)
 
         if !rig.hasArrangedWindows {
             // Wait for the head, so the windows open around where the user is and is looking.
@@ -715,6 +742,7 @@ struct ImmersiveWorkspaceView: View {
         resizeToHand()
         finishCarries()
         applySceneTransforms()
+        updateForwardFloorRing()
         updateComposerPopoverOutsideSurface()
         updatePeripheralIndicators(deltaTime: deltaTime)
         updateIndicatorPinches()
@@ -723,6 +751,39 @@ struct ImmersiveWorkspaceView: View {
         let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
         rig.wasTurntableMoving = turntableMoving
+    }
+
+    private var rawTrackedYaw: Float? {
+        let heading = trackingCoordinator.headTransform.columns.2
+        guard trackingCoordinator.isHeadTracked,
+              hypot(heading.x, heading.z) > sin(SpatialTurntableController.overheadAngle) else { return nil }
+        return atan2(-heading.x, heading.z)
+    }
+
+    private var generalForwardYaw: Float? { rig.generalForward.yaw }
+
+    private func tileRow() {
+        turntableController.tileRow(headTransform: trackingCoordinator.headTransform, centeringAzimuth: generalForwardYaw)
+    }
+
+    private func resetGeneralForward() {
+        guard let rawTrackedYaw else { return }
+        rig.generalForward.reset(to: rawTrackedYaw)
+        rig.forwardFloorRing.turn(to: rawTrackedYaw)
+    }
+
+    private func updateForwardFloorRing() {
+        guard let generalForwardYaw else { return }
+        let head = trackingCoordinator.headTransform.columns.3
+        let room = rig.turntableRoot.parent
+        let windows = rig.chatPanelEntities.values
+        let sum = windows.reduce(Float.zero) { sum, window in
+            let center = window.position(relativeTo: room)
+            return sum + hypot(center.x - head.x, center.z - head.z)
+        }
+        // With no open windows, keep the ring where a default row would be drawn.
+        let radius = windows.isEmpty ? SpatialTurntableController.defaultArcRadius : sum / Float(windows.count)
+        rig.forwardFloorRing.place(feet: SIMD3(head.x, 0, head.z), yaw: generalForwardYaw, radius: radius)
     }
 
     private func updateComposerPopoverOutsideSurface() {
@@ -1475,7 +1536,9 @@ struct ImmersiveWorkspaceView: View {
     /// the window itself is used.
     private func bringForward(_ agentID: String) {
         if let indicator = rig.indicatorEntities[agentID] { SoundEngine.shared.play(.indicatorBonk, on: indicator.entity) }
-        turntableController.focusWindow(agentID: agentID, headTransform: trackingCoordinator.headTransform)
+        turntableController.focusWindow(
+            agentID: agentID, headTransform: trackingCoordinator.headTransform, centeringAzimuth: generalForwardYaw
+        )
         model.noteChatUse(agentID)
     }
 
