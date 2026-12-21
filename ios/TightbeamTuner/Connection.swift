@@ -47,9 +47,8 @@ struct Connection: Codable, Equatable, Sendable {
 #if DEBUG
         // UI tests serve a stand-in Chat page from the test runner.
         if let page = ProcessInfo.processInfo.environment["TUNER_UITEST_CHAT_PAGE"],
-           var components = URLComponents(string: page) {
-            components.queryItems = [URLQueryItem(name: "session", value: sessionKey)]
-            return components.url
+           let components = URLComponents(string: page) {
+            return chatURL(in: components, sessionKey: sessionKey)
         }
 #endif
         guard let base = origin(chatServer),
@@ -57,8 +56,18 @@ struct Connection: Codable, Equatable, Sendable {
         components.path = "/"
         components.queryItems = [
             URLQueryItem(name: "gateway", value: gateway),
-            URLQueryItem(name: "session", value: sessionKey)
         ]
+        return chatURL(in: components, sessionKey: sessionKey)
+    }
+
+    private func chatURL(in base: URLComponents, sessionKey: String) -> URL? {
+        var components = base
+        components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "session", value: sessionKey)]
+        // Chat reads the query with URLSearchParams, which would otherwise turn a literal plus into a space.
+        components.percentEncodedQueryItems = components.percentEncodedQueryItems?.map { item in
+            guard item.name == "session" else { return item }
+            return URLQueryItem(name: item.name, value: item.value?.replacingOccurrences(of: "+", with: "%2B"))
+        }
         return components.url
     }
 }

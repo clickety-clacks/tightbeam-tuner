@@ -66,7 +66,8 @@ final class VisionNativeLinksUITests: ImmersiveControlsTestCase {
         wait("the new agent chat") { $0.windowsOpen[target] != nil && $0.windowsOpen.count == 2 }
         // Exit and re-enter to apply the saved two-row layout for both open chats.
         try press("Menu")
-        try press("Exit Immersive")
+        wait("Exit Immersive") { $0.buttons.contains("Exit Immersive") }
+        _ = controls.next(press: "Exit Immersive")
         XCTAssertTrue(immersive.waitForExistence(timeout: 30))
         controls.startOver()
         immersive.tap()
