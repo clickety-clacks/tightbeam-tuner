@@ -60,17 +60,13 @@ final class VisionEdgeScalingTests: XCTestCase {
             ChatWindowControlLayout.frontOffset
         )
         let hand = try drawn(bar, of: "held", in: controller)
-        func toward(_ point: SIMD3<Float>) -> simd_float4x4 {
-            let ray = point - eye
-            return head(turned: -atan2(ray.x, -ray.z) / degree, up: atan2(ray.y, hypot(ray.x, ray.z)) / degree)
-        }
         func anchor(_ id: String = "held") throws -> SpatialChatWindow { try XCTUnwrap(controller.window(for: id)) }
         func depth(_ id: String = "held") throws -> Float {
             let own = try anchor(id)
             return simd_distance(own.localPosition, eye) - simd_distance(seen(own, in: controller).center, eye)
         }
 
-        let lookAtBar = toward(hand)
+        let lookAtBar = head(toward: hand)
         controller.depthDistance = 0.4
         settle(controller, head: lookAtBar)
         XCTAssertEqual(try depth(), 0, accuracy: 1e-4, "At rest the existing panel ray rule still applies")
@@ -109,7 +105,7 @@ final class VisionEdgeScalingTests: XCTestCase {
         controller.moveHand(to: coastGrip)
         XCTAssertNil(controller.windowCoasts["held"])
         XCTAssertLessThan(simd_distance(seen(try anchor(), in: controller).center, shownBeforeCatch), 1e-4)
-        settle(controller, head: toward(coastGrip))
+        settle(controller, head: head(toward: coastGrip))
         XCTAssertEqual(try depth(), 0.4, accuracy: 1e-4)
 
         let sideLook = head(turned: -50)
@@ -153,6 +149,82 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertEqual(controller.savedCustomPlacements["held"], before)
         controller.endHandMoves()
         XCTAssertNil(controller.windowCoasts["held"])
+    }
+
+    func testDepthTargetsTheRenderedCenterAndClearsTheVacatedAnchor() throws {
+        for sign: Float in [-1, 1] {
+            let controller = workspace(["panel": place(0)], head: head())
+            let real = try XCTUnwrap(controller.window(for: "panel"))
+            var shown = real
+            shown.localPosition = place(24 * sign)
+            SpatialTurntableController.aim(&shown, at: eye)
+            controller.drawn["panel"]?.snapPose(to: shown)
+            controller.depthDistance = 0.4
+            func stepView(toward position: SIMD3<Float>) throws -> Float {
+                controller.latestHeadTransform = head(toward: position)
+                for _ in 0..<240 { controller.stepViewEffects(deltaTime: 1.0 / 90) }
+                return try XCTUnwrap(controller.drawn["panel"]?.viewEffects?.y)
+            }
+            let atCenter = try stepView(toward: shown.localPosition)
+            let atAnchor = try stepView(toward: real.localPosition)
+            print("DEPTH_TARGET shifted center \(24 * sign) degrees: \(atCenter) m, vacated anchor: \(atAnchor) m")
+            XCTAssertEqual(atCenter, 0.4, accuracy: 1e-4)
+            XCTAssertEqual(atAnchor, 0, accuracy: 1e-4)
+            XCTAssertEqual(controller.savedCustomPlacements["panel"], real.localPosition)
+        }
+    }
+
+    func testDepthTargetsAVisiblePeekWithoutCyclingWhenItPassesTheFrontWindow() throws {
+        for sign: Float in [-1, 1] {
+            let controller = workspace(["front": place(5 * sign, 39, distance: 1.1),
+                                        "rear": place(0, 39, distance: 1.9)], head: head(up: 39))
+            controller.setSize(CGSize(width: 1000, height: 690), for: "front")
+            controller.setSize(CGSize(width: 420, height: 380), for: "rear")
+            settle(controller, head: head(up: 39))
+            XCTAssertNotNil(controller.peeks["rear"])
+            let front = try XCTUnwrap(controller.window(for: "front"))
+            let rear = try XCTUnwrap(controller.window(for: "rear"))
+            let a = seen(front, in: controller), b = seen(rear, in: controller)
+            let home = SpatialTurntableController.quad(of: rear)
+            // Use the center if exposed, otherwise a point in the visible side strip.
+            let points: [Float] = [0, -0.4, 0.4, -0.7, 0.7, -0.95, 0.95]
+            let aim = try XCTUnwrap(points.map { b.center + b.right * (b.halfWidth * $0) }.first { point in
+                let ray = simd_normalize(point - eye)
+                guard let hit = b.hitDistance(from: eye, along: ray) else { return false }
+                return home.hitDistance(from: eye, along: ray) == nil
+                    && (a.hitDistance(from: eye, along: ray) ?? .infinity) > hit
+            })
+            let gaze = head(toward: aim)
+            let anchors = controller.savedCustomPlacements
+            controller.depthDistance = 1
+            var travel: [Float] = []
+            for frame in 0..<540 {
+                controller.step(deltaTime: 1.0 / 90, headTransform: gaze)
+                if frame >= 90 { travel.append(controller.drawn["rear"]?.viewEffects?.y ?? 0) }
+            }
+            print("DEPTH_TARGET peek \(sign): ray \(aim), settled travel \(travel.min()!)…\(travel.max()!) m")
+            XCTAssertGreaterThan(travel.min()!, 0.99, "Focus repeatedly left a visible peek")
+            XCTAssertEqual(controller.drawn["front"]?.viewEffects?.y, 0)
+            XCTAssertEqual(controller.savedCustomPlacements, anchors)
+            XCTAssertGreaterThanOrEqual(simd_distance(seen(rear, in: controller).center, eye), 0.35 - 1e-5)
+
+            // The anchor sight line was occluded; choose the actual front panel where both overlap.
+            settle(controller, head: head(toward: seen(front, in: controller).center))
+            XCTAssertEqual(controller.drawn["front"]?.viewEffects?.y, 1)
+            XCTAssertEqual(controller.drawn["rear"]?.viewEffects?.y, 0)
+            settle(controller, head: head(turned: 150))
+            XCTAssertEqual(controller.drawn["front"]?.viewEffects?.y, 0)
+            XCTAssertEqual(controller.drawn["rear"]?.viewEffects?.y, 0)
+            controller.moveWindow(agentID: "front", toLocalPosition: place(75), headTransform: head(turned: 150))
+            settle(controller, head: head(turned: 150))
+            XCTAssertNil(controller.peeks["rear"], "The peek returns when its obstruction and gaze leave")
+            XCTAssertEqual(controller.savedCustomPlacements["rear"], anchors["rear"])
+        }
+    }
+
+    private func head(toward point: SIMD3<Float>) -> simd_float4x4 {
+        let ray = point - eye
+        return head(turned: -atan2(ray.x, -ray.z) / degree, up: atan2(ray.y, hypot(ray.x, ray.z)) / degree)
     }
 
     // MARK: - The Falloffs
