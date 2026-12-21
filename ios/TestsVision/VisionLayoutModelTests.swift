@@ -1525,6 +1525,26 @@ final class VisionLayoutModelTests: XCTestCase {
 
     /// The gap in rows of like windows: full, squeezed as far as brings two more in front, full where no
     /// squeezing would, and what the full circle leaves.
+    func testGapPlansSettleSmallFullCirclesInOneTap() throws {
+        func gaps(_ degrees: [Float]) -> [RowCircle.Gap] {
+            degrees.map { RowCircle.Gap(start: 0, end: $0 * .pi / 180) }
+        }
+        for (before, expected) in [([170 as Float, 190], 180 as Float), ([100, 100, 160], 120)] {
+            let original = gaps(before)
+            let plans = RowCircle.gapPlans(original)
+            XCTAssertEqual(plans.count, 1)
+            let plan = try XCTUnwrap(plans.first)
+            XCTAssertNil(plan.openSector)
+            let after = original.indices.map { index in
+                index == plan.index ? plan.target : original[index].width + plan.share
+            }
+            for width in after {
+                XCTAssertEqual(width * 180 / .pi, expected, accuracy: 0.001)
+            }
+            XCTAssertTrue(RowCircle.gapPlans(after.map { RowCircle.Gap(start: 0, end: $0) }).isEmpty)
+        }
+    }
+
     func testTileRowSqueezesOnlyToKeepMoreWindowsInFront() {
         func gap(_ count: Int, _ width: Float) -> Float {
             SpatialTurntableController.tileRowGap(between: Array(repeating: width / 2 * .pi / 180, count: count)) * 180 / .pi
