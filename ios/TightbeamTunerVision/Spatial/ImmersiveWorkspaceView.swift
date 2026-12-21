@@ -545,7 +545,7 @@ struct ImmersiveWorkspaceView: View {
         turntableController.rowPull = ImmersiveRowSetting.force.value()
         turntableController.holdTime = ImmersiveRowSetting.hold.value()
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand || RoomGrab.shared.isHolding
-            || model.playground.isHoldingRoomHandle
+            || model.playground.isHoldingContent
         trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
 
         if !rig.hasArrangedWindows {
@@ -932,7 +932,7 @@ struct ImmersiveWorkspaceView: View {
             armListHand: rig.palmDetector.shownHand,
             isTurntableGrabbed: trackingCoordinator.isTwoHandFistEngaged,
             isDraggingWindow: turntableController.draggingWindowAgentID != nil || RoomGrab.shared.isHolding
-                || model.playground.isHoldingRoomHandle,
+                || model.playground.isHoldingContent,
             keepsRing: turntableController.windows.contains { $0.activity.isMovedByPinch },
             timestamp: CACurrentMediaTime()
         )
