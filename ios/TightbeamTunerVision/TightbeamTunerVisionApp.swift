@@ -125,7 +125,7 @@ private struct VisionMainSceneView: View {
 
     private func enterImmersive(resuming: Bool = false) {
         guard let visit = model.prepareToEnterImmersive(resuming: resuming) else { return }
-        KeyboardHolder.letGo()
+        KeyboardHolder.letGo(reason: .enterImmersive)
         Task {
             var opened = false
             if case .opened = await openImmersiveSpace(id: VisionWindowID.immersive) { opened = true }
@@ -234,7 +234,7 @@ private struct VisionImmersiveSceneView: View {
     private func returnToWindow() {
         guard model.takeWindowReturn(from: visit) else { return }
         // Before the window opens: after that is too late for the next visit's fields.
-        KeyboardHolder.letGo()
+        KeyboardHolder.letGo(reason: .leaveImmersive)
         openWindow(id: VisionWindowID.main)
     }
 }

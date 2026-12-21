@@ -12,6 +12,7 @@ struct SettingsView: View {
     var windowDrawsTabs = false
     var scalingHeadPreview: WindowScalingHeadPreview?
     @State private var copiedSettings = false
+    @State private var copiedKeyboardTrace = false
     @AppStorage(VisionSettingsTab.defaultsKey) private var tab = VisionSettingsTab.general
 #endif
     @State private var draft = Connection()
@@ -50,6 +51,7 @@ struct SettingsView: View {
         switch tab {
         case .general:
             copySettings
+            keyboardTrace
             // Once Tuner is connected, what is changed often comes before the connection.
             if store.connection.isComplete {
                 appearanceSettings
@@ -73,6 +75,26 @@ struct SettingsView: View {
             VisionFollowSettingsSection()
         case .windowScaling:
             VisionEdgeScalingSection(headPreview: scalingHeadPreview)
+        }
+    }
+
+    private var keyboardTrace: some View {
+        Section("Keyboard diagnostic") {
+            if KeyboardTrace.shared.isRecording {
+                Button("Stop and Copy Keyboard Trace", systemImage: "document.on.document") {
+                    KeyboardTrace.shared.stopAndCopy()
+                    copiedKeyboardTrace = true
+                }
+            } else {
+                Button("Start Keyboard Trace") {
+                    copiedKeyboardTrace = false
+                    KeyboardTrace.shared.start()
+                }
+            }
+            if copiedKeyboardTrace {
+                Text("Keyboard trace copied to clipboard")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

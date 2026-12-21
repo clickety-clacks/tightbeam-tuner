@@ -78,6 +78,69 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
         server?.stop()
     }
 
+    func testOptInKeyboardTraceCopiesSceneAndFocusWithoutDraftText() throws {
+        app.launch()
+        try showOnTheRight(Self.message)
+
+        let settings = app.buttons["Settings"]
+        let start = app.buttons["Start Keyboard Trace"]
+        let stop = app.buttons["Stop and Copy Keyboard Trace"]
+        settings.tap()
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        XCTAssertFalse(stop.exists)
+        start.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        app.buttons["Cancel"].tap()
+
+        let message = app.textViews[Self.message]
+        let draft = "Private draft sample"
+        message.focus()
+        typeFirst("P", "ordinary message") { (message.value as? String)?.hasPrefix("P") == true }
+        type(String(draft.dropFirst()))
+        XCTAssertEqual(message.value as? String, draft)
+
+        let immersive = app.buttons["Immersive"]
+        immersive.tap()
+        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20))
+        wait("Immersive chat") { !$0.windowsOpen.isEmpty }
+        try typeIn(Self.message, "")
+        try typeIn(Self.search, "")
+        try leave(by: .button)
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30))
+
+        settings.tap()
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        stop.tap()
+        XCTAssertTrue(app.staticTexts["Keyboard trace copied to clipboard"].exists)
+        XCTAssertTrue(start.exists)
+        app.buttons["Cancel"].tap()
+
+        try showOnTheRight(Self.message)
+        message.focus()
+        app.typeKey(XCUIKeyboardKey(rawValue: "v"), modifierFlags: .command)
+        XCTAssertTrue(waitFor { (message.value as? String)?.contains("Tuner keyboard trace v1") == true })
+        let pasted = try XCTUnwrap(message.value as? String)
+        let traceStart = try XCTUnwrap(pasted.range(of: "Tuner keyboard trace v1")).lowerBound
+        let trace = String(pasted[traceStart...])
+        XCTAssertTrue(trace.contains("editing.begin hardware="))
+        XCTAssertTrue(trace.contains("message first=true scene=window#"))
+        XCTAssertTrue(trace.contains("message first=true scene=immersive#"))
+        XCTAssertTrue(trace.contains("search first=true scene=immersive#"))
+        XCTAssertTrue(trace.contains("letGo reason=enterImmersive"))
+        XCTAssertTrue(trace.contains("letGo reason=sceneDisconnected"))
+        XCTAssertTrue(trace.contains("letGo reason=leaveImmersive"))
+        XCTAssertTrue(trace.contains("letGo.endEditing"))
+        XCTAssertTrue(trace.contains("guideHeight="))
+        XCTAssertTrue(trace.contains("trace.stop"))
+        for privateValue in [draft, UITestChat.agentName, "s_uitest", "chat.invalid"] {
+            XCTAssertFalse(trace.contains(privateValue))
+        }
+        let evidence = XCTAttachment(string: trace)
+        evidence.name = "keyboard-trace"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+    }
+
     func testTypingArrivesOnEveryVisitToImmersive() throws {
         app.launch()
         // The chat and the page join the space on the first visits that need them.
