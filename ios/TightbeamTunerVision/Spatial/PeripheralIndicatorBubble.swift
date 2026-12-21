@@ -72,6 +72,11 @@ struct PointerFlagShape: PointedOutline {
 /// the flag's own view (+Y down, +Z toward the user), with the size of that view, which has room
 /// all round the flag for its point.
 struct IndicatorPinchEvent: Equatable, Sendable {
+    enum Source: Equatable, Sendable {
+        case hand(HandSide?)
+        case other
+    }
+
     enum Phase: Equatable, Sendable {
         case began(location: SIMD3<Float>, flagSize: CGSize)
         case changed(location: SIMD3<Float>, flagSize: CGSize)
@@ -81,6 +86,7 @@ struct IndicatorPinchEvent: Equatable, Sendable {
     }
 
     let id: UUID
+    let source: Source
     let phase: Phase
 }
 

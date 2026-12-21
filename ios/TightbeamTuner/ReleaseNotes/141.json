@@ -1,0 +1,100 @@
+{
+  "version": "1.0",
+  "build": 141,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "slider.horizontal.3",
+      "title": "Preview and tune window scaling",
+      "detail": "In Window Scaling, preview how size changes as you turn. Set the full-size angle, the easing range and the size at a 90° turn separately for sideways and vertical movement. Depth brings the window you face closer and returns it to its usual distance when you look away.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "hand.closed",
+      "title": "Clear the search field during fist grabs",
+      "detail": "The search field fades during a recognized fist grab and returns with the same query and focus when you release.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "hand.pinch",
+      "title": "Focus a window with a quick pinch during gather",
+      "detail": "During one-fist gather, a short pinch centers that window and switches rows if needed. Dragging still moves it. The fist hand itself no longer picks up a peripheral indicator.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "arrow.up.right",
+      "title": "Coast and catch Immersive windows",
+      "detail": "A window follows your hand with less rendering work while held. Fling it to coast, or grab it again to stop it. A gentle release keeps the usual placement behavior.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "clock",
+      "title": "Keep Recents mounted through fade-out",
+      "detail": "Recents follows your arm through the fade, then stays mounted with its rows hidden. Try the system clock gesture as Recents disappears.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "link",
+      "title": "Open Tuner links from other apps",
+      "detail": "A tuner:// agent link opens that chat on iPhone, iPad or Vision Pro. In Immersive, the search bar also accepts Tuner URLs for chats and scenes.",
+      "platforms": [
+        "iphone",
+        "ipad",
+        "vision"
+      ]
+    },
+    {
+      "symbol": "rectangle.on.rectangle",
+      "title": "Try dropping links onto Search in Immersive",
+      "detail": "Drop a browser or chat link onto the Immersive search field to open it in Tuner. Tuner URLs use their normal in-app routing.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "chart.pie",
+      "title": "Match Antigravity quota groups",
+      "detail": "Vision Pro chats can show the Gemini or Claude and GPT quota group for the active serving Antigravity account.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Tune Sideways and Up and down, then face a window to try Depth. Use a quick pinch during one-fist gather, then fling and catch a window. Flip your hand as Recents fades to check the system clock. Open a Tuner link from another app and try a link drop onto the Immersive search field.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open a tuner:// agent link from another app and check that it selects the exact chat. Share a document to Tuner and check that it still appears in the composer.",
+      "platforms": [
+        "iphone",
+        "ipad"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Works with Tightbeam 0.1.18 and Chat v0.1.159 as before. Opening scene links from chat replies requires Chat v0.1.161. Antigravity account reporting requires the corresponding Tightbeam update."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

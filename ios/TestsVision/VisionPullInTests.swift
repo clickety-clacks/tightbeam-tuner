@@ -23,7 +23,7 @@ final class VisionPullInTests: XCTestCase {
 
     private func workspace(_ places: [String: SIMD3<Float>], scaling: Bool = true) -> SpatialTurntableController {
         let controller = SpatialTurntableController()
-        if !scaling { (controller.edgeScaling.sideways.amount, controller.edgeScaling.upDown.amount) = (0, 0) }
+        if !scaling { (controller.edgeScaling.sideways.endpointPercent, controller.edgeScaling.upDown.endpointPercent) = (100, 100) }
         controller.arrangeAroundHead(agentIDs: places.keys.sorted(), headTransform: head())
         for (id, place) in places { controller.moveWindow(agentID: id, toLocalPosition: place, headTransform: head()) }
         settle(controller)

@@ -346,6 +346,27 @@ final class VisionAppModel {
         openAgent(id: agent.id)
     }
 
+    /// System URL handlers and Immersive search use the same dispatch. The return value tells the
+    /// ordinary window to enter Immersive for a scene-open link.
+    @discardableResult
+    func openNativeURL(_ url: URL) -> Bool {
+        if let key = TunerLink.agentSession(in: url) {
+            store.pendingAgentLink = key
+            openLinkedAgentIfReady()
+            return false
+        }
+        return playground.open(url) == .scene && !isImmersiveActive && !isOpeningImmersive
+    }
+
+    func openLinkedAgentIfReady() {
+        guard let agent = store.takeLinkedAgent() else { return }
+        if isImmersiveActive || isOpeningImmersive {
+            openAgent(agent)
+        } else {
+            chooseChat(agent.id)
+        }
+    }
+
     func openAgent(id: String) {
         if let agent = store.agents.first(where: { $0.id == id }) {
             knownAgentNames[id] = agent.name

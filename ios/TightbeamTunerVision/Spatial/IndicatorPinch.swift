@@ -7,7 +7,7 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
     let onPinch: (IndicatorPinchEvent) -> Void
 
     @GestureState private var isPinching = false
-    @State private var pinchID: UUID?
+    @State private var pinches: [SpatialEventCollection.Event.ID: (id: UUID, source: IndicatorPinchEvent.Source)] = [:]
     @State private var viewSize: CGSize = .zero
 
     private func fromCenter(_ point: Point3D) -> SIMD3<Float> {
@@ -19,27 +19,52 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
     }
 
     private var pinch: some Gesture {
-        DragGesture(minimumDistance: 0)
+        SpatialEventGesture()
             .updating($isPinching) { _, pinching, _ in pinching = true }
-            .onChanged { value in
-                let location = fromCenter(value.location3D)
-                if let pinchID {
-                    onPinch(IndicatorPinchEvent(id: pinchID, phase: .changed(location: location, flagSize: viewSize)))
-                } else {
-                    let id = UUID()
-                    pinchID = id
-                    onPinch(IndicatorPinchEvent(id: id, phase: .began(location: location, flagSize: viewSize)))
-                }
+            .onChanged { events in
+                for event in events { updatePinch(event) }
             }
-            .onEnded { value in
-                finishPinch(.ended(location: fromCenter(value.location3D)))
+            .onEnded { events in
+                for event in events where event.phase != .active { updatePinch(event) }
+                cancelPinches()
             }
     }
 
-    private func finishPinch(_ phase: IndicatorPinchEvent.Phase) {
-        guard let id = pinchID else { return }
-        pinchID = nil
-        onPinch(IndicatorPinchEvent(id: id, phase: phase))
+    private func updatePinch(_ event: SpatialEventCollection.Event) {
+        let location = fromCenter(event.location3D)
+        if event.phase == .active {
+            if let pinch = pinches[event.id] {
+                onPinch(IndicatorPinchEvent(
+                    id: pinch.id, source: pinch.source, phase: .changed(location: location, flagSize: viewSize)
+                ))
+            } else {
+                let source: IndicatorPinchEvent.Source
+                switch event.kind {
+                case .directPinch, .indirectPinch:
+                    switch event.chirality {
+                    case .left: source = .hand(.left)
+                    case .right: source = .hand(.right)
+                    default: source = .hand(nil)
+                    }
+                default:
+                    source = .other
+                }
+                let id = UUID()
+                pinches[event.id] = (id, source)
+                onPinch(IndicatorPinchEvent(id: id, source: source, phase: .began(location: location, flagSize: viewSize)))
+            }
+        } else if let pinch = pinches.removeValue(forKey: event.id) {
+            let phase: IndicatorPinchEvent.Phase = event.phase == .ended ? .ended(location: location) : .cancelled
+            onPinch(IndicatorPinchEvent(id: pinch.id, source: pinch.source, phase: phase))
+        }
+    }
+
+    private func cancelPinches() {
+        let remaining = pinches
+        pinches.removeAll()
+        for pinch in remaining.values {
+            onPinch(IndicatorPinchEvent(id: pinch.id, source: pinch.source, phase: .cancelled))
+        }
     }
 
     func body(content: Content) -> some View {
@@ -54,9 +79,9 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
             .gesture(pinch)
             .onChange(of: isPinching) { _, pinching in
                 // The pinch ended without `onEnded`: the system took it away.
-                if !pinching { finishPinch(.cancelled) }
+                if !pinching { cancelPinches() }
             }
-            .onDisappear { finishPinch(.cancelled) }
+            .onDisappear { cancelPinches() }
     }
 }
 

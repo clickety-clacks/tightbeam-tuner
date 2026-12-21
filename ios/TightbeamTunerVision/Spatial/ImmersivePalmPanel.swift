@@ -96,6 +96,8 @@ struct ImmersivePalmPanel: View {
         .frame(width: Self.size.width, height: Self.size.height)
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.55), radius: 2)
+        .allowsHitTesting(presence.shown)
+        .accessibilityHidden(!presence.shown)
         .onChange(of: presence.shown) { _, shown in
             announceMotion(shown: shown)
         }
@@ -129,6 +131,11 @@ struct ImmersivePalmPanel: View {
         }
     }
 
+    private func open(_ agent: Agent) {
+        guard presence.shown else { return }
+        onOpenAgent(agent)
+    }
+
     @ViewBuilder
     private func section(_ title: String, _ agents: [Agent]) -> some View {
         if !agents.isEmpty {
@@ -148,8 +155,9 @@ struct ImmersivePalmPanel: View {
                         nameSize: Self.nameSize,
                         detailsSize: Self.detailsSize
                     ) {
-                        onOpenAgent(agent)
+                        open(agent)
                     }
+                    .pressedInUITests(as: "Recents: \(agent.name)") { open(agent) }
                     .listItemFlight(
                         shown: presence.shown,
                         offset: towardArm,

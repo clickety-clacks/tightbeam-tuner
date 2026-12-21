@@ -271,15 +271,20 @@ private enum VisionSettingsExport {
             case .following:
                 lines = ImmersiveFollowSpring.allCases.filter { $0 != .turntable }.map(follow)
             case .windowScaling:
-                lines = ImmersiveEdgeSetting.allCases.map { setting in
-                    let unit = switch setting {
-                    case .sidewaysAmount, .upDownAmount: " (fraction of size)"
-                    case .depth: " (fraction of distance)"
-                    case .deadZone: "°"
-                    default: "" // Response curves are unitless coefficients on 0–1.
-                    }
-                    return "\(setting.title): \(setting.value(in: defaults))\(unit)"
+                func scalingValue(_ setting: ImmersiveEdgeSetting, multiplier: Float = 1) -> String {
+                    (setting.value(in: defaults) * multiplier).formatted(
+                        .number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX"))
+                    )
                 }
+                lines = [
+                    "Sideways keep full size for: \(scalingValue(.sidewaysZone))°",
+                    "Sideways ease into shrinking over: \(scalingValue(.sidewaysRamp))°",
+                    "Sideways size at a 90° turn: \(scalingValue(.sidewaysEndpoint))%",
+                    "Up and down keep full size for: \(scalingValue(.upDownZone))°",
+                    "Up and down ease into shrinking over: \(scalingValue(.upDownRamp))°",
+                    "Up and down size at a 90° turn: \(scalingValue(.upDownEndpoint))%",
+                    "Depth: \(scalingValue(.depthDistance, multiplier: 100)) cm",
+                ]
             }
             return ([tab.title] + lines).joined(separator: "\n")
         }.joined(separator: "\n\n")

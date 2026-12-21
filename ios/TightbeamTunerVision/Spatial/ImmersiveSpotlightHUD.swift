@@ -1,5 +1,12 @@
 import SwiftUI
 
+/// The attachment reads the grab fade without rebuilding the search field or its focus state.
+@MainActor
+@Observable
+final class SpotlightSearchOpacity {
+    var value: Float = 1
+}
+
 /// The search field in the Immersive Space: a small holographic HUD with no panel behind it. Just
 /// the field outlined in white and a button beside it with a menu: leave Immersive, open Settings,
 /// or spread the windows around the user. While something is typed, up to ten matching agents float above it in white text, the best match nearest the
@@ -23,7 +30,10 @@ struct ImmersiveSpotlightHUD: View {
     /// Called with how far the matches now reach above the field's center, in points: `0` with none.
     var onListReach: (CGFloat) -> Void = { _ in }
 
+    var grabOpacity: SpotlightSearchOpacity? = nil
+
     @State private var query = ""
+    @State private var isLinkDropTargeted = false
     @State private var isMenuShown = false
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
@@ -73,9 +83,10 @@ struct ImmersiveSpotlightHUD: View {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The page to open when the field holds a web address rather than an agent search.
+    /// The web or native address to open instead of searching for an agent.
     private var queryURL: URL? {
-        BrowserAddress.url(from: query)
+        if let url = URL(string: trimmedQuery), TunerLink.isNative(url) { return url }
+        return BrowserAddress.url(from: query)
     }
 
     private var rows: [Agent] {
@@ -186,8 +197,10 @@ struct ImmersiveSpotlightHUD: View {
     private func matchRow(_ match: Match) -> some View {
         switch match {
         case .address(let url):
-            ImmersiveWebRow(title: "Open in Browser", url: url) { openAddress(url) }
+            let title = TunerLink.isNative(url) ? "Open in Tuner" : "Open in Browser"
+            ImmersiveWebRow(title: title, url: url) { openAddress(url) }
                 .accessibilityIdentifier("OpenAddress")
+                .pressedInUITests(as: title) { openAddress(url) }
         case .page(let entry):
             ImmersiveWebRow(title: entry.title ?? entry.url.host() ?? entry.url.absoluteString, url: entry.url) {
                 openAddress(entry.url)
@@ -243,6 +256,32 @@ struct ImmersiveSpotlightHUD: View {
     private var fieldRow: some View {
         HStack(spacing: Self.spacing) {
             searchField
+                .dropDestination(for: URL.self) { urls, _ in
+                    openDroppedLink(urls)
+                } isTargeted: { targeted in
+                    isLinkDropTargeted = targeted
+                }
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(.white.opacity(isLinkDropTargeted ? 0.9 : 0), lineWidth: 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .accessibilityHint("Drop a link to open it in Tuner.")
+                #if DEBUG
+                .pressedInUITests(as: "Deliver browser URL to drop destination") {
+                    if let address = ProcessInfo.processInfo.environment["TUNER_UITEST_DROPPED_LINK"],
+                       let url = URL(string: address) {
+                        _ = openDroppedLink([url])
+                    }
+                }
+                .pressedInUITests(as: "Deliver tuner URL to drop destination") {
+                    if let url = URL(string: "tuner://agent/open?session=s_uitest") {
+                        _ = openDroppedLink([url])
+                    }
+                }
+                #endif
+                .opacity(Double(grabOpacity?.value ?? 1))
             HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
                 isMenuShown = true
             }
@@ -274,18 +313,8 @@ struct ImmersiveSpotlightHUD: View {
             .submitLabel(.go)
             .focused($searchFocused)
             .onAppear { if Self.typingTest != nil { searchFocused = true } }
-            .onSubmit {
-                if let word = Self.typingTest, query == word {
-                    onExitImmersive()
-                } else if let queryURL {
-                    openAddress(queryURL)
-                } else if let top = rows.first {
-                    query = ""
-                    onOpenAgent(top)
-                } else if let top = pages.first {
-                    openAddress(top.url)
-                }
-            }
+            .onSubmit(submitQuery)
+            .pressedInUITests(as: "Submit HUD query", submitQuery)
 
             if !query.isEmpty {
                 Button {
@@ -307,9 +336,42 @@ struct ImmersiveSpotlightHUD: View {
         .contentShape(.hoverEffect, Capsule(style: .continuous))
     }
 
+    /// Only the native destination accepts a drop. Starting or ending a drag in the
+    /// browser does not open anything here.
+    private func openDroppedLink(_ urls: [URL]) -> Bool {
+        guard model.isImmersiveActive, urls.count == 1, let url = urls.first else { return false }
+        switch url.scheme?.lowercased() {
+        case "http", "https":
+            guard url.host()?.isEmpty == false else { return false }
+            model.openBrowser(url)
+        case "tuner":
+            model.openNativeURL(url)
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func submitQuery() {
+        if let word = Self.typingTest, query == word {
+            onExitImmersive()
+        } else if let queryURL {
+            openAddress(queryURL)
+        } else if let top = rows.first {
+            query = ""
+            onOpenAgent(top)
+        } else if let top = pages.first {
+            openAddress(top.url)
+        }
+    }
+
     private func openAddress(_ url: URL) {
         query = ""
-        model.openBrowser(url)
+        if TunerLink.isNative(url) {
+            model.openNativeURL(url)
+        } else {
+            model.openBrowser(url)
+        }
     }
 
     private var rotateButtons: some View {

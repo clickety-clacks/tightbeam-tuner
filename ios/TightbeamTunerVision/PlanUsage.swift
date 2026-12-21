@@ -18,7 +18,7 @@ struct PlanUsage: Equatable, Sendable {
         let usedPercent: Double
         /// Milliseconds since 1970.
         let resetsAt: Double?
-        /// Set when the limit counts only one model's use, such as "Fable".
+        /// Set when the limit counts a model or group of models, such as "Fable" or "Gemini Models".
         let model: String?
 
         var resetDate: Date? { resetsAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
@@ -61,16 +61,24 @@ struct PlanUsage: Equatable, Sendable {
         guard let account = candidates.first(where: { $0.id == agent.pinnedAccountID })
             ?? candidates.first(where: \.serving) else { return nil }
         return (current(at: now).readings[account.id]?.limits ?? [])
-            .filter { limit in limit.model.map { Self.counts($0, toward: agent.model) } ?? true }
+            .filter { limit in limit.model.map { Self.counts($0, toward: agent.model, harness: account.harness) } ?? true }
             .map { min(max(1 - $0.usedPercent / 100, 0), 1) }
             .min()
     }
 
     /// Whether use of `model`, as a chat names it ("claude-fable-5-2"), counts toward a limit on
     /// `limited`, as the provider names it ("Fable").
-    private static func counts(_ limited: String, toward model: String?) -> Bool {
-        guard let model else { return false }
-        return model.lowercased().contains(limited.lowercased().replacingOccurrences(of: " ", with: "-"))
+    private static func counts(_ limited: String, toward model: String?, harness: String) -> Bool {
+        guard let model = model?.lowercased() else { return false }
+        let label = limited.lowercased()
+        if harness == "antigravity" {
+            switch label {
+            case "gemini models": return model.hasPrefix("gemini-")
+            case "claude and gpt models": return model.hasPrefix("claude-") || model.hasPrefix("gpt-")
+            default: break
+            }
+        }
+        return model.contains(label.replacingOccurrences(of: " ", with: "-"))
     }
 
     /// Reads the Chat server's answer: the gateway's accounts, and its latest readings of them.
