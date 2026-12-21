@@ -59,7 +59,15 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
 
         let search = "Search agents or URL"
-        try typeIn(search, "")
+        try press("Open Agent Search")
+        wait("search to take the keyboard after circle activation") { $0.keyboard == search }
+        let activationDeadline = Date().addingTimeInterval(10)
+        while !reports.all.contains(where: { $0.step == "before" && $0.grabBar == 1 && $0.grabBarHasCollider }),
+              Date() < activationDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertTrue(reports.all.contains { $0.step == "before" && $0.grabBar == 1 && $0.grabBarHasCollider },
+                      "Circle activation did not reveal and enable the handle before the gestures")
         typeFirst("q", "Search field before the grab") { self.controls.report?.fields[search] == "q" }
         // Set the exact fixture query after proving that the field receives real keys.
         try perform(controls.next(paste: "quartz"), "The focused search did not accept the fixture query")
