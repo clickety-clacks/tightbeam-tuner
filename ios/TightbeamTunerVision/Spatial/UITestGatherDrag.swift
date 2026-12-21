@@ -101,6 +101,8 @@ final class UITestGatherDrag {
         var pinchedIsActive: Bool?
         var aimed: String?
         var pinchDown: Bool
+        /// How far the injected hand has actually moved from the grip where it landed.
+        var pinchTravel: [Float]?
         /// The farthest the spot the pinch took was drawn from the hand in any frame since the last
         /// report, in meters.
         var offHand: Float
@@ -317,7 +319,8 @@ final class UITestGatherDrag {
                     nextDistance: Self.targets(from: eye, through: position, in: entity.scene).first?.distance
                 )
             },
-            pinched: landed?.entity.name, pinchedIsActive: landed?.entity.isActive, aimed: aimed, pinchDown: isPinching, offHand: offHand
+            pinched: landed?.entity.name, pinchedIsActive: landed?.entity.isActive, aimed: aimed,
+            pinchDown: isPinching, pinchTravel: landed.map { _ in array(moved) }, offHand: offHand
         )
         nearest = [:]
         offHand = 0

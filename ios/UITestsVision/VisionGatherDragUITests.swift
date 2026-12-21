@@ -297,17 +297,31 @@ final class VisionGatherDragUITests: XCTestCase {
         let eye = point(first.eye)
         let overlap = eye + (point(try XCTUnwrap(first.window(behind)).anchor) - eye) * 0.54
         let approach = overlap - SIMD3<Float>(0.23, 0, 0)
-        var travel = approach - point(front.anchor)
         let bar = [Float(0), -front.size[1] / 2 / 1360 - 0.012]
-        hands.set { $0.pinch = .init(window: key, at: bar, moved: [travel.x, travel.y, travel.z]) }
-        wait("the front bar to be dragged", for: 8) { $0.window(key)?.isDragged == true }
-        RunLoop.current.run(until: Date().addingTimeInterval(Double(simd_length(travel)) / 0.4 + 0.5))
-        travel += approach - point(try XCTUnwrap(hands.report?.window(key)).anchor)
-        hands.set { $0.pinch?.moved = [travel.x, travel.y, travel.z] }
-        wait("the front panel to reach the launch point", for: 5) {
-            guard let window = $0.window(key) else { return false }
-            return simd_distance(self.point(window.anchor), approach) < 0.015
+        hands.set { $0.pinch = .init(window: key, at: bar, moved: [0, 0, 0]) }
+        wait("the front bar to be dragged", for: 8) {
+            $0.pinched == "chat-grab-handle-\(key)" && $0.window(key)?.isDragged == true
         }
+        let pickup = try XCTUnwrap(hands.report?.window(key))
+        var travel = approach - point(pickup.anchor)
+        var error = Float.infinity
+        // A new grip can take the drawn pose and its offset changes as scale follows the drag.
+        // Correct from the reported anchor only after the injected hand reaches each command.
+        for _ in 0..<4 {
+            hands.set { $0.pinch?.moved = [travel.x, travel.y, travel.z] }
+            wait("the injected hand to reach \(travel)", for: 8) {
+                guard let arrived = $0.pinchTravel, $0.window(key)?.isDragged == true else { return false }
+                return self.point(arrived) == travel
+            }
+            let arrived = try XCTUnwrap(hands.report)
+            let anchor = point(try XCTUnwrap(arrived.window(key)).anchor)
+            error = simd_distance(anchor, approach)
+            print("MOMENTUM setup hand \(travel), anchor \(anchor), target \(approach), error \(error), grip error \(arrived.offHand)")
+            XCTAssertLessThan(arrived.offHand, 0.012, "The window's bar moved away from the injected grip")
+            if error < 0.015 { break }
+            travel += approach - anchor
+        }
+        XCTAssertLessThan(error, 0.015, "The front panel did not reach the launch point")
         hands.set {
             $0.pinch?.moved = [travel.x + 0.05, travel.y, travel.z]
             $0.pinch?.end = .release
@@ -330,8 +344,10 @@ final class VisionGatherDragUITests: XCTestCase {
         wait("the overlap and visible peek to return on relaunch", for: 10, until: showsOverlapAndPeek)
         let restored = try XCTUnwrap(hands.report)
         for id in [key, behind] {
-            XCTAssertLessThan(simd_distance(point(try XCTUnwrap(settled.window(id)).anchor),
-                                            point(try XCTUnwrap(restored.window(id)).anchor)), 0.005)
+            let before = point(try XCTUnwrap(settled.window(id)).anchor)
+            let after = point(try XCTUnwrap(restored.window(id)).anchor)
+            print("MOMENTUM anchor \(id) settled \(before), restored \(after)")
+            XCTAssertLessThan(simd_distance(before, after), 0.005)
         }
         print("MOMENTUM overlap anchor/drawn strips \(settled.window(behind)?.anchorStrips ?? -1)/\(settled.window(behind)?.drawnStrips ?? -1), restored \(restored.window(behind)?.anchorStrips ?? -1)/\(restored.window(behind)?.drawnStrips ?? -1)")
     }
@@ -797,6 +813,7 @@ private struct DragReport: Decodable {
     var pinchedIsActive: Bool?
     var aimed: String?
     var pinchDown: Bool
+    var pinchTravel: [Float]?
     var offHand: Float
 
     func window(_ key: String) -> Window? { windows.first { $0.key == key } }
