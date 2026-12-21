@@ -3,8 +3,8 @@ import simd
 
 /// Drags a chat and a web page from the middle of their content while a fist gathers the
 /// indicators: the window moves with the hand and is fully visible, the gather stays up, a fist
-/// opening mid-drag drops nothing, a pinch that does not move does nothing, and afterwards nothing
-/// is left in front of the window to take its taps. Also how long a gather hides the user's hands.
+/// opening mid-drag drops nothing, a short pinch focuses a window, and afterwards nothing is
+/// left in front of the window to take its taps. Also how long a gather hides the user's hands.
 ///
 /// The simulator tracks no hands and a UI test's own taps do not reach the Immersive Space, so the
 /// app stands in for both hands as this test's server tells it (`UITestGatherDrag`): the pinch
@@ -56,6 +56,135 @@ final class VisionGatherDragUITests: XCTestCase {
         app.launch()
         enterImmersive()
         try dragFromTheMiddle()
+    }
+
+    func testATapCentersAWindowInTheCurrentRow() throws {
+        try gatherWithWindowsInThreeRows()
+        let key = "s_uitest2"
+        let before = try position(of: key)
+        let above = try position(of: "s_uitest3"), below = try position(of: "s_uitest4")
+        try tapGatherSurface(of: key)
+        wait("the same-row window to move straight ahead", for: 8) { self.isAhead(key, in: $0) }
+        XCTAssertEqual(try position(of: key).y, before.y, accuracy: 0.015)
+        XCTAssertLessThan(simd_distance(try position(of: "s_uitest3"), above), 0.015)
+        XCTAssertLessThan(simd_distance(try position(of: "s_uitest4"), below), 0.015)
+    }
+
+    func testATapSwitchesToAHigherRow() throws {
+        try checkTapSwitchesRow("s_uitest3", above: true)
+    }
+
+    func testATapSwitchesToALowerRow() throws {
+        try checkTapSwitchesRow("s_uitest4", above: false)
+    }
+
+    func testAnInterruptedGatherTapDoesNotFocus() throws {
+        try gatherWithWindowsInThreeRows()
+        let key = "s_uitest2", start = try position(of: key)
+        pinchGatherSurface(of: key)
+        hands.set { $0.pinch?.cancelled = true }
+        wait("cancellation to clear the pinch", for: 5) { $0.pinched == nil }
+        assertWindow(key, staysAt: start)
+        hands.set { $0.pinch = nil }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+
+        pinchGatherSurface(of: key, releaseAfterTargetDisappears: true)
+        hands.set { $0.left = .open }
+        wait("the target surface to disappear while the old pinch is still reported", for: 5) {
+            !$0.isGathering && $0.window(key)?.isCovered == false && $0.pinched != nil
+        }
+        hands.set { $0.pinch = nil }
+        wait("the late release to clear the reported pinch", for: 5) { $0.pinched == nil }
+        assertWindow(key, staysAt: start)
+    }
+
+    func testDraggingBackToTheStartDoesNotFocusOnRelease() throws {
+        try gatherWithWindowsInThreeRows()
+        let key = "s_uitest2", start = try position(of: key)
+        pinchGatherSurface(of: key)
+        hands.set { $0.pinch?.moved = [0.24, 0, 0] }
+        wait("the off-center window to drag", for: 5) {
+            guard let window = $0.window(key) else { return false }
+            return window.isDragged && simd_distance(self.point(window.position), start) > 0.17
+        }
+        hands.set { $0.pinch?.moved = [0, 0, 0] }
+        wait("the window to come back to its starting place while still dragged", for: 5) {
+            guard let window = $0.window(key) else { return false }
+            return window.isDragged && simd_distance(self.point(window.position), start) < 0.02
+        }
+        hands.set { $0.pinch = nil }
+        wait("release to put the window down", for: 5) { $0.window(key)?.isDragged == false && $0.pinched == nil }
+        assertWindow(key, staysAt: start, within: 0.07)
+    }
+
+    private func gatherWithWindowsInThreeRows() throws {
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchArguments += UITestChat.seededDefaults(extraAgentNames: ["Side", "Upper", "Lower"])
+        let places = [
+            "s_uitest": [0.0, 1.45, -1.55, 540, 520],
+            "s_uitest2": [0.69, 1.45, -1.55, 540, 520],
+            "s_uitest3": [-0.50, 2.02, -1.55, 540, 520],
+            "s_uitest4": [0.46, 0.85, -1.55, 540, 520],
+        ]
+        let placements = places.map { key, values in
+            "<key>\(key)</key><array>" + values.map { "<real>\($0)</real>" }.joined() + "</array>"
+        }.joined()
+        app.launchArguments += [
+            "-immersiveChatLayout.v1", "<plist version=\"1.0\"><dict>\(placements)</dict></plist>",
+            "-immersiveWindowOverlaps.v1", "{}", "-immersiveRows.height", "-0.15",
+        ]
+        app.launch()
+        enterImmersive()
+        wait("the four saved window positions", for: 10) { $0.windows.count == 4 }
+        hands.set { $0.left = .fist }
+        wait("the one-fist gather", for: 10) { $0.isGathering }
+    }
+
+    private func checkTapSwitchesRow(_ key: String, above: Bool) throws {
+        try gatherWithWindowsInThreeRows()
+        let before = try position(of: key)
+        let eye = point(try XCTUnwrap(hands.report).eye)
+        let level = eye.y - 0.15
+        XCTAssertGreaterThan((before.y - level) * (above ? 1 : -1), 0.35)
+        let middleBefore = try position(of: "s_uitest")
+        try tapGatherSurface(of: key)
+        wait("the target row to reach the viewing level and center the window", for: 10) {
+            guard let window = $0.window(key) else { return false }
+            return self.isAhead(key, in: $0) && abs(window.position[1] - level) < 0.02
+        }
+        let middle = try position(of: "s_uitest")
+        XCTAssertEqual(middle.x, middleBefore.x, accuracy: 0.02, "Focusing another row turned this row")
+        XCTAssertEqual(middle.y - middleBefore.y, level - before.y, accuracy: 0.04)
+    }
+
+    private func pinchGatherSurface(of key: String, releaseAfterTargetDisappears: Bool = false) {
+        hands.set {
+            $0.pinch = .init(window: key, at: [0, 0], moved: [0, 0, 0], releaseAfterTargetDisappears: releaseAfterTargetDisappears)
+        }
+        wait("the pinch to land on the window's gather surface", for: 5) { $0.pinched == "gather-grab-window-\(key)" }
+    }
+
+    private func tapGatherSurface(of key: String) throws {
+        let start = try position(of: key)
+        pinchGatherSurface(of: key)
+        XCTAssertLessThan(simd_distance(try position(of: key), start), 0.01, "Focus must wait for release")
+        XCTAssertEqual(hands.report?.window(key)?.isDragged, false)
+        hands.set { $0.pinch = nil }
+        wait("the tap to release", for: 5) { $0.pinched == nil }
+    }
+
+    private func isAhead(_ key: String, in report: DragReport) -> Bool {
+        guard let window = report.window(key) else { return false }
+        let fromEye = point(window.position) - point(report.eye)
+        return fromEye.z < 0 && abs(fromEye.x) < 0.015
+    }
+
+    private func assertWindow(_ key: String, staysAt start: SIMD3<Float>, within tolerance: Float = 0.02) {
+        hands.clearReports()
+        wait("three reports after release", for: 5) { _ in self.hands.reports.count >= 3 }
+        for window in hands.reports.compactMap({ $0.window(key) }) {
+            XCTAssertLessThan(simd_distance(point(window.position), start), tolerance)
+        }
     }
 
     /// A window brought right up behind one of the gathered indicators leaves it its pinch.
@@ -263,7 +392,7 @@ final class VisionGatherDragUITests: XCTestCase {
         XCTAssertEqual(hands.report?.windows.first?.isCovered, false, "Something is in front of the window before the gather")
         hands.clearEvents()
 
-        // A pinch that does not move, or barely, does nothing.
+        // A pinch that moves less than the threshold never picks up the centered window.
         hands.set { $0.left = .fist }
         wait("the gather", for: 10) { $0.isGathering && $0.windows[0].isCovered && $0.windows[0].opacity < 0.3 }
         for at in [[Float(0), 0], [0.02, -0.15]] {
@@ -388,6 +517,8 @@ private final class Hands: @unchecked Sendable {
             var window: String
             var at: [Float]
             var moved: [Float]
+            var cancelled: Bool? = nil
+            var releaseAfterTargetDisappears: Bool? = nil
         }
 
         enum Hand: String, Encodable { case none, open, fist }

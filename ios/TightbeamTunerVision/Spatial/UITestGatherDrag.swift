@@ -22,6 +22,9 @@ final class UITestGatherDrag {
             var at: [Float]
             /// How far the hand has gone since, in meters in the space.
             var moved: [Float]
+            var cancelled: Bool?
+            /// Keeps the recorded target so opening can inject a late release after it disappeared.
+            var releaseAfterTargetDisappears: Bool?
         }
 
         enum Hand: String, Codable { case none, open, fist }
@@ -85,7 +88,8 @@ final class UITestGatherDrag {
     enum PinchEvent {
         /// Where the pinch began and is now, in the space.
         case moved(entity: Entity, role: SpatialDragTargetComponent.Role, start: SIMD3<Float>, current: SIMD3<Float>)
-        case ended
+        case ended(entity: Entity, start: SIMD3<Float>, current: SIMD3<Float>)
+        case cancelled
     }
 
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_GATHER_DRAG"]
@@ -133,7 +137,7 @@ final class UITestGatherDrag {
     func pinch(deltaTime: Float, head: simd_float4x4, windows: [String: Entity]) -> PinchEvent? {
         guard let pinch = hands.pinch else {
             isPinching = false
-            return end()
+            return end(cancelled: false)
         }
         if !isPinching {
             isPinching = true
@@ -147,7 +151,10 @@ final class UITestGatherDrag {
             }
         }
         guard let landed else { return nil }
-        guard landed.entity.isActive else { return end() }
+        if pinch.cancelled == true { return end(cancelled: true) }
+        if !landed.entity.isActive {
+            return pinch.releaseAfterTargetDisappears == true ? nil : end(cancelled: true)
+        }
         let left = SIMD3(pinch.moved[0], pinch.moved[1], pinch.moved[2]) - moved
         let step = Self.handSpeed * deltaTime
         moved += simd_length(left) > step ? simd_normalize(left) * step : left
@@ -185,10 +192,10 @@ final class UITestGatherDrag {
         return events
     }
 
-    private func end() -> PinchEvent? {
-        guard landed != nil else { return nil }
-        landed = nil
-        return .ended
+    private func end(cancelled: Bool) -> PinchEvent? {
+        guard let landed else { return nil }
+        self.landed = nil
+        return cancelled ? .cancelled : .ended(entity: landed.entity, start: landed.point, current: landed.point + moved)
     }
 
     func report(
