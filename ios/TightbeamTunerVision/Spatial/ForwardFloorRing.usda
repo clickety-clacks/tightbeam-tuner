@@ -70,7 +70,7 @@ def Xform "Root"
         {
             uniform token info:id = "ND_multiply_float"
             float inputs:in1.connect = </Root/ForwardFloorRing/Hover.outputs:out>
-            float inputs:in2 = 0.18
+            float inputs:in2 = 0.09
             float outputs:out
         }
         def Shader "Forward"
