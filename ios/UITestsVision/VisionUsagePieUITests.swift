@@ -9,7 +9,7 @@ final class VisionUsagePieUITests: XCTestCase {
 
     private let capacity = Capacity()
 
-    /// Serves the chat page, a web page, two accounts, one for each agent, and what each test gives
+    /// Serves the chat page, a web page, provider accounts, and what each test gives
     /// `capacity` for them. The tests are not async: a failed check in one would leave `tearDown`
     /// waiting for the main actor for good.
     override func setUp() async throws {
@@ -20,7 +20,7 @@ final class VisionUsagePieUITests: XCTestCase {
             "/page": "<!doctype html><html><head>\(UITestChat.style)</head><body><p>A web page</p></body></html>",
         ], routes: [
             "/__chat/api/tuner/plan-usage": { _ in
-                PageServer.Response(body: #"{"accounts":{"accounts":[{"id":"a","harness":"claude","host":"one","serving":true},{"id":"b","harness":"codex","host":"one","serving":true}]},"capacity":{"results":[\#(capacity.results)]}}"#)
+                PageServer.Response(body: #"{"accounts":{"accounts":[{"id":"a","harness":"claude","host":"one","serving":true},{"id":"b","harness":"codex","host":"one","serving":true},{"id":"grouped","harness":"antigravity","host":"one","serving":true}]},"capacity":{"results":[\#(capacity.results)]}}"#)
             },
         ])
     }
@@ -91,6 +91,33 @@ final class VisionUsagePieUITests: XCTestCase {
         XCTAssertEqual(replies.count, 1, "The chat stays")
     }
 
+    func testAntigravityChatsShowTheServingAccountsApplicableGroup() throws {
+        capacity.results = """
+            {"accountId":"grouped","sample":{"observedAt":\(time(0)),"windows":[
+              {"usedPercent":20,"model":"Gemini Models","resetsAt":\(time(604_800))},
+              {"usedPercent":28,"model":"Gemini Models","resetsAt":\(time(18_000))},
+              {"usedPercent":85,"model":"Claude and GPT models","resetsAt":\(time(604_800))},
+              {"usedPercent":40,"model":"Claude and GPT models","resetsAt":\(time(18_000))}
+            ]}},
+            {"accountId":"b","sample":{"observedAt":\(time(0)),"windows":[
+              {"usedPercent":40,"model":null},
+              {"usedPercent":99,"model":"Claude and GPT models"}
+            ]}}
+            """
+        let agents = [
+            (UITestChat.agentName, "antigravity", "gemini-flash", "72%"),
+            ("Sonnet Quota", "antigravity", "claude-sonnet", "15%"),
+            ("GPT Quota", "antigravity", "gpt-5", "15%"),
+            ("Codex Quota", "codex", "gpt-5", "60%"),
+        ]
+        launch(extraAgents: agents.dropFirst().map { $0.0 },
+               details: agents.map { ["harness": $0.1, "host": "one", "model": $0.2] })
+        for (agent, _, _, left) in agents {
+            try choose(agent)
+            XCTAssertTrue(waitFor { shown == [left] }, "\(agent) expected \(left), saw \(shown)")
+        }
+    }
+
     private static let agents = [UITestChat.agentName, "Pie Test Agent"]
     /// The window's toolbar can expose the pie more than once, and without its identifier.
     private var pies: XCUIElementQuery {
@@ -99,12 +126,12 @@ final class VisionUsagePieUITests: XCTestCase {
     private var shown: Set<String> { Set(pies.allElementsBoundByIndex.compactMap { $0.value as? String }) }
     private var replies: XCUIElementQuery { app.staticTexts.matching(identifier: UITestChat.replyText) }
 
-    private func launch() {
+    private func launch(extraAgents: [String]? = nil, details: [[String: String]]? = nil) {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchArguments += UITestChat.seededDefaults(
-            chatServer: server.url("").absoluteString, extraAgentNames: [Self.agents[1]],
-            agentDetails: [["harness": "claude", "host": "one"], ["harness": "codex", "host": "one"]]
+            chatServer: server.url("").absoluteString, extraAgentNames: extraAgents ?? [Self.agents[1]],
+            agentDetails: details ?? [["harness": "claude", "host": "one"], ["harness": "codex", "host": "one"]]
         )
         app.launch()
     }

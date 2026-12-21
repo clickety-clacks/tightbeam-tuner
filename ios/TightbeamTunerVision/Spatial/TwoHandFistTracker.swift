@@ -8,6 +8,7 @@ import ARKit
 /// World-space snapshot of the key hand joints needed for deterministic fist detection
 /// and two-hand turntable sweep tracking.
 struct HandJointSample: Equatable, Sendable {
+    let anchorRotation: SIMD4<Float>
     let wrist: SIMD3<Float>
     let palmCenter: SIMD3<Float>
     let indexKnuckle: SIMD3<Float>
@@ -29,8 +30,10 @@ struct HandJointSample: Equatable, Sendable {
         ringKnuckle: SIMD3<Float>,
         ringTip: SIMD3<Float>,
         littleKnuckle: SIMD3<Float>,
-        littleTip: SIMD3<Float>
+        littleTip: SIMD3<Float>,
+        anchorRotation: SIMD4<Float> = SIMD4(0, 0, 0, 1)
     ) {
+        self.anchorRotation = anchorRotation
         self.wrist = wrist
         self.palmCenter = palmCenter
         self.indexKnuckle = indexKnuckle
@@ -75,7 +78,8 @@ struct HandJointSample: Equatable, Sendable {
             ringKnuckle: worldPosition(.ringFingerKnuckle),
             ringTip: worldPosition(.ringFingerTip),
             littleKnuckle: worldPosition(.littleFingerKnuckle),
-            littleTip: worldPosition(.littleFingerTip)
+            littleTip: worldPosition(.littleFingerTip),
+            anchorRotation: simd_quatf(originFromAnchor).vector
         )
     }
     #endif
@@ -301,6 +305,7 @@ final class SpatialTrackingCoordinator {
     @ObservationIgnored private(set) var headTransform: simd_float4x4 = matrix_identity_float4x4
     /// Whether ARKit has reported where the head is yet.
     @ObservationIgnored private(set) var hasHeadPose = false
+    @ObservationIgnored private(set) var isHeadTracked = false
     /// True when the fist gesture cannot work: hand tracking is missing, or the user declined it.
     /// Stays false while the permission prompt is up.
     private(set) var isHandTrackingUnavailable: Bool
@@ -313,6 +318,7 @@ final class SpatialTrackingCoordinator {
 
     #if DEBUG
     @ObservationIgnored var uiTestHeadTurn = UITestHeadTurn()
+    @ObservationIgnored var uiTestSceneTracking: Bool?
     #endif
 
     private var gestureMachine = TwoHandTurntableGesture()
@@ -367,8 +373,12 @@ final class SpatialTrackingCoordinator {
             self?.isHandTrackingUnavailable = false
             // The permission can also be withdrawn in Settings while the space is open.
             for await event in session.events {
-                if case .authorizationChanged(.handTracking, let status) = event, status != .allowed {
-                    self?.isHandTrackingUnavailable = true
+                if case .authorizationChanged(.handTracking, let status) = event, let self {
+                    isHandTrackingUnavailable = status != .allowed
+                    if isHandTrackingUnavailable {
+                        latestLeftHand = nil
+                        latestRightHand = nil
+                    }
                 }
             }
         }
@@ -377,10 +387,10 @@ final class SpatialTrackingCoordinator {
             handUpdatesTask = Task { [weak self] in
                 for await update in handTracking.anchorUpdates {
                     let anchor = update.anchor
-                    let sample = HandJointSample.from(handAnchor: anchor)
+                    let sample = update.event == .removed ? nil : HandJointSample.from(handAnchor: anchor)
                     let chirality = anchor.chirality
                     await MainActor.run {
-                        guard let self else { return }
+                        guard let self, !Task.isCancelled, !self.isHandTrackingUnavailable else { return }
                         switch chirality {
                         case .left:
                             self.latestLeftHand = sample
@@ -420,6 +430,7 @@ final class SpatialTrackingCoordinator {
             onTwoHandGrab?(.ended(releaseAngularVelocity: 0))
         }
         hasHeadPose = false
+        isHeadTracked = false
         gestureMachine.reset()
     }
 
@@ -431,10 +442,30 @@ final class SpatialTrackingCoordinator {
     }
     #endif
 
+    var sceneHands: (left: HandJointSample?, right: HandJointSample?) {
+        #if DEBUG
+        if let uiTestSceneTracking {
+            return uiTestSceneTracking ? (UITestLayoutScript.fist(at: SIMD3(-0.2, 1, -0.5)), nil) : (nil, nil)
+        }
+        #endif
+        #if os(visionOS) && canImport(ARKit)
+        guard !isHandTrackingUnavailable, handTracking?.state == .running else { return (nil, nil) }
+        return (latestLeftHand, latestRightHand)
+        #else
+        return (nil, nil)
+        #endif
+    }
+
     /// Polls the current head pose and steps the two-hand fist gesture.
     func pollFrame(atTimestamp timestamp: TimeInterval) {
+        isHeadTracked = false
         #if os(visionOS) && canImport(ARKit)
-        if let worldTracking,
+        #if DEBUG
+        let pollHead = uiTestSceneTracking != false
+        #else
+        let pollHead = true
+        #endif
+        if pollHead, let worldTracking,
            worldTracking.state == .running,
            let deviceAnchor = worldTracking.queryDeviceAnchor(atTimestamp: timestamp),
            deviceAnchor.isTracked {
@@ -444,6 +475,7 @@ final class SpatialTrackingCoordinator {
             headTransform = uiTestHeadTurn.turned(headTransform)
             #endif
             hasHeadPose = true
+            isHeadTracked = true
         }
         #endif
 

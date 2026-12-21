@@ -24,7 +24,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
         ("Safe Area", ["Top", "Bottom", "Sides"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
-        ("Window Scaling", ["Dead Zone", "Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth", "Depth curve"]),
+        ("Window Scaling", ["Try a head turn", "Preview angle", "Keep full size for", "Ease into shrinking over", "Size at a 90° turn", "Depth"]),
     ]
     private static let fields = ["Chat server URL", "Gateway URL", "Tightbeam user"]
 
@@ -82,7 +82,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         server?.stop()
     }
 
-    private func launch(agents: [String] = [], floating: Bool = false, showingNames: Bool = false, depth: Double? = nil) {
+    private func launch(agents: [String] = [], floating: Bool = false, showingNames: Bool = false, legacyDepth: Double? = nil) {
         app?.terminate()
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
@@ -93,7 +93,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         if floating { app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1" }
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: agents)
         app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
-        if let depth { app.launchArguments += ["-immersiveEdgeScaling.depth", String(depth)] }
+        if let legacyDepth { app.launchArguments += ["-immersiveEdgeScaling.depth", String(legacyDepth)] }
         app.launch()
     }
 
@@ -122,7 +122,9 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
                 scrollTo(element(label), named: label)
             }
             if name == "General" {
-                for label in ["Thickness", "Glow", "Softness"] { scrollTo(element(label), named: label) }
+                for label in ["Immersive curve", "Thickness", "Glow", "Softness"] {
+                    XCTAssertFalse(element(label).exists, "Unexpected demo setting: \(label)")
+                }
             }
         }
         app.buttons["Cancel"].tap()
@@ -130,10 +132,10 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
 
         // On the tab last used, also after quitting.
         openSettingsOutside()
-        XCTAssertTrue(element("Sideways amount").waitForExistence(timeout: 10), "Settings did not open on the tab last used")
+        XCTAssertTrue(element("Try a head turn").waitForExistence(timeout: 10), "Settings did not open on the tab last used")
         launch()
         openSettingsOutside()
-        XCTAssertTrue(element("Sideways amount").waitForExistence(timeout: 10), "Settings did not open on the tab last used after quitting")
+        XCTAssertTrue(element("Try a head turn").waitForExistence(timeout: 10), "Settings did not open on the tab last used after quitting")
 
         // What is typed stays while another tab is open, and a connection that fails says so, whichever
         // tab it was saved from.
@@ -156,95 +158,91 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(app.buttons["Save and connect"].firstMatch.exists)
     }
 
-    func testDepthAndDeadZoneAreRemembered() throws {
-        func slider(_ setting: String) throws -> XCUIElement {
-            let slider = app.sliders["immersiveEdgeScaling.\(setting)"]
-            let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
-            try bringScalingControlIntoView(knob)
-            return slider
-        }
+    func testScalingDirectionsRememberTheirOwnSettingsAndDepth() throws {
+        let identifiers = [
+            "windowScalingFullSizeAngle", "windowScalingRampWidth", "windowScalingEndpoint",
+        ]
+        let positions: [CGFloat] = [0.72, 0.73, 0.39]
 
-        func drag(_ slider: XCUIElement, to position: CGFloat) {
-            let knob = slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
-            knob.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: position, dy: 0.5)))
-        }
-
-        openScalingSettings()
-        let zone = try slider("deadZone")
-        let initialZone = zone.value as? String
-        drag(zone, to: 0.7)
-        let angle = zone.value as? String
-        XCTAssertNotNil(angle)
-        XCTAssertNotEqual(angle, initialZone)
-
-        let depth = try slider("depth")
-        let initialDepth = depth.value as? String
-        drag(depth, to: 0.8)
-        let strength = depth.value as? String
-        XCTAssertNotNil(strength)
-        XCTAssertNotEqual(strength, initialDepth)
-        XCTAssertNotEqual(strength, "0%")
-
-        openScalingSettings()
-        let reopenedZone = try slider("deadZone")
-        XCTAssertEqual(reopenedZone.value as? String, angle)
-        drag(reopenedZone, to: 1.0 / 3)
-        let reopenedDepth = try slider("depth")
-        XCTAssertEqual(reopenedDepth.value as? String, strength)
-        drag(reopenedDepth, to: 0)
-    }
-
-    func testResponseCurvesCanBeDraggedAndRemembered() throws {
-        let settings = ["sidewaysCurve", "upDownCurve", "depthCurve"]
-        func handle(_ setting: String) throws -> XCUIElement {
-            let slider = app.sliders["immersiveEdgeScaling.\(setting)"]
+        func control(_ identifier: String) throws -> XCUIElement {
+            let slider = app.sliders[identifier]
             try bringScalingControlIntoView(knob(of: slider))
             return slider
         }
 
-        openScalingSettings(depth: 0.2)
-        var edited: [String: String] = [:]
-        for setting in settings {
-            let handle = try handle(setting)
-            let original = try XCTUnwrap(handle.value as? String)
-            let point = knob(of: handle)
-            let from = point.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            from.press(forDuration: 0.2, thenDragTo: from.withOffset(CGVector(dx: 48, dy: 0)),
-                       withVelocity: .slow, thenHoldForDuration: 0.3)
-            let current = try XCTUnwrap(handle.value as? String)
-            XCTAssertNotEqual(current, original, "\(setting) did not move")
-            edited[setting] = current
-
-            // visionOS XCTest records a video but does not expose window screenshot capture.
-            print("CURVE_CAPTURE \(setting) \(Date().timeIntervalSince1970) \(current)")
-
-            if setting == "sidewaysCurve" {
-                let top = point.frame.minY
-                let offHandle = point.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                    .withOffset(CGVector(dx: -64, dy: 0))
-                offHandle.press(forDuration: 0.1, thenDragTo: offHandle.withOffset(CGVector(dx: 0, dy: -100)))
-                XCTAssertTrue(!point.exists || point.frame.minY < top - 20, "A drag outside the handle should scroll the form")
-                if !point.exists || !point.isHittable {
-                    try scalingForm().swipeDown(velocity: .slow)
-                    try bringScalingControlIntoView(point)
-                }
-                XCTAssertEqual(handle.value as? String, current, "Scrolling beside the handle should not edit the curve")
-            }
+        func drag(_ slider: XCUIElement, to position: CGFloat) {
+            knob(of: slider).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.2, thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: position, dy: 0.5)))
         }
 
-        openScalingSettings(depth: 0.2)
-        for setting in settings {
-            XCTAssertEqual(try handle(setting).value as? String, edited[setting], "\(setting) was not remembered")
+        func values() throws -> [String] {
+            try identifiers.map { try XCTUnwrap(control($0).value as? String) }
         }
+
+        func choose(_ direction: String) throws {
+            let tab = app.buttons[direction].firstMatch
+            try bringScalingControlIntoView(tab)
+            tab.tap()
+        }
+
+        func preview(at position: CGFloat, direction: String) throws {
+            let slider = try control("windowScalingPreviewAngle")
+            drag(slider, to: position)
+            XCTAssertTrue((slider.value as? String)?.contains(direction) == true)
+            let size = app.staticTexts["windowScalingPreviewSize"]
+            XCTAssertTrue(size.waitForExistence(timeout: 5))
+            let percentage = try XCTUnwrap(size.value as? String)
+            let factor = try XCTUnwrap(Double(percentage.dropLast()))
+            XCTAssertLessThan(factor, 100)
+        }
+
+        func capture(_ name: String) {
+            print("SCALING_CAPTURE \(name)")
+            RunLoop.current.run(until: Date().addingTimeInterval(3))
+        }
+
+        openScalingSettings(legacyDepth: 0.25)
+        let beforeSideways = try values()
+        try preview(at: 0.13, direction: "left")
+        XCTAssertEqual(try values(), beforeSideways, "Preview writes no sideways settings")
+        for (identifier, position) in zip(identifiers, positions) { drag(try control(identifier), to: position) }
+        let sideways = try values()
+        for (before, after) in zip(beforeSideways, sideways) { XCTAssertNotEqual(before, after) }
+        try preview(at: 0.13, direction: "left")
+        capture("sideways")
+
+        try choose("Up and down")
+        let beforeVertical = try values()
+        try preview(at: 0.89, direction: "up")
+        XCTAssertEqual(try values(), beforeVertical, "Preview writes no vertical settings")
+        for (identifier, position) in zip(identifiers, [0.32, 0.41, 0.55]) { drag(try control(identifier), to: position) }
+        let vertical = try values()
+        for (before, after) in zip(beforeVertical, vertical) { XCTAssertNotEqual(before, after) }
+        try preview(at: 0.89, direction: "up")
+        capture("vertical")
+
+        let depth = try control("immersiveEdgeScaling.depthDistance")
+        XCTAssertEqual(depth.value as? String, "0 cm")
+        drag(depth, to: 0.8)
+        let depthValue = try XCTUnwrap(depth.value as? String)
+        XCTAssertNotEqual(depthValue, "0 cm")
+
+        try choose("Sideways")
+        XCTAssertEqual(try values(), sideways)
+        openScalingSettings()
+        XCTAssertEqual(try control("windowScalingPreviewAngle").value as? String, "0° · centered")
+        XCTAssertEqual(try values(), sideways)
+        try choose("Up and down")
+        XCTAssertEqual(try values(), vertical)
+        XCTAssertEqual(try control("immersiveEdgeScaling.depthDistance").value as? String, depthValue)
     }
 
     private func knob(of slider: XCUIElement) -> XCUIElement {
         slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
     }
 
-    private func openScalingSettings(depth: Double? = nil) {
-        launch(depth: depth)
+    private func openScalingSettings(legacyDepth: Double? = nil) {
+        launch(legacyDepth: legacyDepth)
         openSettingsOutside()
         tab("Window Scaling").tap()
     }
@@ -279,8 +277,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         try openSettingsInImmersive()
         for (name, holds) in Self.tabs {
             try press("\(name) tab")
-            // The curve plots extend the form beyond a viewport. Their controls are exercised by
-            // the dedicated curve tests, while this checks the section shown when switching tabs.
+            // The scaling form can extend beyond the viewport. Its controls have a dedicated test.
             let visible = name == "Window Scaling" ? Array(holds.prefix(2)) : holds
             wait("\(name) to hold \(visible)") { report in visible.allSatisfy { label in report.list.contains { $0.contains(label) } } }
             if name == "General" { wait("the connection") { report in Self.fields.allSatisfy { report.fields[$0] != nil } } }
@@ -293,14 +290,14 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         try press("Close Settings")
         wait("Settings to close") { $0.windowsOpen["settings"] == nil && !$0.buttons.contains("Following tab") }
         try openSettingsInImmersive()
-        wait("the tab last used") { $0.list.contains { $0.contains("Sideways amount") } }
+        wait("the tab last used") { $0.list.contains { $0.contains("Try a head turn") } }
 
         // The same outside.
         try press("Menu")
         wait("the menu") { $0.buttons.contains("Exit Immersive") }
         _ = controls.next(press: "Exit Immersive")
         openSettingsOutside()
-        XCTAssertTrue(element("Sideways amount").waitForExistence(timeout: 10), "Settings did not open on the tab last used in Immersive")
+        XCTAssertTrue(element("Try a head turn").waitForExistence(timeout: 10), "Settings did not open on the tab last used in Immersive")
 
         // For a picture of the names, which show on a look.
         launch(floating: true, showingNames: true)

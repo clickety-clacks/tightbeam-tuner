@@ -208,3 +208,37 @@ final class PageServer: @unchecked Sendable {
         }
     }
 }
+
+enum UITestAgentLinks {
+    static let key = "agent:fixture:encoded%2F+key"
+    static let otherKey = "agent:fixture:encoded/+key"
+    static let link = URL(string: "tuner://agent/open?session=agent%3Afixture%3Aencoded%252F%2Bkey")!
+    static let otherLink = URL(string: "tuner://agent/open?session=agent%3Afixture%3Aencoded%2F%2Bkey")!
+    static let name = "Exact Link Agent"
+    static let otherName = "Other Link Agent"
+    static let reply = "Reply for " + key
+    static let otherReply = "Reply for " + otherKey
+
+    static let page = UITestChat.page
+        .replacingOccurrences(of: UITestChat.replyText, with: "")
+        .replacingOccurrences(of: "const host = ", with: """
+            document.querySelector('.bubble p').textContent = 'Reply for ' + new URLSearchParams(location.search).get('session');
+            const host =
+            """)
+        .replacingOccurrences(of: "capabilities: {}", with: """
+            capabilities: { fileAttachments: 1, attachments: { maxAttachments: 4, maxAttachmentBytes: 10000, maxTotalBytes: 20000 } }
+            """)
+
+    static let roster = """
+        {"agents":[
+          {"sessionKey":"\(key)","displayName":"\(name)","host":"one"},
+          {"sessionKey":"\(otherKey)","displayName":"\(otherName)","host":"one"}
+        ]}
+        """
+
+    static func coldDefaults(server: PageServer, reopening: Bool = false) -> [String] {
+        var arguments = UITestChat.seededDefaults(chatServer: server.url("").absoluteString, reopening: reopening)
+        if let cached = arguments.firstIndex(of: "-rosterSnapshot.v1") { arguments[cached + 1] = "<>" }
+        return arguments
+    }
+}

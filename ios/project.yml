@@ -29,6 +29,9 @@ targets:
     info:
       path: TightbeamTuner/Info.plist
       properties:
+        CFBundleURLTypes:
+          - CFBundleURLName: co.clicketyclacks.tuner.agent
+            CFBundleURLSchemes: [tuner]
         UIAppFonts:
           - DM-Sans-Variable.ttf
         NSCameraUsageDescription: Take a photo to send to an agent.
