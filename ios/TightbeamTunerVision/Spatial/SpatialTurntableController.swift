@@ -174,6 +174,11 @@ final class SpatialTurntableController {
 
     /// The head as the model last saw it.
     var latestHeadTransform = matrix_identity_float4x4
+    @ObservationIgnored private var headStability = HeadStability()
+    @ObservationIgnored var headStabilityZone: Float = 0
+    @ObservationIgnored var headStabilityRamp: Float = 0
+
+    var stabilizedHeadTransform: simd_float4x4? { headStability.transform(from: latestHeadTransform) }
     /// Where each window is drawn, on its spring. Never saved: a window's real place is its
     /// `localPosition`, `localYaw` and `localPitch` (its home).
     var drawn: [String: DrawnWindow] = [:]
@@ -446,6 +451,7 @@ final class SpatialTurntableController {
     /// first agent straight ahead, the rest fanned to either side in order.
     func arrangeAroundHead(agentIDs: [String], headTransform: simd_float4x4) {
         latestHeadTransform = headTransform
+        headStability = HeadStability()
         recenterOrigin(toHeadTransform: headTransform)
         // Nothing still moving from an earlier visit.
         pushCoast = 0
@@ -1042,10 +1048,12 @@ final class SpatialTurntableController {
     /// toward that. Each stage reads only what the ones before it wrote: a window's size goes by its own place,
     /// and what it makes room for by the sizes, never back. Rendering reads `drawnWindow`,
     /// `drawnOrientation`, `drawnScale` and the turntable.
-    func step(deltaTime: Float, headTransform: simd_float4x4) {
+    func step(deltaTime: Float, headTransform: simd_float4x4, isHeadTracked: Bool = true) {
         latestHeadTransform = headTransform
         let clampedDt = min(max(deltaTime, 0), 0.1)
         guard clampedDt > 0 else { return }
+        headStability.step(raw: headTransform, isTracked: isHeadTracked, deadZone: headStabilityZone,
+                           ramp: headStabilityRamp, deltaTime: clampedDt)
         stepTurntable(deltaTime: clampedDt)
         stepWindowCoasts(deltaTime: clampedDt)
         faceLiveEye()

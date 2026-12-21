@@ -42,6 +42,7 @@ final class UITestControls {
         var safeArea: [Double]?
         /// Appearance thresholds in degrees: horizontal and vertical.
         var indicatorAppearance: [Double]?
+        var headStability: [Double]?
         var resize: Resize?
         var sceneTracking: Bool?
         var manipulation: Manipulation?
@@ -225,6 +226,12 @@ final class UITestControls {
             if let angles = step.indicatorAppearance {
                 for (axis, angle) in zip(IndicatorAppearanceAxis.allCases, angles) {
                     UserDefaults.standard.set(angle, forKey: axis.defaultsKey)
+                }
+                report.found = true
+            }
+            if let angles = step.headStability {
+                for (setting, angle) in zip(HeadStabilitySetting.allCases, angles) {
+                    UserDefaults.standard.set(angle, forKey: setting.defaultsKey)
                 }
                 report.found = true
             }

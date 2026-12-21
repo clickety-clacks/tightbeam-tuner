@@ -23,9 +23,8 @@ struct UITestWindowReport {
     @MainActor
     mutating func step(
         deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4,
-        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?,
-        scalingHeadPreview: WindowScalingHeadPreview, visibleGap: WindowPair?,
-        size: (String) -> CGSize
+        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?, visibleGap: WindowPair?,
+        scalingHeadPreview: WindowScalingHeadPreview, size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime

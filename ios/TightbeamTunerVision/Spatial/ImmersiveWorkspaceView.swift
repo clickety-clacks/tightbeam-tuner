@@ -534,8 +534,8 @@ struct ImmersiveWorkspaceView: View {
             rig.uiTestReport.step(
                 deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
                 bar: shownSpotlightHUDOffset, indicators: rig.indicatorEntities.mapValues(\.model),
-                settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey],
-                scalingHeadPreview: rig.scalingHeadPreview, visibleGap: rig.gapClosers.visiblePair
+                settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], visibleGap: rig.gapClosers.visiblePair,
+                scalingHeadPreview: rig.scalingHeadPreview
             ) {
                 rig.chatPanelStates[$0]?.size ?? .zero
             }
@@ -573,12 +573,15 @@ struct ImmersiveWorkspaceView: View {
         turntableController.grabSpringStiffness = ImmersiveFollowSpring.turntable.stiffness()
         turntableController.edgeScaling = .current()
         turntableController.depthDistance = ImmersiveEdgeSetting.depthDistance.value()
+        turntableController.headStabilityZone = Float(HeadStabilitySetting.deadZone.degrees()) * (.pi / 180)
+        turntableController.headStabilityRamp = Float(HeadStabilitySetting.smoothRamp.degrees()) * (.pi / 180)
         for window in turntableController.windows {
             if let size = rig.chatPanelStates[window.agentID]?.size {
                 turntableController.setSize(size, for: window.agentID)
             }
         }
-        turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform)
+        turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform,
+                                 isHeadTracked: trackingCoordinator.isHeadTracked)
         updateScalingHeadPreview()
         if turntableController.takeLayoutChange() { saveChatLayout() }
         resizeToHand()
@@ -985,6 +988,7 @@ struct ImmersiveWorkspaceView: View {
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
             safeArea: ViewSafeArea(),
             appearanceHalfAngles: IndicatorAppearanceAxis.halfAngles(),
+            appearanceHead: turntableController.stabilizedHeadTransform,
             windows: windows,
             agentList: agentBar,
             flags: flags,

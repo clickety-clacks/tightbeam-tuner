@@ -268,11 +268,12 @@ extension SpatialTurntableController {
     }
 
     func edgeScale(at position: SIMD3<Float>) -> Float {
-        edgeScaling.scale(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform), head: latestHeadTransform)
+        edgeScaling.scale(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform),
+                          head: stabilizedHeadTransform ?? latestHeadTransform)
     }
 
     var headRay: (eye: SIMD3<Float>, direction: SIMD3<Float>) {
-        let forward = -latestHeadTransform.columns.2
+        let forward = -(stabilizedHeadTransform ?? latestHeadTransform).columns.2
         return (localEyePoint(from: latestHeadTransform), SIMD3(forward.x, forward.y, forward.z))
     }
 
@@ -280,11 +281,12 @@ extension SpatialTurntableController {
     @discardableResult
     func stepViewEffects(deltaTime: Float) -> String? {
         let (eye, direction) = headRay
+        let effectHead = stabilizedHeadTransform ?? latestHeadTransform
         let targetID = depthTarget(from: eye, along: direction)
         depthTargetID = targetID
         for window in windows {
             var state = drawn[window.agentID] ?? DrawnWindow(window)
-            let scale = edgeScaling.scale(ofWindowAt: window.localPosition, from: eye, head: latestHeadTransform)
+            let scale = edgeScaling.scale(ofWindowAt: window.localPosition, from: eye, head: effectHead)
             let target = SIMD2(scale, window.agentID == targetID ? depthDistance : 0)
             var value = state.viewEffects ?? SIMD2(scale, 0)
             LayoutSpring.step(&value, &state.viewEffectsVelocity, toward: target, omega: EdgeScaling.stiffness, deltaTime: deltaTime)
@@ -301,13 +303,13 @@ extension SpatialTurntableController {
     /// A precise visible hit wins. Only the current window gets the larger retention bounds.
     private func depthTarget(from eye: SIMD3<Float>, along ray: SIMD3<Float>) -> String? {
         guard depthDistance > 0 else { return nil }
-        let candidates = windows.filter { $0.activity.carry == nil }
-        if let hit = firstVisibleWindowHit(from: eye, along: ray, among: candidates, includingTabs: false) {
-            return hit.id
+        let eligible = windows.filter { $0.activity.carry == nil }
+        if let precise = firstVisibleWindowHit(from: eye, along: ray, among: eligible, includingTabs: false) {
+            return precise.id
         }
-        guard let retained = candidates.first(where: { $0.agentID == depthTargetID }) else { return nil }
-        let retention = depthRetention(of: heldFootprint(retained).panel, scale: drawnScale(retained.agentID))
-        return retention.hitDistance(from: eye, along: ray) == nil ? nil : retained.agentID
+        guard let current = eligible.first(where: { $0.agentID == depthTargetID }) else { return nil }
+        let retained = depthRetention(of: heldFootprint(current).panel, scale: drawnScale(current.agentID))
+        return retained.hitDistance(from: eye, along: ray) == nil ? nil : current.agentID
     }
 
     /// Pad the visible chrome by one control gap on its plane, scaling with the panel.
@@ -980,8 +982,7 @@ extension SpatialTurntableController {
                 // Pulling a peeking panel past its neighbour can make its usual position clear.
                 // Keep the valid peek if returning would take it out from under the head ray
                 // and undo the pull that made room in the first place.
-                let forward = -latestHeadTransform.columns.2
-                let ray = SIMD3(forward.x, forward.y, forward.z)
+                let ray = headRay.direction
                 func hits(_ peek: WindowPeek) -> Bool {
                     let panel = now.footprint(at: peek).panel
                     return depthRetention(of: panel, scale: now.scale).hitDistance(from: eye, along: ray) != nil

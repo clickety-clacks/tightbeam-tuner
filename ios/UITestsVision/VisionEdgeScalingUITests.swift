@@ -17,6 +17,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
 
         var windows: [String: Window]
         var eye: SIMD3<Double>
+        var indicatorOpacity: [String: Double]
         /// The way the eye faces, in radians to the right.
         var facing: Double
         var level: Double
@@ -64,6 +65,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         var number = 0
         var fists: Fists?
         var look: [Float]?
+        var headStability: [Double]?
         var lookPitch: Float?
         var sceneTracking: Bool?
         var press: String?
@@ -96,6 +98,9 @@ final class VisionEdgeScalingUITests: XCTestCase {
             lock.withLock { step = Step(number: step.number + 1, look: ways, lookPitch: pitch) }
         }
         func trackHead(_ active: Bool) { lock.withLock { step = Step(number: step.number + 1, sceneTracking: active) } }
+        func stabilize(zone: Double, ramp: Double) {
+            lock.withLock { step = Step(number: step.number + 1, headStability: [zone, ramp]) }
+        }
         func fists(_ fists: Step.Fists) { lock.withLock { step = Step(number: step.number + 1, fists: fists) } }
         func press(_ name: String) { lock.withLock { step = Step(number: step.number + 1, press: name) } }
         func shows(_ name: String) -> Bool { lock.withLock { controls?.buttons.contains(name) ?? false } }
@@ -116,7 +121,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
             }
             lock.withLock {
                 all.append(Seen(
-                    windows: windows, eye: SIMD3(eye[0], eye[1], eye[2]), facing: eye[3],
+                    windows: windows, eye: SIMD3(eye[0], eye[1], eye[2]),
+                    indicatorOpacity: read("indicatorOpacity").compactMapValues { $0.first }, facing: eye[3],
                     level: query["level"].flatMap(Double.init) ?? eye[1], isMoving: query["moving"] == "true",
                     time: query["time"].flatMap(Double.init) ?? 0, scalingPreview: read("scalingPreview")
                 ))
@@ -180,7 +186,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
     private func launch(
         _ chats: [SIMD2<Double>], height: Double, distance: Double = 1.55,
         sidewaysEndpoint: String = "60", sidewaysRamp: String = "10", editingCurves: Bool = false, depthDistance: Float = 0,
-        environment: [String: String]
+        environment: [String: String], arguments: [String] = []
     ) {
         app?.terminate()
         space.reset()
@@ -207,6 +213,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
             }
         }
         app.launchArguments += ["-immersiveRows.hold", "4"]
+        app.launchArguments += arguments
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 30))
@@ -315,6 +322,40 @@ final class VisionEdgeScalingUITests: XCTestCase {
             XCTAssertEqual(final.windows[id]?.size, Self.ownSize)
         }
         print("DEPTH front pull \(travel(front, in: initial)), return \(travel(side, in: final)), over \(samples.count) reports")
+    }
+
+    func testHeadStabilityHoldsEffectsWhileRawHeadTurnsAndBypassesLive() throws {
+        launch([[14, 4], [50, 4]], height: try eyeHeight(), depthDistance: 0.25,
+               environment: ["TUNER_UITEST_HEAD_LOOK": "24"],
+               arguments: ["-indicatorAppearance.horizontal", "46", "-indicatorAppearance.vertical", "30"])
+        let near = key(0), far = key(1)
+        space.stabilize(zone: 8, ramp: 4)
+        wait("head stability to be enabled and the farther indicator to appear", for: 15) {
+            guard let scene = self.space.seen.last else { return false }
+            return self.space.isPressed && scene.indicatorOpacity[far, default: 0] > 0.02
+                && self.depthTravel(near).map { abs($0) < 0.005 } == true
+        }
+        let before = try XCTUnwrap(space.seen.last)
+        space.look([-6], pitch: 2)
+        wait("the raw head to turn inside the shared dead zone", for: 10) {
+            self.space.seen.last.map { abs($0.facing * 180 / .pi - 6) < 0.1 } ?? false
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let held = try XCTUnwrap(space.seen.last)
+        XCTAssertEqual(try XCTUnwrap(held.windows[far]?.scale), try XCTUnwrap(before.windows[far]?.scale), accuracy: 0.004)
+        XCTAssertEqual(try XCTUnwrap(depthTravel(near)), 0, accuracy: 0.005)
+        XCTAssertGreaterThan(held.indicatorOpacity[far, default: 0], 0.02)
+
+        space.stabilize(zone: 0, ramp: 4)
+        wait("scaling, Depth and the indicator to follow the raw direction again", for: 12) {
+            guard let scene = self.space.seen.last, let window = scene.windows[far],
+                  let oldScale = before.windows[far]?.scale else { return false }
+            return window.scale > oldScale + 0.02 && scene.indicatorOpacity[far, default: 0] < 0.02
+                && self.depthTravel(near).map { abs($0 - 0.25) < 0.005 } == true
+        }
+        let bypassed = try XCTUnwrap(space.seen.last)
+        for id in [near, far] { XCTAssertEqual(bypassed.windows[id]?.place, before.windows[id]?.place) }
+        XCTAssertEqual(bypassed.facing, held.facing, accuracy: 0.001)
     }
 
     func testWindowsScaleAsTheHeadTurnsPastThem() throws {
