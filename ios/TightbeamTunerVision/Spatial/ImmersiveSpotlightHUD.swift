@@ -24,6 +24,7 @@ struct ImmersiveSpotlightHUD: View {
     var onListReach: (CGFloat) -> Void = { _ in }
 
     @State private var query = ""
+    @State private var isLinkDropTargeted = false
     @State private var isMenuShown = false
     @AppStorage(CurveSettings.shownKey) private var isCurveShown = true
     @FocusState private var searchFocused: Bool
@@ -247,6 +248,31 @@ struct ImmersiveSpotlightHUD: View {
     private var fieldRow: some View {
         HStack(spacing: Self.spacing) {
             searchField
+                .dropDestination(for: URL.self) { urls, _ in
+                    openDroppedLink(urls)
+                } isTargeted: { targeted in
+                    isLinkDropTargeted = targeted
+                }
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(.white.opacity(isLinkDropTargeted ? 0.9 : 0), lineWidth: 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .accessibilityHint("Drop a link to open it in Tuner.")
+                #if DEBUG
+                .pressedInUITests(as: "Deliver browser URL to drop destination") {
+                    if let address = ProcessInfo.processInfo.environment["TUNER_UITEST_DROPPED_LINK"],
+                       let url = URL(string: address) {
+                        _ = openDroppedLink([url])
+                    }
+                }
+                .pressedInUITests(as: "Deliver tuner URL to drop destination") {
+                    if let url = URL(string: "tuner://agent/open?session=s_uitest") {
+                        _ = openDroppedLink([url])
+                    }
+                }
+                #endif
             HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
                 isMenuShown = true
             }
@@ -310,6 +336,22 @@ struct ImmersiveSpotlightHUD: View {
                 .strokeBorder(.white, lineWidth: Self.strokeWidth)
         }
         .contentShape(.hoverEffect, Capsule(style: .continuous))
+    }
+
+    /// Only the native destination accepts a drop. Starting or ending a drag in the
+    /// browser does not open anything here.
+    private func openDroppedLink(_ urls: [URL]) -> Bool {
+        guard model.isImmersiveActive, urls.count == 1, let url = urls.first else { return false }
+        switch url.scheme?.lowercased() {
+        case "http", "https":
+            guard url.host()?.isEmpty == false else { return false }
+            model.openBrowser(url)
+        case "tuner":
+            model.openNativeURL(url)
+        default:
+            return false
+        }
+        return true
     }
 
     private func openAddress(_ url: URL) {
