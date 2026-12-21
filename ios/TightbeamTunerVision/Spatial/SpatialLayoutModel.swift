@@ -262,6 +262,11 @@ extension SpatialTurntableController {
         return SIMD2(window(for: agentID).map { edgeScale(at: $0.localPosition) } ?? 1, 0)
     }
 
+    /// The saved layout uses drawn sizes. Depth travel belongs to temporary placement.
+    private func layoutEffects(_ agentID: String) -> SIMD2<Float> {
+        SIMD2(viewEffects(agentID).x, 0)
+    }
+
     func edgeScale(at position: SIMD3<Float>) -> Float {
         edgeScaling.scale(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform), head: latestHeadTransform)
     }
@@ -405,7 +410,7 @@ extension SpatialTurntableController {
         openingPlane: OpeningPlane? = nil
     ) -> Float {
         let eye = openingPlane?.eye ?? layoutEye
-        let effects = circle.windows.map { viewEffects($0.agentID) }
+        let effects = circle.windows.map { layoutEffects($0.agentID) }
         return circle.leastMultiplier(from: least, nearest: nearest, drawnEffects: effects) { direction in
             let facing = openingPlane?.orientation.act(direction) ?? direction
             return circle.windows.map {
@@ -555,7 +560,7 @@ extension SpatialTurntableController {
             neighbours.pinnedGap = min(Double(gap), RowCircle.gap)
             let fits = leastMultiplier(neighbours, from: start, nearest: row.nearest, openingPlane: openingPlane)
             expansion = max(expansion, fits / start)
-            let reaches = neighbours.reaches(times: fits, nearest: row.nearest, effects: neighbours.windows.map { viewEffects($0.agentID) })
+            let reaches = neighbours.reaches(times: fits, nearest: row.nearest, effects: neighbours.windows.map { layoutEffects($0.agentID) })
             let spare = (2 * .pi - neighbours.needed(reaches)) / 2
             neighbours.pinnedGap = min(Double(gap), neighbours.pinnedGap + max(spare, 0))
             adjusted.append((StandingRow(circle: neighbours, multiplier: fits, nearest: row.nearest, openingPlane: openingPlane), start))
@@ -591,7 +596,7 @@ extension SpatialTurntableController {
     }
 
     private func layoutFootprint(_ window: SpatialChatWindow) -> WindowFootprint {
-        Self.footprint(of: atDrawnDepth(window), scale: viewEffects(window.agentID).x)
+        Self.footprint(of: window, scale: viewEffects(window.agentID).x)
     }
 
     /// Keeps the room when the hand lets go inside it. The held window then uses the ordinary drop path.
@@ -721,11 +726,12 @@ extension SpatialTurntableController {
 
     /// Where each window of `rows` stands, with room for the ones beside it: in its own place, or as far
     /// round as it must go, at the sizes the windows are drawn.
-    func spread(_ rows: [StandingRow], proposed: [String: SpatialChatWindow] = [:]) -> [String: SpatialChatWindow] {
+    func spread(_ rows: [StandingRow], proposed: [String: SpatialChatWindow] = [:], includeDepth: Bool = false) -> [String: SpatialChatWindow] {
         let eye = localEyePoint(from: latestHeadTransform)
         var places: [String: SpatialChatWindow] = [:]
         for row in rows {
-            let reaches = row.circle.reaches(times: row.multiplier, nearest: row.nearest, effects: row.circle.windows.map { viewEffects($0.agentID) })
+            let effects = row.circle.windows.map { includeDepth ? viewEffects($0.agentID) : layoutEffects($0.agentID) }
+            let reaches = row.circle.reaches(times: row.multiplier, nearest: row.nearest, effects: effects)
             for (item, moved) in zip(row.circle.windows, row.circle.spread(reaches)) where item.pinned == nil {
                 guard var window = proposed[item.agentID] ?? window(for: item.agentID) else { continue }
                 let place = row.place(of: item)
@@ -798,7 +804,7 @@ extension SpatialTurntableController {
     /// its distance, if that is less than the smallest gap, until one of the two grows.
     private func recordOverlaps(of put: Set<String>, among standing: [SpatialChatWindow]) {
         let row = circle(standing)
-        let reaches = row.reaches(times: 1, nearest: 0, effects: row.windows.map { viewEffects($0.agentID) })
+        let reaches = row.reaches(times: 1, nearest: 0, effects: row.windows.map { layoutEffects($0.agentID) })
         for i in row.windows.indices {
             for j in row.windows.indices where j > i {
                 let pair = WindowPair(row.windows[i].agentID, row.windows[j].agentID)
@@ -895,7 +901,7 @@ extension SpatialTurntableController {
                 rows = standingRows(forecast)
             }
         }
-        let inRow = spread(rows, proposed: proposed), last = temporaryPlaces
+        let inRow = spread(rows, proposed: proposed, includeDepth: true), last = temporaryPlaces
         let byID = Dictionary(uniqueKeysWithValues: windows.map { window in
             (window.agentID, window.activity == .resting
                 ? atDrawnDepth(inRow[window.agentID] ?? window) : drawnWindow(window))

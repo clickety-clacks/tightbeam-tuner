@@ -221,6 +221,26 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertEqual(simd_distance(window.localPosition, eye), 0.4, accuracy: 1e-4)
     }
 
+    func testDepthDoesNotChangeTheRealFitOfACrowdedRow() throws {
+        let positions = Dictionary(uniqueKeysWithValues: (0..<8).map {
+            ("w\($0)", place(Float($0) * 45, distance: 0.6))
+        })
+        let controller = workspace(positions, head: head())
+        controller.overlaps = [:]
+        (controller.edgeScaling.sideways.amount, controller.edgeScaling.upDown.amount) = (0, 0)
+        settle(controller, head: head())
+        let homes = controller.savedCustomPlacements
+        let pull = controller.nearestPull()
+        let front = try XCTUnwrap(controller.window(for: "w0"))
+        let radius = simd_distance(controller.drawnWindow(front).localPosition, eye)
+
+        controller.depthDistance = 0.25
+        settle(controller, head: head())
+        XCTAssertEqual(controller.nearestPull(), pull, accuracy: 1e-5)
+        XCTAssertEqual(controller.savedCustomPlacements, homes)
+        XCTAssertLessThan(simd_distance(controller.drawnWindow(front).localPosition, eye), radius - 0.15)
+    }
+
     func testDraggingThroughDepthKeepsTheGripOnTheHandRay() throws {
         let controller = workspace(["held": place(0)], head: head())
         (controller.edgeScaling.sideways.amount, controller.edgeScaling.upDown.amount) = (0, 0)
