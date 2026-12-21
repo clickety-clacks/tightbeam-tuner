@@ -51,80 +51,127 @@ final class VisionEdgeScalingTests: XCTestCase {
         return shown.localPosition + controller.drawnOrientation(window).act(spot * controller.drawnScale(id))
     }
 
-    func testDepthRetainsTheBarDuringDragAndCoast() throws {
+    func testDepthEasesOutForTheBarDragAndCoastWithoutReacquiring() throws {
         let controller = workspace(["held": place(0), "side": place(50)], head: head())
         controller.holdTime = .infinity
-        controller.edgeScaling.upDown.endpointPercent = 100
+        controller.depthDistance = 0.4
+        settle(controller, head: head())
         let window = try XCTUnwrap(controller.window(for: "held"))
         let bar = SIMD3<Float>(
             0, -Float(window.size.height) / 2 / WindowOcclusion.pointsPerMeter - ChatWindowControlLayout.controlGap,
             ChatWindowControlLayout.frontOffset
         )
-        let hand = try drawn(bar, of: "held", in: controller)
-        func anchor(_ id: String = "held") throws -> SpatialChatWindow { try XCTUnwrap(controller.window(for: id)) }
         func depth(_ id: String = "held") throws -> Float {
-            let own = try anchor(id)
+            let own = try XCTUnwrap(controller.window(for: id))
             return simd_distance(own.localPosition, eye) - simd_distance(seen(own, in: controller).center, eye)
         }
-
-        let lookAtBar = head(toward: hand)
-        controller.depthDistance = 0.4
-        settle(controller, head: lookAtBar)
-        XCTAssertEqual(try depth(), 0, accuracy: 1e-4, "At rest the existing panel ray rule still applies")
-        XCTAssertTrue(controller.beginDrag(agentID: "held", at: hand))
-        controller.moveHand(to: hand)
-        XCTAssertLessThan(simd_distance(try drawn(bar, of: "held", in: controller), hand), 1e-4)
-
-        let moved = hand + SIMD3<Float>(0.02, 0, 0)
-        controller.moveHand(to: moved)
-        let movedAnchor = try anchor().localPosition
-        settle(controller, head: lookAtBar)
-        XCTAssertEqual(try depth(), 0, accuracy: 1e-4, "The bar alone cannot start Depth during a drag")
-        controller.step(deltaTime: 1.0 / 90, headTransform: head())
-        XCTAssertGreaterThan(try depth(), 0)
-        XCTAssertLessThan(try depth(), 0.1, "Depth eases in")
-        settle(controller, head: lookAtBar)
-        print("DEPTH_DRAG at bar fixed gaze, real \(movedAnchor), drawn pull \(try depth())")
+        XCTAssertEqual(controller.depthTargetID, "held")
         XCTAssertEqual(try depth(), 0.4, accuracy: 1e-4)
-        XCTAssertEqual(try anchor().localPosition, movedAnchor)
-        XCTAssertEqual(controller.savedCustomPlacements["held"], movedAnchor)
-        let shownBar = try drawn(bar, of: "held", in: controller)
-        XCTAssertEqual(simd_dot(simd_normalize(shownBar - eye), simd_normalize(moved - eye)), 1, accuracy: 1e-5)
-
-        let shownBeforeRelease = seen(try anchor(), in: controller).center
-        let velocity = SIMD3<Float>(0.12, 0, 0)
-        controller.endHandMoves(release: .init(agentID: "held", velocity: velocity))
-        XCTAssertEqual(controller.windowCoasts["held"], velocity)
-        XCTAssertLessThan(simd_distance(seen(try anchor(), in: controller).center, shownBeforeRelease), 1e-4)
-        settle(controller, seconds: 0.3, head: lookAtBar)
-        XCTAssertNotNil(controller.windowCoasts["held"])
-        XCTAssertEqual(try depth(), 0.4, accuracy: 0.002)
-        XCTAssertEqual(controller.savedCustomPlacements["held"], movedAnchor)
-
-        // Follow the moving bar just before catching the window with Depth already applied.
-        let coastGrip = try drawn(bar, of: "held", in: controller)
-        let shownBeforeCatch = seen(try anchor(), in: controller).center
-        XCTAssertTrue(controller.beginDrag(agentID: "held", at: coastGrip))
-        controller.moveHand(to: coastGrip)
-        XCTAssertNil(controller.windowCoasts["held"])
-        XCTAssertLessThan(simd_distance(seen(try anchor(), in: controller).center, shownBeforeCatch), 1e-4)
-        settle(controller, head: head(toward: coastGrip))
-        XCTAssertEqual(try depth(), 0.4, accuracy: 1e-4)
-
-        let sideLook = head(turned: -50)
-        controller.step(deltaTime: 1.0 / 90, headTransform: sideLook)
-        XCTAssertGreaterThan(try depth(), 0)
-        XCTAssertLessThan(try depth(), 0.4)
-        settle(controller, head: sideLook)
+        let grip = try drawn(bar, of: "held", in: controller)
+        XCTAssertTrue(controller.beginDrag(agentID: "held", at: grip))
+        controller.moveHand(to: grip)
+        XCTAssertEqual(try depth(), 0.4, accuracy: 1e-4, "Taking hold cannot snap the visible depth")
+        controller.step(deltaTime: 1 / 90, headTransform: head())
+        let first = try depth()
+        XCTAssertNil(controller.depthTargetID)
+        XCTAssertGreaterThan(first, 0.3)
+        XCTAssertLessThan(first, 0.4)
+        controller.moveHand(to: grip + SIMD3(0.025, 0, 0))
+        settle(controller, seconds: 0.8, head: head(turned: -50))
+        XCTAssertNil(controller.depthTargetID, "A different window cannot acquire Depth during the drag")
         XCTAssertEqual(try depth(), 0, accuracy: 1e-4)
-        XCTAssertEqual(try depth("side"), 0.4, accuracy: 1e-4)
-        XCTAssertLessThan(controller.drawnScale("held"), 1, "The held window still scales toward the periphery")
-        let lastDrawn = seen(try anchor(), in: controller).center
-        let lastAnchor = try anchor().localPosition
-        controller.endHandMoves()
+        XCTAssertEqual(try depth("side"), 0, accuracy: 1e-4)
+
+        controller.endHandMoves(release: .init(agentID: "held", velocity: SIMD3(0.2, 0, 0)))
+        XCTAssertNotNil(controller.windowCoasts["held"])
+        var frames = 0
+        while controller.windowCoasts["held"] != nil && frames < 400 {
+            controller.step(deltaTime: 1 / 90, headTransform: head())
+            XCTAssertNil(controller.depthTargetID, "The final coast frame must also stay suppressed")
+            XCTAssertEqual(try depth(), 0, accuracy: 0.025)
+            frames += 1
+        }
+        XCTAssertGreaterThan(frames, 10)
         XCTAssertNil(controller.windowCoasts["held"])
-        XCTAssertLessThan(simd_distance(seen(try anchor(), in: controller).center, lastDrawn), 1e-4)
-        XCTAssertEqual(controller.savedCustomPlacements["held"], lastAnchor)
+        let settled = try XCTUnwrap(controller.window(for: "held"))
+        let look = head(toward: settled.localPosition)
+        controller.step(deltaTime: 1 / 90, headTransform: look)
+        XCTAssertEqual(controller.depthTargetID, "held")
+        let resumed = try depth()
+        XCTAssertGreaterThan(resumed, 0)
+        XCTAssertLessThan(resumed, 0.1)
+        settle(controller, head: look)
+        XCTAssertEqual(try depth(), 0.4, accuracy: 1e-4)
+        print("DEPTH_MOTION bar pickup 0.4, first \(first), coast \(frames) frames, first resumed \(resumed) m")
+    }
+
+    func testDepthEasesOutForTwoHandGrabAndRowCoast() throws {
+        let controller = workspace(["front": place(0)], head: head())
+        controller.depthDistance = 0.4
+        settle(controller, head: head())
+        func depth() throws -> Float {
+            let own = try XCTUnwrap(controller.window(for: "front"))
+            return simd_distance(own.localPosition, eye) - simd_distance(seen(own, in: controller).center, eye)
+        }
+        XCTAssertEqual(try depth(), 0.4, accuracy: 1e-4)
+        controller.beginTwoHandGrab(headTransform: head())
+        XCTAssertEqual(try depth(), 0.4, accuracy: 1e-4)
+        controller.step(deltaTime: 1 / 90, headTransform: head())
+        let first = try depth()
+        XCTAssertNil(controller.depthTargetID)
+        XCTAssertGreaterThan(first, 0.3)
+        XCTAssertLessThan(first, 0.4)
+        settle(controller, seconds: 0.6, head: head())
+        XCTAssertEqual(try depth(), 0, accuracy: 1e-4)
+        controller.updateTwoHandGrab(rotation: 0.15, separationScale: 1, headTransform: head())
+        settle(controller, seconds: 0.08, head: head())
+        controller.endTwoHandGrab()
+        XCTAssertTrue(controller.rowTurns.contains { $0.remaining == nil })
+        var frames = 0
+        while controller.isTurntableManipulated && frames < 600 {
+            controller.step(deltaTime: 1 / 90, headTransform: head())
+            XCTAssertNil(controller.depthTargetID)
+            XCTAssertEqual(try depth(), 0, accuracy: 0.025)
+            frames += 1
+        }
+        XCTAssertGreaterThan(frames, 10)
+        XCTAssertFalse(controller.isTurntableManipulated)
+        let window = try XCTUnwrap(controller.window(for: "front"))
+        let look = head(toward: window.localPosition)
+        controller.step(deltaTime: 1 / 90, headTransform: look)
+        XCTAssertEqual(controller.depthTargetID, "front")
+        XCTAssertLessThan(abs(try depth()), 0.02)
+        settle(controller, seconds: 0.15, head: look)
+        let resumed = try depth()
+        XCTAssertGreaterThan(resumed, 0.01)
+        XCTAssertLessThan(resumed, 0.4)
+        settle(controller, head: look)
+        XCTAssertEqual(try depth(), 0.4, accuracy: 1e-4)
+        print("DEPTH_MOTION carousel pickup 0.4, first \(first), coast \(frames) frames, resumed after 150 ms \(resumed) m")
+    }
+
+    func testDepthStaysOffThroughLiftSettlingButNotARowLevelChange() throws {
+        let controller = workspace(["front": place(0)], head: head())
+        controller.depthDistance = 0.25
+        settle(controller, head: head())
+        controller.beginTwoHandGrab(headTransform: head())
+        controller.updateTwoHandGrab(rotation: 0, separationScale: 1, lift: 0.18, headTransform: head())
+        settle(controller, seconds: 0.2, head: head())
+        controller.endTwoHandGrab()
+        XCTAssertTrue(controller.rowTurns.isEmpty)
+        XCTAssertEqual(controller.pushCoast, 0)
+        XCTAssertEqual(controller.paging?.followsGrab, true)
+        controller.step(deltaTime: 1 / 90, headTransform: head())
+        XCTAssertNil(controller.depthTargetID)
+        settle(controller, seconds: 5, head: head())
+        XCTAssertNil(controller.paging)
+
+        let window = try XCTUnwrap(controller.window(for: "front"))
+        let towardWindow = head(toward: window.localPosition)
+        controller.setRowLevel(controller.rowLevel + 0.04)
+        XCTAssertEqual(controller.paging?.followsGrab, false)
+        controller.step(deltaTime: 1 / 90, headTransform: towardWindow)
+        XCTAssertEqual(controller.depthTargetID, "front", "An idle row-level change does not disable Depth")
     }
 
     func testDepthRequiresPanelEntryAndRetainsAllPaddedEdgesAndControls() throws {
@@ -204,7 +251,9 @@ final class VisionEdgeScalingTests: XCTestCase {
         controller.moveHand(to: moved)
         settle(controller, head: head())
         let near = try XCTUnwrap(controller.window(for: "held"))
-        XCTAssertEqual(simd_distance(seen(near, in: controller).center, eye), 0.35, accuracy: 1e-4)
+        XCTAssertNil(controller.depthTargetID)
+        XCTAssertGreaterThan(simd_distance(seen(near, in: controller).center, eye), 0.35)
+        XCTAssertEqual(simd_distance(seen(near, in: controller).center, eye), simd_distance(near.localPosition, eye), accuracy: 1e-4)
         let before = near.localPosition
 
         let away = head(turned: 70)
