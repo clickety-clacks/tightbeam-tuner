@@ -140,6 +140,7 @@ final class SceneDrawing {
                     existing?.entity.removeFromParent()
                     entity = make(part, mesh: prepared.meshes[part.id])
                 }
+                pose(entity, part)
             }
             let matrix = Self.matrix(part.matrix)
             if entity.parent !== parent { parent.addChild(entity) }
@@ -282,13 +283,48 @@ final class SceneDrawing {
     }
 
     private func makeTriangleMesh(_ triangles: SceneScript.Triangles) throws -> MeshResource {
-        var descriptor = MeshDescriptor(name: "Scene triangles")
-        descriptor.positions = MeshBuffers.Positions(triangles.positions.map(Self.point))
-        if let normals = triangles.normals {
-            descriptor.normals = MeshBuffers.Normals(normals.map(Self.point))
+        let indices = triangles.indices ?? triangles.positions.indices.map(UInt32.init)
+        guard let skin = triangles.skin else {
+            var descriptor = MeshDescriptor(name: "Scene triangles")
+            descriptor.positions = MeshBuffers.Positions(triangles.positions.map(Self.point))
+            if let normals = triangles.normals {
+                descriptor.normals = MeshBuffers.Normals(normals.map(Self.point))
+            }
+            descriptor.primitives = .triangles(indices)
+            return try .generate(from: [descriptor])
         }
-        descriptor.primitives = .triangles(triangles.indices ?? triangles.positions.indices.map(UInt32.init))
-        return try .generate(from: [descriptor])
+        // RealityKit deforms the positions and normals on the GPU from the joint transforms,
+        // so the vertex buffers stay as authored. Joints have no parents: each frame gives
+        // every joint's pose relative to the mesh.
+        let joints = skin.inverseBindPoses.enumerated().map { index, values in
+            let inverseBindPose = Self.matrix(values)
+            return MeshResource.Skeleton.Joint(name: "joint\(index)", parentIndex: nil, inverseBindPoseMatrix: inverseBindPose,
+                                               restPoseTransform: Transform(matrix: inverseBindPose.inverse))
+        }
+        let skeleton = MeshResource.Skeleton(id: "Scene skeleton", joints: joints)
+        var part = MeshResource.Part(id: "Scene skinned triangles", materialIndex: 0)
+        part[MeshBuffers.positions] = MeshBuffers.Positions(triangles.positions.map(Self.point))
+        if let normals = triangles.normals {
+            part[MeshBuffers.normals] = MeshBuffers.Normals(normals.map(Self.point))
+        }
+        part.triangleIndices = MeshBuffers.TriangleIndices(indices)
+        let influences = zip(skin.joints, skin.weights).flatMap { joints, weights in
+            zip(joints, weights).map { MeshJointInfluence(jointIndex: $0, weight: $1) }
+        }
+        part.jointInfluences = .init(influences: MeshBuffers.JointInfluences(influences), influencesPerVertex: 4)
+        part.skeletonID = skeleton.id
+        var contents = MeshResource.Contents()
+        contents.models = [MeshResource.Model(id: "Scene skinned model", parts: [part])]
+        contents.instances = [MeshResource.Instance(id: "Scene skinned instance", model: "Scene skinned model")]
+        contents.skeletons = [skeleton]
+        return try .generate(from: contents)
+    }
+
+    private func pose(_ entity: Entity, _ part: SceneScript.Part) {
+        guard let joints = part.joints, let model = entity as? ModelEntity,
+              model.jointNames.count == joints.count else { return }
+        let transforms = joints.map { Transform(matrix: Self.matrix($0)) }
+        if model.jointTransforms != transforms { model.jointTransforms = transforms }
     }
 
     #if DEBUG
@@ -298,6 +334,15 @@ final class SceneDrawing {
         let vertices: [[Float]]
         let normals: [[Float]]?
         let indices: [UInt32]?
+        let skin: SkinReport?
+    }
+
+    /// What RealityKit holds for a skinned mesh, and the vertices it deforms to in scene space.
+    struct SkinReport: Codable {
+        let joints: Int
+        let influencesPerVertex: Int
+        let jointTransforms: [[Float]]
+        let deformed: [[Float]]
     }
 
     /// Inject the result of a manipulation. The simulator does not supply tracked hands.
@@ -329,12 +374,36 @@ final class SceneDrawing {
                   let mesh = (drawing.entity as? ModelEntity)?.model?.mesh,
                   let part = mesh.contents.models.first?.parts.first else { return nil }
             func vector(_ v: SIMD3<Float>) -> [Float] { [v.x, v.y, v.z] }
+            var skin: SkinReport?
+            if let model = drawing.entity as? ModelEntity, let skeleton = mesh.contents.skeletons.first,
+               let influences = part.jointInfluences?.influences.elements {
+                // Linear blend skinning from the buffers RealityKit holds and the joint transforms it was given.
+                let perVertex = influences.count / max(1, part.positions.count)
+                let transforms = model.jointTransforms
+                let toRoot = model.transformMatrix(relativeTo: root)
+                let deformed = part.positions.elements.enumerated().map { index, position in
+                    var blended = SIMD4<Float>.zero
+                    for influence in influences[index * perVertex ..< (index + 1) * perVertex] where influence.weight != 0 {
+                        let joint = transforms[influence.jointIndex].matrix
+                            * skeleton.joints[influence.jointIndex].inverseBindPoseMatrix
+                        blended += influence.weight * (joint * SIMD4(position, 1))
+                    }
+                    return vector((toRoot * SIMD4(blended.xyz, 1)).xyz)
+                }
+                skin = SkinReport(joints: skeleton.joints.count, influencesPerVertex: perVertex,
+                                  jointTransforms: transforms.map { transform in
+                                      let m = transform.matrix
+                                      return [m.columns.0, m.columns.1, m.columns.2, m.columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] }
+                                  },
+                                  deformed: deformed)
+            }
             return TriangleReport(
                 resource: String(describing: ObjectIdentifier(generated)),
                 position: vector(drawing.entity.position(relativeTo: root)),
                 vertices: part.positions.map(vector),
                 normals: part.normals?.map(vector),
-                indices: part.triangleIndices.map { Array($0) }
+                indices: part.triangleIndices.map { Array($0) },
+                skin: skin
             )
         }
     }
