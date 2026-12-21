@@ -275,11 +275,11 @@ extension SpatialTurntableController {
     func stepViewEffects(deltaTime: Float) {
         let eye = localEyePoint(from: latestHeadTransform), forward = -latestHeadTransform.columns.2
         let direction = SIMD3(forward.x, forward.y, forward.z)
-        // The first real panel along the ray owns the target. Its own size and pose make the hit
-        // independent of scaling, the spring's travel, and the space made by peeking or spreading.
+        // The first window along the ray owns the target, independent of view effects and the
+        // space made by peeking or spreading.
         let targetID = depthDistance > 0 ? windows.compactMap { window -> (String, Float)? in
             guard window.activity.carry == nil else { return nil }
-            return Self.quad(of: window).hitDistance(from: eye, along: direction).map { (window.agentID, $0) }
+            return depthHit(of: window, from: eye, along: direction).map { (window.agentID, $0) }
         }.min { $0.1 < $1.1 }?.0 : nil
         for window in windows {
             var state = drawn[window.agentID] ?? DrawnWindow(window)
@@ -294,6 +294,23 @@ extension SpatialTurntableController {
             state.viewEffects = value
             drawn[window.agentID] = state
         }
+    }
+
+    private func depthHit(of window: SpatialChatWindow, from eye: SIMD3<Float>, along ray: SIMD3<Float>) -> Float? {
+        let panel = Self.quad(of: window)
+        if let hit = panel.hitDistance(from: eye, along: ray) { return hit }
+        guard window.activity == .dragging || windowCoasts[window.agentID] != nil else { return nil }
+        // A drag can start with the head aimed at the bar, below the panel. In the hand, its
+        // reference distance is the one at pickup, independent of any live Depth travel.
+        let pickup = handHold.flatMap { $0.agentID == window.agentID ? $0.depthAtPickup : nil } ?? 0
+        let center = Self.pulling(panel.center, by: pickup, toward: eye)
+            - panel.up * (panel.halfHeight + ChatWindowControlLayout.controlGap)
+            + panel.normal * ChatWindowControlLayout.frontOffset
+        let bar = WindowQuad(
+            center: center, right: panel.right, up: panel.up,
+            halfWidth: ChatWindowControlLayout.barWidth / 2, halfHeight: ChatWindowControlLayout.strokeWidth / 2
+        )
+        return bar.hitDistance(from: eye, along: ray)
     }
 
     func drawnOrientation(_ window: SpatialChatWindow) -> simd_quatf {
