@@ -100,6 +100,7 @@ final class VisionLayoutUITests: XCTestCase {
             var fists: Fists?
             var tap: String?
             var look: [Float]?
+            var lookOffset: [Float]?
             var safeArea: [Double]?
             var indicatorAppearance: [Double]?
         }
@@ -126,7 +127,9 @@ final class VisionLayoutUITests: XCTestCase {
         func move(_ fists: Fists) { lock.withLock { step = Step(number: step.number + 1, fists: fists) } }
         /// Taps a window's off-screen indicator.
         func tap(_ window: String) { lock.withLock { step = Step(number: step.number + 1, tap: window) } }
-        func look(_ degreesLeft: Float) { lock.withLock { step = Step(number: step.number + 1, look: [degreesLeft]) } }
+        func look(_ degreesLeft: Float, offset: [Float]? = nil) {
+            lock.withLock { step = Step(number: step.number + 1, look: [degreesLeft], lookOffset: offset) }
+        }
         /// Sets how far out the indicators stand, as Settings does: top, bottom and sides in degrees.
         func setSafeArea(_ angles: [Double]) { lock.withLock { step = Step(number: step.number + 1, safeArea: angles) } }
         func setIndicatorAppearance(horizontal: Double, vertical: Double) {
@@ -276,17 +279,19 @@ final class VisionLayoutUITests: XCTestCase {
         let window = try check("window")
         capture("window")
 
-        buttons.look(2)
+        buttons.look(2, offset: [0.01, 0, 0])
         XCTAssertTrue(waitFor(timeout: 15) {
             guard let last = self.places.all.last else { return false }
             return abs(last.eye[3] - window.eye[3]) > 1.5 * .pi / 180
+                && abs(last.eye[0] - window.eye[0]) > 0.008
         })
         let smallTurn = try check("window")
+        XCTAssertLessThan(simd_distance(try vector(window.crosshair["eye"]), try vector(smallTurn.crosshair["eye"])), 0.001)
         XCTAssertLessThan(simd_distance(try vector(window.crosshair["ray"]), try vector(smallTurn.crosshair["ray"])), 0.001)
         XCTAssertLessThan(simd_distance(try vector(window.crosshair["position"]), try vector(smallTurn.crosshair["position"])), 0.002)
         capture("stabilized")
 
-        buttons.look(60)
+        buttons.look(60, offset: [0, 0, 0])
         let empty = try check("empty")
         XCTAssertEqual(simd_distance(try vector(empty.crosshair["eye"]), try vector(empty.crosshair["empty"])),
                        1.55, accuracy: 0.002)
