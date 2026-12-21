@@ -22,21 +22,21 @@ def Xform "Root"
             float outputs:outx
         }
 
-        # Fade in from -30 to -12 degrees, and out from +12 to +30 degrees.
+        # Fade in from -15 to -6 degrees, and out from +6 to +15 degrees (U = 0.5 + degrees / 360).
         def Shader "LeftFade"
         {
             uniform token info:id = "ND_smoothstep_float"
             float inputs:in.connect = </Root/ForwardFloorRing/Azimuth.outputs:outx>
-            float inputs:low = 0.41666667
-            float inputs:high = 0.46666667
+            float inputs:low = 0.45833333
+            float inputs:high = 0.48333333
             float outputs:out
         }
         def Shader "RightFade"
         {
             uniform token info:id = "ND_smoothstep_float"
             float inputs:in.connect = </Root/ForwardFloorRing/Azimuth.outputs:outx>
-            float inputs:low = 0.53333333
-            float inputs:high = 0.58333333
+            float inputs:low = 0.51666667
+            float inputs:high = 0.54166667
             float outputs:out
         }
         def Shader "RightMask"
