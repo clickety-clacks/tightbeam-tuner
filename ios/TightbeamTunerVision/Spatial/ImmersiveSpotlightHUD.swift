@@ -74,6 +74,7 @@ struct ImmersiveSpotlightHUD: View {
     @State private var query = ""
     @State private var isLinkDropTargeted = false
     @State private var isMenuShown = false
+    @AppStorage(HeadRayCrosshair.preference) private var showsCrosshair = false
     @AppStorage(AgentBarIdleDelay.key) private var idleDelay = AgentBarIdleDelay.defaultValue
     @Namespace private var searchHover
     @State private var searchHeading: SIMD3<Float>?
@@ -390,6 +391,8 @@ struct ImmersiveSpotlightHUD: View {
         ImmersiveHUDMenu(isShown: $isMenuShown, items: [
             .init(title: "Exit Immersive", systemImage: "arrow.down.right.and.arrow.up.left", action: onExitImmersive),
             .init(title: "Settings…", systemImage: "gearshape", action: onOpenSettings),
+            .init(title: showsCrosshair ? "Crosshair On" : "Crosshair Off",
+                  systemImage: showsCrosshair ? "checkmark" : "plus", action: { showsCrosshair.toggle() }, key: "Crosshair"),
             .init(title: "Tile Row", systemImage: "rectangle.split.3x1", action: onTileRow),
         ] + model.playground.menuItems)
     }

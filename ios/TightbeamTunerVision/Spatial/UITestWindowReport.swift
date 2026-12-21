@@ -25,7 +25,8 @@ struct UITestWindowReport {
         deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4,
         bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?,
         visibleMarker: SpatialTurntableController.RowMarker.ID?,
-        scalingHeadPreview: WindowScalingHeadPreview, forwardRing: Entity, generalForward: Float?, size: (String) -> CGSize
+        scalingHeadPreview: WindowScalingHeadPreview, crosshair: [String: [Double]],
+        forwardRing: Entity, generalForward: Float?, size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
@@ -72,12 +73,14 @@ struct UITestWindowReport {
                 scalingPreview[axis.rawValue] = [Double(degrees), Double(axis.response().scale(atDegrees: degrees))]
             }
         }
+        let effectEye = turntable.turntableOrigin + turntable.headRay.eye
         var values = [
             "gaps": Dictionary(uniqueKeysWithValues: turntable.gapClosers().map { marker in
                 ("\(marker.pair.first) \(marker.pair.second)",
                  [Double(marker.gap.width), Double(marker.plan.target), Double(marker.radius)])
             }),
             "settings": settingsCorners,
+            "crosshair": crosshair,
             "scalingPreview": scalingPreview,
             "windows": report { turntable.worldPosition(for: $0) },
             "drawn": report { turntable.worldPosition(for: turntable.drawnWindow($0)) },
@@ -86,6 +89,7 @@ struct UITestWindowReport {
             "indicatorOpacity": turntable.indicators.items.mapValues { [Double($0.opacity)] },
             "bar": ["bar": [Double(field.x), Double(field.y), Double(field.z)]],
             "eye": ["eye": [Double(eye.x), Double(eye.y), Double(eye.z), Double(facing)]],
+            "effectEye": ["eye": [Double(effectEye.x), Double(effectEye.y), Double(effectEye.z)]],
         ]
         if let generalForward {
             let p = forwardRing.position
