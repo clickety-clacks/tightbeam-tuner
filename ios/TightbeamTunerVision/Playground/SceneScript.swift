@@ -2,6 +2,26 @@ import Foundation
 import JavaScriptCore
 import simd
 
+enum SceneSource: String, Decodable, Sendable {
+    case windows, rows, turntable, indicators, head, hands
+}
+
+/// Captured once per workspace tick and shared by the scenes on the main actor.
+struct SceneRoomSample {
+    let values: [SceneSource: Any]
+
+    func input(for sources: Set<SceneSource>, sceneFromRoom: simd_float4x4) -> Data? {
+        var selected: [String: Any] = [:]
+        for source in sources {
+            guard let value = values[source] else { return nil }
+            selected[source.rawValue] = value
+        }
+        let columns = sceneFromRoom.columns
+        let matrix = [columns.0, columns.1, columns.2, columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] }
+        return try? JSONSerialization.data(withJSONObject: ["sources": selected, "sceneFromRoom": matrix])
+    }
+}
+
 /// One version of a scene and its JavaScript virtual machine. Every call into JavaScript
 /// runs on this instance's queue, including the scheduler's timers.
 final class SceneScript: @unchecked Sendable {
@@ -23,6 +43,12 @@ final class SceneScript: @unchecked Sendable {
         }
     }
 
+    struct Triangles: Decodable, Equatable, Sendable {
+        let positions: [[Float]]
+        let normals: [[Float]]?
+        let indices: [UInt32]?
+    }
+
     struct Part: Decodable, Equatable, Sendable {
         let id: String
         let kind: String
@@ -31,6 +57,7 @@ final class SceneScript: @unchecked Sendable {
         let matrix: [Float]
         let color: [Float]?
         let points: [[Float]]?
+        let triangles: Triangles?
         let width: Float?
         let worldUnits: Bool?
         let radius: Float?
@@ -53,6 +80,8 @@ final class SceneScript: @unchecked Sendable {
         let positions: [String: [Double]]
         let hasFrames: Bool
         let resetsMoves: Bool
+        let draggable: Bool
+        let subscribe: Set<SceneSource>
     }
 
     struct Failure: Error, Sendable {
@@ -138,7 +167,7 @@ final class SceneScript: @unchecked Sendable {
         }
     }
 
-    func refresh(animate: Bool, reply: @escaping Reply<Frame>) {
+    func refresh(animate: Bool, input: Data?, reply: @escaping Reply<Frame>) {
         queue.async { [self] in
             if let pendingTimerError {
                 self.pendingTimerError = nil
@@ -147,7 +176,9 @@ final class SceneScript: @unchecked Sendable {
             }
             error = nil
             let elapsed = Double(DispatchTime.now().uptimeNanoseconds - loadedAt) / 1_000_000_000
-            let value = session?.invokeMethod("advance", withArguments: [animate ? elapsed as Any : NSNull()])
+            var arguments: [Any] = [animate ? elapsed as Any : NSNull()]
+            if let input { arguments.append(String(decoding: input, as: UTF8.self)) }
+            let value = session?.invokeMethod("advance", withArguments: arguments)
             deliver(reply, decodeFrame(value))
         }
     }

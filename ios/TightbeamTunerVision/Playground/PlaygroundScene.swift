@@ -30,7 +30,7 @@ final class PlaygroundScene {
     @ObservationIgnored private var script: SceneScript?
     @ObservationIgnored private var candidate: SceneScript?
     @ObservationIgnored private var restoring: SceneScript?
-    @ObservationIgnored private var ready: (script: SceneScript, frame: SceneScript.Frame, base: [SceneScript.Move], text: String, preserveError: Bool)?
+    @ObservationIgnored private var ready: (script: SceneScript, frame: SceneDrawing.Frame, base: [SceneScript.Move], text: String, preserveError: Bool)?
     private struct Hold {
         let id: UUID
         let start: SIMD3<Float>
@@ -44,6 +44,8 @@ final class PlaygroundScene {
     @ObservationIgnored private var gestureMoves: [(id: UUID, move: SceneScript.Move)] = []
     @ObservationIgnored private var running = false
     @ObservationIgnored private var usesFrames = false
+    @ObservationIgnored private(set) var subscriptions: Set<SceneSource> = []
+    @ObservationIgnored private var latestRoom: SceneRoomSample?
     @ObservationIgnored private var needsFrame = false
     @ObservationIgnored private var needsRefresh = false
     @ObservationIgnored var onChange: () -> Void = {}
@@ -90,6 +92,15 @@ final class PlaygroundScene {
         root.addChild(roomHandle)
     }
 
+    private func updateRoomHandle(draggable: Bool) {
+        if draggable {
+            placeRoomHandle()
+        } else {
+            needsHandlePlacement = false
+            roomHandle.isEnabled = false
+        }
+    }
+
     private func placeRoomHandle() {
         guard !isHoldingRoomHandle else {
             needsHandlePlacement = true
@@ -118,6 +129,7 @@ final class PlaygroundScene {
         dragStart = nil
         if needsHandlePlacement { placeRoomHandle() }
         onChange()
+        swapWhenIdle()
     }
 
     func associate(sessionKey: String?, name: String?) {
@@ -130,7 +142,10 @@ final class PlaygroundScene {
 
     func setActive(_ active: Bool) {
         self.active = active
-        if !active { releaseRoomHandle() }
+        if !active {
+            latestRoom = nil
+            releaseRoomHandle()
+        }
         updatePolling()
     }
 
@@ -173,7 +188,7 @@ final class PlaygroundScene {
             case .success(let frame):
                 script = cached
                 apply(frame)
-                placeRoomHandle()
+                updateRoomHandle(draggable: frame.script.draggable)
             case .failure(let failure):
                 if candidate == nil, error == nil { setError(failure.message) }
             }
@@ -227,6 +242,7 @@ final class PlaygroundScene {
         guard isShown else { return }
         isShown = false
         record.isShown = false
+        latestRoom = nil
         root.isEnabled = false
         releaseRoomHandle()
         updatePolling()
@@ -259,9 +275,10 @@ final class PlaygroundScene {
 
     #if DEBUG
     var uiTestScale: SIMD3<Float> { drawing.root.scale }
+    var uiTestTriangles: [SceneDrawing.TriangleReport] { drawing.uiTestTriangles }
     #endif
 
-    func step(head: simd_float4x4) {
+    func step(head: simd_float4x4, room: SceneRoomSample) {
         root.isEnabled = isShown
         if isShown || record.pendingMove != nil {
             var placement = record.placement ?? .inFront(of: head)
@@ -280,7 +297,8 @@ final class PlaygroundScene {
         }
         guard isShown else { return }
         drawing.updateViewpoint(SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z))
-        if usesFrames {
+        if !subscriptions.isEmpty { latestRoom = room }
+        if usesFrames || !subscriptions.isEmpty {
             needsFrame = true
             runIfNeeded()
         }
@@ -316,9 +334,9 @@ final class PlaygroundScene {
     }
 
     private func swapWhenIdle() {
-        guard holds.isEmpty, waiting.isEmpty, !running, let ready else { return }
+        guard !isHoldingRoomHandle, holds.isEmpty, waiting.isEmpty, !running, let ready else { return }
         self.ready = nil
-        if ready.frame.resetsMoves {
+        if ready.frame.script.resetsMoves {
             record.moves = []
             install(ready.script, frame: ready.frame, text: ready.text)
             if !ready.preserveError { setError(nil) }
@@ -352,19 +370,20 @@ final class PlaygroundScene {
         }
     }
 
-    private func install(_ next: SceneScript, frame: SceneScript.Frame, text: String) {
+    private func install(_ next: SceneScript, frame: SceneDrawing.Frame, text: String) {
         script = next
         candidate = nil
         restoring = nil
         record.block.content = text
         apply(frame)
-        placeRoomHandle()
+        updateRoomHandle(draggable: frame.script.draggable)
         onChange()
     }
 
-    private func apply(_ frame: SceneScript.Frame) {
-        usesFrames = frame.hasFrames
-        record.positions = frame.positions.compactMapValues { values in
+    private func apply(_ frame: SceneDrawing.Frame) {
+        usesFrames = frame.script.hasFrames
+        subscriptions = frame.script.subscribe
+        record.positions = frame.script.positions.compactMapValues { values in
             guard values.count == 3 else { return nil }
             return SIMD3(values[0], values[1], values[2])
         }
@@ -428,10 +447,18 @@ final class PlaygroundScene {
     private func refreshIfNeeded(_ script: SceneScript) {
         guard isShown, active, needsRefresh || needsFrame else { return }
         let animate = needsFrame
+        let input: Data?
+        if animate, !subscriptions.isEmpty {
+            // A replacement may declare sources absent from the preceding tick.
+            input = latestRoom?.input(for: subscriptions, sceneFromRoom: drawing.root.transformMatrix(relativeTo: nil).inverse)
+            guard input != nil else { return }
+        } else {
+            input = nil
+        }
         needsFrame = false
         needsRefresh = false
         running = true
-        script.refresh(animate: animate) { [weak self, weak script] result in
+        script.refresh(animate: animate, input: input) { [weak self, weak script] result in
             guard let self, let script, self.script === script else { return }
             running = false
             switch result.flatMap(drawing.validate) {
