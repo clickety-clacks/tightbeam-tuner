@@ -64,6 +64,54 @@ Import these helpers from `@react-three/drei`:
 
 Import `useFrame` from `@react-three/fiber` for animation. Time and frame deltas are in seconds. A scene with no frame callbacks updates after script activity such as a drag. Tuner reports unsupported objects and props by name. The scene has no browser DOM, Canvas, texture loaders, or custom fonts.
 
+## Follow live room state
+
+A scene can declare the read-only Tuner sources it uses and read them together in its existing `useFrame` callback. This example draws a dot at the room position of the first window.
+
+```jsx
+import { useRef } from 'react'
+import { Matrix4 } from 'three'
+import { useFrame } from '@react-three/fiber'
+
+export const subscribe = ['windows']
+export default function Scene({ getTunerFrame }) {
+  const dot = useRef(null)
+  const fromRoom = useRef(new Matrix4())
+  useFrame(() => {
+    const frame = getTunerFrame()
+    const window = frame?.sources.windows[0]
+    dot.current.visible = Boolean(window)
+    if (window) {
+      fromRoom.current.fromArray(frame.sceneFromRoom)
+      dot.current.position.fromArray(window.centerM).applyMatrix4(fromRoom.current)
+    }
+  })
+  return <mesh ref={dot} visible={false}>
+    <sphereGeometry args={[0.01]} />
+    <meshBasicMaterial color="cyan" />
+  </mesh>
+}
+```
+
+`getTunerFrame()` returns `null` before the first live sample. Each callback pass sees one immutable `{ sources, sceneFromRoom }` value. `sources` contains only the names in `subscribe`. Add or remove names by editing the scene file.
+
+| Source | Value |
+| --- | --- |
+| `windows` | Open immersive chat, browser and settings panels as `{ id, centerM, rotation, sizeM: [width, height] }`. Size is the rendered panel outline, including scale and its shape during carry. |
+| `rows` | Reckoned resting rows as `{ windowIDs, heightM }`, lowest first. Window IDs follow azimuth order starting at the rear seam, with IDs breaking ties. A held window can be drawn while it belongs to no row. |
+| `turntable` | `{ originM, moving }`. Motion includes a grab, coast, row turn, page or focus swing. Rotation is reflected in the individual window poses. |
+| `indicators` | Displayed peripheral indicators as `{ windowID, positionM }`. The window and indicator can both appear under the same key. |
+| `head` | `{ positionM, rotation, tracked }` or `null` before a usable pose. During tracking loss the last pose has `tracked: false`. The orientation measures the head. |
+| `hands` | `{ left, right, twoHandGrabEngaged, armListHand }`. Each hand is `{ anchorRotation, jointsM }` or `null` when unavailable or untracked. `armListHand` is `'left'`, `'right'` or `null`. |
+
+`jointsM` contains `wrist`, `palmCenter`, `indexKnuckle`, `indexTip`, `middleKnuckle`, `middleTip`, `ringKnuckle`, `ringTip`, `littleKnuckle` and `littleTip`. These are the joints Tuner already samples. The app supplies its existing two-hand grab and arm-list state.
+
+Source positions and dimensions are room meters, with +Y up and forward along −Z at identity. Rotations are quaternions in `[x, y, z, w]` order. Rotate `[0, 0, -1]` by the head quaternion for head-forward. `sceneFromRoom` is the inverse transform of the native drawing root, in Three.js column-major order. It accounts for scene placement, rotation and scale. To draw a room-aligned outline, put the room pose and dimensions under a Three group with this matrix and `matrixAutoUpdate={false}`. If you nest that group under an authored transform, compensate for that parent as well.
+
+Tuner samples the sources requested by shown scenes once per native workspace tick, nominally 90 Hz on Vision Pro. It copies only each scene's selected sources into its script. Each scene runs one refresh at a time and uses the newest sample available when ready, so a busy scene may skip intermediate updates. Cost depends on the requested sources, number of scenes, and the work they do per refresh. Updating Three objects through refs avoids a React render per sample.
+
+These subscriptions read internal Tuner state. Scene JavaScript has no `fetch`, `WebSocket` or `XMLHttpRequest`.
+
 ## Read scene state
 
 If the person moves something or a scene reports an error, the next message they send in the associated chat can include a folded block.

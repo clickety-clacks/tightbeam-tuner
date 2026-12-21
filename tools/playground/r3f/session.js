@@ -7,7 +7,7 @@ const matrixPosition = object => new THREE.Vector3().setFromMatrixPosition(objec
 export async function openScene(source, moves, honorReset = false) {
   const runtime = await load(source)
   const { scene, flush } = runtime
-  const resetsMoves = honorReset && runtime.reset
+  const resetsMoves = honorReset && runtime.declaration.reset
   const active = new Map()
 
   function check() {
@@ -149,14 +149,14 @@ export async function openScene(source, moves, honorReset = false) {
     }
     visit(scene, '', undefined, undefined)
     for (const [handle, box] of bounds) positions[handle] = box.getCenter(new THREE.Vector3()).toArray()
-    return { parts, positions, hasFrames: runtime.hasFrames, resetsMoves }
+    return { parts, positions, hasFrames: runtime.hasFrames, resetsMoves, subscribe: runtime.declaration.subscribe }
   }
 
   if (!resetsMoves) replay(moves)
   // Validate drawing before this scene can replace the current one.
   snapshot()
-  function advance(seconds) {
-    if (seconds !== null && runtime.hasFrames) flush(() => runtime.frame(seconds))
+  function advance(seconds, input) {
+    if (seconds !== null && (runtime.hasFrames || input !== undefined)) flush(() => runtime.frame(seconds, input))
     return snapshot()
   }
   return { input, replay, snapshot, advance }

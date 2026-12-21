@@ -14,15 +14,31 @@ export async function load(source) {
   const code = transform(source, { transforms: ['jsx', 'typescript', 'imports'], jsxRuntime: 'classic', production: true }).code
   const m = { exports: {} }
   new Function('require', 'module', 'exports', 'React', 'THREE', code)(req, m, m.exports, React, THREE)
-  const Scene = m.exports.default
+  const { default: Scene, reset, subscribe = [] } = m.exports
   if (!Scene) throw new Error('the file must export default a component')
+  if (!Array.isArray(subscribe) || subscribe.some(name => typeof name !== 'string')) {
+    throw new Error('subscribe must be an array of Tuner source names')
+  }
+  const declaration = { reset: reset === true, subscribe: [...new Set(subscribe)] }
+  let tunerFrame = null
+  const getTunerFrame = () => tunerFrame
   let error = null
   const root = Fiber.createRoot({ width: 1, height: 1, style: {}, addEventListener() {}, removeEventListener() {} })
   await root.configure({ gl, frameloop: 'never', size: { width: 1000, height: 1000, top: 0, left: 0 }, dpr: 1, camera: { position: [0, 0, .6] } })
   class Catch extends React.Component { state = {}; static getDerivedStateFromError(e) { return { e } } componentDidCatch(e) { error = e } render() { return this.state.e ? null : this.props.children } }
   let store
-  Fiber.flushSync(() => { store = root.render(React.createElement(Catch, null, React.createElement(Scene))) })
-  const s = { get error() { return error }, get scene() { return store.getState().scene }, get hasFrames() { return store.getState().internal.subscribers.length > 0 }, reset: m.exports.reset === true, flush(f) { Fiber.flushSync(f) }, frame(t) { Fiber.advance(t) } }
+  Fiber.flushSync(() => { store = root.render(React.createElement(Catch, null, React.createElement(Scene, { getTunerFrame }))) })
+  const s = { get error() { return error }, get scene() { return store.getState().scene }, get hasFrames() { return store.getState().internal.subscribers.length > 0 }, declaration, flush(f) { Fiber.flushSync(f) }, frame(t, input) {
+    if (input !== undefined) tunerFrame = freeze(JSON.parse(input))
+    Fiber.advance(t)
+  } }
   return s
+}
+function freeze(value) {
+  if (value !== null && typeof value === 'object') {
+    for (const child of Object.values(value)) freeze(child)
+    Object.freeze(value)
+  }
+  return value
 }
 export { THREE }

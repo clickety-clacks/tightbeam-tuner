@@ -44,6 +44,8 @@ final class PlaygroundScene {
     @ObservationIgnored private var gestureMoves: [(id: UUID, move: SceneScript.Move)] = []
     @ObservationIgnored private var running = false
     @ObservationIgnored private var usesFrames = false
+    @ObservationIgnored private(set) var subscriptions: Set<SceneSource> = []
+    @ObservationIgnored private var latestRoom: SceneRoomSample?
     @ObservationIgnored private var needsFrame = false
     @ObservationIgnored private var needsRefresh = false
     @ObservationIgnored var onChange: () -> Void = {}
@@ -130,7 +132,10 @@ final class PlaygroundScene {
 
     func setActive(_ active: Bool) {
         self.active = active
-        if !active { releaseRoomHandle() }
+        if !active {
+            latestRoom = nil
+            releaseRoomHandle()
+        }
         updatePolling()
     }
 
@@ -227,6 +232,7 @@ final class PlaygroundScene {
         guard isShown else { return }
         isShown = false
         record.isShown = false
+        latestRoom = nil
         root.isEnabled = false
         releaseRoomHandle()
         updatePolling()
@@ -261,7 +267,7 @@ final class PlaygroundScene {
     var uiTestScale: SIMD3<Float> { drawing.root.scale }
     #endif
 
-    func step(head: simd_float4x4) {
+    func step(head: simd_float4x4, room: SceneRoomSample) {
         root.isEnabled = isShown
         if isShown || record.pendingMove != nil {
             var placement = record.placement ?? .inFront(of: head)
@@ -280,7 +286,8 @@ final class PlaygroundScene {
         }
         guard isShown else { return }
         drawing.updateViewpoint(SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z))
-        if usesFrames {
+        if !subscriptions.isEmpty { latestRoom = room }
+        if usesFrames || !subscriptions.isEmpty {
             needsFrame = true
             runIfNeeded()
         }
@@ -364,6 +371,7 @@ final class PlaygroundScene {
 
     private func apply(_ frame: SceneScript.Frame) {
         usesFrames = frame.hasFrames
+        subscriptions = frame.subscribe
         record.positions = frame.positions.compactMapValues { values in
             guard values.count == 3 else { return nil }
             return SIMD3(values[0], values[1], values[2])
@@ -428,10 +436,18 @@ final class PlaygroundScene {
     private func refreshIfNeeded(_ script: SceneScript) {
         guard isShown, active, needsRefresh || needsFrame else { return }
         let animate = needsFrame
+        let input: Data?
+        if animate, !subscriptions.isEmpty {
+            // A replacement may declare sources absent from the preceding tick.
+            input = latestRoom?.input(for: subscriptions, sceneFromRoom: drawing.root.transformMatrix(relativeTo: nil).inverse)
+            guard input != nil else { return }
+        } else {
+            input = nil
+        }
         needsFrame = false
         needsRefresh = false
         running = true
-        script.refresh(animate: animate) { [weak self, weak script] result in
+        script.refresh(animate: animate, input: input) { [weak self, weak script] result in
             guard let self, let script, self.script === script else { return }
             running = false
             switch result.flatMap(drawing.validate) {

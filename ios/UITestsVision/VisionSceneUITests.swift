@@ -1,4 +1,5 @@
 import XCTest
+import simd
 
 /// A finished reply links to a live scene served by the test's own HTTP server.
 @MainActor
@@ -88,6 +89,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             "/link": { _ in PageServer.Response(body: chat.latest()) },
             "/bezier.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/orrery.jsx": { _ in PageServer.Response(body: chat.file()) },
+            "/telemetry.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/heard": { chat.hear($0.query["command"] ?? ""); return PageServer.Response(body: "") },
         ])
         app = XCUIApplication()
@@ -254,6 +256,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         chat.offer(file, source: source, name: name)
         wait("legacy link with its nested query") {
             $0.sceneRoomPoses[name] != nil && $0.scenes[name]?.contains(file.absoluteString) == true
+                && $0.scenes[name]?.contains("tangent 2 in") == true
         }
         let original = try XCTUnwrap(controls.report?.sceneRoomPoses[name])
         let windows = try XCTUnwrap(controls.report?.windowsOpen.keys.sorted())
@@ -314,6 +317,91 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         chat.offer(file, source: source, name: name)
         wait("opening the removed file starts fresh") {
             $0.sceneRoomPoses[name] == original && $0.sceneScales[name] == [1, 1, 1]
+        }
+    }
+
+    func testLiveSourcesFollowTheRoomThroughSceneMoveScaleAndTrackingLoss() throws {
+        let source = """
+            import { useRef } from 'react'
+            import { useFrame } from '@react-three/fiber'
+            import { DragControls } from '@react-three/drei'
+            import { Matrix4, Vector3 } from 'three'
+            export const subscribe = ['windows', 'rows', 'turntable', 'indicators', 'head', 'hands']
+            const names = ['window room', 'window local', 'sample', 'tracking', 'finger']
+            export default function Scene({ getTunerFrame }) {
+                const markers = useRef({})
+                useFrame(() => {
+                    const frame = getTunerFrame()
+                    if (!frame) return
+                    const { windows, rows, turntable, indicators, head, hands } = frame.sources
+                    const panel = windows[0]
+                    if (!panel) return
+                    const row = rows.find(row => row.windowIDs.includes(panel.id))
+                    const local = new Vector3(...panel.centerM)
+                        .applyMatrix4(new Matrix4().fromArray(frame.sceneFromRoom))
+                    const mark = (name, xyz) => markers.current[name].position.set(...xyz)
+                    mark('window room', panel.centerM)
+                    mark('window local', local.toArray())
+                    mark('sample', [panel.sizeM[0], row ? 1 : 0, turntable.moving ? 1 : 0])
+                    mark('tracking', [head == null ? -1 : Number(head.tracked),
+                        Number(hands.left !== null), Number(Array.isArray(indicators))])
+                    mark('finger', hands.left?.jointsM.indexTip ?? [0, 0, 0])
+                })
+                return names.map(name => <DragControls key={name} name={name}>
+                    <mesh ref={value => { markers.current[name] = value }}>
+                        <sphereGeometry args={[0.01]} /><meshBasicMaterial />
+                    </mesh>
+                </DragControls>)
+            }
+            """
+        let name = "Telemetry"
+        func positions(_ report: Controls.Report) -> [String: [Double]]? {
+            guard let json = report.scenes[name],
+                  let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8)),
+                  state.error == nil else { return nil }
+            return state.positions
+        }
+        launchIntoImmersive()
+        try perform(controls.next(sceneTracking: true), "could not supply simulator hand")
+        chat.offer(server.url("/telemetry.jsx"), source: source, name: name)
+        wait("the first shared sample with a window, row, head and hand") {
+            guard let markers = positions($0) else { return false }
+            return markers["tracking"] == [1, 1, 1] && markers["sample"]?[1] == 1
+                && markers["finger"] == [-0.2, 1, -0.5]
+        }
+        let before = try places(name)
+        let key = try XCTUnwrap(controls.report?.windowsOpen.keys.first)
+        try perform(controls.next(resize: .init(window: key, width: 780, height: 560)), "could not resize the native window")
+        wait("live applied width and resting row together") {
+            guard let markers = positions($0), let sample = markers["sample"],
+                  let oldWidth = before["sample"]?.first else { return false }
+            return abs(sample[0] - oldWidth) > 0.06 && sample[1] == 1
+        }
+
+        let resized = try places(name)
+        chat.linkTo("tuner://scene/move?name=Telemetry&position=left&distance=1.2")
+        wait("a changed local point and unchanged room point after moving the scene") {
+            guard let markers = positions($0), let local = markers["window local"],
+                  let initial = resized["window local"] else { return false }
+            return abs(local[0] - initial[0]) > 0.5 && markers["window room"] == resized["window room"]
+        }
+        chat.linkTo("tuner://scene/resize?name=Telemetry&scale=0.5")
+        wait("the drawing root inverse includes the room position, rotation and scale") {
+            guard $0.sceneScales[name] == [0.5, 0.5, 0.5], let pose = $0.sceneRoomPoses[name],
+                  let markers = positions($0), let local = markers["window local"],
+                  let room = markers["window room"] else { return false }
+            let rotation = simd_quatf(ix: pose[3], iy: pose[4], iz: pose[5], r: pose[6])
+            let rebuilt = rotation.act(SIMD3(Float(local[0]), Float(local[1]), Float(local[2])) * 0.5)
+                + SIMD3(pose[0], pose[1], pose[2])
+            return simd_distance(rebuilt, SIMD3(Float(room[0]), Float(room[1]), Float(room[2]))) < 0.004
+                && room == resized["window room"]
+        }
+
+        try perform(controls.next(sceneTracking: false), "could not interrupt tracking")
+        wait("the head's last pose is untracked and the hand is absent") {
+            guard let markers = positions($0) else { return false }
+            return markers["tracking"] == [0, 0, 1] && markers["finger"] == [0, 0, 0]
+                && markers["sample"]?[1] == 1
         }
     }
 

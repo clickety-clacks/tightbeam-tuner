@@ -38,6 +38,7 @@ final class UITestControls {
         /// The safe area in degrees: top, bottom, and sides. Empty for one never set.
         var safeArea: [Double]?
         var resize: Resize?
+        var sceneTracking: Bool?
     }
 
     struct Drag: Codable, Equatable {
@@ -85,7 +86,8 @@ final class UITestControls {
     private var isAsking = false
 
     /// `windows` gives each open window's center as the head sees it, and which way it faces.
-    func step(deltaTime: Float, windows: () -> [String: [Float]], resize: @escaping (Resize) -> Bool) {
+    func step(deltaTime: Float, windows: () -> [String: [Float]], tracking: SpatialTrackingCoordinator,
+              resize: @escaping (Resize) -> Bool) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
         guard untilNext <= 0, !isAsking else { return }
@@ -143,6 +145,10 @@ final class UITestControls {
             }
             if let size = step.resize {
                 report.found = resize(size)
+            }
+            if let tracked = step.sceneTracking {
+                tracking.uiTestSceneTracking = tracked
+                report.found = true
             }
             if let drag = step.drag {
                 let scene = Self.playground?.scenes.first { $0.name == drag.scene }
