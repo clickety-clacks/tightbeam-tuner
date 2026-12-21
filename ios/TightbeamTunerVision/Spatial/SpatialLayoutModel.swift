@@ -114,15 +114,18 @@ struct RowPaging: Equatable, Sendable {
     private(set) var velocity: Float
     /// The row that comes to the level, once there is no pushing past it.
     private var ending: Int?
+    /// Whether this motion finishes a two-hand drag, rather than a change to the row level.
+    let followsGrab: Bool
 
     /// Nil without any rows. `rows` need not be near the level. `ending` is the row that comes to the
     /// level, or nil for the one their speed takes them to.
-    init?(rows: [Float], velocity: Float, pull: Float, ending: Int? = nil) {
+    init?(rows: [Float], velocity: Float, pull: Float, ending: Int? = nil, followsGrab: Bool = false) {
         guard !rows.isEmpty else { return nil }
         self.rows = rows
         self.velocity = velocity
         self.pull = pull
         self.ending = ending
+        self.followsGrab = followsGrab
     }
 
     /// The row at the level, or nearest to it.
@@ -209,7 +212,7 @@ extension SpatialTurntableController {
         shown = atDrawnDepth(shown)
         if window.activity == .dragging, let held = handHold, held.agentID == window.agentID {
             let eye = localEyePoint(from: latestHeadTransform)
-            guard depthTravel(of: window, from: eye) != held.depthAtPickup else { return shown }
+            guard depthTravel(of: window, from: effectEye) != held.depthAtPickup else { return shown }
             let toHand = held.hand - turntableOrigin - eye
             let reach = simd_length(toHand)
             if reach > 0 {
@@ -225,16 +228,29 @@ extension SpatialTurntableController {
     }
 
     private func atDrawnDepth(_ window: SpatialChatWindow) -> SpatialChatWindow {
-        let eye = localEyePoint(from: latestHeadTransform)
+        let eye = effectEye
         var shown = window
         shown.localPosition = Self.pulling(window.localPosition, by: depthTravel(of: window, from: eye), toward: eye)
         return shown
     }
 
     private func depthTravel(of window: SpatialChatWindow, from eye: SIMD3<Float>) -> Float {
-        let available = max(simd_distance(window.localPosition, eye) - Self.headClearance, 0)
-        let travel = max(viewEffects(window.agentID).y, 0) * (window.activity.carry?.morph.progress ?? 1)
-        return min(travel, available)
+        let offset = window.localPosition - eye, radius = simd_length(offset)
+        let available = max(radius - Self.headClearance, 0)
+        let requested = max(viewEffects(window.agentID).y, 0) * (window.activity.carry?.morph.progress ?? 1)
+        let travel = min(requested, available)
+        guard travel > 0, stabilizedHeadTransform != nil else { return travel }
+        let rawEye = localEyePoint(from: latestHeadTransform)
+        guard eye != rawEye else { return travel }
+
+        // A steadier pivot must not let the Depth pull cross the real head's clearance sphere.
+        let fromRaw = window.localPosition - rawEye
+        let outside = simd_length_squared(fromRaw) - Self.headClearance * Self.headClearance
+        guard outside > 0 else { return 0 }
+        let towardEye = simd_dot(fromRaw, offset / radius)
+        let intersection = towardEye * towardEye - outside
+        guard towardEye > 0, intersection >= 0 else { return travel }
+        return min(travel, outside / (towardEye + intersection.squareRoot()))
     }
 
     private static func pulling(_ position: SIMD3<Float>, by meters: Float, toward eye: SIMD3<Float>) -> SIMD3<Float> {
@@ -268,27 +284,29 @@ extension SpatialTurntableController {
     }
 
     func edgeScale(at position: SIMD3<Float>) -> Float {
-        edgeScaling.scale(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform),
+        edgeScaling.scale(ofWindowAt: position, from: effectEye,
                           head: stabilizedHeadTransform ?? latestHeadTransform)
     }
 
     var headRay: (eye: SIMD3<Float>, direction: SIMD3<Float>) {
         let forward = -(stabilizedHeadTransform ?? latestHeadTransform).columns.2
-        return (localEyePoint(from: latestHeadTransform), SIMD3(forward.x, forward.y, forward.z))
+        return (effectEye, SIMD3(forward.x, forward.y, forward.z))
     }
 
     /// Advance size from the real anchors and Depth from the rendered hit before updating placement.
     @discardableResult
-    func stepViewEffects(deltaTime: Float) -> String? {
+    func stepViewEffects(deltaTime: Float, allowsDepth: Bool = true) -> String? {
         let (eye, direction) = headRay
         let effectHead = stabilizedHeadTransform ?? latestHeadTransform
-        let targetID = depthTarget(from: eye, along: direction)
+        let targetID = allowsDepth ? depthTarget(from: eye, along: direction) : nil
         depthTargetID = targetID
         for window in windows {
             var state = drawn[window.agentID] ?? DrawnWindow(window)
             let scale = edgeScaling.scale(ofWindowAt: window.localPosition, from: eye, head: effectHead)
             let target = SIMD2(scale, window.agentID == targetID ? depthDistance : 0)
             var value = state.viewEffects ?? SIMD2(scale, 0)
+            // Stop any inward momentum at pickup without changing the displayed position.
+            if !allowsDepth { state.viewEffectsVelocity.y = min(state.viewEffectsVelocity.y, 0) }
             LayoutSpring.step(&value, &state.viewEffectsVelocity, toward: target, omega: EdgeScaling.stiffness, deltaTime: deltaTime)
             for axis in 0..<2 where abs(value[axis] - target[axis]) < 1e-5 && abs(state.viewEffectsVelocity[axis]) < 1e-4 {
                 value[axis] = target[axis]
@@ -756,7 +774,7 @@ extension SpatialTurntableController {
     /// Where each window of `rows` stands, with room for the ones beside it: in its own place, or as far
     /// round as it must go, at the sizes the windows are drawn.
     func spread(_ rows: [StandingRow], proposed: [String: SpatialChatWindow] = [:], includeDepth: Bool = false) -> [String: SpatialChatWindow] {
-        let eye = localEyePoint(from: latestHeadTransform)
+        let eye = effectEye
         var places: [String: SpatialChatWindow] = [:]
         for row in rows {
             let effects = row.circle.windows.map { includeDepth ? viewEffects($0.agentID) : layoutEffects($0.agentID) }
@@ -870,7 +888,7 @@ extension SpatialTurntableController {
         settlePutDown()
         let depthTarget = stepViewEffects(deltaTime: 0)
         updateTemporaryPlaces(depthTarget: depthTarget)
-        let eye = localEyePoint(from: latestHeadTransform)
+        let eye = effectEye
         for var window in windows {
             guard let target = temporaryPlaces[window.agentID] else { continue }
             window.localPosition = target.position
@@ -911,7 +929,7 @@ extension SpatialTurntableController {
     ///   right there too, home included. Once no such scene is left, home is as good as before.
     /// - Two windows change places in the order only once one is clearly the nearer.
     func updateTemporaryPlaces(depthTarget: String?) {
-        let eye = localEyePoint(from: latestHeadTransform)
+        let eye = effectEye
         let restingWindows = windows.filter { $0.activity == .resting }
         var rows = standingRows(restingWindows)
         rememberStandingFits(rows)
@@ -1485,7 +1503,7 @@ extension SpatialTurntableController {
     private func gapFootprint(_ window: SpatialChatWindow, at position: SIMD3<Float>) -> WindowFootprint {
         var candidate = window
         candidate.localPosition = position
-        Self.aim(&candidate, at: localEyePoint(from: latestHeadTransform))
+        Self.aim(&candidate, at: effectEye)
         return layoutFootprint(candidate, scale: edgeScale(at: position))
     }
 
@@ -1741,7 +1759,7 @@ extension SpatialTurntableController {
         }
         handHold = HandHold(
             agentID: agentID, spot: spot(of: window, at: hand), hand: turntableOrigin + hand,
-            depthAtPickup: depthTravel(of: window, from: localEyePoint(from: latestHeadTransform)), resizing: resizing
+            depthAtPickup: depthTravel(of: window, from: effectEye), resizing: resizing
         )
     }
 
@@ -1762,15 +1780,18 @@ extension SpatialTurntableController {
     func followHand() {
         guard let held = handHold, held.resizing == nil, window(for: held.agentID)?.activity == .dragging else { return }
         let eye = localEyePoint(from: latestHeadTransform)
+        let pivot = effectEye
         let middle = Self.middle(holding: held.spot * drawnScale(held.agentID), at: held.hand - turntableOrigin, facing: eye)
-        let position = Self.pulling(middle, by: -held.depthAtPickup, toward: eye)
-        moveWindow(agentID: held.agentID, toLocalPosition: position, headTransform: latestHeadTransform)
+        let position = Self.pulling(middle, by: -held.depthAtPickup, toward: pivot)
+        // When the pull and grip use different eyes, face the real eye from the displayed center.
+        let drawnCenter = pivot != eye && held.depthAtPickup > 0 ? middle : nil
+        moveWindow(agentID: held.agentID, toLocalPosition: position, headTransform: latestHeadTransform, facingFrom: drawnCenter)
     }
 
     /// Start the release spring from the visible pose, without saving the depth or grip correction.
     func finishDrawnGrip(at index: Int) {
         let window = windows[index]
-        let eye = localEyePoint(from: latestHeadTransform)
+        let eye = effectEye
         let travel = depthTravel(of: window, from: eye)
         guard window.activity == .dragging, let held = handHold, held.agentID == window.agentID,
               travel != held.depthAtPickup else { return }
@@ -1834,13 +1855,13 @@ extension SpatialTurntableController {
     /// new window's pop-in.
     func stepWindowSprings(deltaTime: Float) {
         let omega = Self.windowSpringStiffness
+        let eye = effectEye
         var next: [String: DrawnWindow] = [:]
         for window in windows {
             var state = drawn[window.agentID] ?? DrawnWindow(window)
             if window.activity != .resting {
                 state.snapPose(to: window)
             } else {
-                let eye = localEyePoint(from: latestHeadTransform)
                 var place = window
                 if let temporary = temporaryPlaces[window.agentID], temporary.position != window.localPosition {
                     place.localPosition = temporary.position

@@ -72,6 +72,7 @@ struct UITestWindowReport {
                 scalingPreview[axis.rawValue] = [Double(degrees), Double(axis.response().scale(atDegrees: degrees))]
             }
         }
+        let effectEye = turntable.turntableOrigin + turntable.headRay.eye
         let values = [
             "gaps": Dictionary(uniqueKeysWithValues: turntable.gapClosers().map { marker in
                 ("\(marker.pair.first) \(marker.pair.second)",
@@ -87,6 +88,7 @@ struct UITestWindowReport {
             "indicatorOpacity": turntable.indicators.items.mapValues { [Double($0.opacity)] },
             "bar": ["bar": [Double(field.x), Double(field.y), Double(field.z)]],
             "eye": ["eye": [Double(eye.x), Double(eye.y), Double(eye.z), Double(facing)]],
+            "effectEye": ["eye": [Double(effectEye.x), Double(effectEye.y), Double(effectEye.z)]],
         ]
         var items = values.compactMapValues { try? JSONEncoder().encode($0) }.map {
             URLQueryItem(name: $0.key, value: String(decoding: $0.value, as: UTF8.self))
@@ -95,6 +97,8 @@ struct UITestWindowReport {
         items += [
             URLQueryItem(name: "rows", value: rows.joined(separator: ",")),
             URLQueryItem(name: "moving", value: "\(turntable.isTurntableManipulated)"),
+            URLQueryItem(name: "grabbed", value: "\(turntable.isTurntableGrabbed)"),
+            URLQueryItem(name: "depthTarget", value: turntable.depthTargetID ?? ""),
             URLQueryItem(name: "level", value: "\(turntable.levelPoint(around: eye).y)"),
             URLQueryItem(name: "time", value: "\(time)"),
         ]

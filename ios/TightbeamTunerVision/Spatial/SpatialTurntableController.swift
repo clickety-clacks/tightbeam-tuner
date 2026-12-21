@@ -178,7 +178,8 @@ final class SpatialTurntableController {
     @ObservationIgnored var headStabilityZone: Float = 0
     @ObservationIgnored var headStabilityRamp: Float = 0
 
-    var stabilizedHeadTransform: simd_float4x4? { headStability.transform(from: latestHeadTransform) }
+    var stabilizedHeadTransform: simd_float4x4? { headStability.transform }
+    var effectEye: SIMD3<Float> { localEyePoint(from: stabilizedHeadTransform ?? latestHeadTransform) }
     /// Where each window is drawn, on its spring. Never saved: a window's real place is its
     /// `localPosition`, `localYaw` and `localPitch` (its home).
     var drawn: [String: DrawnWindow] = [:]
@@ -497,7 +498,8 @@ final class SpatialTurntableController {
     func moveWindow(
         agentID: String,
         toLocalPosition position: SIMD3<Float>,
-        headTransform: simd_float4x4
+        headTransform: simd_float4x4,
+        facingFrom drawnCenter: SIMD3<Float>? = nil
     ) {
         guard let index = windows.firstIndex(where: { $0.agentID == agentID }) else { return }
         guard position.x.isFinite, position.y.isFinite, position.z.isFinite else { return }
@@ -506,7 +508,7 @@ final class SpatialTurntableController {
         let head = turntableWorldTransform.inverse * headTransform.columns.3
         let placed = Self.clearOfHead(position, head: SIMD3(head.x, head.y, head.z))
         windows[index].localPosition = placed
-        Self.aim(&windows[index], at: localEyePoint(from: headTransform))
+        Self.aim(&windows[index], at: localEyePoint(from: headTransform), from: placed == position ? drawnCenter : nil)
         windows[index].hasCustomPlacement = true
         savedCustomPlacements[agentID] = placed
         // Put here: drawn here at once, keeping any pop-in under way.
@@ -941,7 +943,8 @@ final class SpatialTurntableController {
             window.localPosition = Self.pushed(window.localPosition, by: pushed, about: level)
             return window
         })
-        paging = RowPaging(rows: ending.map { ($0.height - level.y) / pushed }, velocity: speed.z, pull: rowPull)
+        paging = RowPaging(rows: ending.map { ($0.height - level.y) / pushed },
+                           velocity: speed.z, pull: rowPull, followsGrab: true)
     }
 
     /// `velocity`, or zero once it has come to rest.
@@ -1058,12 +1061,14 @@ final class SpatialTurntableController {
         guard clampedDt > 0 else { return }
         headStability.step(raw: headTransform, isTracked: isHeadTracked, deadZone: headStabilityZone,
                            ramp: headStabilityRamp, deltaTime: clampedDt)
+        // Depth stays off through the frame that advances a coast to its final resting pose.
+        let allowsDepth = !isDraggingOrCoasting
         stepTurntable(deltaTime: clampedDt)
         stepWindowCoasts(deltaTime: clampedDt)
         faceLiveEye()
         stepCarries(deltaTime: clampedDt)
         settlePutDown()
-        let depthTarget = stepViewEffects(deltaTime: clampedDt)
+        let depthTarget = stepViewEffects(deltaTime: clampedDt, allowsDepth: allowsDepth)
         followHand()
         makeRoomForOpenedWindows()
         stepHold(deltaTime: clampedDt)
@@ -1074,6 +1079,14 @@ final class SpatialTurntableController {
     /// True while the fists, a coast, the rotate buttons or a swing to the front move the windows.
     var isTurntableManipulated: Bool {
         isTurntableGrabbed || pushCoast != 0 || pullGive > 0 || !rowTurns.isEmpty || paging != nil || swing != nil
+    }
+
+    /// Motion driven by a drag, including the coast and row settling handed off at release.
+    /// Button turns, explicit focus, resizing and changes to the resting row level are separate.
+    private var isDraggingOrCoasting: Bool {
+        windows.contains { $0.activity == .dragging } || !windowCoasts.isEmpty
+            || isTurntableGrabbed || pushCoast != 0 || pullGive > 0
+            || rowTurns.contains { $0.remaining == nil } || paging?.followsGrab == true
     }
 
     private func stepTurntable(deltaTime: Float) {
@@ -1224,9 +1237,9 @@ final class SpatialTurntableController {
         }
     }
 
-    /// Every resting window faces the user's head from where it is, wherever they go.
+    /// Every resting window faces the viewpoint used by the layout and its effects.
     private func faceLiveEye() {
-        let eye = localEyePoint(from: latestHeadTransform)
+        let eye = effectEye
         for index in windows.indices where windows[index].activity == .resting {
             Self.aim(&windows[index], at: eye)
         }
@@ -1362,8 +1375,8 @@ final class SpatialTurntableController {
 
     /// Turns and tilts `window` so its +Z face points straight at `eye`. Directly above or below
     /// the eye there is no way round to face, so it keeps its turn and only tilts.
-    nonisolated static func aim(_ window: inout SpatialChatWindow, at eye: SIMD3<Float>) {
-        let toEye = eye - window.localPosition
+    nonisolated static func aim(_ window: inout SpatialChatWindow, at eye: SIMD3<Float>, from drawnCenter: SIMD3<Float>? = nil) {
+        let toEye = eye - (drawnCenter ?? window.localPosition)
         // Straight overhead or underfoot every way round is as level as any other, and the least
         // movement of the head would spin the window; there it keeps its turn and only tilts.
         if hypot(toEye.x, toEye.z) > tan(overheadAngle) * abs(toEye.y) {
