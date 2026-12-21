@@ -18,13 +18,91 @@ final class SceneDrawing {
         let mesh: MeshResource?
     }
 
+    @MainActor
+    private struct Manipulation {
+        let authored = Entity()
+        let moved = Entity()
+
+        init(name: String) {
+            moved.name = "scene-manipulation-\(name)"
+            authored.addChild(moved)
+            var component = ManipulationComponent()
+            component.releaseBehavior = .stay
+            component.dynamics.translationBehavior = .unconstrained
+            component.dynamics.primaryRotationBehavior = .unconstrained
+            component.dynamics.secondaryRotationBehavior = .unconstrained
+            component.dynamics.scalingBehavior = .unconstrained
+            moved.components.set(component)
+        }
+    }
+
     let root = Entity()
     private var drawings: [String: Drawing] = [:]
     private(set) var handles: [String: Entity] = [:]
 
+    private var manipulations: [String: Manipulation] = [:]
+    private var groupedHandles: Set<String> = []
+    private var heldManipulations: Set<Entity.ID> = []
+    private var manipulationEvents: [EventSubscription] = []
+    var isManipulating: Bool { !heldManipulations.isEmpty }
+
+    func observeManipulation(onEnd: @escaping () -> Void) {
+        guard !manipulations.isEmpty, manipulationEvents.isEmpty, let scene = root.scene else { return }
+        manipulationEvents = [
+            scene.subscribe(to: ManipulationEvents.WillBegin.self) { [weak self] event in
+                guard let self, manipulations.values.contains(where: { $0.moved === event.entity }) else { return }
+                heldManipulations.insert(event.entity.id)
+            },
+            scene.subscribe(to: ManipulationEvents.WillEnd.self) { [weak self] event in
+                guard self?.heldManipulations.remove(event.entity.id) != nil else { return }
+                onEnd()
+            },
+        ]
+    }
+
+    func stopObservingManipulation() {
+        for subscription in manipulationEvents { subscription.cancel() }
+        manipulationEvents.removeAll()
+        heldManipulations.removeAll()
+    }
+
+    func positions(_ authored: [String: SIMD3<Double>]) -> [String: SIMD3<Double>] {
+        var positions = authored
+        for name in groupedHandles {
+            if let handle = handles[name] { positions[name] = SIMD3<Double>(handle.position(relativeTo: root)) }
+        }
+        for (name, group) in manipulations {
+            positions[name] = SIMD3<Double>(group.moved.position(relativeTo: root))
+        }
+        return positions
+    }
+
     func apply(_ prepared: Frame, grab: @escaping (String, RoomGrab.Phase) -> Void) {
         let frame = prepared.script
-        let ids = Set(frame.parts.map(\.id))
+        let groupParts = frame.parts.filter { $0.kind == "manipulation" }
+        let groupNames = Set(groupParts.compactMap(\.name))
+        for name in manipulations.keys where !groupNames.contains(name) {
+            guard let group = manipulations.removeValue(forKey: name) else { continue }
+            heldManipulations.remove(group.moved.id)
+            group.authored.removeFromParent()
+        }
+        if manipulations.isEmpty { stopObservingManipulation() }
+        var groups: [String: (entity: Entity, matrix: simd_float4x4)] = [:]
+        for part in groupParts {
+            guard let name = part.name else { continue }
+            let group = manipulations[name] ?? Manipulation(name: name)
+            // Author the pivot in scene axes. Baked child transforms keep their
+            // rotation and scale, so a native rotation stays rigid even for authored nonuniform scale.
+            let pivot = Self.matrix(part.matrix).columns.3.xyz
+            var matrix = matrix_identity_float4x4
+            matrix.columns.3 = SIMD4(pivot, 1)
+            if group.authored.parent == nil { root.addChild(group.authored) }
+            if group.authored.position != pivot { group.authored.position = pivot }
+            manipulations[name] = group
+            groups[part.id] = (group.moved, matrix)
+        }
+
+        let ids = Set(frame.parts.lazy.filter { $0.kind != "manipulation" }.map(\.id))
         for id in drawings.keys where !ids.contains(id) {
             drawings.removeValue(forKey: id)?.entity.removeFromParent()
         }
@@ -32,10 +110,14 @@ final class SceneDrawing {
             ($0.id, Self.matrix($0.matrix))
         })
         // The traversal gives every billboard before its contents.
-        for part in frame.parts {
-            if drawings[part.id]?.part == part,
-               part.billboard == nil, part.kind != "billboard", drawings[part.id]?.entity.parent === root { continue }
+        for part in frame.parts where part.kind != "manipulation" {
+            let group = part.manipulation.flatMap { groups[$0] }
+            let billboard = part.billboard.flatMap { drawings[$0]?.entity }
+            let parent = billboard ?? group?.entity ?? root
+            let pose = part.billboard.flatMap { billboardMatrices[$0] } ?? group?.matrix
             let existing = drawings[part.id]
+            let target = part.handle == nil && part.kind != "billboard" ? group?.entity : nil
+            if pose == nil, let existing, existing.part == part, existing.entity.parent === parent { continue }
             let label: SceneLabel?
             let entity: Entity
             if ["text", "curveText", "icon"].contains(part.kind) {
@@ -59,17 +141,20 @@ final class SceneDrawing {
                 }
             }
             let matrix = Self.matrix(part.matrix)
-            if let billboard = part.billboard, let parent = drawings[billboard]?.entity, let pose = billboardMatrices[billboard] {
-                if entity.parent !== parent { parent.addChild(entity) }
-                entity.transform = Transform(matrix: pose.inverse * matrix)
-            } else {
-                if entity.parent !== root { root.addChild(entity) }
-                entity.transform = Transform(matrix: matrix)
-            }
+            if entity.parent !== parent { parent.addChild(entity) }
+            let local = Transform(matrix: pose.map { $0.inverse * matrix } ?? matrix)
+            if entity.transform != local { entity.transform = local }
+            updateManipulationHit(entity, target: target, old: existing?.part, part: part,
+                                  mesh: prepared.meshes[part.id])
             drawings[part.id] = Drawing(part: part, entity: entity, label: label, mesh: prepared.meshes[part.id])
         }
 
-        let visibleHandles = Set(frame.parts.compactMap(\.handle))
+        var handleParts: [String: [SceneScript.Part]] = [:]
+        for part in frame.parts {
+            if let handle = part.handle { handleParts[handle, default: []].append(part) }
+        }
+        groupedHandles.removeAll(keepingCapacity: true)
+        let visibleHandles = Set(handleParts.keys)
         for name in handles.keys where !visibleHandles.contains(name) {
             guard let handle = handles.removeValue(forKey: name) else { continue }
             RoomGrab.shared.release(handle)
@@ -81,51 +166,84 @@ final class SceneDrawing {
             if handles[name] == nil {
                 handle.name = "scene-handle-\(name)"
                 handles[name] = handle
-                root.addChild(handle)
             }
-            handle.position = SIMD3(Float(values[0]), Float(values[1]), Float(values[2]))
-            let parts = frame.parts.filter { $0.handle == name }
-            let shapes = parts.flatMap { part -> [ShapeResource] in
-                let pose = Self.matrix(part.matrix)
-                if let mesh = prepared.meshes[part.id] {
-                    let bounds = mesh.bounds.transformed(by: pose)
-                    let minimum = SIMD3<Float>(repeating: 2 * RoomGrab.smallestReach)
-                    return [.generateBox(size: simd_max(bounds.extents, minimum))
-                        .offsetBy(translation: bounds.center - handle.position)]
-                }
-                if let radius = part.radius {
-                    let size = radius * max(
-                        simd_length(pose.columns.0.xyz),
-                        simd_length(pose.columns.1.xyz),
-                        simd_length(pose.columns.2.xyz)
-                    )
-                    return [.generateSphere(radius: max(RoomGrab.smallestReach, size))
-                        .offsetBy(translation: pose.columns.3.xyz - handle.position)]
-                }
-                if part.kind == "text" || part.kind == "icon" || part.kind == "PlaneGeometry" {
-                    let size = part.size ?? max(part.width ?? 0, part.height ?? 0)
-                    let radius = max(RoomGrab.smallestReach, size / 2)
-                    if let text = part.text {
-                        let width = (SceneGlyphs.layOut(text).map(\.width).max() ?? 0) * size
-                        return [.generateCapsule(height: max(width, 2 * radius), radius: radius)
-                            .offsetBy(rotation: simd_quatf(angle: .pi / 2, axis: SIMD3(0, 0, 1)),
-                                      translation: pose.columns.3.xyz - handle.position)]
-                    }
-                    return [.generateSphere(radius: radius)
-                        .offsetBy(translation: pose.columns.3.xyz - handle.position)]
-                }
-                let points = (part.points ?? []).map(Self.point).map { (pose * SIMD4($0, 1)).xyz }
-                return zip(points, points.dropFirst()).compactMap { start, end in
-                    let delta = end - start
-                    let length = simd_length(delta)
-                    guard length > 0 else { return nil }
-                    let radius = max(RoomGrab.smallestReach, (part.width ?? 0) / 2)
-                    return .generateCapsule(height: length + radius * 2, radius: radius)
-                        .offsetBy(rotation: simd_quatf(from: SIMD3(0, 1, 0), to: delta / length),
-                                  translation: (start + end) / 2 - handle.position)
-                }
+            let parts = handleParts[name] ?? []
+            let group = parts.first?.manipulation.flatMap { groups[$0] }
+            let parent = group?.entity ?? root
+            if handle.parent !== parent {
+                RoomGrab.shared.letGo(handle)
+                parent.addChild(handle)
+            }
+            let point = SIMD4(Float(values[0]), Float(values[1]), Float(values[2]), 1)
+            let toParent = group?.matrix.inverse ?? matrix_identity_float4x4
+            if group != nil { groupedHandles.insert(name) }
+            handle.position = (toParent * point).xyz
+            let shapes = parts.flatMap { part in
+                hitShapes(part, mesh: prepared.meshes[part.id], pose: toParent * Self.matrix(part.matrix),
+                          origin: handle.position)
             }
             RoomGrab.shared.makeGrabbable(handle, shapes: shapes) { phase in grab(name, phase) }
+        }
+    }
+
+    private func updateManipulationHit(_ entity: Entity, target: Entity?, old: SceneScript.Part?,
+                                       part: SceneScript.Part, mesh: MeshResource?) {
+        let hit = entity.components[ManipulationComponent.HitTarget.self]
+        guard let target else {
+            if hit != nil {
+                entity.components.remove(ManipulationComponent.HitTarget.self)
+                entity.components.remove(InputTargetComponent.self)
+                entity.components.remove(CollisionComponent.self)
+            }
+            return
+        }
+        if hit?.redirectedEntity === target, old?.points == part.points, old?.width == part.width,
+           old?.height == part.height, old?.radius == part.radius, old?.size == part.size,
+           old?.text == part.text, old?.triangles == part.triangles { return }
+        let shapes = hitShapes(part, mesh: mesh, pose: matrix_identity_float4x4, origin: .zero)
+        entity.components.set(CollisionComponent(shapes: shapes, filter: CollisionFilter(group: [], mask: [])))
+        entity.components.set(InputTargetComponent(allowedInputTypes: .all))
+        entity.components.set(ManipulationComponent.HitTarget(redirectedEntity: target))
+    }
+
+    private func hitShapes(_ part: SceneScript.Part, mesh: MeshResource?, pose: simd_float4x4,
+                           origin: SIMD3<Float>) -> [ShapeResource] {
+        if let mesh {
+            let bounds = mesh.bounds.transformed(by: pose)
+            let minimum = SIMD3<Float>(repeating: 2 * RoomGrab.smallestReach)
+            return [.generateBox(size: simd_max(bounds.extents, minimum))
+                .offsetBy(translation: bounds.center - origin)]
+        }
+        if let radius = part.radius {
+            let size = radius * max(
+                simd_length(pose.columns.0.xyz),
+                simd_length(pose.columns.1.xyz),
+                simd_length(pose.columns.2.xyz)
+            )
+            return [.generateSphere(radius: max(RoomGrab.smallestReach, size))
+                .offsetBy(translation: pose.columns.3.xyz - origin)]
+        }
+        if part.kind == "text" || part.kind == "icon" || part.kind == "PlaneGeometry" {
+            let size = part.size ?? max(part.width ?? 0, part.height ?? 0)
+            let radius = max(RoomGrab.smallestReach, size / 2)
+            if let text = part.text {
+                let width = (SceneGlyphs.layOut(text).map(\.width).max() ?? 0) * size
+                return [.generateCapsule(height: max(width, 2 * radius), radius: radius)
+                    .offsetBy(rotation: simd_quatf(angle: .pi / 2, axis: SIMD3(0, 0, 1)),
+                              translation: pose.columns.3.xyz - origin)]
+            }
+            return [.generateSphere(radius: radius)
+                .offsetBy(translation: pose.columns.3.xyz - origin)]
+        }
+        let points = (part.points ?? []).map(Self.point).map { (pose * SIMD4($0, 1)).xyz }
+        return zip(points, points.dropFirst()).compactMap { start, end in
+            let delta = end - start
+            let length = simd_length(delta)
+            guard length > 0 else { return nil }
+            let radius = max(RoomGrab.smallestReach, (part.width ?? 0) / 2)
+            return .generateCapsule(height: length + radius * 2, radius: radius)
+                .offsetBy(rotation: simd_quatf(from: SIMD3(0, 1, 0), to: delta / length),
+                          translation: (start + end) / 2 - origin)
         }
     }
 
@@ -173,6 +291,27 @@ final class SceneDrawing {
         let vertices: [[Float]]
         let normals: [[Float]]?
         let indices: [UInt32]?
+    }
+
+    /// Inject the result of a manipulation. The simulator does not supply tracked hands.
+    func uiTestManipulate(_ name: String, pose: Transform) -> Bool {
+        guard let group = manipulations[name]?.moved,
+              let component = group.components[ManipulationComponent.self],
+              component.releaseBehavior == .stay,
+              component.dynamics.translationBehavior == .unconstrained,
+              component.dynamics.primaryRotationBehavior == .unconstrained,
+              component.dynamics.secondaryRotationBehavior == .unconstrained,
+              component.dynamics.scalingBehavior == .unconstrained,
+              !group.components.has(GestureComponent.self),
+              !group.components.has(SpatialDragTargetComponent.self),
+              group.children.contains(where: {
+                  $0.components[ManipulationComponent.HitTarget.self]?.redirectedEntity === group
+                      && $0.components.has(InputTargetComponent.self)
+                      && $0.components.has(CollisionComponent.self)
+              })
+        else { return false }
+        group.transform = pose
+        return true
     }
 
     var uiTestTriangles: [TriangleReport] {

@@ -345,6 +345,65 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         }
     }
 
+    func testNativeManipulationMovesSubtreeAndKeepsChildDrag() throws {
+        let source = """
+            import { DragControls, ManipulationControls } from '@react-three/drei'
+            const vertices = new Float32Array([0, 0, 0, 0.08, 0, 0, 0, 0.08, 0])
+            export const draggable = true
+            export default function Scene() {
+                return <ManipulationControls name="model" position={[0.2, 0.1, 0]} scale={[2, 1, 1]}>
+                    <mesh position={[0.1, 0, 0]}>
+                        <bufferGeometry>
+                            <bufferAttribute attach="attributes-position" args={[vertices, 3]} />
+                        </bufferGeometry>
+                        <meshBasicMaterial color="orange" />
+                    </mesh>
+                    <DragControls name="child">
+                        <mesh position={[0.12, 0.1, 0]}>
+                            <sphereGeometry args={[0.01]} />
+                            <meshBasicMaterial color="white" />
+                        </mesh>
+                    </DragControls>
+                </ManipulationControls>
+            }
+            """
+        let name = "Model"
+        launchIntoImmersive()
+        chat.offer(server.url("/triangles.jsx"), source: source, name: name)
+        wait("native group and scene bar") {
+            $0.sceneTriangles[name]?.count == 1 && $0.sceneRoomHandles.contains(name)
+        }
+        let room = try XCTUnwrap(controls.report?.sceneRoomPoses[name])
+        XCTAssertEqual(try places(name)["model"], [0.2, 0.1, 0])
+        XCTAssertEqual(try places(name)["child"], [0.44, 0.2, 0])
+        XCTAssertEqual(controls.report?.sceneTriangles[name]?.first?.position[0] ?? 0, 0.4, accuracy: 0.001)
+
+        try perform(controls.next(manipulation: .init(scene: name, name: "model",
+                                                      translation: [0.05, 0.02, 0.03], yaw: .pi / 2, scale: 2)),
+                    "the model has no native manipulation target")
+        wait("the injected native pose") { report in
+            guard let z = report.sceneTriangles[name]?.first?.position[2] else { return false }
+            return abs(z + 0.37) < 0.001
+        }
+        XCTAssertEqual(try places(name)["model"], [0.25, 0.12, 0.03])
+        XCTAssertEqual(try places(name)["child"], [0.25, 0.32, -0.45])
+        XCTAssertEqual(controls.report?.sceneRoomPoses[name], room)
+
+        try drag("child", by: [0.04, 0, 0], seconds: 0, in: name)
+        wait("the translated child in the manipulated group") {
+            guard let json = $0.scenes[name], let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8))
+            else { return false }
+            return state.positions["child"] == [0.25, 0.32, -0.53]
+        }
+        chat.edit(source.replacingOccurrences(of: "position={[0.1, 0, 0]}", with: "position={[0.15, 0, 0]}"))
+        wait("the edited mesh at the held pose") { report in
+            guard let z = report.sceneTriangles[name]?.first?.position[2] else { return false }
+            return abs(z + 0.57) < 0.001
+        }
+        XCTAssertEqual(try places(name)["child"], [0.25, 0.32, -0.53])
+        XCTAssertEqual(controls.report?.sceneRoomPoses[name], room)
+    }
+
     func testLiveSourcesFollowTheRoomThroughSceneMoveScaleAndTrackingLoss() throws {
         let source = """
             import { useRef } from 'react'

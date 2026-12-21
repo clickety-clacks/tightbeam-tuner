@@ -57,6 +57,12 @@ export const TextAlongCurve = React.forwardRef(function TextAlongCurve({
     text: text ?? textOf(children), points: curve.getPoints(60).map(v), color, size: fontSize, opacity, offset,
   })} />
 })
+export function ManipulationControls({ name, position, rotation, scale, children, ...rest }) {
+  checkProps('ManipulationControls', rest)
+  return <group name={name} position={position} rotation={rotation} scale={scale}
+    userData={{ tuner: { kind: 'manipulation' } }}>{children}</group>
+}
+
 // Same callbacks and matrices as Drei's, with the hand's 3D movement in place of the mouse on a plane.
 export const DragControls = React.forwardRef(function DragControls({ autoTransform = true, matrix, axisLock, dragLimits, onHover, onDragStart, onDrag, onDragEnd, dragConfig, children, name, ...rest }, fRef) {
   checkProps('DragControls', { ...rest, ...(onHover ? { onHover } : {}), ...(dragConfig ? { dragConfig } : {}) })

@@ -19,6 +19,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var resize: Resize?
             var drag: Drag?
             var sceneTracking: Bool?
+            var manipulation: Manipulation?
         }
 
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
@@ -38,6 +39,14 @@ class ImmersiveControlsTestCase: XCTestCase {
         struct Placement: Codable {
             var window: String
             var x: Float, y: Float, z: Float
+        }
+
+        struct Manipulation: Codable {
+            var scene: String
+            var name: String
+            var translation: [Float]
+            var yaw: Float
+            var scale: Float
         }
 
         struct Drag: Codable {
@@ -80,10 +89,10 @@ class ImmersiveControlsTestCase: XCTestCase {
 
         func next(press: String? = nil, type: String? = nil, paste: String? = nil, place: Placement? = nil,
                   fists: Fists? = nil, resize: Resize? = nil, drag: Drag? = nil,
-                  sceneTracking: Bool? = nil) -> Int {
+                  sceneTracking: Bool? = nil, manipulation: Manipulation? = nil) -> Int {
             lock.withLock {
                 step = Step(number: step.number + 1, press: press, type: type, paste: paste, place: place,
-                            fists: fists, resize: resize, drag: drag, sceneTracking: sceneTracking)
+                            fists: fists, resize: resize, drag: drag, sceneTracking: sceneTracking, manipulation: manipulation)
                 return step.number
             }
         }
