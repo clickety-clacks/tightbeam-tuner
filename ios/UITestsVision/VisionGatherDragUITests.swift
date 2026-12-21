@@ -591,10 +591,8 @@ final class VisionGatherDragUITests: XCTestCase {
         XCTAssertFalse(hands.reports.contains { $0.isFocusing || $0.window(flag)?.isCarried == true })
     }
 
-    /// A long pinch on a gathered indicator brings its window out where the indicator is. With the hand
-    /// still, the window grows there, and shrinks back there if the pinch is cancelled, and never comes
-    /// at the user's face.
-    func testAWindowCarriedOutOfTheRingStaysWhereTheHandIs() throws {
+    /// The window grows from a gathered indicator to row distance. Cancellation returns it to its old home.
+    func testAWindowCarriedOutOfTheRingReachesRowDistance() throws {
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: (2...7).map { "Drag Agent \($0)" })
         app.launch()
@@ -604,6 +602,11 @@ final class VisionGatherDragUITests: XCTestCase {
         // The ring needs a moment to come to rest.
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         let flag = try XCTUnwrap(hands.report?.flags.max { $0.position[1] < $1.position[1] })
+        let home = try XCTUnwrap(hands.report?.window(flag.name)).restingPosition
+        let eye = try XCTUnwrap(hands.report?.eye)
+        func radius(_ position: [Float]) -> Float {
+            hypot(position[0] - eye[0], position[2] - eye[2])
+        }
         for end in [Hands.Held.Carry.Phase.cancelled, .opened] {
             hands.clearReports()
             hands.set { $0.carry = .init(indicator: flag.name, moved: [0, 0, 0], phase: .held, hand: "right") }
@@ -611,10 +614,20 @@ final class VisionGatherDragUITests: XCTestCase {
             // For it to grow to its full size.
             RunLoop.current.run(until: Date().addingTimeInterval(2))
             let growing = hands.reports.compactMap { $0.window(flag.name) }.filter(\.isCarried)
+            let full = try XCTUnwrap(growing.last)
+            XCTAssertGreaterThan(radius(full.position), radius(flag.position) + 0.1)
             hands.clearReports()
             hands.set { $0.carry?.phase = end }
             wait("the window to be \(end)", for: 5) { $0.window(flag.name)?.isCarried == false }
             let ending = hands.reports.compactMap { $0.window(flag.name) }
+            let placed = try XCTUnwrap(ending.last)
+            if end == .cancelled {
+                XCTAssertEqual(placed.restingPosition, home)
+            } else {
+                let saved = try XCTUnwrap(placed.saved)
+                XCTAssertEqual(radius(saved), radius(full.position), accuracy: 0.03)
+                print("Indicator radius \(radius(flag.position)) m, full window \(radius(full.position)) m, saved \(radius(saved)) m")
+            }
             hands.set { $0.carry = nil }
             for (name, seen) in [("picked up", growing), ("\(end)", ending)] {
                 let nearest = try XCTUnwrap(seen.map(\.nearest).min())
