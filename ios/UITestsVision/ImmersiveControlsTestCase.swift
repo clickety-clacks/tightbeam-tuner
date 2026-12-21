@@ -144,6 +144,12 @@ class ImmersiveControlsTestCase: XCTestCase {
         type(text)
     }
 
+    func openAgentBarMenu() throws {
+        try press("Open Agent Search")
+        wait("Search to activate the Agent Bar") { $0.keyboard == "Search agents or URL" }
+        try press("Menu")
+    }
+
     func press(_ label: String) throws {
         wait("the button \(label)") { $0.buttons.contains(label) }
         try perform(controls.next(press: label), "\(label) could not be pressed")

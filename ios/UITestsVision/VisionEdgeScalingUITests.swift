@@ -229,6 +229,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
             wait("\(label) to be pressed", for: 20) { self.space.isPressed }
         }
         wait("the Immersive menu", for: 30) { self.space.shows("Menu") }
+        press("Open Agent Search")
         press("Menu")
         press("Settings…")
         press("Window Scaling tab")

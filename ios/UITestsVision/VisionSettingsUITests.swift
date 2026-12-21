@@ -61,8 +61,10 @@ final class VisionSettingsUITests: ImmersiveControlsTestCase {
             try typeIn(Self.message, "")
             var keys = controls.report?.fields[Self.message]?.count ?? 0
             typeFirst("a", "The chat, on visit \(visit)") { (controls.report?.fields[Self.message]?.count ?? 0) > keys }
-            try press("Menu")
+            try openAgentBarMenu()
             wait("the menu") { $0.buttons.contains("Exit Immersive") && $0.buttons.contains("Settings…") }
+            // Opening the Agent Bar focuses search. Give the chat the keyboard before Settings.
+            try typeIn(Self.message, "")
             sleep(2) // For captures.
             try press("Settings…")
             wait("Settings to open in front, facing the user") { report in
@@ -85,11 +87,11 @@ final class VisionSettingsUITests: ImmersiveControlsTestCase {
             // Leaving with Settings open does not give the keyboard back to the chat left behind,
             // which would keep it from the next visit.
             if visit == 1 {
-                try press("Menu")
+                try openAgentBarMenu()
                 try press("Settings…")
                 wait("Settings to open again") { $0.windowsOpen[Self.settings] != nil && !$0.buttons.contains("Exit Immersive") }
             }
-            try press("Menu")
+            try openAgentBarMenu()
             wait("the menu") { $0.buttons.contains("Exit Immersive") }
             // Nothing is left in Immersive to say it was done; the window coming back does.
             _ = controls.next(press: "Exit Immersive")

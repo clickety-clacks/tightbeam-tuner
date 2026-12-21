@@ -146,7 +146,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "bezier", withExtension: "jsx"))
         let source = try String(contentsOf: fixture, encoding: .utf8)
         launchIntoImmersive()
-        try press("Menu")
+        try openAgentBarMenu()
         wait("the menu") { $0.buttons.contains("Exit Immersive") }
         let menu = try XCTUnwrap(controls.report)
         XCTAssertTrue(menu.scenes.isEmpty)
@@ -248,10 +248,10 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
 
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
 
-        try press("Menu")
+        try openAgentBarMenu()
         try press("Bezier")
         wait("scene hidden") { $0.scenes["Bezier"] == nil }
-        try press("Menu")
+        try openAgentBarMenu()
         try press("Bezier")
         wait("scene shown again") { $0.scenes["Bezier"]?.contains("0.22") == true }
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
@@ -265,7 +265,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let movedPair = try places()
         XCTAssertEqual(movedPair["tangent 2 in"], [-0.03, 0.09, 0.05])
         XCTAssertEqual(movedPair["tangent 2 out"], [0.09, -0.01, -0.03])
-        try press("Menu")
+        try openAgentBarMenu()
         try press("Remove Bezier")
         wait("scene removed") { $0.scenes["Bezier"] == nil }
         wait("scene menu entry removed") { $0.buttons.contains("Exit Immersive") && !$0.buttons.contains("Bezier") }
@@ -335,7 +335,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         }
         chat.linkTo("tuner://scene/remove?\(encoded)")
         wait("the scene removed") { $0.scenes[name] == nil }
-        try press("Menu")
+        try openAgentBarMenu()
         wait("no menu row remains for the removed scene") {
             $0.buttons.contains("Other") && !$0.buttons.contains(name)
         }

@@ -274,7 +274,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         wait("the tab last used") { $0.list.contains { $0.contains("Window size") } }
 
         // The same outside.
-        try press("Menu")
+        try openAgentBarMenu()
         wait("the menu") { $0.buttons.contains("Exit Immersive") }
         _ = controls.next(press: "Exit Immersive")
         openSettingsOutside()
@@ -372,7 +372,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
     }
 
     private func openSettingsInImmersive() throws {
-        try press("Menu")
+        try openAgentBarMenu()
         try press("Settings…")
         wait("Settings to open") { $0.windowsOpen["settings"] != nil && $0.buttons.contains("General tab") }
     }
