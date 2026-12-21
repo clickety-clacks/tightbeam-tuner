@@ -149,7 +149,7 @@ export async function openScene(source, moves, honorReset = false) {
     }
     visit(scene, '', undefined, undefined)
     for (const [handle, box] of bounds) positions[handle] = box.getCenter(new THREE.Vector3()).toArray()
-    return { parts, positions, hasFrames: runtime.hasFrames, resetsMoves, subscribe: runtime.declaration.subscribe }
+    return { parts, positions, hasFrames: runtime.hasFrames, resetsMoves, draggable: runtime.declaration.draggable, subscribe: runtime.declaration.subscribe }
   }
 
   if (!resetsMoves) replay(moves)

@@ -14,12 +14,12 @@ export async function load(source) {
   const code = transform(source, { transforms: ['jsx', 'typescript', 'imports'], jsxRuntime: 'classic', production: true }).code
   const m = { exports: {} }
   new Function('require', 'module', 'exports', 'React', 'THREE', code)(req, m, m.exports, React, THREE)
-  const { default: Scene, reset, subscribe = [] } = m.exports
+  const { default: Scene, reset, draggable, subscribe = [] } = m.exports
   if (!Scene) throw new Error('the file must export default a component')
   if (!Array.isArray(subscribe) || subscribe.some(name => typeof name !== 'string')) {
     throw new Error('subscribe must be an array of Tuner source names')
   }
-  const declaration = { reset: reset === true, subscribe: [...new Set(subscribe)] }
+  const declaration = { reset: reset === true, draggable: draggable === true, subscribe: [...new Set(subscribe)] }
   let tunerFrame = null
   const getTunerFrame = () => tunerFrame
   let error = null

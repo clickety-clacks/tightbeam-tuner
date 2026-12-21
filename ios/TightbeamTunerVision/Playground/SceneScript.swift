@@ -73,6 +73,7 @@ final class SceneScript: @unchecked Sendable {
         let positions: [String: [Double]]
         let hasFrames: Bool
         let resetsMoves: Bool
+        let draggable: Bool
         let subscribe: Set<SceneSource>
     }
 

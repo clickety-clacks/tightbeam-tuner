@@ -137,6 +137,7 @@ const telemetry = `
   import { useFrame } from '@react-three/fiber'
   import { DragControls } from '@react-three/drei'
   import { Matrix4, Vector3 } from 'three'
+  export const draggable = true
   export const subscribe = ['windows', 'head', 'hands', 'head']
   export default function Scene({ getTunerFrame }) {
     if (getTunerFrame() !== null) throw new Error('frame before the first tick')
@@ -159,6 +160,7 @@ const telemetry = `
   }`
 const live = await load(telemetry)
 assert.deepEqual(frame(live).subscribe, ['windows', 'head', 'hands'])
+assert.equal(frame(live).draggable, true)
 const input = (centerM, head, left) => JSON.stringify({
   sources: { windows: [{ centerM }], head, hands: { left, right: null } },
   sceneFromRoom: [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, -4, 0, 0, 1],

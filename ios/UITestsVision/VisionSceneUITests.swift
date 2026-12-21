@@ -154,6 +154,11 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
 
         let startingPoints = try places()
         let originalPose = try XCTUnwrap(controls.report?.sceneRoomPoses["Bezier"])
+        XCTAssertFalse(try XCTUnwrap(controls.report).sceneRoomHandles.contains("Bezier"))
+        chat.edit(source + "\nexport const draggable = true")
+        wait("the grab bar after opting in") { $0.sceneRoomHandles.contains("Bezier") }
+        XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], originalPose)
+
         let translation: [Float] = [0.21, 0.08, -0.14]
         try perform(controls.next(drag: .init(scene: "Bezier", thing: "", movesRoom: true, by: translation, seconds: 0)),
                     "the whole-scene bar could not be dragged")
@@ -209,7 +214,10 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             return state.positions["tangent 1 in"]?.first == -0.28
                 && state.positions["tangent 2 in"] == [-0.06, 0.19, 0.14]
                 && state.positions["caption"] == [0, 0.20, 0]
+                && !report.sceneRoomHandles.contains("Bezier")
         }
+
+        XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
 
         chat.edit("export default function Scene() { throw new Error('broken edit') }")
         wait("the broken file error") { $0.scenes["Bezier"]?.contains("broken edit") == true }
@@ -224,6 +232,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         wait("cached scene on relaunch") { $0.scenes["Bezier"]?.contains("0.22") == true }
         XCTAssertEqual(try places()["tangent 2 in"], [-0.06, 0.22, 0.14])
         XCTAssertEqual(try places()["tangent 1 in"]?.first, -0.28)
+        XCTAssertFalse(try XCTUnwrap(controls.report).sceneRoomHandles.contains("Bezier"))
 
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
 
@@ -409,7 +418,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "orrery", withExtension: "jsx"))
         launchIntoImmersive()
         chat.offer(server.url("/orrery.jsx"), source: try String(contentsOf: fixture, encoding: .utf8), name: "Orrery")
-        wait("the orrery and its room handle") { $0.sceneRoomPoses["Orrery"] != nil }
+        wait("the orrery and its room handle") { $0.sceneRoomHandles.contains("Orrery") }
         XCTAssertTrue(try places("Orrery").isEmpty)
         try perform(controls.next(drag: .init(scene: "Orrery", thing: "", movesRoom: true, by: [-0.13, 0.15, 0.04], seconds: 0)),
                     "the orrery could not be dragged")
