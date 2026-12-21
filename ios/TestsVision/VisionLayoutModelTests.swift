@@ -145,9 +145,13 @@ final class VisionLayoutModelTests: XCTestCase {
         let head = self.head()
         let controller = workspace(["a", "b"], head: head)
         let eye = self.eye(controller, head)
+        // Give the panels separate rows on the same sight line. A same-row pair can
+        // become visible through ordinary row spacing as soon as the hand lets go.
+        place(controller, "b", CGSize(width: 420, height: 420), elevation: 25, distance: 2.2, head: head)
+        settle(controller, seconds: 0.7, head: head)
         let neighbour = try home(controller, "b")
-        let under = eye + (neighbour.localPosition - eye) * 0.55
-        controller.setSize(CGSize(width: 1400, height: 1400), for: "a")
+        let under = eye + (neighbour.localPosition - eye) * 0.42
+        controller.setSize(CGSize(width: 950, height: 900), for: "a")
         let grip = try drawn(controller, "a").localPosition
         XCTAssertTrue(controller.beginDrag(agentID: "a", at: grip))
         controller.moveHand(to: under)
@@ -159,6 +163,7 @@ final class VisionLayoutModelTests: XCTestCase {
         controller.endHandMoves(release: .init(agentID: "a", velocity: velocity))
         controller.step(deltaTime: 1.0 / 90, headTransform: head)
         XCTAssertNotNil(controller.windowCoasts["a"])
+        XCTAssertEqual(controller.rows().count, 2)
         XCTAssertNotNil(controller.peeks["b"], "The neighbour still peeks around the moving panel")
         XCTAssertEqual(try home(controller, "b").localPosition, neighbour.localPosition)
         let advancing = try home(controller, "a")
