@@ -42,6 +42,7 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchEnvironment["TUNER_UITEST_ARM_LIST"] = server.url("/list").absoluteString
+        app.launchEnvironment["TUNER_UITEST_ARM_LIST_START_QUERY"] = "quartz"
         app.launchArguments += UITestChat.seededDefaults(
             extraAgentNames: Self.agents,
             agentDetails: (0...Self.agents.count).map { _ in ["harness": "claude", "model": "opus", "effort": "high"] }
@@ -58,9 +59,18 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
 
         let search = "Search agents or URL"
-        try typeIn(search, "")
+        try press("Open Agent Search")
+        wait("search to take the keyboard after circle activation") { $0.keyboard == search }
+        let activationDeadline = Date().addingTimeInterval(10)
+        while !reports.all.contains(where: { $0.step == "before" && $0.grabBar == 1 && $0.grabBarHasCollider }),
+              Date() < activationDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertTrue(reports.all.contains { $0.step == "before" && $0.grabBar == 1 && $0.grabBarHasCollider },
+                      "Circle activation did not reveal and enable the handle before the gestures")
         typeFirst("q", "Search field before the grab") { self.controls.report?.fields[search] == "q" }
-        type("uartz")
+        // Set the exact fixture query after proving that the field receives real keys.
+        try perform(controls.next(paste: "quartz"), "The focused search did not accept the fixture query")
         wait("the query before the fist grab") { $0.fields[search] == "quartz" }
 
         let end = Date().addingTimeInterval(90)
@@ -77,12 +87,19 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
         XCTAssertEqual(controls.report?.fields[search], "quartz")
         XCTAssertEqual(controls.report?.keyboard, search)
 
+        let idle = try XCTUnwrap(reports.all.first { $0.step == "before" && $0.isFirstFrameOfStep })
+        XCTAssertEqual(idle.grabBar, 0, "The idle handle should be invisible")
+        XCTAssertFalse(idle.grabBarHasCollider, "The idle handle should have no drag target")
         for step in ["before", "lowered", "dismissed halfway in", "after"] {
             for report in settled(step) {
                 XCTAssertFalse(report.isListShown, step)
                 XCTAssertEqual(report.windows, [1, 1], step)
                 XCTAssertEqual(report.searchField, 1, step)
                 XCTAssertEqual(report.searchInput, 1, step)
+                if step != "before" {
+                    XCTAssertEqual(report.grabBar, 1, step)
+                    XCTAssertTrue(report.grabBarHasCollider, step)
+                }
                 XCTAssertGreaterThan(report.indicators, 0.99, step)
             }
         }
@@ -119,9 +136,12 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
         for step in ["raised", "raised again", "raised halfway out", "straight to the list"] {
             for report in settled(step) {
                 XCTAssertTrue(report.isListShown, step)
-                for opacity in report.windows + [report.searchField, report.searchInput, report.indicators] {
+                for opacity in report.windows + [report.searchField, report.indicators] {
                     XCTAssertEqual(opacity, 0.25, accuracy: 0.001, step)
                 }
+                XCTAssertEqual(report.searchInput, 0, step)
+                XCTAssertEqual(report.grabBar, 0, step)
+                XCTAssertFalse(report.grabBarHasCollider, step)
                 XCTAssertFalse(report.isGathering, step)
                 XCTAssertFalse(report.isRingDrawn, step)
                 XCTAssertEqual(report.badges, 0, step)
@@ -130,6 +150,8 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
         for report in settled("straight to a fist") {
             XCTAssertTrue(report.isGathering)
             XCTAssertEqual(report.searchInput, 0)
+            XCTAssertEqual(report.grabBar, 0)
+            XCTAssertFalse(report.grabBarHasCollider)
             XCTAssertTrue(report.isRingDrawn)
             XCTAssertGreaterThan(report.badges, 0)
             XCTAssertEqual(report.indicators, 1, accuracy: 0.01)
@@ -138,10 +160,12 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
             XCTAssertTrue(report.isTurntableGrabbed)
             XCTAssertFalse(report.isGathering)
             XCTAssertEqual(report.searchInput, 0)
+            XCTAssertEqual(report.grabBar, 0)
+            XCTAssertFalse(report.grabBarHasCollider)
             XCTAssertEqual(report.searchField, 1)
             XCTAssertEqual(report.windows, [1, 1])
         }
-        for step in ["straight to a fist", "two fists", "after"] {
+        for step in ["raised", "lowered", "after"] {
             XCTAssertTrue(reports.all.contains {
                 $0.step == step && $0.searchInput > 0 && $0.searchInput < $0.searchField
             }, "No in-between search opacity during \(step)")
@@ -149,6 +173,11 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
         for report in reports.all where ["straight to a fist", "opening", "straight to the list"].contains(report.step) {
             XCTAssertEqual(report.windows[1], 0.25, accuracy: 0.001, "\(report.step), after \(report.held) s")
             XCTAssertEqual(report.searchField, 0.25, accuracy: 0.001, "\(report.step), after \(report.held) s")
+        }
+        for report in samples where ["straight to a fist", "opening", "straight to the list", "two fists", "lowered briefly", "raised halfway out"].contains(report.step) {
+            XCTAssertEqual(report.searchInput, 0, report.step)
+            XCTAssertEqual(report.grabBar, 0, report.step)
+            XCTAssertFalse(report.grabBarHasCollider, report.step)
         }
         XCTAssertEqual(Set(reports.all.map(\.list)), [1], "The list itself stays opaque")
         XCTAssertEqual(app.state, .runningForeground)
@@ -202,6 +231,8 @@ private struct ArmListReport: Decodable {
     var windows: [Float]
     var searchField: Float
     var searchInput: Float
+    var grabBar: Float
+    var grabBarHasCollider: Bool
     var isTurntableGrabbed: Bool
     var indicators: Float
     var list: Float

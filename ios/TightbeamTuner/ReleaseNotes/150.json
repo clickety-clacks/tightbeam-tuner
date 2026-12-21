@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 150,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "circle",
+      "title": "The whole Agent Bar collapses",
+      "detail": "Look at the idle circle to expand search. Tap it to focus search and reveal Menu and the drag handle. Recents and either fist grab hide the whole bar, and your query is still there when it returns.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Look at the idle circle, then pinch it to open the full bar. Type a search, open Recents or make a fist, then return and check that the query, Menu, and drag handle are restored.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
