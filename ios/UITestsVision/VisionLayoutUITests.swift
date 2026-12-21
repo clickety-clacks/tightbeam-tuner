@@ -127,6 +127,7 @@ final class VisionLayoutUITests: XCTestCase {
 
         func reset() { lock.withLock { (step, report) = (Step(), nil) } }
         func shows(_ name: String) -> Bool { lock.withLock { report?.buttons.contains(name) ?? false } }
+        var floorResetFailure: String? { lock.withLock { report?.buttons.first { $0.hasPrefix("Floor ring reset failed:") } } }
         func press(_ name: String) { lock.withLock { step = Step(number: step.number + 1, press: name) } }
         func move(_ fists: Fists) { lock.withLock { step = Step(number: step.number + 1, fists: fists) } }
         /// Taps a window's off-screen indicator.
@@ -443,9 +444,11 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertGreaterThan(settled.time, easing.time)
 
         buttons.look(170)
-        _ = try sample("look toward wrap") { distance($0.eye[3], front - angle(170)) < angle(3) }
+        let beforeReset = try sample("look toward wrap") { distance($0.eye[3], front - angle(170)) < angle(3) }
         press("Tap back of floor ring")
-        let reset = try sample("back ring reset") { distance($0.forward[0], $0.eye[3]) < angle(1) }
+        XCTAssertTrue(buttons.shows("Floor ring reset hit"), buttons.floorResetFailure ?? "No rear-band hit")
+        let reset = try sample("back ring reset", timeout: 2) { distance($0.forward[0], $0.eye[3]) < angle(0.1) }
+        XCTAssertLessThan(reset.time - beforeReset.time, 2, "Reset must arrive before a sustained turn could move Forward")
         XCTAssertGreaterThan(distance(reset.forward[0], settled.forward[0]), angle(100))
 
         buttons.look(192)
@@ -459,7 +462,7 @@ final class VisionLayoutUITests: XCTestCase {
 
         // Pitch at the ring for a simulator camera capture of rest, then preview intensity one
         // through the same material used by the system's native hover.
-        buttons.pitch(-42)
+        buttons.pitch(-17)
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         print("FORWARD CAPTURE REST")
         RunLoop.current.run(until: Date().addingTimeInterval(2))

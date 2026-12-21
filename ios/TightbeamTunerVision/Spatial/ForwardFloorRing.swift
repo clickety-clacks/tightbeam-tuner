@@ -61,14 +61,17 @@ final class ForwardFloorRing {
     }
 
     /// Verifies the actual input band before invoking the same reset as the native gesture.
-    func testHit(from eye: SIMD3<Float>, relativeAzimuth: Float) -> Bool {
-        guard entity.isActive, let scene = entity.scene else { return false }
+    func testHitFailure(from eye: SIMD3<Float>, relativeAzimuth: Float) -> String? {
+        guard entity.isActive, let scene = entity.scene else { return "ring is inactive" }
         let start = entity.parent?.convert(position: eye, to: nil) ?? eye
         let point = entity.convert(position: SpatialTurntableController.arcPosition(
             azimuth: relativeAzimuth, radius: 1, height: 0
         ), to: nil)
         let end = start + (point - start) * 1.05
-        return scene.raycast(from: start, to: end, query: .nearest).first?.entity === entity
+        let hits = scene.raycast(from: start, to: end, query: .all)
+        if hits.first?.entity === entity { return nil }
+        let names = hits.map { $0.entity.name }.joined(separator: ", ")
+        return "ray from \(start) to \(point), radius \(entity.scale.x), hits [\(names)]"
     }
     #endif
 

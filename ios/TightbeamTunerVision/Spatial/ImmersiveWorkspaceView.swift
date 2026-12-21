@@ -491,8 +491,11 @@ struct ImmersiveWorkspaceView: View {
         .pressedInUITests(as: "Tap back of floor ring") {
             #if DEBUG
             let eye = SpatialTurntableController.eyePoint(from: trackingCoordinator.headTransform)
-            if rig.forwardFloorRing.testHit(from: eye, relativeAzimuth: .pi) {
+            if let failure = rig.forwardFloorRing.testHitFailure(from: eye, relativeAzimuth: .pi) {
+                UITestControls.actions["Floor ring reset failed: \(failure)"] = {}
+            } else {
                 resetGeneralForward()
+                UITestControls.actions["Floor ring reset hit"] = {}
             }
             #endif
         }
