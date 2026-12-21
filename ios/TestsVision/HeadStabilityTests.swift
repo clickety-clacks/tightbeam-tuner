@@ -96,6 +96,30 @@ final class HeadStabilityTests: XCTestCase {
         XCTAssertEqual(try step(head(yaw: 5)), direction)
     }
 
+    func testNearEdgeTurnMatchesAcrossFrameSplitsBeforeSettling() throws {
+        let start = head(yaw: 0)
+        let target = head(yaw: 2.1)
+        func samples(fps: Int) throws -> [Float] {
+            var filter = HeadStability()
+            let dt = 1 / Float(fps)
+            filter.step(raw: start, isTracked: true, deadZone: 2 * radians, ramp: 4 * radians, deltaTime: dt)
+            var readings: [Float] = []
+            for frame in 1...(fps * 3 / 10) {
+                filter.step(raw: target, isTracked: true, deadZone: 2 * radians, ramp: 4 * radians, deltaTime: dt)
+                if frame.isMultiple(of: fps / 10) {
+                    let direction = ray(try XCTUnwrap(filter.transform(from: target)))
+                    readings.append(atan2(direction.x, -direction.z) / radians)
+                }
+            }
+            return readings
+        }
+        let slower = try samples(fps: 30)
+        let faster = try samples(fps: 120)
+        XCTAssertGreaterThan(slower[2], 1)
+        XCTAssertLessThan(slower[2], 2)
+        for (a, b) in zip(slower, faster) { XCTAssertEqual(a, b, accuracy: 0.002) }
+    }
+
     func testEffectRayAndScalingUseTheSameDirectionWhilePWIPlacementStaysRaw() throws {
         let controller = SpatialTurntableController()
         let rest = head(yaw: 0)

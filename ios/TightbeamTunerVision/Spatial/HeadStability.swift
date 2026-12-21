@@ -66,13 +66,15 @@ struct HeadStability {
             settle(at: ahead, raw: raw)
             return
         }
-        let fraction = -expm1(-Self.turnRate * gain * deltaTime)
+        // Integrate the rising response over this frame. A fixed target compounds the same
+        // way across frame splits, even when the initial angular gain is small.
+        let growth = expm1(Self.turnRate * deltaTime)
+        let denominator = 1 + gain * growth
+        let fraction = gain * growth / denominator
+        gain = gain * (1 + growth) / denominator
         let turn = simd_slerp(simd_quatf(angle: 0, axis: SIMD3(0, 1, 0)),
                              simd_quatf(from: previous, to: ahead), fraction)
         self.rotation = HeadSpace.leveled(simd_float4x4(turn) * rotation)
-        // A turn that stops just past the boundary still needs to finish in a useful time.
-        // Start from its angular gain and let the same rate bring it to full response.
-        gain = min(1, gain * exp(Self.turnRate * deltaTime))
     }
 
     private mutating func settle(at direction: SIMD3<Float>, raw: simd_float4x4) {
