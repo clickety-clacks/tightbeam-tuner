@@ -33,6 +33,38 @@ struct RowCircle: Equatable, Sendable {
 
     /// The least room between neighbors, seen from the middle.
     static let gap = Double(SpatialTurntableController.tileRowSmallestGap)
+    static let gapMarkerMargin: Float = 3 * .pi / 180
+    /// An open sector is both substantial in angle and clearly separated from the next gap.
+    private static let openSectorMinimum: Float = .pi / 4
+
+    struct Gap: Equatable {
+        let start: Float
+        let end: Float
+        var width: Float { end - start }
+    }
+
+    /// One gap per window, from its clockwise edge to the next window's leading edge.
+    /// Edge offsets are relative to each window's displayed center.
+    func gaps(edges: [(left: Float, right: Float)]) -> [Gap] {
+        windows.indices.map { left in
+            let right = (left + 1) % windows.count
+            let start = Float(azimuths[left])
+            return Gap(start: start + edges[left].right, end: start + Float(round(left, to: right)) + edges[right].left)
+        }
+    }
+
+    /// Separate the positive gaps from a single dominant open sector. Each offered gap
+    /// uses the mean of the other gaps in this set as its reference.
+    static func ordinaryGaps(_ gaps: [Gap]) -> (indices: [Int], openSector: Int?)? {
+        let positive = gaps.indices.filter { gaps[$0].width > 0 }.sorted { gaps[$0].width < gaps[$1].width }
+        guard positive.count >= 2 else { return nil }
+        let largest = positive[positive.count - 1]
+        let second = gaps[positive[positive.count - 2]].width
+        let openSector = gaps[largest].width > max(openSectorMinimum, 2 * second) ? largest : nil
+        let ordinary = positive.filter { $0 != openSector }
+        guard ordinary.count >= 2 else { return nil }
+        return (ordinary, openSector)
+    }
 
     /// Round to the right from straight behind.
     let windows: [Window]
