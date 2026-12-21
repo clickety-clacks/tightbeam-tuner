@@ -52,6 +52,21 @@ final class VisionIndicatorCarryTests: XCTestCase {
         XCTAssertEqual(hold.phase, .idle)
     }
 
+    func testUnidentifiedHoldDoesNotAccrueTimeAndReleaseWithoutIdentityDoesNothing() {
+        var hold = IndicatorPinchHold(id: UUID(), since: 10, source: .hand(nil))
+        hold.awaitHand()
+        XCTAssertEqual(hold.update(at: 11), .none)
+        XCTAssertEqual(hold.release(), .none)
+
+        var identified = IndicatorPinchHold(id: UUID(), since: 10, source: .hand(nil))
+        identified.awaitHand()
+        identified.identifyHand(from: .hand(.right))
+        identified.confirmHand(at: 11)
+        XCTAssertEqual(identified.source, .hand(.right))
+        XCTAssertEqual(identified.update(at: 11.49), .none)
+        XCTAssertEqual(identified.update(at: 11.5), .carryBegan)
+    }
+
     // MARK: - The morph
 
     func testMorphStartsExactlyAsTheFlagAndEndsExactlyAsTheWindow() {
