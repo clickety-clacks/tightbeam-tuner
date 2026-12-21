@@ -328,6 +328,9 @@ struct ImmersiveSpotlightHUD: View {
         #if DEBUG
         .pressedInUITests(as: "Show agent bar hover") { searchHoverOverride = .active }
         .pressedInUITests(as: "End agent bar hover") { searchHoverOverride = .inactive }
+        .pressedInUITests(as: "Pulse agent bar hover") {
+            searchHoverOverride = .activeTemporarily(trigger: UUID())
+        }
         #endif
     }
 

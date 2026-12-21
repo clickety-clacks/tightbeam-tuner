@@ -106,9 +106,12 @@ final class VisionAgentBarIdleUITests: ImmersiveControlsTestCase {
         shot("expanded")
         try press("End agent bar hover")
         wait("the query while idle") { $0.fields[search] == "quartz" }
-        shot("during-idle-delay", for: 1)
-        RunLoop.current.run(until: Date().addingTimeInterval(2.5))
         shot("circle")
+        // A temporary active phase returns to normal hover handling when its animation completes.
+        try press("Pulse agent bar hover")
+        shot("during-idle-delay", for: 1)
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        shot("after-idle-delay")
         XCTAssertEqual(controls.report?.fields[search], "quartz")
 
         try press("Show agent bar hover")
