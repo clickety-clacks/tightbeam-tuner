@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 158,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "hand.raised",
+      "title": "Prevent accidental window activation while gathering",
+      "detail": "In Vision Pro Immersive, a peripheral window indicator waits until the app recognizes a pinch from your free hand while you gather with a fist. If both fists take over, an indicator window you were carrying returns to its previous position.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Look at a peripheral indicator while closing one fist. It should stay put. While gathering, try deliberately tapping it with your free hand. Then start an indicator carry and close both fists to check that the carried window returns.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
