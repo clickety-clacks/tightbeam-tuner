@@ -133,6 +133,7 @@ private final class ImmersiveSceneRig {
     var fistingSound = FistingSound()
     /// The rest of the scene fading back, and the white circle round the fist, while it gathers.
     var gatherLook = GatherLook()
+    let spotlightSearchOpacity = SpotlightSearchOpacity()
     let gatherRing = GatherRingEntity()
     #if DEBUG
     var uiTestGatherArm = UITestGatherArm()
@@ -191,6 +192,7 @@ private final class ImmersiveSceneRig {
         lastFist = nil
         fistingSound.reset()
         gatherLook.reset()
+        spotlightSearchOpacity.value = 1
         gatherBadges = [:]
         gatherBadgeFades.reset()
         gatherGrabSurfaces = [:]
@@ -404,7 +406,8 @@ struct ImmersiveWorkspaceView: View {
                     },
                     onListReach: { reach in
                         rig.searchListDrop.listReach = Float(reach) / ImmersiveSpotlightHUD.pointsPerMeter
-                    }
+                    },
+                    grabOpacity: rig.spotlightSearchOpacity
                 )
             )
         )
@@ -808,7 +811,8 @@ struct ImmersiveWorkspaceView: View {
         let now = CACurrentMediaTime()
         if let fist { rig.lastFist = (fist.side, now) }
         rig.gatherLook.step(
-            gathering: indicators.isGathering, listShown: rig.armList.shown,
+            gathering: indicators.isGathering, turntableGrabbed: turntableController.isTurntableGrabbed,
+            listShown: rig.armList.shown,
             changingOver: rig.fisting.isForming || isOpeningToArmList(at: now), deltaTime: deltaTime
         )
         rig.draggedWindowFades.step(
@@ -866,6 +870,7 @@ struct ImmersiveWorkspaceView: View {
         rig.uiTestArmList.report(
             deltaTime: deltaTime, windows: Array(rig.chatPanelEntities.values), searchField: rig.hudHead,
             indicators: rig.indicatorEntities.values.map(\.entity), list: rig.palmPanel, isListShown: rig.armList.shown,
+            inputOpacity: rig.spotlightSearchOpacity.value, isTurntableGrabbed: turntableController.isTurntableGrabbed,
             isGathering: rig.gatherLook.isGathering, isRingDrawn: rig.gatherRing.entity.isEnabled, badges: rig.gatherBadges.count
         )
         rig.uiTestClosedPages.update(model, drawnTabs: Set(drawnFlags.keys), deltaTime: deltaTime)
@@ -922,6 +927,8 @@ struct ImmersiveWorkspaceView: View {
         let opacity = rig.gatherLook.sceneOpacity
         applyWindowOpacity()
         dim(rig.hudHead, to: opacity)
+        let searchOpacity = rig.gatherLook.searchOpacity
+        if rig.spotlightSearchOpacity.value != searchOpacity { rig.spotlightSearchOpacity.value = searchOpacity }
         if let ring = turntableController.indicators.ring {
             rig.gatherRing.update(ring, amount: rig.gatherLook.amount)
         }

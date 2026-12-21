@@ -9,9 +9,8 @@ import simd
 /// fade, record the simulator with `xcrun simctl io <device> recordVideo` while this test runs; a UI
 /// test's own screenshots are blank on visionOS.
 @MainActor
-final class VisionArmListUITests: XCTestCase {
+final class VisionArmListUITests: ImmersiveControlsTestCase {
     private var server: PageServer!
-    private var app: XCUIApplication!
     private let reports = Reports()
 
     private static let agents = [
@@ -22,7 +21,9 @@ final class VisionArmListUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = true
         let reports = reports
+        let controls = controls
         server = try await PageServer.start(pages: ["/chat": UITestChat.page], routes: [
+            "/controls": { PageServer.Response(body: controls.answer($0.query["state"] ?? "")) },
             "/list": { request in
                 reports.add(request.query["state"] ?? "")
                 return PageServer.Response(body: "")
@@ -39,6 +40,7 @@ final class VisionArmListUITests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchEnvironment["TUNER_UITEST_ARM_LIST"] = server.url("/list").absoluteString
         app.launchArguments += UITestChat.seededDefaults(
             extraAgentNames: Self.agents,
@@ -55,6 +57,12 @@ final class VisionArmListUITests: XCTestCase {
         immersive.tap()
         XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
 
+        let search = "Search agents or URL"
+        try typeIn(search, "")
+        typeFirst("q", "Search field before the grab") { self.controls.report?.fields[search] == "q" }
+        type("uartz")
+        wait("the query before the fist grab") { $0.fields[search] == "quartz" }
+
         let end = Date().addingTimeInterval(90)
         while !reports.all.contains(where: { $0.step == "after" && $0.held > 3 }), Date() < end {
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
@@ -66,11 +74,15 @@ final class VisionArmListUITests: XCTestCase {
             return seen
         }
 
+        XCTAssertEqual(controls.report?.fields[search], "quartz")
+        XCTAssertEqual(controls.report?.keyboard, search)
+
         for step in ["before", "lowered", "dismissed halfway in", "after"] {
             for report in settled(step) {
                 XCTAssertFalse(report.isListShown, step)
                 XCTAssertEqual(report.windows, [1, 1], step)
                 XCTAssertEqual(report.searchField, 1, step)
+                XCTAssertEqual(report.searchInput, 1, step)
                 XCTAssertGreaterThan(report.indicators, 0.99, step)
             }
         }
@@ -97,7 +109,7 @@ final class VisionArmListUITests: XCTestCase {
         for step in ["raised", "raised again", "raised halfway out", "straight to the list"] {
             for report in settled(step) {
                 XCTAssertTrue(report.isListShown, step)
-                for opacity in report.windows + [report.searchField, report.indicators] {
+                for opacity in report.windows + [report.searchField, report.searchInput, report.indicators] {
                     XCTAssertEqual(opacity, 0.25, accuracy: 0.001, step)
                 }
                 XCTAssertFalse(report.isGathering, step)
@@ -107,9 +119,22 @@ final class VisionArmListUITests: XCTestCase {
         }
         for report in settled("straight to a fist") {
             XCTAssertTrue(report.isGathering)
+            XCTAssertEqual(report.searchInput, 0)
             XCTAssertTrue(report.isRingDrawn)
             XCTAssertGreaterThan(report.badges, 0)
             XCTAssertEqual(report.indicators, 1, accuracy: 0.01)
+        }
+        for report in settled("two fists") {
+            XCTAssertTrue(report.isTurntableGrabbed)
+            XCTAssertFalse(report.isGathering)
+            XCTAssertEqual(report.searchInput, 0)
+            XCTAssertEqual(report.searchField, 1)
+            XCTAssertEqual(report.windows, [1, 1])
+        }
+        for step in ["straight to a fist", "two fists", "after"] {
+            XCTAssertTrue(reports.all.contains {
+                $0.step == step && $0.searchInput > 0 && $0.searchInput < $0.searchField
+            }, "No in-between search opacity during \(step)")
         }
         for report in reports.all where ["straight to a fist", "opening", "straight to the list"].contains(report.step) {
             XCTAssertEqual(report.windows[1], 0.25, accuracy: 0.001, "\(report.step), after \(report.held) s")
@@ -126,6 +151,8 @@ private struct ArmListReport: Decodable {
     var held: Float
     var windows: [Float]
     var searchField: Float
+    var searchInput: Float
+    var isTurntableGrabbed: Bool
     var indicators: Float
     var list: Float
     var isListShown: Bool
@@ -145,6 +172,12 @@ private final class Reports: @unchecked Sendable {
 
     func add(_ state: String) {
         guard let report = try? JSONDecoder().decode(ArmListReport.self, from: Data(state.utf8)) else { return }
-        lock.withLock { reports.append(report) }
+        lock.withLock {
+            if ["raised", "straight to a fist", "two fists", "after"].contains(report.step),
+               report.held > 2, !reports.contains(where: { $0.step == report.step && $0.held > 2 }) {
+                print("FIST_FADE_SHOT \(report.step) input=\(report.searchInput) hud=\(report.searchField) windows=\(report.windows)")
+            }
+            reports.append(report)
+        }
     }
 }

@@ -42,6 +42,7 @@ struct UITestArmList {
         Step(name: "straight to a fist", duration: 4, left: .fist),
         Step(name: "opening", duration: 0.2, left: .halfOpen),
         Step(name: "straight to the list", duration: 4, left: .open),
+        Step(name: "two fists", duration: 4, left: .fist, right: .fist),
         Step(name: "after", duration: 60),
     ]
 
@@ -52,6 +53,8 @@ struct UITestArmList {
         /// The faintest and the strongest window, the search field, the strongest flag or tab, and the list.
         var windows: [Float]
         var searchField: Float
+        var searchInput: Float
+        var isTurntableGrabbed: Bool
         var indicators: Float
         var list: Float
         var isListShown: Bool
@@ -152,7 +155,8 @@ struct UITestArmList {
 
     mutating func report(
         deltaTime: Float, windows: [Entity], searchField: Entity, indicators: [Entity], list: Entity,
-        isListShown: Bool, isGathering: Bool, isRingDrawn: Bool, badges: Int
+        isListShown: Bool, inputOpacity: Float, isTurntableGrabbed: Bool,
+        isGathering: Bool, isRingDrawn: Bool, badges: Int
     ) {
         guard let address = Self.address else { return }
         untilReport -= deltaTime
@@ -163,6 +167,7 @@ struct UITestArmList {
         let (step, held) = current
         let report = Report(
             step: step.name, held: held, windows: [drawn.min() ?? 1, drawn.max() ?? 1], searchField: opacity(searchField),
+            searchInput: opacity(searchField) * inputOpacity, isTurntableGrabbed: isTurntableGrabbed,
             indicators: indicators.map(opacity).max() ?? 0, list: opacity(list),
             isListShown: isListShown, isListEnabled: list.isEnabled, listPosition: list.position,
             listUp: list.orientation.act(SIMD3(0, 1, 0)),
