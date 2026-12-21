@@ -263,20 +263,21 @@ final class VisionEdgeScalingUITests: XCTestCase {
 
     func testDepthSwitchesTargetsAndReturnsWhenLookingAway() throws {
         let distance = 1.55
-        launch([[0, 4], [55, 4]], height: try eyeHeight(), distance: distance, depthDistance: 0.25,
+        let depth: Float = 1
+        launch([[0, 4], [55, 4]], height: try eyeHeight(), distance: distance, depthDistance: depth,
                environment: ["TUNER_UITEST_HEAD_LOOK": "55"])
         let front = key(0), side = key(1)
         func travel(_ key: String, in scene: Seen) -> Double {
             guard let window = scene.windows[key] else { return -.infinity }
             return simd_distance(window.place, scene.eye) - simd_distance(window.drawnAt, scene.eye)
         }
-        wait("only the front window to come 25 cm closer", for: 20) {
-            self.space.seen.last.map { abs(travel(front, in: $0) - 0.25) < 0.005 && abs(travel(side, in: $0)) < 0.005 } ?? false
+        wait("only the front window to come 100 cm closer", for: 20) {
+            self.space.seen.last.map { abs(travel(front, in: $0) - Double(depth)) < 0.005 && abs(travel(side, in: $0)) < 0.005 } ?? false
         }
         let initial = try XCTUnwrap(space.seen.last)
         space.look([-55])
         wait("only the sideways window to come forward", for: 15) {
-            self.space.seen.last.map { abs(travel(side, in: $0) - 0.25) < 0.005 && abs(travel(front, in: $0)) < 0.005 } ?? false
+            self.space.seen.last.map { abs(travel(side, in: $0) - Double(depth)) < 0.005 && abs(travel(front, in: $0)) < 0.005 } ?? false
         }
         space.reset()
         space.look([-110])

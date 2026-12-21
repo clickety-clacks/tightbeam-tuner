@@ -163,7 +163,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "-immersiveEdgeScaling.upDownZone", "19",
             "-immersiveEdgeScaling.upDownRamp", "24",
             "-immersiveEdgeScaling.upDownEndpoint", "81",
-            "-immersiveEdgeScaling.depthDistance", "0.125",
+            "-immersiveEdgeScaling.depthDistance", "1.0",
         ]
         let field = try openChat()
 
@@ -188,7 +188,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         app.buttons["Cancel"].tap()
 
         paste(into: field)
-        XCTAssertTrue(waitFor { (field.value as? String)?.hasSuffix("Depth: 12.5 cm") == true })
+        XCTAssertTrue(waitFor { (field.value as? String)?.hasSuffix("Depth: 100 cm") == true })
         let pasted = try XCTUnwrap(field.value as? String)
         let sections = pasted.components(separatedBy: "\n\n").map { $0.components(separatedBy: "\n") }
         XCTAssertEqual(sections.compactMap(\.first), [
@@ -220,7 +220,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Search field: 6.0 rad/s",
             "Sideways keep full size for: 12°", "Sideways ease into shrinking over: 14°", "Sideways size at a 90° turn: 63%",
             "Up and down keep full size for: 19°", "Up and down ease into shrinking over: 24°", "Up and down size at a 90° turn: 81%",
-            "Depth: 12.5 cm",
+            "Depth: 100 cm",
         ] {
             XCTAssertTrue(lines.contains(expected), "Missing \(expected)")
         }
