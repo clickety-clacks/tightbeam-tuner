@@ -32,6 +32,7 @@ private final class ImmersiveChatPanelState {
     /// (`IndicatorWindowMorph`): `1` when it is simply a window.
     var morph: Float = 1
     var morphFlagSize: CGSize = .zero
+    @ObservationIgnored var appliedCarryOutline: CGSize?
     /// The way the indicator's point goes, as the window comes out of it and goes back in.
     var morphDirection = SIMD2<Float>(1, 0)
 
@@ -486,11 +487,9 @@ struct ImmersiveWorkspaceView: View {
         finishCarries()
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
-        // Sample the presented layout. A pinch confirmed now takes effect in the next presentation.
-        let room = model.playground.sampleRoom(using: sampleSceneSource)
         updateIndicatorPinches()
         rig.curve.step(deltaTime: deltaTime, head: trackingCoordinator.headTransform)
-        model.playground.step(head: trackingCoordinator.headTransform, room: room)
+        model.playground.step(head: trackingCoordinator.headTransform, sample: sampleSceneSource)
 
         let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
@@ -518,7 +517,7 @@ struct ImmersiveWorkspaceView: View {
             return rig.chatPanelEntities.keys.sorted().compactMap { id -> [String: Any]? in
                 guard let entity = rig.chatPanelEntities[id], entity.parent != nil,
                       let state = rig.chatPanelStates[id] else { return nil }
-                let size = IndicatorWindowMorph.outlineSize(state.morph, flag: state.morphFlagSize, window: state.size)
+                let size = state.appliedCarryOutline ?? state.size
                 let scale = entity.scale(relativeTo: nil)
                 return [
                     "id": id,
@@ -715,6 +714,7 @@ struct ImmersiveWorkspaceView: View {
                 rig.windowsWithCarryLook.insert(window.agentID)
             } else if rig.windowsWithCarryLook.remove(window.agentID) != nil {
                 rig.chatPanelStates[window.agentID]?.morph = 1
+                rig.chatPanelStates[window.agentID]?.appliedCarryOutline = nil
                 setChromeOpacity(1, in: entity, agentID: window.agentID)
             }
         }
@@ -1301,7 +1301,14 @@ struct ImmersiveWorkspaceView: View {
     /// Outline and controls of a window coming out of its indicator; the layout model has its
     /// place, size and turn.
     private func applyCarryLook(_ carry: SpatialWindowCarry, to entity: Entity, agentID: String) {
-        rig.chatPanelStates[agentID]?.morph = carry.morph.progress
+        if let state = rig.chatPanelStates[agentID] {
+            state.morph = carry.morph.progress
+            // Pinch confirmation can start another carry after presentation. Keep the outline
+            // that goes with this pass's applied container scale for the scene sample.
+            state.appliedCarryOutline = IndicatorWindowMorph.outlineSize(
+                state.morph, flag: state.morphFlagSize, window: state.size
+            )
+        }
         if let direction = rig.indicatorEntities[agentID]?.model.direction, rig.chatPanelStates[agentID]?.morphDirection != direction {
             rig.chatPanelStates[agentID]?.morphDirection = direction
         }
