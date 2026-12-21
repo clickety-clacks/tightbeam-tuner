@@ -85,11 +85,13 @@ struct UITestWindowReport {
         let rows = turntable.rows().map { $0.agentIDs.sorted().joined(separator: " ") }
         items += [
             URLQueryItem(name: "rows", value: rows.joined(separator: ",")),
-            URLQueryItem(name: "visibleGap", value: visibleGap.map { "\($0.first) \($0.second)" }),
             URLQueryItem(name: "moving", value: "\(turntable.isTurntableManipulated)"),
             URLQueryItem(name: "level", value: "\(turntable.levelPoint(around: eye).y)"),
             URLQueryItem(name: "time", value: "\(time)"),
         ]
+        if let visibleGap {
+            items.append(URLQueryItem(name: "visibleGap", value: "\(visibleGap.first) \(visibleGap.second)"))
+        }
         URLSession.shared.dataTask(with: address.appending(queryItems: items)).resume()
     }
 }
