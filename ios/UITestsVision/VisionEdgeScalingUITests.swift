@@ -39,16 +39,20 @@ final class VisionEdgeScalingUITests: XCTestCase {
 
     /// What the app last told of its hands (`UITestGatherDrag.Report`).
     private struct HandReport: Decodable {
-        struct Window: Decodable { var key: String, position: [Float], isDragged: Bool, scale: Float, size: [Float] }
+        struct Window: Decodable {
+            var key: String, position: [Float], anchor: [Float], isDragged: Bool, isCoasting: Bool, scale: Float, size: [Float]
+        }
 
         var eye: [Float]
+        var isGathering: Bool
         var windows: [Window]
         var pinched: String?
+        var aimed: String?
         var offHand: Float
     }
 
     private struct Hands: Encodable {
-        struct Pinch: Encodable { var window: String, at: [Float], moved: [Float] }
+        struct Pinch: Encodable { var window: String, at: [Float], moved: [Float], end: String? = nil }
 
         var left = "none", right = "none"
         var pinch: Pinch?
@@ -86,6 +90,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         /// The farthest the spot under the hand was from it since the last `reset`, in meters.
         var offHand: Float { lock.withLock { worst } }
         func reset() { lock.withLock { (all, worst) = ([], 0) } }
+        func gather() { lock.withLock { held.left = "fist" } }
         func pinch(_ pinch: Hands.Pinch?) { lock.withLock { held.pinch = pinch } }
         func look(_ ways: [Float], pitch: Float? = nil) {
             lock.withLock { step = Step(number: step.number + 1, look: ways, lookPitch: pitch) }
@@ -587,6 +592,106 @@ final class VisionEdgeScalingUITests: XCTestCase {
             if name == "full" { XCTAssertGreaterThan(out.min()!, 1.02, "The turntable did not go out") }
             XCTAssertEqual(app.state, .runningForeground)
         }
+    }
+
+    func testDepthRetainsOutsidePanelDuringBarDragAndClearsPastPadding() throws {
+        let bar = Self.ownSize.y / 2 / 1360 + 0.012
+        launch([[24, 0]], height: try eyeHeight(), depthDistance: 0.25,
+               environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
+        let id = key(0)
+        wait("the window beside the head ray to appear", for: 20) {
+            self.space.report?.windows.contains { $0.key == id } == true && self.depthTravel(id) != nil
+        }
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [0, 0, 0]))
+        wait("the real window bar to be picked up", for: 10) {
+            self.space.report?.pinched == "chat-grab-handle-\(id)"
+                && self.space.report?.windows.first?.isDragged == true
+        }
+        XCTAssertEqual(try XCTUnwrap(depthTravel(id)), 0, accuracy: 0.005)
+        let picked = try XCTUnwrap(space.seen.last)
+        let window = try XCTUnwrap(picked.windows[id])
+        let fromEye = window.drawnAt - picked.eye
+        let distance = simd_length(fromEye)
+        let sideways = Float(-fromEye.x)
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [sideways, 0, 0]))
+        wait("the held panel to move onto the fixed head ray and acquire Depth", for: 15) {
+            self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } ?? false
+        }
+        // The head stays level. Measure where its ray passes the lower edge of the drawn panel.
+        func gapBelowPanel(in scene: Seen) -> Double? {
+            guard let window = scene.windows[id] else { return nil }
+            let fromEye = window.drawnAt - scene.eye
+            let distance = simd_length(fromEye)
+            let halfHeight = window.size.y * window.scale / (2 * 1360)
+            return fromEye.y - halfHeight * distance / hypot(fromEye.x, fromEye.z)
+        }
+        func reportedAnchor() throws -> SIMD3<Float> {
+            let point = try XCTUnwrap(space.report?.windows.first?.anchor)
+            return SIMD3(point[0], point[1], point[2])
+        }
+        // Raise the physical grip just above eye height so the head ray is clearly below the panel.
+        // Live Depth draws the grip on the same sight ray as the hand.
+        let barBelowEye = -fromEye.y + window.scale * (bar * hypot(fromEye.x, fromEye.z) + 0.008 * fromEye.y) / distance
+        let rise = Float(barBelowEye + 0.008)
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [sideways, rise, 0]))
+        wait("the head ray to pass below the drawn panel while Depth stays active", for: 10) {
+            guard let scene = self.space.seen.last, let gap = gapBelowPanel(in: scene) else { return false }
+            return gap > 0.002 && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        let gap = try XCTUnwrap(space.seen.last.flatMap(gapBelowPanel(in:)))
+        let pulled = try XCTUnwrap(depthTravel(id))
+        XCTAssertGreaterThan(gap, 0.002)
+        XCTAssertEqual(pulled, 0.25, accuracy: 0.005)
+        let aboveHead: [Float] = [sideways, rise + 0.12, 0]
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: aboveHead))
+        wait("Depth to unwind past the padding while still held", for: 10) {
+            self.space.report?.windows.first?.isDragged == true
+                && self.depthTravel(id).map { abs($0) < 0.005 } == true
+        }
+        let anchor = try reportedAnchor()
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: aboveHead, end: "release"))
+        wait("the stationary grip to open", for: 10) {
+            self.space.report?.windows.first.map { !$0.isDragged && !$0.isCoasting } ?? false
+        }
+        XCTAssertLessThan(simd_distance(try reportedAnchor(), anchor), 0.005)
+        print("DEPTH_DRAG UI bar: \(gap) m past the drawn panel, \(pulled) m retained, \(try XCTUnwrap(depthTravel(id))) m after release")
+    }
+
+    func testDepthFollowsAOneFistSurfaceDragIntoACoast() throws {
+        launch([[24, 0]], height: try eyeHeight(), depthDistance: 0.25,
+               environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
+        let id = key(0)
+        space.gather()
+        wait("the one-fist surface to be ready", for: 20) {
+            self.space.report?.isGathering == true && self.depthTravel(id) != nil
+        }
+        XCTAssertEqual(try XCTUnwrap(depthTravel(id)), 0, accuracy: 0.005)
+        space.pinch(.init(window: id, at: [0, -0.08], moved: [-0.5, 0, 0]))
+        wait("the gaze to meet the moving panel while it is held", for: 10) {
+            self.space.report?.pinched?.hasPrefix("gather-grab-") == true
+                && self.space.report?.windows.first?.isDragged == true
+                && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
+        }
+        let held = try XCTUnwrap(space.seen.last?.windows[id]?.place)
+        space.pinch(.init(window: id, at: [0, -0.08], moved: [-0.61, 0, 0], end: "release"))
+        wait("the focused window to coast after the moving release", for: 10) {
+            self.space.report?.windows.first?.isCoasting == true
+                && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
+        }
+        let first = try XCTUnwrap(space.seen.last?.windows[id]?.place)
+        XCTAssertGreaterThan(held.x - first.x, 0.05)
+        wait("the focused coast to move farther along its real path", for: 5) {
+            guard let real = self.space.seen.last?.windows[id]?.place else { return false }
+            return first.x - real.x > 0.05 && self.space.report?.windows.first?.isCoasting == true
+                && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
+        }
+        print("DEPTH_DRAG UI gather coast from \(first), current \(try XCTUnwrap(space.seen.last?.windows[id]?.place)), pull \(try XCTUnwrap(depthTravel(id))) m")
+    }
+
+    private func depthTravel(_ id: String) -> Double? {
+        guard let scene = space.seen.last, let window = scene.windows[id] else { return nil }
+        return simd_distance(window.place, scene.eye) - simd_distance(window.drawnAt, scene.eye)
     }
 
     /// The room between neighbours of `keys`, or of every window, round to the right from straight behind, in

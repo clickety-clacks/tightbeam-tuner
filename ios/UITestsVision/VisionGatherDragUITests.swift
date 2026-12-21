@@ -71,6 +71,49 @@ final class VisionGatherDragUITests: XCTestCase {
         XCTAssertFalse(hands.reports.contains { $0.window(key)?.isCoasting == true })
     }
 
+    func testGatherAndIndicatorTapsCenterTheVisibleRowWithDepth() throws {
+        let key = "s_uitest", neighbor = "s_uitest2"
+        let depth: Float = 0.4
+        for (entry, angles) in [("gather", [15.0, 36.0]), ("indicator", [-60.0, -81.0])] {
+            app.terminate()
+            hands.set { $0.left = .none; $0.pinch = nil; $0.carry = nil }
+            hands.clearReports()
+            let places = zip([key, neighbor], angles).map { id, degrees in
+                let angle = degrees * .pi / 180
+                let values: [Double] = [1.55 * sin(angle), 1.45, -1.55 * cos(angle), 680, 760]
+                return "<key>\(id)</key><array>" + values.map { "<real>\($0)</real>" }.joined() + "</array>"
+            }.joined()
+            app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+            app.launchArguments = UITestChat.seededDefaults(extraAgentNames: ["Neighbor"]) + [
+                "-immersiveChatLayout.v1", "<plist version=\"1.0\"><dict>\(places)</dict></plist>",
+                "-immersiveEdgeScaling.depthDistance", String(depth),
+            ]
+            app.launch()
+            enterImmersive()
+            wait("the \(entry) row in its seed position", for: 15) {
+                $0.windows.count == 2 && $0.window(key).map { abs($0.anchor[0]) > 0.3 } == true
+            }
+            hands.set { $0.left = .fist }
+            wait("the one-fist gather", for: 10) { $0.isGathering }
+            if entry == "gather" {
+                try tapGatherSurface(of: key)
+            } else {
+                wait("the target peripheral indicator", for: 10) { $0.flags.contains { $0.name == key } }
+                hands.set { $0.carry = .init(indicator: key, moved: [0, 0, 0], phase: .tapped, hand: "right") }
+                wait("the indicator tap to focus", for: 5) { $0.isFocusing }
+            }
+
+            wait("the \(entry) tap to center and pull the drawn window", for: 12) {
+                guard !$0.isFocusing, let panel = $0.window(key), !panel.isCarried else { return false }
+                let eye = self.point($0.eye), drawn = self.point(panel.position) - eye
+                let travel = simd_length(self.point(panel.anchor) - eye) - simd_length(drawn)
+                return drawn.z < 0 && abs(drawn.x) < 0.005 && abs(travel - depth) < 0.005
+            }
+            let report = try XCTUnwrap(hands.report)
+            print("DEPTH_CENTER UI \(entry): drawn center from eye \(try position(of: key) - point(report.eye))")
+        }
+    }
+
     func testATapSwitchesToAHigherRow() throws {
         try checkTapSwitchesRow("s_uitest3", above: true)
     }
