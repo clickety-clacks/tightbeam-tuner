@@ -525,7 +525,7 @@ extension SpatialTurntableController {
         let shown = spread(rows)
         let eye = localEyePoint(from: latestHeadTransform)
         let pinnedFootprint = layoutFootprint(pinned)
-        let openingPlane = acrossRows && abs(pinned.localPitch) > edgeScaling.upDown.edge
+        let openingPlane = acrossRows && abs(pinned.localPitch) > .pi / 4
             ? OpeningPlane(eye: eye, orientation: Self.orientation(of: pinned)) : nil
         var expansion: Float = 1
         var adjusted: [(StandingRow, Float)] = []

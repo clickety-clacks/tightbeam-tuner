@@ -1,69 +1,68 @@
 import Foundation
 import simd
 
-/// The displayed size of a window as the head turns away from its real center.
-struct EdgeScaling: Equatable, Sendable {
-    /// The natural frequency, in radians per second, of the spring each window's size and depth follow the
-    /// head on: as loose as the search field, so a small movement of the head hardly shows.
-    static let stiffness: Float = 6
+/// The size response of one axis. Angles are degrees and the endpoint is stored in percent.
+struct WindowScalingResponse: Equatable, Sendable {
+    static let endpointDegrees: Float = 90
 
-    /// How the scale falls off one way round.
-    struct Falloff: Equatable, Sendable {
-        /// How much smaller a window is at the far edge, as a share of its size: zero for none.
-        var amount: Float
-        /// From `0`, shrinking steadily from the center, to `1`, staying near full size and dropping
-        /// off toward the edge.
-        var curve: Float
-        /// The far edge, in radians from the head's direction. No smaller beyond it.
-        let edge: Float
+    var zoneDegrees: Float
+    var rampDegrees: Float
+    var endpointPercent: Float
 
-        func scale(at outwardAngle: Float, deadZone: Float) -> Float {
-            let out = outwardAngle / (edge - deadZone)
-            return 1 - amount * WindowResponsePower.apply(to: min(max(out, 0), 1), curve: curve)
-        }
+    func scale(atDegrees angle: Float) -> Float {
+        let travel = max(min(abs(angle), Self.endpointDegrees) - zoneDegrees, 0)
+        // Integrate a shrink rate that rises linearly through the ramp and is steady afterward.
+        let eased = min(travel, rampDegrees)
+        let distance = eased * eased / (2 * rampDegrees) + max(travel - rampDegrees, 0)
+        let fullDistance = Self.endpointDegrees - zoneDegrees - rampDegrees / 2
+        return 1 - (1 - endpointPercent / 100) * (distance / fullDistance)
+    }
+}
+
+enum WindowScalingAxis: String, CaseIterable, Identifiable, Sendable {
+    case sideways, upDown
+
+    var id: String { rawValue }
+    var title: String { self == .sideways ? "Sideways" : "Up and down" }
+    var zoneSetting: ImmersiveEdgeSetting { self == .sideways ? .sidewaysZone : .upDownZone }
+    var rampSetting: ImmersiveEdgeSetting { self == .sideways ? .sidewaysRamp : .upDownRamp }
+    var endpointSetting: ImmersiveEdgeSetting { self == .sideways ? .sidewaysEndpoint : .upDownEndpoint }
+
+    var defaultResponse: WindowScalingResponse {
+        WindowScalingResponse(zoneDegrees: zoneSetting.defaultValue, rampDegrees: rampSetting.defaultValue,
+                              endpointPercent: endpointSetting.defaultValue)
     }
 
-    var sideways = Falloff(
-        amount: ImmersiveEdgeSetting.sidewaysAmount.defaultValue, curve: ImmersiveEdgeSetting.sidewaysCurve.defaultValue,
-        edge: .pi / 2
-    )
-    var upDown = Falloff(
-        amount: ImmersiveEdgeSetting.upDownAmount.defaultValue, curve: ImmersiveEdgeSetting.upDownCurve.defaultValue,
-        edge: .pi / 4
-    )
+    func response(in defaults: UserDefaults = .standard) -> WindowScalingResponse {
+        WindowScalingResponse(zoneDegrees: zoneSetting.value(in: defaults), rampDegrees: rampSetting.value(in: defaults),
+                              endpointPercent: endpointSetting.value(in: defaults))
+    }
+}
 
-    /// Degrees from the head's forward direction during size scaling.
-    var deadZone = ImmersiveEdgeSetting.deadZone.defaultValue
+/// The displayed size of a window as the head turns away from its real center.
+struct EdgeScaling: Equatable, Sendable {
+    /// The natural frequency, in radians per second, of the spring that follows the head.
+    static let stiffness: Float = 6
+
+    var sideways = WindowScalingAxis.sideways.defaultResponse
+    var upDown = WindowScalingAxis.upDown.defaultResponse
 
     /// The size a window is drawn at, as a share of its real size, based on its real position.
     func scale(ofWindowAt middle: SIMD3<Float>, from eye: SIMD3<Float>, head: simd_float4x4) -> Float {
         let offset = middle - eye
-        guard simd_length(offset) > 0 else { return 1 }
+        guard simd_length_squared(offset) > 0 else { return 1 }
         var turned = HeadSpace.leveled(head)
         turned.columns.3 = SIMD4(0, 0, 0, 1)
         let seen = turned.inverse * SIMD4(offset, 0)
-        let ray = SIMD3(seen.x, seen.y, seen.z)
-        let angle = atan2(hypot(ray.x, ray.y), -ray.z)
-        let deadAngle = deadZone * .pi / 180
-        let beyond = max(angle - deadAngle, 0)
-        // Leave the cone together. Far along one axis, recover the other axis's own falloff
-        // for small offsets, tapering the correction as that offset grows beyond the dead angle.
-        let fraction = angle > 0 ? beyond / angle : 0
-        let angles = HeadSpace.angles(of: ray)
-        let azimuth = abs(angles.x), elevation = abs(angles.y)
-        func outward(_ axis: Float, across crossFraction: Float) -> Float {
-            let radial = axis * fraction
-            let axial = max(axis - deadAngle, 0)
-            let minor = axis > deadAngle ? deadAngle / axis : 1
-            return radial + (axial - radial) * min(crossFraction, 1) * minor * minor
-        }
-        // Bearing is undefined at the poles. Fade sideways shrinkage out as the projection vanishes.
-        let projection = min(max(cos(elevation) / cos(upDown.edge), 0), 1)
-        let horizontal = 1 - (1 - sideways.scale(at: outward(azimuth, across: elevation / upDown.edge), deadZone: deadAngle)) * projection
-        return horizontal * upDown.scale(at: outward(elevation, across: azimuth / sideways.edge), deadZone: deadAngle)
+        let angles = HeadSpace.angles(of: SIMD3(seen.x, seen.y, seen.z))
+        let degrees = angles * (180 / Float.pi)
+        // Bearing is undefined at the poles. Retain the existing projection fade above 45°.
+        let projection = min(max(cos(angles.y) / cos(.pi / 4), 0), 1)
+        let horizontal = 1 - (1 - sideways.scale(atDegrees: degrees.x)) * projection
+        return horizontal * upDown.scale(atDegrees: degrees.y)
     }
 
-    /// The same for a head pointing in `direction`.
+    /// The same for a head pointing in the given direction.
     func scale(ofWindowAt middle: SIMD3<Float>, from eye: SIMD3<Float>, facing direction: SIMD3<Float>) -> Float {
         let ahead = simd_normalize(direction)
         return scale(ofWindowAt: middle, from: eye, head: simd_float4x4(
@@ -71,76 +70,75 @@ struct EdgeScaling: Equatable, Sendable {
         ))
     }
 
-    /// As Settings has it.
     static func current(in defaults: UserDefaults = .standard) -> EdgeScaling {
-        var scaling = EdgeScaling()
-        scaling.sideways.amount = ImmersiveEdgeSetting.sidewaysAmount.value(in: defaults)
-        scaling.sideways.curve = ImmersiveEdgeSetting.sidewaysCurve.value(in: defaults)
-        scaling.upDown.amount = ImmersiveEdgeSetting.upDownAmount.value(in: defaults)
-        scaling.upDown.curve = ImmersiveEdgeSetting.upDownCurve.value(in: defaults)
-        scaling.deadZone = ImmersiveEdgeSetting.deadZone.value(in: defaults)
-        return scaling
+        EdgeScaling(sideways: WindowScalingAxis.sideways.response(in: defaults),
+                    upDown: WindowScalingAxis.upDown.response(in: defaults))
     }
 }
 
-/// Power shaping shared by the runtime falloffs and the editor's half-effect handle.
-enum WindowResponsePower {
-    static func apply(to input: Float, curve: Float) -> Float {
-        curve == 0 ? input : pow(input, pow(4, curve))
-    }
-
-    static func halfEffectInput(curve: Float) -> Float {
-        pow(0.5, 1 / pow(4, curve))
-    }
-
-    static func curve(halfEffectInput input: Float) -> Float {
-        log(log(0.5) / log(input)) / log(4)
-    }
-}
-
-/// How window size and distance respond to the head direction. Set in Settings and read every
-/// frame, so a change applies at once.
+/// Scaling and Depth preferences, read live by Settings and the Immersive layout.
 enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
-    case sidewaysAmount, sidewaysCurve, upDownAmount, upDownCurve, depthDistance, deadZone
+    case sidewaysZone, sidewaysRamp, sidewaysEndpoint, upDownZone, upDownRamp, upDownEndpoint, depthDistance
 
     var id: String { rawValue }
+    var defaultsKey: String { "immersiveEdgeScaling.\(rawValue)" }
 
     var title: String {
         switch self {
-        case .sidewaysAmount: "Sideways amount"
-        case .sidewaysCurve: "Sideways curve"
-        case .upDownAmount: "Up and down amount"
-        case .upDownCurve: "Up and down curve"
+        case .sidewaysZone: "Sideways full-size zone"
+        case .sidewaysRamp: "Sideways ease-in ramp"
+        case .sidewaysEndpoint: "Sideways size at 90°"
+        case .upDownZone: "Up and down full-size zone"
+        case .upDownRamp: "Up and down ease-in ramp"
+        case .upDownEndpoint: "Up and down size at 90°"
         case .depthDistance: "Depth"
-        case .deadZone: "Dead Zone"
         }
     }
 
-    var isAmount: Bool { self == .sidewaysAmount || self == .upDownAmount }
-
-    var defaultsKey: String { "immersiveEdgeScaling.\(rawValue)" }
-
-    /// 60% of its size at the far edge sideways, and 75% up or down.
     var defaultValue: Float {
         switch self {
-        case .sidewaysAmount: 0.4
-        case .upDownAmount: 0.25
+        case .sidewaysZone, .upDownZone: 10
+        case .sidewaysRamp, .upDownRamp: 10
+        case .sidewaysEndpoint: 60
+        case .upDownEndpoint: 75
         case .depthDistance: 0
-        case .deadZone: 10
-        case .sidewaysCurve, .upDownCurve: 0.5
         }
     }
 
-    /// At the most a window is a fifth of its size at the far edge, which can still be seen and taken.
     var range: ClosedRange<Float> {
-        // Meters of forward travel, saved separately from the former relative strength.
-        if self == .depthDistance { return 0...0.4 }
-        if self == .deadZone { return 0...30 }
-        return isAmount ? 0...0.8 : 0...1
+        switch self {
+        case .sidewaysZone, .upDownZone: 0...40
+        case .sidewaysRamp, .upDownRamp: 1...30
+        case .sidewaysEndpoint, .upDownEndpoint: 20...100
+        case .depthDistance: 0...0.4
+        }
     }
 
     func value(in defaults: UserDefaults = .standard) -> Float {
-        guard defaults.object(forKey: defaultsKey) != nil else { return defaultValue }
-        return Float(defaults.double(forKey: defaultsKey))
+        let value: Float
+        if defaults.object(forKey: defaultsKey) != nil {
+            value = Float(defaults.double(forKey: defaultsKey))
+        } else {
+            value = previousValue(in: defaults) ?? defaultValue
+        }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    /// Until an axis is edited, inherit a saved value that has a direct interpretation.
+    /// The former shape coefficients have no equivalent ramp width.
+    private func previousValue(in defaults: UserDefaults) -> Float? {
+        let key: String
+        switch self {
+        case .sidewaysZone, .upDownZone: key = "immersiveEdgeScaling.deadZone"
+        case .sidewaysEndpoint: key = "immersiveEdgeScaling.sidewaysAmount"
+        case .upDownEndpoint: key = "immersiveEdgeScaling.upDownAmount"
+        case .sidewaysRamp, .upDownRamp, .depthDistance: return nil
+        }
+        guard defaults.object(forKey: key) != nil else { return nil }
+        let value = defaults.double(forKey: key)
+        switch self {
+        case .sidewaysEndpoint, .upDownEndpoint: return Float(100 * (1 - value))
+        default: return Float(value)
+        }
     }
 }

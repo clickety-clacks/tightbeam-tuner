@@ -22,8 +22,8 @@ final class VisionLayoutModelTests: XCTestCase {
     private func workspace(_ ids: [String], head: simd_float4x4, scaling: Bool = true) -> SpatialTurntableController {
         let controller = SpatialTurntableController()
         if !scaling {
-            controller.edgeScaling.sideways.amount = 0
-            controller.edgeScaling.upDown.amount = 0
+            controller.edgeScaling.sideways.endpointPercent = 100
+            controller.edgeScaling.upDown.endpointPercent = 100
         }
         // These fixtures isolate the ordinary peeking behaviour. VisionPullInTests exercises the
         // hold timer and the transition from peeking to an open space.
