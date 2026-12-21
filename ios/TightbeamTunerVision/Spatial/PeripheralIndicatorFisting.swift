@@ -38,6 +38,10 @@ struct FistingGesture: Sendable {
         self.detector = detector
     }
 
+    func isClosedFist(_ sample: HandJointSample, on side: HandSide) -> Bool {
+        detector.isClosedFist(sample, wasClosed: wasClosed.contains(side))
+    }
+
     mutating func reset() {
         engagedHand = nil
         candidate = nil
@@ -61,7 +65,7 @@ struct FistingGesture: Sendable {
         if let armListHand { armListLastShown[armListHand] = timestamp }
         var closed: [HandSide: HandJointSample] = [:]
         for (side, hand) in [(HandSide.left, left), (.right, right)] {
-            guard let hand, detector.isClosedFist(hand, wasClosed: wasClosed.contains(side)) else {
+            guard let hand, isClosedFist(hand, on: side) else {
                 ignoredUntilOpen.remove(side)
                 continue
             }
