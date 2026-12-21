@@ -24,7 +24,7 @@ struct UITestWindowReport {
     mutating func step(
         deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4,
         bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?, visibleGap: WindowPair?,
-        size: (String) -> CGSize
+        scalingHeadPreview: WindowScalingHeadPreview, size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
@@ -65,12 +65,19 @@ struct UITestWindowReport {
             let left = -VisionSettingsTabStrip.openWidth / 2, up = VisionSettingsTabStrip.height / 2
             settingsCorners["tabs"] = corners(of: strip, from: CGPoint(x: left, y: -up), to: CGPoint(x: left + VisionSettingsTabStrip.width, y: up))
         }
+        var scalingPreview: [String: [Double]] = [:]
+        for axis in WindowScalingAxis.allCases {
+            if let degrees = scalingHeadPreview.degrees(for: axis) {
+                scalingPreview[axis.rawValue] = [Double(degrees), Double(axis.response().scale(atDegrees: degrees))]
+            }
+        }
         let values = [
             "gaps": Dictionary(uniqueKeysWithValues: turntable.gapClosers().map { marker in
                 ("\(marker.pair.first) \(marker.pair.second)",
                  [Double(marker.gap.width), Double(marker.plan.target), Double(marker.radius)])
             }),
             "settings": settingsCorners,
+            "scalingPreview": scalingPreview,
             "windows": report { turntable.worldPosition(for: $0) },
             "drawn": report { turntable.worldPosition(for: turntable.drawnWindow($0)) },
             "scales": Dictionary(uniqueKeysWithValues: turntable.windows.map { ($0.agentID, [Double(turntable.drawnScale($0.agentID))]) }),

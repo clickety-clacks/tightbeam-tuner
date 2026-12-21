@@ -10,6 +10,7 @@ struct SettingsView: View {
     /// Whether the window Settings is in draws its tabs, as in the Immersive Space. Anywhere else they
     /// sit along the leading edge of the sheet.
     var windowDrawsTabs = false
+    var scalingHeadPreview: WindowScalingHeadPreview?
     @State private var copiedSettings = false
     @AppStorage(VisionSettingsTab.defaultsKey) private var tab = VisionSettingsTab.general
 #endif
@@ -71,7 +72,7 @@ struct SettingsView: View {
         case .following:
             VisionFollowSettingsSection()
         case .windowScaling:
-            VisionEdgeScalingSection()
+            VisionEdgeScalingSection(headPreview: scalingHeadPreview)
         }
     }
 
@@ -285,9 +286,11 @@ private enum VisionSettingsExport {
                 lines = [
                     "Sideways keep full size for: \(scalingValue(.sidewaysZone))°",
                     "Sideways ease into shrinking over: \(scalingValue(.sidewaysRamp))°",
+                    "Sideways shrink sooner or later: \(scalingValue(.sidewaysShape))",
                     "Sideways size at a 90° turn: \(scalingValue(.sidewaysEndpoint))%",
                     "Up and down keep full size for: \(scalingValue(.upDownZone))°",
                     "Up and down ease into shrinking over: \(scalingValue(.upDownRamp))°",
+                    "Up and down shrink sooner or later: \(scalingValue(.upDownShape))",
                     "Up and down size at a 90° turn: \(scalingValue(.upDownEndpoint))%",
                     "Depth: \(scalingValue(.depthDistance, multiplier: 100)) cm",
                 ]

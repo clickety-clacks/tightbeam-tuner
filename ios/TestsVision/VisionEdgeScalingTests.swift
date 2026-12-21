@@ -438,6 +438,27 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertEqual(slope(after: 25), slope(after: 60), accuracy: 1e-4)
     }
 
+    func testShapeDelaysShrinkWithoutMovingTheDeadZoneOrEndpoint() {
+        var response = WindowScalingResponse(zoneDegrees: 15, rampDegrees: 10, endpointPercent: 60)
+        let neutral = response.scale(atDegrees: 45)
+        let step: Float = 0.02
+        for shape: Float in [0, 25, 50, 75, 100] {
+            response.shape = shape
+            let scales = (0...100).map { response.scale(atDegrees: Float($0)) }
+            XCTAssertTrue(zip(scales, scales.dropFirst()).allSatisfy { $0 >= $1 })
+            XCTAssertEqual(response.scale(atDegrees: -15), 1)
+            XCTAssertEqual(response.scale(atDegrees: 90), 0.6, accuracy: 1e-6)
+            XCTAssertEqual(response.scale(atDegrees: -160), 0.6, accuracy: 1e-6)
+            XCTAssertEqual(response.scale(atDegrees: 15 + step), 1, accuracy: 1e-5)
+            let atJoin = response.scale(atDegrees: 25)
+            let incoming = (atJoin - response.scale(atDegrees: 25 - step)) / step
+            let outgoing = (response.scale(atDegrees: 25 + step) - atJoin) / step
+            XCTAssertEqual(incoming, outgoing, accuracy: 1e-4)
+            if shape < 50 { XCTAssertLessThan(response.scale(atDegrees: 45), neutral) }
+            if shape > 50 { XCTAssertGreaterThan(response.scale(atDegrees: 45), neutral) }
+        }
+    }
+
     func testEachAxisKeepsItsOwnZoneRampAndEndpoint() {
         let scaling = EdgeScaling(
             sideways: WindowScalingResponse(zoneDegrees: 40, rampDegrees: 30, endpointPercent: 20),
@@ -456,6 +477,18 @@ final class VisionEdgeScalingTests: XCTestCase {
         var fullSize = scaling.sideways
         fullSize.endpointPercent = 100
         XCTAssertEqual(fullSize.scale(atDegrees: 90), 1)
+    }
+
+    func testEachGraphAxisMatchesTheRealWindowResponseAtTheSameAngle() {
+        var scaling = EdgeScaling()
+        scaling.sideways.shape = 81
+        scaling.upDown.shape = 17
+        for angle: Float in [-90, -46, -18, 0, 12, 26, 53, 90] {
+            XCTAssertEqual(scaling.scale(ofWindowAt: place(angle), from: eye, head: head()),
+                           scaling.sideways.scale(atDegrees: angle), accuracy: 1e-5)
+            XCTAssertEqual(scaling.scale(ofWindowAt: place(0, angle), from: eye, head: head()),
+                           scaling.upDown.scale(atDegrees: angle), accuracy: 1e-5)
+        }
     }
 
     // MARK: - Only How They Are Drawn
@@ -685,10 +718,11 @@ final class VisionEdgeScalingTests: XCTestCase {
 
         defaults.set(40, forKey: ImmersiveEdgeSetting.sidewaysZone.defaultsKey)
         defaults.set(30, forKey: ImmersiveEdgeSetting.sidewaysRamp.defaultsKey)
+        defaults.set(86, forKey: ImmersiveEdgeSetting.sidewaysShape.defaultsKey)
         defaults.set(20, forKey: ImmersiveEdgeSetting.sidewaysEndpoint.defaultsKey)
         defaults.set(0.2, forKey: ImmersiveEdgeSetting.depthDistance.defaultsKey)
         let edited = EdgeScaling.current(in: defaults)
-        XCTAssertEqual(edited.sideways, WindowScalingResponse(zoneDegrees: 40, rampDegrees: 30, endpointPercent: 20))
+        XCTAssertEqual(edited.sideways, WindowScalingResponse(zoneDegrees: 40, rampDegrees: 30, endpointPercent: 20, shape: 86))
         XCTAssertEqual(edited.upDown, WindowScalingResponse(zoneDegrees: 22, rampDegrees: 10, endpointPercent: 50))
         XCTAssertEqual(ImmersiveEdgeSetting.depthDistance.value(in: defaults), 0.2)
     }

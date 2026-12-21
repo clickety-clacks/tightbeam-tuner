@@ -35,6 +35,7 @@ final class UITestControls {
         var tap: String?
         /// The ways the head turns, one after another (`UITestHeadTurn`).
         var look: [Float]?
+        var lookPitch: Float?
         /// The thing in a chat's scene to drag.
         var drag: Drag?
         /// The safe area in degrees: top, bottom, and sides. Empty for one never set.
@@ -171,6 +172,10 @@ final class UITestControls {
             }
             if let look = step.look {
                 UITestHeadTurn.looks = look
+                report.found = true
+            }
+            if let pitch = step.lookPitch {
+                UITestHeadTurn.lookPitch = pitch
                 report.found = true
             }
             if let window = step.tap {
