@@ -166,7 +166,7 @@ final class SceneDrawing {
     }
 
     #if DEBUG
-    struct TriangleReport: Encodable {
+    struct TriangleReport: Codable {
         let resource: String
         let position: [Float]
         let vertices: [[Float]]
