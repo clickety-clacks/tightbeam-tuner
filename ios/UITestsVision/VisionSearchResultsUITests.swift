@@ -88,6 +88,32 @@ final class VisionAgentBarIdleUITests: ImmersiveControlsTestCase {
         server?.stop()
     }
 
+    func testCollapsedCircleTapFocusesTheEditorAndFindsAnAgent() {
+        app.launchEnvironment["TUNER_UITEST_AGENT_BAR_WINDOW"] = "1"
+        app.launch()
+        let circle = app.buttons["Open Agent Search"]
+        XCTAssertTrue(circle.waitForExistence(timeout: 15))
+        pause(3.5)
+        let before = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        before.name = "Agent Bar circle before tapping"
+        before.lifetime = .keepAlways
+        add(before)
+
+        circle.tap()
+        XCTAssertTrue(circle.waitForNonExistence(timeout: 5), "The circle should give way to the editor")
+        let editor = app.textFields[search]
+        let focused = NSPredicate { _, _ in editor.value(forKey: "hasKeyboardFocus") as? Bool == true }
+        expectation(for: focused, evaluatedWith: editor)
+        waitForExpectations(timeout: 5)
+        typeFirst("c", "Search after tapping the circle") { (editor.value as? String) == "c" }
+        type("opy")
+        XCTAssertTrue(app.staticTexts[UITestChat.agentName].waitForExistence(timeout: 10))
+        let after = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        after.name = "Agent search results after tapping the circle"
+        after.lifetime = .keepAlways
+        add(after)
+    }
+
     func testVisualHoverFocusAndQuerySurviveTheMorph() throws {
         try enterImmersive()
         try press("End agent bar hover")
