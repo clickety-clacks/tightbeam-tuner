@@ -125,6 +125,23 @@ final class VisionAgentBarIdleUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(app.buttons["Exit Immersive"].waitForExistence(timeout: 5))
     }
 
+    func testActivatedBarReturnsToIdleWhenSearchLosesFocus() throws {
+        try enterImmersive()
+        try press("End agent bar hover")
+        try press("Open Agent Search")
+        wait("the activated search and Menu") { $0.keyboard == search && $0.buttons.contains("Menu") }
+        print("AGENT_BAR_COLLAPSE_RECORD")
+        pause(2)
+
+        try typeIn("Message", "")
+        wait("the bar to collapse without changing composer focus") {
+            $0.keyboard == "Message" && !$0.buttons.contains("Menu")
+        }
+        pause(2)
+        XCTAssertEqual(controls.report?.fields[search], "")
+        XCTAssertEqual(controls.report?.keyboard, "Message")
+    }
+
     func testVisualHoverFocusAndQuerySurviveTheMorph() throws {
         try enterImmersive()
         try press("End agent bar hover")
