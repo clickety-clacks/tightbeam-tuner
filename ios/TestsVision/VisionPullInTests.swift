@@ -51,8 +51,10 @@ final class VisionPullInTests: XCTestCase {
     private func drawn(_ controller: SpatialTurntableController, _ id: String) -> SIMD3<Float> {
         controller.drawnWindow(controller.window(for: id)!).localPosition
     }
-    /// How far from the middle of the level a window is drawn.
-    private func away(_ controller: SpatialTurntableController, _ id: String) -> Float { simd_distance(drawn(controller, id), place(0, distance: 0)) }
+    /// How far round the user `point` is, across from the vertical line through the middle of the level.
+    private func across(_ point: SIMD3<Float>) -> Float { hypot(point.x - eye.x, point.z - eye.z) }
+    /// How far round the user, from the middle of the level, a window is drawn.
+    private func away(_ controller: SpatialTurntableController, _ id: String) -> Float { across(drawn(controller, id)) }
     private func azimuth(_ point: SIMD3<Float>) -> Float { SpatialTurntableController.horizontalAzimuth(of: point - eye) }
 
     /// `ids` in order round to the right from behind, as they are drawn.
@@ -119,7 +121,7 @@ final class VisionPullInTests: XCTestCase {
             func watch() {
                 covered.formUnion(covering(controller, row) + covering(controller, other))
                 XCTAssertEqual(order(controller, row), row, "They changed places")
-                steps.append((simd_distance(home(controller, "a0"), place(0, distance: 0)), away(controller, "a0"), away(controller, "b0")))
+                steps.append((across(home(controller, "a0")), away(controller, "a0"), away(controller, "b0")))
                 behind = max(behind, row.map { abs(azimuth(drawn(controller, $0))) }.max()!)
                 for id in six.keys {
                     jump = max(jump, simd_distance(drawn(controller, id), last[id]!))
@@ -141,17 +143,17 @@ final class VisionPullInTests: XCTestCase {
             XCTAssertLessThan(end.other, full.other - 0.05)
 
             // Nothing can come nearer: the fists, far past that, push out at once.
-            let stopped = away(controller, "b0"), own = simd_distance(home(controller, "b0"), place(0, distance: 0))
+            let stopped = away(controller, "b0"), own = across(home(controller, "b0"))
             pull(controller, from: 0.12, to: 0.13, seconds: 0.2)
             settle(controller, seconds: 0.5)
-            XCTAssertGreaterThan(simd_distance(home(controller, "b0"), place(0, distance: 0)), own * 1.01, "Pushing out did nothing at first")
+            XCTAssertGreaterThan(across(home(controller, "b0")), own * 1.01, "Pushing out did nothing at first")
             XCTAssertGreaterThanOrEqual(away(controller, "b0"), stopped)
 
             // Let go there, it stays, and the next push takes every window back to where it was put.
             controller.endTwoHandGrab()
             settle(controller)
             XCTAssertFalse(controller.isTurntableManipulated)
-            let rest = simd_distance(home(controller, "a0"), place(0, distance: 0)) / simd_distance(before.first { $0.agentID == "a0" }!.localPosition, place(0, distance: 0))
+            let rest = across(home(controller, "a0")) / across(before.first { $0.agentID == "a0" }!.localPosition)
             controller.beginTwoHandGrab(headTransform: head())
             pull(controller, to: 1 / rest, seconds: 3, watch)
             settle(controller)
@@ -566,7 +568,7 @@ final class VisionPullInTests: XCTestCase {
         let ends = ["a0", "a5"]
         let originalAngles = ends.map { azimuth(home(controller, $0)) }
         let level = place(0, distance: 0)
-        let initialRadius = simd_distance(home(controller, "a0"), level)
+        let initialRadius = across(home(controller, "a0"))
 
         controller.beginTwoHandGrab(headTransform: head())
         pull(controller, to: 0.12)
@@ -575,7 +577,7 @@ final class VisionPullInTests: XCTestCase {
         controller.syncOpenWindows(agentIDs: six.keys.sorted() + ["new"], headTransform: head())
         settle(controller)
 
-        let push = initialRadius / simd_distance(home(controller, "a0"), level)
+        let push = initialRadius / across(home(controller, "a0"))
         controller.beginTwoHandGrab(headTransform: head())
         pull(controller, to: push)
         settle(controller)
@@ -642,16 +644,16 @@ final class VisionPullInTests: XCTestCase {
         XCTAssertEqual(order(controller, joined), joined)
         XCTAssertEqual(away(controller, "a2") / were["a2"]!, scale, accuracy: 0.03)
         for id in row {
-            let near = simd_distance(home(controller, id), level) / simd_distance(before[id]!, level)
-            let above = simd_distance(home(controller, "b1"), level) / simd_distance(before["b1"]!, level)
+            let near = across(home(controller, id)) / across(before[id]!)
+            let above = across(home(controller, "b1")) / across(before["b1"]!)
             XCTAssertEqual(near, above, accuracy: 0.001, "\(id) saved its temporary distance")
         }
         controller.beginTwoHandGrab(headTransform: head())
         pull(controller, to: 2)
         settle(controller)
-        let upperRatio = simd_distance(home(controller, "b1"), level) / simd_distance(before["b1"]!, level)
+        let upperRatio = across(home(controller, "b1")) / across(before["b1"]!)
         for id in row {
-            let ratio = simd_distance(home(controller, id), level) / simd_distance(before[id]!, level)
+            let ratio = across(home(controller, id)) / across(before[id]!)
             XCTAssertEqual(ratio, upperRatio, accuracy: 0.002, "\(id) pushed farther out than the other row")
         }
         pull(controller, from: 2, to: 1)
@@ -727,7 +729,7 @@ final class VisionPullInTests: XCTestCase {
     }
 
     /// The horizontal offset of each window's own place from the middle of the level.
-    private func across(_ controller: SpatialTurntableController) -> [String: SIMD2<Float>] {
+    private func homesAcross(_ controller: SpatialTurntableController) -> [String: SIMD2<Float>] {
         let level = place(0, distance: 0)
         return Dictionary(uniqueKeysWithValues: controller.windows.map {
             ($0.agentID, SIMD2($0.localPosition.x - level.x, $0.localPosition.z - level.z))
@@ -739,7 +741,7 @@ final class VisionPullInTests: XCTestCase {
     /// rows stay the same rows, and at the nearest the turntable goes, the proportions come back.
     func testZoomKeepsEveryHeightAndRow() throws {
         let controller = workspace(stacked)
-        let start = across(controller), watch = ZoomWatch(controller)
+        let start = homesAcross(controller), watch = ZoomWatch(controller)
         XCTAssertEqual(controller.rows().count, 3, "Three rows to begin with")
 
         controller.beginTwoHandGrab(headTransform: head())
@@ -755,7 +757,7 @@ final class VisionPullInTests: XCTestCase {
         for _ in 0..<450 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
         watch.check("pulled in as far as it goes")
         XCTAssertFalse(controller.isTurntableManipulated)
-        let limit = across(controller)
+        let limit = homesAcross(controller)
         let ratios = start.map { id, offset in simd_length(limit[id]!) / simd_length(offset) }
         print("Cylinder zoom, at the limit: horizontal ratios from \(ratios.min()!) to \(ratios.max()!)")
         XCTAssertLessThan(ratios.max()! - ratios.min()!, 1e-3 * ratios.max()!, "Windows came in by different amounts")
@@ -775,7 +777,7 @@ final class VisionPullInTests: XCTestCase {
         controller.endTwoHandGrab()
         for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
         watch.check("back out")
-        for (id, offset) in across(controller) {
+        for (id, offset) in homesAcross(controller) {
             XCTAssertLessThan(simd_distance(offset, start[id]!), 2e-3, "\(id) did not come back")
         }
 
@@ -786,7 +788,7 @@ final class VisionPullInTests: XCTestCase {
         controller.endTwoHandGrab()
         for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
         watch.check("pushed out")
-        let out = across(controller)
+        let out = homesAcross(controller)
         for (id, offset) in start {
             XCTAssertEqual(simd_length(out[id]!) / simd_length(offset), 2.2, accuracy: 0.01, "\(id) went out by another amount")
         }

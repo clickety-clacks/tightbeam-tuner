@@ -259,6 +259,8 @@ final class VisionSpatialTests: XCTestCase {
 
     @MainActor
     func testGrabTurnsAndScalesEveryWindowAboutTheUser() throws {
+        /// How far round from the vertical line through the middle of the level.
+        func across(_ point: SIMD3<Float>, _ level: SIMD3<Float>) -> Float { hypot(point.x - level.x, point.z - level.z) }
         let controller = SpatialTurntableController()
         let head = makeHeadTransform(position: SIMD3(0.3, 1.4, -0.2), yawRadians: 0.5)
         // The middle of the level rows rest at.
@@ -278,10 +280,11 @@ final class VisionSpatialTests: XCTestCase {
         settle(controller)
         for window in controller.windows {
             let start = try XCTUnwrap(before[window.agentID])
-            let expected = level + turn.act(start - level) * 1.6
+            let expected = SpatialTurntableController.pushed(level + turn.act(start - level), by: 1.6, about: level)
             let now = controller.worldPosition(for: window)
             XCTAssertEqual(simd_distance(now, expected), 0, accuracy: 1e-4)
-            XCTAssertEqual(simd_distance(now, level), simd_distance(start, level) * 1.6, accuracy: 1e-4)
+            XCTAssertEqual(across(now, level), across(start, level) * 1.6, accuracy: 1e-4)
+            XCTAssertEqual(now.y, start.y, accuracy: 1e-4, "The zoom moved a window up or down")
         }
 
         // Back to where the grab began puts every window back exactly.
@@ -295,23 +298,25 @@ final class VisionSpatialTests: XCTestCase {
         // it there, and spreading again from there restores the proportions from the grab at once.
         controller.updateTwoHandGrab(rotation: 0, separationScale: 0.05, headTransform: head)
         settle(controller)
-        let given = controller.windows.map { simd_distance(controller.worldPosition(for: $0), level) }
+        let given = controller.windows.map { across(controller.worldPosition(for: $0), level) }
         XCTAssertGreaterThan(given.min()!, 0.95 * SpatialTurntableController.headClearance)
         controller.updateTwoHandGrab(rotation: 0, separationScale: 0.05 * exp(SpatialTurntableController.longestOverpull), headTransform: head)
         settle(controller)
         for window in controller.windows {
             XCTAssertEqual(
-                simd_distance(controller.worldPosition(for: window), level),
+                across(controller.worldPosition(for: window), level),
                 SpatialTurntableController.headClearance,
                 accuracy: 1e-4
             )
+            XCTAssertEqual(controller.worldPosition(for: window).y, try XCTUnwrap(before[window.agentID]).y, accuracy: 1e-4)
         }
         controller.updateTwoHandGrab(rotation: 0, separationScale: 0.05 * exp(SpatialTurntableController.longestOverpull) * 2, headTransform: head)
         settle(controller)
         for window in controller.windows {
             let start = try XCTUnwrap(before[window.agentID])
-            let out = 2 * SpatialTurntableController.headClearance / simd_distance(start, level)
-            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), level + (start - level) * out), 0, accuracy: 1e-4)
+            let out = 2 * SpatialTurntableController.headClearance / across(start, level)
+            let expected = SpatialTurntableController.pushed(start, by: out, about: level)
+            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), expected), 0, accuracy: 1e-4)
         }
 
         // Letting go leaves everything where it is; a later grab starts from there.

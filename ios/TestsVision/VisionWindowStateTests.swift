@@ -325,8 +325,9 @@ final class VisionWindowStateTests: XCTestCase {
         XCTAssertEqual(simd_distance(try world(controller, "new"), opened), 0, accuracy: 1e-3, "no jump as it joins")
         controller.updateTwoHandGrab(rotation: 0, separationScale: 1.0, headTransform: startHead)
         settle(controller, seconds: 2, head: startHead)
-        XCTAssertEqual(simd_distance(try world(controller, "new"), level),
-                       simd_distance(opened, level) / 1.5, accuracy: 1e-3, "pulled in with the others")
+        func across(_ point: SIMD3<Float>) -> Float { hypot(point.x - level.x, point.z - level.z) }
+        XCTAssertEqual(across(try world(controller, "new")), across(opened) / 1.5, accuracy: 1e-3, "pulled in with the others")
+        XCTAssertEqual(try world(controller, "new").y, opened.y, accuracy: 1e-3, "pulled in at its own height")
         controller.endTwoHandGrab()
         settle(controller, head: startHead)
         try assertAllRestingDraggableAndTurning(controller, entities, head: startHead)

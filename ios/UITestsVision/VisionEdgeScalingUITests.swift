@@ -587,7 +587,9 @@ final class VisionEdgeScalingUITests: XCTestCase {
         let round = keys.map { abs(remainder(pulled.angles(of: $0, by: \.drawnAt).x, 360)) }.max()!
         print("EDGE pulled in: the row \(away(before, 0)) to \(away(pulled, 0)) m, the other \(away(before, 6)) to \(away(pulled, 6)) m; at least \(narrowest) degrees apart, \(round) round")
         XCTAssertGreaterThan(narrowest, 1, "Windows bumped into each other")
-        XCTAssertGreaterThan(round, 135, "The row did not go on behind")
+        // The row above keeps its height, so it stops as near across as the head allows instead of coming
+        // down to the face, and the pull ends a little sooner: the row still goes well on behind.
+        XCTAssertGreaterThan(round, 120, "The row did not go on behind")
         XCTAssertGreaterThan(away(pulled, 0), 0.4)
         XCTAssertLessThan(away(pulled, 6), away(pulled, 0) - 0.05, "The other row stopped with the full one")
 

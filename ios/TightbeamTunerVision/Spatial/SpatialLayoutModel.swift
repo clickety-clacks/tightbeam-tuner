@@ -144,9 +144,6 @@ struct RowPaging: Equatable, Sendable {
         return velocity * velocity + pull * pull * (above * above - halfway * halfway) > 0 ? nil : current
     }
 
-    /// Pushes or pulls the rows `scale` times as far from the level.
-    mutating func scale(by scale: Float) { rows = rows.map { $0 * scale } }
-
     /// The level is now `rise` meters higher: the row on its way to it, or going to be, goes there.
     mutating func raiseLevel(by rise: Float) {
         if ending == nil {
@@ -623,7 +620,7 @@ extension SpatialTurntableController {
         }
 
         // Only the common outward push and the extra angular shift belong to the real layout.
-        var positions: [String: SIMD3<Float>] = [pinned.agentID: levelMiddle + pinnedOffset / pinnedMultiplier]
+        var positions: [String: SIMD3<Float>] = [pinned.agentID: Self.pushed(levelMiddle + pinnedOffset, by: 1 / pinnedMultiplier, about: levelMiddle)]
         for window in resting {
             let id = window.agentID
             var position = window.localPosition
@@ -761,13 +758,17 @@ extension SpatialTurntableController {
         return turn == 0 ? offset : simd_quatf(angle: -turn, axis: SIMD3(0, 1, 0)).act(offset)
     }
 
-    /// The least multiple of every window's distance at which any row could still come nearer: at one, the
-    /// turntable is pulled in as far as it goes. A row comes no nearer once it is full round the user, or
-    /// its farthest window is as near the head as windows go.
+    /// The least multiple of every window's distance round the user at which any row could still come
+    /// nearer: at one, the turntable is pulled in as far as it goes. A row comes no nearer once it is full
+    /// round the user, or its last window to get there is as near across as `RowCircle.nearestAcross`
+    /// lets it come. Every window keeps its height, so only the distance across counts.
     func nearestPull() -> Float {
         circles(windows.filter { $0.activity == .resting }).map { circle in
-            let farthest = circle.windows.map { simd_length($0.offset) }.max() ?? 0
-            return max(leastMultiplier(circle, from: 0), Self.headClearance / max(farthest, 1e-3))
+            let stops = circle.windows.map { window -> Float in
+                let across = hypot(window.offset.x, window.offset.z)
+                return RowCircle.nearestAcross(own: across, height: window.offset.y, nearest: Self.headClearance) / max(across, 1e-3)
+            }
+            return max(leastMultiplier(circle, from: 0), stops.min() ?? 0)
         }.min() ?? 0
     }
 
@@ -838,7 +839,7 @@ extension SpatialTurntableController {
             let multiplier = leastMultiplier(RowCircle(others.windows + own, eyeHeight: -rowLevel) { overlaps[$0] })
             for window in own {
                 guard let index = index(of: window.agentID) else { continue }
-                let place = levelMiddle + window.offset / multiplier
+                let place = Self.pushed(levelMiddle + window.offset, by: 1 / multiplier, about: levelMiddle)
                 guard simd_distance(place, windows[index].localPosition) > 1e-5 else { continue }
                 setPlace(index, to: place)
                 rebaseGrab([window.agentID])
@@ -1115,11 +1116,11 @@ extension SpatialTurntableController {
 
     // MARK: - Rows
 
-    /// How far apart in height the middles of two windows in one row may be, as a share of how far
-    /// away the windows are: 0.4 m at the usual distance, a good half of a window's height. Windows
-    /// farther apart than that are in different rows. A share, so that pushing everything out or
-    /// pulling it in, which moves heights apart and together, leaves the rows as they are.
-    nonisolated static let rowSpread: Float = 0.26
+    /// How far apart in height the middles of two windows in one row may be, in meters: a good half of
+    /// a window's height. Windows farther apart than that are in different rows. It does not go by how
+    /// far away the windows are, so pushing everything out or pulling it in, which leaves every height
+    /// as it is, leaves the rows as they are.
+    nonisolated static let rowSpread: Float = 0.4
 
     /// The rows `windows` stand in around a user at `eye`, lowest first: every window is in one, and
     /// the windows in it are at about the same height, all the way round. This is the one place that
@@ -1132,9 +1133,8 @@ extension SpatialTurntableController {
         guard !windows.isEmpty else { return [] }
         func half(_ window: SpatialChatWindow) -> Float { Float(window.size.height) / WindowOcclusion.pointsPerMeter / 2 }
         let heights = windows.map { 2 * half($0) }
-        let distances = windows.map { hypot($0.localPosition.x - eye.x, $0.localPosition.z - eye.z) }
-        // Windows stacked edge to edge are always in different rows, however far away.
-        let spread = min(rowSpread * median(distances), median(heights))
+        // Windows stacked edge to edge are always in different rows.
+        let spread = min(rowSpread, median(heights))
         let tallest = max(2 * spread, median(heights))
         let tall = windows.filter { 2 * half($0) > tallest }
 
