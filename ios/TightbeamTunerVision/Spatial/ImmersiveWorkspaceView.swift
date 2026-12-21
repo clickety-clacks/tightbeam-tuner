@@ -278,6 +278,7 @@ private final class ImmersiveSceneRig {
     #if DEBUG
     var rowMarkerTestTime: TimeInterval?
     #endif
+    let crosshair = HeadRayCrosshair()
     var turntableRoot: Entity { windowEntities.root }
     /// Chat and browser windows, by agent ID or browser window key.
     var chatPanelEntities: [String: Entity] { windowEntities.containers }
@@ -667,6 +668,7 @@ struct ImmersiveWorkspaceView: View {
         rig.hudHead.addChild(rig.spotlightContainer)
 
         rig.turntableRoot.addChild(rig.gapClosers.root)
+        rig.turntableRoot.addChild(rig.crosshair.root)
         applySceneTransforms()
 
         rig.chatLayout = ImmersiveChatLayoutStore.load(ImmersiveChatLayoutStore.chatKey)
@@ -692,7 +694,7 @@ struct ImmersiveWorkspaceView: View {
                 deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
                 bar: shownSpotlightHUDOffset, indicators: rig.indicatorEntities.mapValues(\.model),
                 settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], visibleMarker: rig.gapClosers.visibleID,
-                scalingHeadPreview: rig.scalingHeadPreview
+                scalingHeadPreview: rig.scalingHeadPreview, crosshair: rig.crosshair.testReport
             ) {
                 rig.chatPanelStates[$0]?.size ?? .zero
             }
@@ -997,6 +999,9 @@ struct ImmersiveWorkspaceView: View {
         rig.gapClosers.present(marker, eye: turntableController.headRay.eye,
                                peeks: turntableController.gapMarkerPeeks(),
                                growth: rig.rowMarkerPress?.growth(at: time), deltaTime: deltaTime)
+        rig.crosshair.update(enabled: UserDefaults.standard.bool(forKey: HeadRayCrosshair.preference),
+                             turntable: turntableController,
+                             marker: marker.flatMap { $0.id == rig.gapClosers.visibleID ? $0 : nil })
         let offset = shownSpotlightHUDOffset
         rig.spotlightContainer.position = offset
         rig.spotlightContainer.orientation = HeadSpace.levelOrientationFacingHead(

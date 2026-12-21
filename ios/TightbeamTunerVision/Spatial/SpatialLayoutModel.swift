@@ -1388,15 +1388,39 @@ extension SpatialTurntableController {
         return gap
     }
 
+    /// Compare the drawn surfaces without taking part in input hit testing.
+    func crosshairSurface(
+        from eye: SIMD3<Float>, along ray: SIMD3<Float>, marker: RowMarker?
+    ) -> (distance: Float, normal: SIMD3<Float>, kind: String)? {
+        let visible = windows.filter { drawnOpacity($0.agentID) > 0 }
+        let window = firstVisibleWindowHit(from: eye, along: ray, among: visible, includingTabs: true)
+        if let marker, let distance = marker.surface.hitDistance(from: eye, along: ray),
+           window.map({ distance < $0.distance }) ?? true {
+            let radial = (eye + ray * distance) - marker.surface.center
+            let kind = switch marker {
+            case .gap: "gap"
+            case .edge: "tile"
+            }
+            return (distance, simd_normalize(SIMD3(radial.x, 0, radial.z)), kind)
+        }
+        return window.map { ($0.distance, $0.quad.normal, "window") }
+    }
+
     /// The precise rendered hit, before a caller's settings or retention policy.
     private func firstVisibleWindowHit(
         from eye: SIMD3<Float>, along ray: SIMD3<Float>, among candidates: [SpatialChatWindow], includingTabs: Bool
-    ) -> (id: String, distance: Float)? {
-        candidates.compactMap { window -> (id: String, distance: Float)? in
+    ) -> (id: String, distance: Float, quad: WindowQuad)? {
+        var nearest: (id: String, distance: Float, quad: WindowQuad)?
+        for window in candidates {
             let footprint = heldFootprint(window)
-            let quads = includingTabs ? footprint.quads : [footprint.panel]
-            return quads.compactMap { $0.hitDistance(from: eye, along: ray) }.min().map { (window.agentID, $0) }
-        }.min { $0.distance < $1.distance }
+            for quad in includingTabs ? footprint.quads : [footprint.panel] {
+                if let distance = quad.hitDistance(from: eye, along: ray),
+                   nearest.map({ distance < $0.distance }) ?? true {
+                    nearest = (window.agentID, distance, quad)
+                }
+            }
+        }
+        return nearest
     }
 
     nonisolated static func headDirectedGap(
