@@ -80,6 +80,8 @@ final class UITestGatherDrag {
         var flags: [Flag]
         /// What the pinch landed on, while it lasts.
         var pinched: String?
+        var pinchedIsActive: Bool?
+        var aimed: String?
         /// The farthest the spot the pinch took was drawn from the hand in any frame since the last
         /// report, in meters.
         var offHand: Float
@@ -100,6 +102,7 @@ final class UITestGatherDrag {
     private var hands = Hands()
     private var untilReport: Float = 0
     private var isPinching = false
+    private var aimed: String?
     /// What the pinch landed on, where in the space, and which spot of it that was.
     private var landed: (entity: Entity, role: SpatialDragTargetComponent.Role, point: SIMD3<Float>, spot: SIMD3<Float>)?
     private var offHand: Float = 0
@@ -137,6 +140,7 @@ final class UITestGatherDrag {
     func pinch(deltaTime: Float, head: simd_float4x4, windows: [String: Entity]) -> PinchEvent? {
         guard let pinch = hands.pinch else {
             isPinching = false
+            aimed = nil
             return end(cancelled: false)
         }
         if !isPinching {
@@ -144,8 +148,9 @@ final class UITestGatherDrag {
             moved = .zero
             if let window = windows[pinch.window] {
                 let aim = window.convert(position: SIMD3(pinch.at[0], pinch.at[1], 0), to: nil)
-                if let hit = Self.targets(from: Self.eye(head), through: aim, in: window.scene).first,
-                   let role = hit.entity.components[SpatialDragTargetComponent.self]?.role, role != .spotlightHUD {
+                let hit = Self.targets(from: Self.eye(head), through: aim, in: window.scene).first
+                aimed = hit?.entity.name
+                if let hit, let role = hit.entity.components[SpatialDragTargetComponent.self]?.role, role != .spotlightHUD {
                     landed = (hit.entity, role, hit.position, hit.entity.convert(position: hit.position, from: nil))
                 }
             }
@@ -234,7 +239,7 @@ final class UITestGatherDrag {
                     nextDistance: Self.targets(from: eye, through: position, in: entity.scene).first?.distance
                 )
             },
-            pinched: landed?.entity.name, offHand: offHand
+            pinched: landed?.entity.name, pinchedIsActive: landed?.entity.isActive, aimed: aimed, offHand: offHand
         )
         nearest = [:]
         offHand = 0

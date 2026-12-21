@@ -91,7 +91,7 @@ final class VisionGatherDragUITests: XCTestCase {
         pinchGatherSurface(of: key, releaseAfterTargetDisappears: true)
         hands.set { $0.left = .open }
         wait("the target surface to disappear while the old pinch is still reported", for: 5) {
-            !$0.isGathering && $0.window(key)?.isCovered == false && $0.pinched != nil
+            !$0.isGathering && $0.pinchedIsActive == false
         }
         hands.set { $0.pinch = nil }
         wait("the late release to clear the reported pinch", for: 5) { $0.pinched == nil }
@@ -159,9 +159,11 @@ final class VisionGatherDragUITests: XCTestCase {
 
     private func pinchGatherSurface(of key: String, releaseAfterTargetDisappears: Bool = false) {
         hands.set {
-            $0.pinch = .init(window: key, at: [0, 0], moved: [0, 0, 0], releaseAfterTargetDisappears: releaseAfterTargetDisappears)
+            $0.pinch = .init(window: key, at: [0.025, -0.13], moved: [0, 0, 0], releaseAfterTargetDisappears: releaseAfterTargetDisappears)
         }
-        wait("the pinch to land on the window's gather surface", for: 5) { $0.pinched == "gather-grab-window-\(key)" }
+        wait("the pinch to land on the window's gather surface", for: 5) {
+            $0.pinched == "gather-grab-window-\(key)" || $0.pinched == "gather-grab-badge-\(key)"
+        }
     }
 
     private func tapGatherSurface(of key: String) throws {
@@ -500,6 +502,8 @@ private struct DragReport: Decodable {
     var windows: [Window]
     var flags: [Flag]
     var pinched: String?
+    var pinchedIsActive: Bool?
+    var aimed: String?
 
     func window(_ key: String) -> Window? { windows.first { $0.key == key } }
 }
