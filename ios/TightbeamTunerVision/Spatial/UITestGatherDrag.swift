@@ -22,6 +22,9 @@ final class UITestGatherDrag {
             var at: [Float]
             /// How far the hand has gone since, in meters in the space.
             var moved: [Float]
+            var cancelled: Bool?
+            /// Keeps the recorded target so opening can inject a late release after it disappeared.
+            var releaseAfterTargetDisappears: Bool?
         }
 
         enum Hand: String, Codable { case none, open, fist }
@@ -77,6 +80,8 @@ final class UITestGatherDrag {
         var flags: [Flag]
         /// What the pinch landed on, while it lasts.
         var pinched: String?
+        var pinchedIsActive: Bool?
+        var aimed: String?
         /// The farthest the spot the pinch took was drawn from the hand in any frame since the last
         /// report, in meters.
         var offHand: Float
@@ -85,7 +90,8 @@ final class UITestGatherDrag {
     enum PinchEvent {
         /// Where the pinch began and is now, in the space.
         case moved(entity: Entity, role: SpatialDragTargetComponent.Role, start: SIMD3<Float>, current: SIMD3<Float>)
-        case ended
+        case ended(entity: Entity, start: SIMD3<Float>, current: SIMD3<Float>)
+        case cancelled
     }
 
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_GATHER_DRAG"]
@@ -96,6 +102,7 @@ final class UITestGatherDrag {
     private var hands = Hands()
     private var untilReport: Float = 0
     private var isPinching = false
+    private var aimed: String?
     /// What the pinch landed on, where in the space, and which spot of it that was.
     private var landed: (entity: Entity, role: SpatialDragTargetComponent.Role, point: SIMD3<Float>, spot: SIMD3<Float>)?
     private var offHand: Float = 0
@@ -133,21 +140,26 @@ final class UITestGatherDrag {
     func pinch(deltaTime: Float, head: simd_float4x4, windows: [String: Entity]) -> PinchEvent? {
         guard let pinch = hands.pinch else {
             isPinching = false
-            return end()
+            aimed = nil
+            return end(cancelled: false)
         }
         if !isPinching {
             isPinching = true
             moved = .zero
             if let window = windows[pinch.window] {
                 let aim = window.convert(position: SIMD3(pinch.at[0], pinch.at[1], 0), to: nil)
-                if let hit = Self.targets(from: Self.eye(head), through: aim, in: window.scene).first,
-                   let role = hit.entity.components[SpatialDragTargetComponent.self]?.role, role != .spotlightHUD {
+                let hit = Self.targets(from: Self.eye(head), through: aim, in: window.scene).first
+                aimed = hit?.entity.name
+                if let hit, let role = hit.entity.components[SpatialDragTargetComponent.self]?.role, role != .spotlightHUD {
                     landed = (hit.entity, role, hit.position, hit.entity.convert(position: hit.position, from: nil))
                 }
             }
         }
         guard let landed else { return nil }
-        guard landed.entity.isActive else { return end() }
+        if pinch.cancelled == true { return end(cancelled: true) }
+        if !landed.entity.isActive {
+            return pinch.releaseAfterTargetDisappears == true ? nil : end(cancelled: true)
+        }
         let left = SIMD3(pinch.moved[0], pinch.moved[1], pinch.moved[2]) - moved
         let step = Self.handSpeed * deltaTime
         moved += simd_length(left) > step ? simd_normalize(left) * step : left
@@ -185,10 +197,10 @@ final class UITestGatherDrag {
         return events
     }
 
-    private func end() -> PinchEvent? {
-        guard landed != nil else { return nil }
-        landed = nil
-        return .ended
+    private func end(cancelled: Bool) -> PinchEvent? {
+        guard let landed else { return nil }
+        self.landed = nil
+        return cancelled ? .cancelled : .ended(entity: landed.entity, start: landed.point, current: landed.point + moved)
     }
 
     func report(
@@ -227,7 +239,7 @@ final class UITestGatherDrag {
                     nextDistance: Self.targets(from: eye, through: position, in: entity.scene).first?.distance
                 )
             },
-            pinched: landed?.entity.name, offHand: offHand
+            pinched: landed?.entity.name, pinchedIsActive: landed?.entity.isActive, aimed: aimed, offHand: offHand
         )
         nearest = [:]
         offHand = 0
