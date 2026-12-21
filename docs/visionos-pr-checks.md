@@ -51,7 +51,11 @@ shared UI-test helpers and other cross-cutting paths are deliberately unmapped.
 New areas remain full-suite until a credible group is added to the table. Review
 a table change with the affected source and tests; do not infer coverage solely
 from a filename. The scene group runs both scene and curve UI tests because they
-share the drawing/line rendering path.
+share the drawing/line rendering path. Edge scaling also runs its layout-model,
+pull-in and spatial consumers, plus the settings UI classes that exercise the
+scaling sliders. Flame rendering includes spatial flame-clearance behavior;
+browser history includes the search-results class that constructs its history.
+The shared head-turn UI-test hook remains unmapped.
 
 ## Shared wrapper for feature and release checks
 

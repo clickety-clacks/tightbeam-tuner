@@ -2,12 +2,16 @@
   {
     "paths": [
       "ios/TightbeamTunerVision/Spatial/EdgeScaling.swift",
-      "ios/TightbeamTunerVision/VisionEdgeScalingSettings.swift",
-      "ios/TightbeamTunerVision/Spatial/UITestHeadTurn.swift"
+      "ios/TightbeamTunerVision/VisionEdgeScalingSettings.swift"
     ],
     "tests": [
       "TightbeamTunerVisionTests/VisionEdgeScalingTests",
-      "TightbeamTunerVisionUITests/VisionEdgeScalingUITests"
+      "TightbeamTunerVisionUITests/VisionEdgeScalingUITests",
+      "TightbeamTunerVisionTests/VisionLayoutModelTests",
+      "TightbeamTunerVisionTests/VisionPullInTests",
+      "TightbeamTunerVisionTests/VisionSpatialTests",
+      "TightbeamTunerVisionUITests/VisionSoundVolumeUITests",
+      "TightbeamTunerVisionUITests/VisionSettingsTabsUITests"
     ]
   },
   {
@@ -38,7 +42,8 @@
     ],
     "tests": [
       "TightbeamTunerVisionTests/VisionFlameRenderTests",
-      "TightbeamTunerVisionUITests/VisionSoundVolumeUITests"
+      "TightbeamTunerVisionUITests/VisionSoundVolumeUITests",
+      "TightbeamTunerVisionTests/VisionSpatialTests"
     ]
   },
   {
@@ -62,7 +67,8 @@
     "tests": [
       "TightbeamTunerVisionTests/VisionCoreTests",
       "TightbeamTunerVisionUITests/VisionBrowserHistoryUITests",
-      "TightbeamTunerVisionUITests/VisionBrowserAndPasteUITests"
+      "TightbeamTunerVisionUITests/VisionBrowserAndPasteUITests",
+      "TightbeamTunerVisionTests/VisionSearchResultsTests"
     ]
   },
   {
