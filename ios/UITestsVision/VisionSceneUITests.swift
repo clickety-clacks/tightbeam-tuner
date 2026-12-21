@@ -90,6 +90,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             "/bezier.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/orrery.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/telemetry.jsx": { _ in PageServer.Response(body: chat.file()) },
+            "/triangles.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/heard": { chat.hear($0.query["command"] ?? ""); return PageServer.Response(body: "") },
         ])
         app = XCUIApplication()
@@ -426,6 +427,100 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             guard let markers = positions($0) else { return false }
             return markers["tracking"] == [0, 0, 1] && markers["finger"] == [0, 0, 0]
                 && markers["sample"]?[1] == 1
+        }
+    }
+
+    func testIndexedBufferGeometryPreservesNativeMeshAndMovesWithItsHandle() throws {
+        let source = """
+            import { useRef } from 'react'
+            import { useFrame } from '@react-three/fiber'
+            import { BufferAttribute, BufferGeometry } from 'three'
+            import { DragControls } from '@react-three/drei'
+            export const draggable = true
+            export const subscribe = ['head']
+            const geometry = new BufferGeometry()
+            geometry.setAttribute('position', new BufferAttribute(new Float32Array([
+                -0.1, -0.08, 0, 0, -0.08, 0.05, 0.1, -0.08, 0,
+                -0.1,  0.08, 0, 0,  0.08, 0.05, 0.1,  0.08, 0,
+            ]), 3))
+            geometry.setAttribute('normal', new BufferAttribute(new Float32Array([
+                -0.6, 0, 0.8, 0, 0, 1, 0.6, 0, 0.8,
+                -0.6, 0, 0.8, 0, 0, 1, 0.6, 0, 0.8,
+            ]), 3))
+            geometry.setIndex([0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+            export default function Scene({ getTunerFrame }) {
+                const primitive = useRef(null)
+                useFrame(() => {
+                    const frame = getTunerFrame()
+                    if (frame && 'head' in frame.sources) primitive.current.position.z = 0.03
+                })
+                return <>
+                    <DragControls name="curved mesh">
+                        <mesh geometry={geometry} position={[0.02, 0, 0]}>
+                            <meshBasicMaterial color="cyan" />
+                        </mesh>
+                    </DragControls>
+                    <DragControls name="primitive">
+                        <mesh ref={primitive} position={[0.25, 0, 0]}>
+                            <sphereGeometry args={[0.015]} />
+                            <meshBasicMaterial color="white" />
+                        </mesh>
+                    </DragControls>
+                </>
+            }
+            """
+        let name = "Triangles"
+        launchIntoImmersive()
+        chat.offer(server.url("/triangles.jsx"), source: source, name: name)
+        func drawsLivePrimitive(_ report: Controls.Report) -> Bool {
+            guard let json = report.scenes[name],
+                  let state = try? JSONDecoder().decode(TestSceneState.self, from: Data(json.utf8)) else { return false }
+            return state.positions["primitive"] == [0.25, 0, 0.03]
+        }
+        wait("the indexed mesh, grab bar and telemetry-driven primitive") {
+            $0.sceneTriangles[name]?.first?.position == [0.02, 0, 0]
+                && $0.sceneRoomHandles.contains(name) && drawsLivePrimitive($0)
+        }
+        let mesh = try XCTUnwrap(controls.report?.sceneTriangles[name]?.first)
+        XCTAssertEqual(mesh.vertices, [
+            [-0.1, -0.08, 0], [0, -0.08, 0.05], [0.1, -0.08, 0],
+            [-0.1, 0.08, 0], [0, 0.08, 0.05], [0.1, 0.08, 0],
+        ])
+        XCTAssertEqual(mesh.indices, [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+        XCTAssertEqual(mesh.normals, [
+            [-0.6, 0, 0.8], [0, 0, 1], [0.6, 0, 0.8],
+            [-0.6, 0, 0.8], [0, 0, 1], [0.6, 0, 0.8],
+        ])
+        XCTAssertEqual(try places(name)["primitive"], [0.25, 0, 0.03])
+        try drag("curved mesh", by: [0, 0.12, 0], seconds: 0, in: name)
+        wait("the native mesh moved with the authored handle") {
+            guard let position = $0.sceneTriangles[name]?.first?.position else { return false }
+            return abs(position[1] - 0.12) < 0.001
+        }
+        XCTAssertEqual(controls.report?.sceneTriangles[name]?.first?.resource, mesh.resource)
+
+        let edited = source.replacingOccurrences(of: "[0.02, 0, 0]", with: "[0.04, 0, 0]")
+            .replacingOccurrences(of: "cyan", with: "orange")
+        chat.edit(edited)
+        wait("the transformed mesh after the material edit") {
+            $0.sceneTriangles[name]?.first?.position.first == 0.04
+        }
+        XCTAssertEqual(controls.report?.sceneTriangles[name]?.first?.resource, mesh.resource)
+
+        chat.edit(edited.replacingOccurrences(of: "0, 1, 3,", with: "0, 1, 99,"))
+        wait("the bad index reported by the normal scene edit path") {
+            $0.scenes[name]?.contains("index outside its positions") == true
+        }
+        XCTAssertEqual(controls.report?.sceneTriangles[name]?.first?.resource, mesh.resource)
+
+        app.terminate()
+        controls.startOver()
+        launchIntoImmersive(reopening: true)
+        wait("the cached indexed mesh and live subscription after relaunch") { report in
+            guard let restored = report.sceneTriangles[name]?.first else { return false }
+            return restored.vertices == mesh.vertices && restored.normals == mesh.normals
+                && restored.indices == mesh.indices && abs(restored.position[1] - 0.12) < 0.001
+                && report.sceneRoomHandles.contains(name) && drawsLivePrimitive(report)
         }
     }
 

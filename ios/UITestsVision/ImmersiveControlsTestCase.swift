@@ -41,6 +41,14 @@ class ImmersiveControlsTestCase: XCTestCase {
             var seconds: Float
         }
 
+        struct SceneTriangles: Codable {
+            let resource: String
+            let position: [Float]
+            let vertices: [[Float]]
+            let normals: [[Float]]?
+            let indices: [UInt32]?
+        }
+
         struct Report: Codable {
             var done: Int
             var found: Bool
@@ -54,6 +62,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var sceneRoomHandles: [String]
             var sceneRoomPoses: [String: [Float]]
             var sceneScales: [String: [Float]]
+            var sceneTriangles: [String: [SceneTriangles]]
         }
 
         private let lock = NSLock()

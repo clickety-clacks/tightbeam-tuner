@@ -43,6 +43,12 @@ final class SceneScript: @unchecked Sendable {
         }
     }
 
+    struct Triangles: Decodable, Equatable, Sendable {
+        let positions: [[Float]]
+        let normals: [[Float]]?
+        let indices: [UInt32]?
+    }
+
     struct Part: Decodable, Equatable, Sendable {
         let id: String
         let kind: String
@@ -51,6 +57,7 @@ final class SceneScript: @unchecked Sendable {
         let matrix: [Float]
         let color: [Float]?
         let points: [[Float]]?
+        let triangles: Triangles?
         let width: Float?
         let worldUnits: Bool?
         let radius: Float?

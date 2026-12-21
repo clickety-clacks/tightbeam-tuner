@@ -73,6 +73,7 @@ final class UITestControls {
         var sceneRoomHandles: [String] = []
         var sceneRoomPoses: [String: [Float]] = [:]
         var sceneScales: [String: [Float]] = [:]
+        var sceneTriangles: [String: [SceneDrawing.TriangleReport]] = [:]
     }
 
     /// The app's scenes, set when its model starts.
@@ -117,6 +118,10 @@ final class UITestControls {
                 let scale = scene.uiTestScale
                 return (scene.name, [scale.x, scale.y, scale.z])
             }, uniquingKeysWith: { $1 }
+        )
+        report.sceneTriangles = Dictionary(
+            (Self.playground?.scenes ?? []).filter(\.isShown).map { ($0.name, $0.uiTestTriangles) },
+            uniquingKeysWith: { $1 }
         )
         guard let state = try? JSONEncoder().encode(report) else { return }
         let ask = address.appending(queryItems: [URLQueryItem(name: "state", value: String(decoding: state, as: UTF8.self))])
