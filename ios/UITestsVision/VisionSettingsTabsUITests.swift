@@ -22,7 +22,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         ("Sounds", ["Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out"]),
         ("Flames", ["Distance", "Speed", "Size", "Flicker", "Brightness"]),
         ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
-        ("Indicators", ["Horizontal threshold", "Vertical threshold", "Top", "Bottom", "Sides"]),
+        ("Indicators", ["Horizontal threshold", "Vertical threshold"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
         ("Window Scaling", ["Dead Zone", "Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth", "Depth curve"]),
     ]
@@ -281,7 +281,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             try press("\(name) tab")
             // The curve plots extend the form beyond a viewport. Their controls are exercised by
             // the dedicated curve tests, while this checks the section shown when switching tabs.
-            let visible = ["Window Scaling", "Indicators"].contains(name) ? Array(holds.prefix(2)) : holds
+            let visible = name == "Window Scaling" ? Array(holds.prefix(2)) : holds
             wait("\(name) to hold \(visible)") { report in visible.allSatisfy { label in report.list.contains { $0.contains(label) } } }
             if name == "General" { wait("the connection") { report in Self.fields.allSatisfy { report.fields[$0] != nil } } }
             // Only its own.

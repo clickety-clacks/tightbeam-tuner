@@ -103,7 +103,11 @@ final class VisionSoundVolumeUITests: XCTestCase {
         XCTAssertEqual(try indicatorSlider(top).value as? String, originalTop)
 
         app.terminate()
-        try openSettings(tab: "Indicators", selectTab: false)
+        app.launch()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 30))
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["Indicators"].waitForExistence(timeout: 10))
         XCTAssertEqual(try indicatorSlider(horizontal).value as? String, horizontalAngle)
         XCTAssertEqual(try indicatorSlider(vertical).value as? String, verticalAngle)
         XCTAssertEqual(try indicatorSlider(top).value as? String, originalTop)
@@ -138,7 +142,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
         return slider
     }
 
-    private func openSettings(tab: String, firstSlider: String? = nil, selectTab: Bool = true) throws {
+    private func openSettings(tab: String, firstSlider: String? = nil) throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_SETTINGS_SLIDER"] = firstSlider
@@ -149,7 +153,7 @@ final class VisionSoundVolumeUITests: XCTestCase {
         settings.tap()
         let tabButton = settingsTab(tab, in: app)
         XCTAssertTrue(tabButton.waitForExistence(timeout: 10), "Settings has no \(tab) tab")
-        if selectTab { tabButton.tap() }
+        tabButton.tap()
         XCTAssertTrue(app.navigationBars[tab].waitForExistence(timeout: 10))
         if let firstSlider {
             XCTAssertTrue(app.sliders[firstSlider].waitForExistence(timeout: 10),
