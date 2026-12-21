@@ -192,6 +192,41 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(try home(controller, "a").localPosition.z, -SpatialTurntableController.headClearance, accuracy: 0.001)
     }
 
+    func testCoastLandingInOverlapLeavesBothWindowsVisibleAfterRestoringLayout() throws {
+        let head = self.head()
+        let ids = ["front", "behind"]
+        let controller = workspace(ids, head: head)
+        let eye = self.eye(controller, head)
+        place(controller, "behind", CGSize(width: 420, height: 420), distance: 1.55, head: head)
+        place(controller, "front", CGSize(width: 1250, height: 900), azimuth: -38, distance: 1.1, head: head)
+        settle(controller, seconds: 1, head: head)
+
+        XCTAssertTrue(controller.beginDrag(agentID: "front", at: try drawn(controller, "front").localPosition))
+        controller.moveHand(to: eye + SIMD3(-0.38, 0, -0.9))
+        controller.endHandMoves(release: .init(agentID: "front", velocity: SIMD3(0.76, 0, 0)))
+        settle(controller, seconds: 5, head: head)
+
+        XCTAssertNil(controller.windowCoasts["front"])
+        XCTAssertNotNil(controller.savedOverlaps["front"]?["behind"], "The coast landed in a remembered overlap")
+        let anchors = Dictionary(uniqueKeysWithValues: controller.windows.map {
+            ($0.agentID, controller.placementForSaving($0).localPosition)
+        })
+        let covered = try XCTUnwrap(showing(controller, head: head, homes: Set(ids))["behind"])
+        XCTAssertLessThan(covered.strips, 0.45, "The real anchors put the back panel behind the front one")
+        assertNothingHidden(controller, head: head, "after an overlapping coast settles")
+
+        let restored = SpatialTurntableController()
+        restored.savedCustomPlacements = anchors
+        restored.arrangeAroundHead(agentIDs: ids, headTransform: head)
+        for window in controller.windows { restored.setSize(window.size, for: window.agentID) }
+        restored.restoreOverlaps(controller.savedOverlaps)
+        settle(restored, head: head)
+
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: restored.windows.map { ($0.agentID, $0.localPosition) }), anchors)
+        XCTAssertEqual(restored.savedOverlaps, controller.savedOverlaps)
+        assertNothingHidden(restored, head: head, "after restoring the real anchors and overlap")
+    }
+
     func testAWindowInFrontOfTheDraggedOneMovesUntilItIsClear() throws {
         let head = self.head()
         let controller = workspace(["a", "b"], head: head)
