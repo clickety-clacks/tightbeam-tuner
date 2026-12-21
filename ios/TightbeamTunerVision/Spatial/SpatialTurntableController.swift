@@ -445,6 +445,7 @@ final class SpatialTurntableController {
         // Nothing still moving from an earlier visit.
         pushCoast = 0
         rowTurns = []
+        windowCoasts = [:]
         paging = nil
         swing = nil
         windows = []
@@ -467,7 +468,9 @@ final class SpatialTurntableController {
     func setSize(_ size: CGSize, for agentID: String) {
         guard let index = index(of: agentID), windows[index].size != size else { return }
         windows[index].size = size
-        if windows[index].activity == .resting { putDown[agentID] = putDown[agentID] ?? .released }
+        if windows[index].activity == .resting, windowCoasts[agentID] == nil {
+            putDown[agentID] = putDown[agentID] ?? .released
+        }
     }
 
     /// Returns the window state for an agent ID if currently open.

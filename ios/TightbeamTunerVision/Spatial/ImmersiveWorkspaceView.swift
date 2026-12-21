@@ -13,6 +13,7 @@ private enum ActiveSpatialDrag {
 
 /// Recent hand points in scene meters. The window, its attachment and the head can all move
 /// independently of these points. Including the release sample lets a pause erase old motion.
+@MainActor
 private struct WindowDragMotion {
     struct Sample {
         let position: SIMD3<Float>
