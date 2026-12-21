@@ -1204,7 +1204,7 @@ extension SpatialTurntableController {
             let rowWindows = order.windows.compactMap { window(for: $0.agentID) }
             func gaps(in footprints: [WindowFootprint]) -> [RowCircle.Gap] {
                 order.gaps(edges: zip(order.windows, footprints).map { item, footprint in
-                    gapEdges(of: footprint, about: center, relativeTo: Self.horizontalAzimuth(of: item.offset))
+                    Self.gapEdges(of: footprint, about: center, relativeTo: Self.horizontalAzimuth(of: item.offset))
                 })
             }
             let stable = rowWindows.map { gapFootprint($0, at: $0.localPosition) }
@@ -1243,7 +1243,9 @@ extension SpatialTurntableController {
         return layoutFootprint(candidate, scale: edgeScale(at: position))
     }
 
-    private func gapEdges(of footprint: WindowFootprint, about center: SIMD3<Float>, relativeTo middle: Float) -> (left: Float, right: Float) {
+    private nonisolated static func gapEdges(
+        of footprint: WindowFootprint, about center: SIMD3<Float>, relativeTo middle: Float
+    ) -> (left: Float, right: Float) {
         let angles = footprint.quads.flatMap(\.corners).map {
             Self.shortestAngleDelta(from: middle, to: Self.horizontalAzimuth(of: $0 - center))
         }
@@ -1265,7 +1267,7 @@ extension SpatialTurntableController {
                 var angle = Self.horizontalAzimuth(of: offset)
                 func position() -> SIMD3<Float> { center + Self.arcPosition(azimuth: angle, radius: radius, height: offset.y) }
                 func edges() -> (left: Float, right: Float) {
-                    gapEdges(of: gapFootprint(window, at: position()), about: center, relativeTo: angle)
+                    Self.gapEdges(of: gapFootprint(window, at: position()), about: center, relativeTo: angle)
                 }
                 let target = previousEdge + move.padding + share
                 for _ in 0..<12 {
