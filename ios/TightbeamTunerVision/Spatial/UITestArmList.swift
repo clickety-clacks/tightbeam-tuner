@@ -51,6 +51,7 @@ struct UITestArmList {
         /// Which of the steps this is, and for how long it has lasted, in seconds.
         var step: String
         var held: Float
+        var isFirstFrameOfStep: Bool
         /// The faintest and the strongest window, the search field, the strongest flag or tab, and the list.
         var windows: [Float]
         var searchField: Float
@@ -171,13 +172,15 @@ struct UITestArmList {
         guard let address = Self.address else { return }
         untilReport -= deltaTime
         let (step, held) = current
-        guard untilReport <= 0 || reportedStep != step.name else { return }
+        let isFirstFrameOfStep = reportedStep != step.name
+        guard untilReport <= 0 || isFirstFrameOfStep else { return }
         reportedStep = step.name
         untilReport = 0.1
         func opacity(_ entity: Entity) -> Float { entity.components[OpacityComponent.self]?.opacity ?? 1 }
         let drawn = windows.map(opacity)
         let report = Report(
-            step: step.name, held: held, windows: [drawn.min() ?? 1, drawn.max() ?? 1], searchField: opacity(searchField),
+            step: step.name, held: held, isFirstFrameOfStep: isFirstFrameOfStep,
+            windows: [drawn.min() ?? 1, drawn.max() ?? 1], searchField: opacity(searchField),
             searchInput: opacity(searchField) * inputOpacity, isTurntableGrabbed: isTurntableGrabbed,
             indicators: indicators.map(opacity).max() ?? 0, list: opacity(list),
             isListShown: isListShown, isListEnabled: list.isEnabled && attachment.isEnabledInHierarchy,

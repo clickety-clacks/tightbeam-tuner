@@ -109,12 +109,10 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
         let attachmentID = try XCTUnwrap(raised.attachmentID)
         XCTAssertTrue(samples.allSatisfy { $0.attachmentID == attachmentID && $0.isListEnabled && $0.isAttachmentActive })
         for step in ["raised", "raised again", "straight to the list"] {
-            let start = try XCTUnwrap(samples.filter { $0.step == step }.min { $0.held < $1.held })
-            XCTAssertLessThan(start.held, 0.1, step)
+            let start = try XCTUnwrap(samples.first { $0.step == step && $0.isFirstFrameOfStep }, step)
             XCTAssertLessThan(simd_distance(start.listPosition, try XCTUnwrap(start.targetPosition)), 0.001, step)
         }
-        let reopened = try XCTUnwrap(samples.filter { $0.step == "raised halfway out" }.min { $0.held < $1.held })
-        XCTAssertLessThan(reopened.held, 0.1)
+        let reopened = try XCTUnwrap(samples.first { $0.step == "raised halfway out" && $0.isFirstFrameOfStep })
         XCTAssertGreaterThan(simd_distance(reopened.listPosition, try XCTUnwrap(reopened.targetPosition)), 0.02)
         print("Recents attachment stayed active across \(samples.count) samples. Fly-back completed at \(hidden.held) s.")
 
@@ -200,6 +198,7 @@ final class VisionArmListUITests: ImmersiveControlsTestCase {
 private struct ArmListReport: Decodable {
     var step: String
     var held: Float
+    var isFirstFrameOfStep: Bool
     var windows: [Float]
     var searchField: Float
     var searchInput: Float
