@@ -91,8 +91,9 @@ elif '/status?' in path:
     print(json.dumps([{'sha': s.get('wrong_sha', sha), 'statuses':
         [{'context': 'tuner/visionos-full', 'state': state, 'id': 1}] if state else []}]))
 elif '/check-runs?' in path:
+    sha = path.split('/')[1]
     print(json.dumps([{'check_runs': [{'name': 'release-note-gate',
-        'head_sha': path.split('/')[1], 'conclusion': s.get('notes', 'success'), 'id': 2}]}]))
+        'head_sha': sha, 'conclusion': s.get('notes_by_sha', {}).get(sha, s.get('notes', 'success')), 'id': 2}]}]))
 elif '/pulls?' in path:
     print(json.dumps([s['prs'].get(path.split('/')[1], [])]))
 elif path == 'git/refs':
@@ -174,7 +175,111 @@ else:
     assert evidence['exit_code'] == 75 and evidence['state'] == 'pending'
     invoke(publish, False)
     assert state['refs'] == [{'ref': 'refs/tags/testflight-900002', 'sha': second}]
+
+    # Freeze two independent candidates with the same proposed build number.
+    # Their head parents already contain their notes: validation must use the
+    # eventual promotion's original main parent instead of the tested parent.
+    def candidate(branch, filename, build):
+        run('git', 'checkout', '-b', branch, later, cwd=repo)
+        (repo / filename).write_text(branch)
+        numbered(build)
+        feature = commit(branch + ' feature and note')
+        (repo / (filename + '.ready')).write_text('frozen')
+        return feature, commit(branch + ' frozen candidate')
+
+    a_feature, a = candidate('candidate-3d', 'scene.txt', 900003)
+    b_feature, b = candidate('candidate-ui', 'ui.txt', 900003)
+    refs_before = list(state['refs'])
+    main_before = run('git', 'rev-parse', 'main', cwd=repo)
+    result = invoke(['full', b, '--output', str(root / 'ui-failed')], False,
+                    {'FIXTURE_EXIT': '7'})
+    assert state['statuses'][b] == 'failure'
+    assert run('git', 'rev-parse', 'main', cwd=repo) == main_before
+    assert run('git', 'rev-parse', 'refs/remotes/origin/main', cwd=repo) == main_before
+    invoke(['full', a, '--output', str(root / '3d-passed')], True)
+    assert state['statuses'][a] == 'success'
+    assert (root / '3d-passed/visionos-full.log').read_text().strip() == a
+    selective = ['publish', a, '--build', '900003', '--previous', later,
+                 '--record', str(record_path)]
+    invoke(selective + ['--push'], False)  # not promoted
+    invoke(selective + ['--promotion', b, '--push'], False)  # also not main
+    assert state['refs'] == refs_before
+    run('git', 'checkout', 'main', cwd=repo)
+    run('git', 'merge', '--no-ff', a, '-m', 'Promote 3D candidate', cwd=repo)
+    a_promotion = run('git', 'rev-parse', 'HEAD', cwd=repo)
+    run('git', 'push', '--quiet', 'origin', 'main', cwd=repo)
+    result = invoke(selective + ['--promotion', a, '--push'], False)
+    assert "promotion must be on main's first-parent history" in result.stderr
+    state['prs'][a_feature] = [{'number': 10, 'merged_at': 'fixture',
+        'merge_commit_sha': a_feature, 'html_url': 'https://example.invalid/10',
+        'base': {'ref': '3d-integration'}}]
+    state['prs'][a_promotion] = [{'number': 11, 'merged_at': 'fixture',
+        'merge_commit_sha': a_promotion, 'html_url': 'https://example.invalid/11',
+        'base': {'ref': 'main'}}]
+    # Candidate check success cannot hide a failed main check; main check
+    # success works even if the candidate's check failed. No full rerun on main.
+    state['notes_by_sha'] = {a: 'success', a_promotion: 'failure'}
+    promoted = selective + ['--promotion', a_promotion]
+    invoke(promoted + ['--push'], False)
+    state['notes_by_sha'] = {a: 'failure', a_promotion: 'success'}
+    state['statuses'][a] = 'failure'
+    state['statuses'][a_promotion] = 'success'
+    invoke(promoted + ['--push'], False)  # full pass must be at the tested SHA
+    state['statuses'][a] = 'success'
+    invoke(promoted, True)
+    assert state['refs'] == refs_before
+    invoke(promoted + ['--push'], True)
+    a_record = json.loads(record_path.read_text())
+    assert a_record['sha'] == a_record['tested_sha'] == a
+    assert a_record['main_promotion_sha'] == a_promotion
+    assert {p['number'] for p in a_record['pull_requests']} == {10, 11}
+    assert a_feature in a_record['commits'] and b_feature not in a_record['commits']
+    assert state['refs'][-1] == {'ref': 'refs/tags/testflight-900003', 'sha': a}
+
+    # Same tree alone is insufficient: this unrelated commit was not promoted.
+    unpromoted = run('git', 'commit-tree', f'{a}^{{tree}}', '-p', later,
+                     '-m', 'Unpromoted identical tree', cwd=repo)
+    state['statuses'][unpromoted] = 'success'
+    invoke([unpromoted if x == a else x for x in promoted] + ['--push'], False)
+    # A later main with a changed tree contains a but is not its promotion.
+    (repo / 'changed-main.txt').write_text('different tree')
+    changed = commit('Changed source after promotion')
+    run('git', 'push', '--quiet', 'origin', 'main', cwd=repo)
+    result = invoke(selective + ['--promotion', changed, '--push'], False)
+    assert 'different source trees' in result.stderr
+    assert len(state['refs']) == len(refs_before) + 1
+
+    # Reconcile the other track onto actual main, refresh its numbered note,
+    # and test its newly frozen SHA. Previous promotion bounds the inventory.
+    run('git', 'checkout', '-b', 'candidate-ui-refreshed', cwd=repo)
+    (repo / 'ui.txt').write_text('candidate-ui')
+    numbered(900004)
+    refreshed_feature = commit('UI feature and refreshed note')
+    (repo / 'ui.txt.ready').write_text('frozen')
+    refreshed = commit('UI refreshed frozen candidate')
+    invoke(['full', refreshed, '--output', str(root / 'ui-refreshed')], True)
+    run('git', 'checkout', 'main', cwd=repo)
+    run('git', 'merge', '--no-ff', refreshed, '-m', 'Promote refreshed UI candidate', cwd=repo)
+    b_promotion = run('git', 'rev-parse', 'HEAD', cwd=repo)
+    run('git', 'push', '--quiet', 'origin', 'main', cwd=repo)
+    state['prs'][refreshed_feature] = [{'number': 12, 'merged_at': 'fixture',
+        'merge_commit_sha': refreshed_feature, 'html_url': 'https://example.invalid/12',
+        'base': {'ref': 'integration'}}]
+    state['prs'][b_promotion] = [{'number': 13, 'merged_at': 'fixture',
+        'merge_commit_sha': b_promotion, 'html_url': 'https://example.invalid/13',
+        'base': {'ref': 'main'}}]
+    invoke(['publish', refreshed, '--promotion', b_promotion, '--build', '900004',
+            '--previous', a_record['main_promotion_sha'], '--record', str(record_path),
+            '--push'], True)
+    b_record = json.loads(record_path.read_text())
+    assert b_record['tested_sha'] == refreshed and b_record['main_promotion_sha'] == b_promotion
+    assert {p['number'] for p in b_record['pull_requests']} == {12, 13}
+    assert a_promotion not in b_record['commits'] and a_feature not in b_record['commits']
+    assert b_feature not in b_record['commits'] and refreshed_feature in b_record['commits']
+    assert state['refs'][-1] == {'ref': 'refs/tags/testflight-900004', 'sha': refreshed}
     assert run('git', 'worktree', 'list', '--porcelain', cwd=repo).count('worktree ') == 1
     print('PASS: missing/pending/failure/error/wrong-SHA rejected; note failures rejected; '
           'dry run writes no ref; exact tested SHA published despite newer main; '
-          'successive rollup ancestry and PR mapping; full pass/failure, capacity pending and cleanup')
+          'successive rollup ancestry and PR mapping; full pass/failure, capacity pending and cleanup; '
+          'independent non-main candidates, exact tested tags, main promotion note checks/parent, '
+          'tree/ancestry refusals and separate track inventories')

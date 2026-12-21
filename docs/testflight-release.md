@@ -3,11 +3,13 @@
 Use this flow only after the release lead has completed Cloud cutover below.
 Until then, the existing main trigger can start Cloud independently of this command.
 
-Feature PRs target the integration branch and pass their scoped checks independently.
+Feature PRs target `tuner-integration` (Vision Pro) or `tuner-3d-integration` (3D)
+and pass their scoped checks independently. Each track prepares its own release candidate.
 A batch release PR targets `main` and keeps the existing numbered release-note workflow,
 including the observed Cloud build number and author-written note provenance in its PR
-description. Merge that PR, then test the **full merged main SHA**, not its PR head or
-GitHub's temporary PR merge SHA. More features may merge while this revision is tested.
+description. Test either the **full merged main SHA** or a frozen release PR head
+before promotion. Pin the actual commit, never GitHub's temporary PR merge SHA.
+More features may merge while this revision is tested.
 The existing Cloud archive validation and signed-export tester notes remain in place.
 
 ## Release command
@@ -23,9 +25,9 @@ The suite is unsigned; any separate local signing follows the existing desktop s
 procedure. TestFlight archives continue through managed Xcode Cloud.
 
 ```sh
-# Pin these to the merged release candidate and last shipped release respectively.
-candidate=<full-main-commit-sha>
-previous=<last-shipped-sha-or-testflight-tag>
+# Pin the merged release or an already fetched frozen release PR head.
+candidate=<full-tested-commit-sha>
+previous=<last-shipped-main-promotion-sha>
 build=<next-cloud-build-number>
 output=/absolute/path/to/release-evidence
 mkdir -p "$output"
@@ -53,16 +55,40 @@ python3 scripts/release.py publish "$candidate" --build "$build" \
 ```
 
 Publication requires the latest full-suite status and the existing
-`release-note-gate` check to pass on that exact SHA. It also reruns the existing
-fresh-note and exact-build validation in that checkout. The remote tag
+`release-note-gate` check to pass on that exact SHA in merged-main mode. It also
+reruns the existing fresh-note and exact-build validation in that checkout. The remote tag
 `testflight-<build>` is created directly at the tested SHA, even if main has advanced.
 An existing tag is not updated. A publication error can be an uncertain network
 result: read `gh api repos/clickety-clacks/tightbeam-tuner/git/ref/tags/testflight-<build>`
 before taking any further release action. Do not move or recreate a release tag.
 
-`release.json` includes the previous release, candidate, status/check IDs, all newly
+For a frozen release PR, first fetch its head (`git fetch origin refs/pull/<number>/head`)
+and pin `candidate=$(git rev-parse FETCH_HEAD)` before running `full` as above.
+A failed candidate stays off main and does not consume the shared next numbered note.
+Promote the passing head through the normal GitHub release PR merge, preserving the
+tested commit in its history. Then use the actual main merge SHA:
+
+```sh
+python3 scripts/release.py publish "$candidate" --promotion <main-merge-sha> \
+  --build "$build" --previous "$previous" --record "$output/release.json"
+# Inspect the dry run, then repeat with --push when authorized.
+```
+
+The promotion must be on main, contain the tested commit and have the identical tree.
+The full-suite pass is read from the tested head; the release-note check is read from
+the promotion. Fresh-note validation compares against that promotion's original main
+parent, matching the existing push gate. The tag still points to the **tested head**;
+no duplicate suite on the main merge is needed. If another track gets the build number
+first, rebase the remaining candidate on actual main, refresh its numbered note, and
+test its newly pinned head before promotion. Neither track waits for the other's fixes.
+
+`release.json` records `tested_sha` and `main_promotion_sha` separately (`sha` remains
+the tested/tagged SHA for compatibility). Use the last release's `main_promotion_sha`
+as the next `--previous`, so its promotion PR is not counted again.
+The record includes the previous release, candidate, status/check IDs, all newly
 reachable commits, and associated merged PR numbers, URLs, bases and merge SHAs.
-The previous release must be an ancestor. The range uses all parents, so feature
+The previous release must be an ancestor of the promotion. The range ends at the
+promotion and uses all parents, so feature
 merge commits already included in an earlier rollup are excluded. Commits without
 an associated PR remain visible in the commit list. Treat the mapping as an inventory,
 not proof of fault. Preserve the record and test results in the release evidence store.
@@ -142,4 +168,5 @@ On an isolated test host: `python3 tests/release_gate_e2e.py`. This uses disposa
 git repositories and a fake GitHub API to prove rejection for missing, pending,
 failed, error and different-SHA results; release-note rejection; dry-run behavior;
 exact-SHA selection after main advances; successive rollup ancestry; and full-suite
-status/evidence handling. It neither contacts Cloud nor publishes a real tag.
+status/evidence handling, plus independent pre-promotion candidates and their separate
+inventories. It neither contacts Cloud nor publishes a real tag.
