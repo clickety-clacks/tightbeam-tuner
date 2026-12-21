@@ -276,12 +276,8 @@ extension SpatialTurntableController {
     func stepViewEffects(deltaTime: Float) -> String? {
         let eye = localEyePoint(from: latestHeadTransform), forward = -latestHeadTransform.columns.2
         let direction = SIMD3(forward.x, forward.y, forward.z)
-        // Take the nearest hit against the current rendered pose before advancing the effects.
-        // A peek can be clear of the real anchor, and another panel can cover that anchor's ray.
-        let targetID = depthDistance > 0 ? windows.compactMap { window -> (String, Float)? in
-            guard window.activity.carry == nil else { return nil }
-            return depthHit(of: window, from: eye, along: direction).map { (window.agentID, $0) }
-        }.min { $0.1 < $1.1 }?.0 : nil
+        let targetID = depthTarget(from: eye, along: direction)
+        depthTargetID = targetID
         for window in windows {
             var state = drawn[window.agentID] ?? DrawnWindow(window)
             let scale = edgeScaling.scale(ofWindowAt: window.localPosition, from: eye, head: latestHeadTransform)
@@ -298,19 +294,34 @@ extension SpatialTurntableController {
         return targetID
     }
 
-    private func depthHit(of window: SpatialChatWindow, from eye: SIMD3<Float>, along ray: SIMD3<Float>) -> Float? {
-        let scale = drawnScale(window.agentID)
-        let panel = Self.footprint(of: drawnWindow(window), scale: scale).panel
-        if let hit = panel.hitDistance(from: eye, along: ray) { return hit }
-        guard window.activity == .dragging || windowCoasts[window.agentID] != nil else { return nil }
-        let center = panel.center - panel.up * (panel.halfHeight + ChatWindowControlLayout.controlGap * scale)
-            + panel.normal * (ChatWindowControlLayout.frontOffset * scale)
-        let bar = WindowQuad(
-            center: center, right: panel.right, up: panel.up,
-            halfWidth: (ChatWindowControlLayout.barWidth + ChatWindowControlLayout.grabBarHitWidthAllowance) * scale / 2,
-            halfHeight: ChatWindowControlLayout.grabBarHitHeight * scale / 2
+    /// A precise visible hit wins. Only the current window gets the larger retention bounds.
+    private func depthTarget(from eye: SIMD3<Float>, along ray: SIMD3<Float>) -> String? {
+        guard depthDistance > 0 else { return nil }
+        var closest: (id: String, distance: Float)?
+        var retainsFocus = false
+        for window in windows where window.activity.carry == nil {
+            let scale = drawnScale(window.agentID)
+            let panel = Self.footprint(of: drawnWindow(window), scale: scale).panel
+            if let distance = panel.hitDistance(from: eye, along: ray) {
+                if distance < (closest?.distance ?? .infinity) { closest = (window.agentID, distance) }
+            } else if window.agentID == depthTargetID {
+                retainsFocus = depthRetention(of: panel, scale: scale).hitDistance(from: eye, along: ray) != nil
+            }
+        }
+        return closest?.id ?? (retainsFocus ? depthTargetID : nil)
+    }
+
+    /// Pad the visible chrome by one control gap on its plane, scaling with the panel.
+    private func depthRetention(of panel: WindowQuad, scale: Float) -> WindowQuad {
+        let padding = ChatWindowControlLayout.controlGap
+        let corner = (2 * padding + ChatWindowControlLayout.strokeWidth / 2) * scale
+        let title = (ChatWindowControlLayout.titleTop + padding) * scale
+        return WindowQuad(
+            center: panel.center + panel.up * ((title - corner) / 2)
+                + panel.normal * (ChatWindowControlLayout.frontOffset * scale),
+            right: panel.right, up: panel.up,
+            halfWidth: panel.halfWidth + corner, halfHeight: panel.halfHeight + (title + corner) / 2
         )
-        return bar.hitDistance(from: eye, along: ray)
     }
 
     func drawnOrientation(_ window: SpatialChatWindow) -> simd_quatf {
@@ -973,7 +984,8 @@ extension SpatialTurntableController {
                 let forward = -latestHeadTransform.columns.2
                 let ray = SIMD3(forward.x, forward.y, forward.z)
                 func hits(_ peek: WindowPeek) -> Bool {
-                    now.footprint(at: peek).panel.hitDistance(from: eye, along: ray) != nil
+                    let panel = now.footprint(at: peek).panel
+                    return depthRetention(of: panel, scale: now.scale).hitDistance(from: eye, along: ray) != nil
                 }
                 if hits(lastPeek), !hits(peek ?? home) { peek = lastPeek }
             }

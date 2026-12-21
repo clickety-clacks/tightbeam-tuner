@@ -2062,8 +2062,6 @@ struct ImmersiveWorkspaceView: View {
 /// Sizes of the controls under a chat window, in meters.
 enum ChatWindowControlLayout {
     static let barWidth: Float = 0.11
-    static let grabBarHitWidthAllowance: Float = 0.02
-    static let grabBarHitHeight: Float = 0.04
     /// The stroke of the window bar and the corner resize curves, and the diameter of the resting
     /// button dots.
     static let strokeWidth: Float = 0.009

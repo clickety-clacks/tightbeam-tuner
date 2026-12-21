@@ -204,6 +204,8 @@ final class SpatialTurntableController {
     var edgeScaling = EdgeScaling()
     /// How many meters the panel on the head ray should move toward the user.
     var depthDistance = ImmersiveEdgeSetting.depthDistance.defaultValue
+    /// The single window whose visible panel acquired focused Depth.
+    @ObservationIgnored var depthTargetID: String?
     /// What a hand has hold of, while it drags or resizes a window.
     var handHold: HandHold?
     /// The window a hand holds still, where the hand was when it began to, and for how long it has.
@@ -340,6 +342,7 @@ final class SpatialTurntableController {
         agentIDs: [String], headTransform: simd_float4x4, eyeHeight: Float? = nil, duringVisit: Bool
     ) {
         let openSet = Set(agentIDs)
+        if let depthTargetID, !openSet.contains(depthTargetID) { self.depthTargetID = nil }
         finishWindowCoasts(Set(windowCoasts.keys).subtracting(openSet))
         var existingByID: [String: SpatialChatWindow] = [:]
         for window in windows where openSet.contains(window.agentID) {
@@ -448,6 +451,7 @@ final class SpatialTurntableController {
         pushCoast = 0
         rowTurns = []
         windowCoasts = [:]
+        depthTargetID = nil
         paging = nil
         swing = nil
         windows = []

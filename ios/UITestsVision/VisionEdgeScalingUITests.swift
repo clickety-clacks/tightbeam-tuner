@@ -577,43 +577,53 @@ final class VisionEdgeScalingUITests: XCTestCase {
         }
     }
 
-    func testDepthPullsDuringBarDragWhenTheHeadPointsAtTheBar() throws {
-        let distance = 1.55, bar = Self.ownSize.y / 2 / 1360 + 0.012
-        let elevation = atan2(bar, distance - 0.008) * 180 / .pi
-        launch([[0, elevation]], height: try eyeHeight(), distance: distance, depthDistance: 0.25,
+    func testDepthRetainsOutsidePanelDuringBarDragAndClearsPastPadding() throws {
+        let bar = Self.ownSize.y / 2 / 1360 + 0.012
+        launch([.zero], height: try eyeHeight(), depthDistance: 0.25,
                environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString])
         let id = key(0)
-        wait("the bar below the window to be aimed at", for: 20) {
-            self.space.report?.windows.contains { $0.key == id } == true && self.depthTravel(id) != nil
+        wait("the centered panel to acquire Depth", for: 20) {
+            self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } ?? false
         }
-        XCTAssertEqual(try XCTUnwrap(depthTravel(id)), 0, accuracy: 0.005)
-        let before = try XCTUnwrap(space.seen.last?.windows[id])
         space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [0, 0, 0]))
         wait("the real window bar to be picked up", for: 10) {
             self.space.report?.pinched == "chat-grab-handle-\(id)"
                 && self.space.report?.windows.first?.isDragged == true
         }
-        // Pickup can commit the already drawn pose. Measure the real anchor once the bar has
-        // been taken, before comparing the effects of live Depth and release.
+        // The head stays level. Measure where its ray passes the lower edge of the drawn panel.
+        func gapBelowPanel(in scene: Seen) -> Double? {
+            guard let window = scene.windows[id] else { return nil }
+            let fromEye = window.drawnAt - scene.eye
+            let distance = simd_length(fromEye)
+            let halfHeight = window.size.y * window.scale / (2 * 1360)
+            return fromEye.y - halfHeight * distance / hypot(fromEye.x, fromEye.z)
+        }
         func reportedAnchor() throws -> SIMD3<Float> {
             let point = try XCTUnwrap(space.report?.windows.first?.anchor)
             return SIMD3(point[0], point[1], point[2])
         }
-        let anchor = try reportedAnchor()
-        wait("the held window to move forward while the hand stays still", for: 10) {
-            self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } ?? false
+        let picked = try XCTUnwrap(space.seen.last)
+        let rise = Float(0.009 - (try XCTUnwrap(gapBelowPanel(in: picked))))
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [0, rise, 0]))
+        wait("the head ray to pass below the drawn panel while Depth stays active", for: 10) {
+            guard let scene = self.space.seen.last, let gap = gapBelowPanel(in: scene) else { return false }
+            return gap > 0.002 && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
         }
+        let gap = try XCTUnwrap(space.seen.last.flatMap(gapBelowPanel(in:)))
         let pulled = try XCTUnwrap(depthTravel(id))
-        XCTAssertLessThan(simd_distance(try reportedAnchor(), anchor), 0.005)
-        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [0, 0, 0], end: "release"))
+        let aboveHead: [Float] = [0, rise + 0.12, 0]
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: aboveHead))
+        wait("Depth to unwind past the padding while still held", for: 10) {
+            self.space.report?.windows.first?.isDragged == true
+                && self.depthTravel(id).map { abs($0) < 0.005 } == true
+        }
+        let anchor = try reportedAnchor()
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: aboveHead, end: "release"))
         wait("the stationary grip to open", for: 10) {
             self.space.report?.windows.first.map { !$0.isDragged && !$0.isCoasting } ?? false
         }
-        wait("the bar-only focus to unwind at rest", for: 10) {
-            self.depthTravel(id).map { abs($0) < 0.005 } ?? false
-        }
         XCTAssertLessThan(simd_distance(try reportedAnchor(), anchor), 0.005)
-        print("DEPTH_DRAG UI bar initially \(before.place), held anchor \(anchor), \(pulled) m while held, \(try XCTUnwrap(depthTravel(id))) m after release")
+        print("DEPTH_DRAG UI bar: \(gap) m past the drawn panel, \(pulled) m retained, \(try XCTUnwrap(depthTravel(id))) m after release")
     }
 
     func testDepthFollowsAOneFistSurfaceDragIntoACoast() throws {

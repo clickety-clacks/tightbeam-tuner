@@ -51,7 +51,7 @@ final class VisionEdgeScalingTests: XCTestCase {
         return shown.localPosition + controller.drawnOrientation(window).act(spot * controller.drawnScale(id))
     }
 
-    func testDepthFollowsTheBarDuringDragAndCoast() throws {
+    func testDepthRetainsTheBarDuringDragAndCoast() throws {
         let controller = workspace(["held": place(0), "side": place(50)], head: head())
         controller.holdTime = .infinity
         controller.edgeScaling.upDown.endpointPercent = 100
@@ -78,7 +78,9 @@ final class VisionEdgeScalingTests: XCTestCase {
         let moved = hand + SIMD3<Float>(0.02, 0, 0)
         controller.moveHand(to: moved)
         let movedAnchor = try anchor().localPosition
-        controller.step(deltaTime: 1.0 / 90, headTransform: lookAtBar)
+        settle(controller, head: lookAtBar)
+        XCTAssertEqual(try depth(), 0, accuracy: 1e-4, "The bar alone cannot start Depth during a drag")
+        controller.step(deltaTime: 1.0 / 90, headTransform: head())
         XCTAssertGreaterThan(try depth(), 0)
         XCTAssertLessThan(try depth(), 0.1, "Depth eases in")
         settle(controller, head: lookAtBar)
@@ -123,6 +125,71 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertNil(controller.windowCoasts["held"])
         XCTAssertLessThan(simd_distance(seen(try anchor(), in: controller).center, lastDrawn), 1e-4)
         XCTAssertEqual(controller.savedCustomPlacements["held"], lastAnchor)
+    }
+
+    func testDepthRequiresPanelEntryAndRetainsAllPaddedEdgesAndControls() throws {
+        let controller = workspace(["panel": place(0)], head: head())
+        controller.depthDistance = 1
+        let panel = try XCTUnwrap(controller.window(for: "panel"))
+        let half = SIMD2(Float(panel.size.width), Float(panel.size.height)) / (2 * WindowOcclusion.pointsPerMeter)
+        let face = ChatWindowControlLayout.frontOffset
+        let gap = ChatWindowControlLayout.controlGap
+        let samples: [(String, SIMD3<Float>)] = [
+            ("left", SIMD3(-half.x - 0.024, 0, 0)),
+            ("right", SIMD3(half.x + 0.024, 0, 0)),
+            ("top", SIMD3(0, half.y + 0.03, 0)),
+            ("bottom", SIMD3(0, -half.y - 0.024, 0)),
+            ("title", SIMD3(0, half.y + 0.09, face)),
+            ("bar", SIMD3(0, -half.y - gap, face)),
+            ("left resize handle", SIMD3(-half.x - gap, -half.y - gap, face)),
+            ("right resize handle", SIMD3(half.x + gap, -half.y - gap, face)),
+        ]
+        func hit(_ spot: SIMD3<Float>) throws -> String? {
+            controller.latestHeadTransform = head(toward: try drawn(spot, of: "panel", in: controller))
+            return controller.stepViewEffects(deltaTime: 0)
+        }
+        for (name, spot) in samples {
+            XCTAssertNil(try hit(spot), "\(name) cannot acquire Depth")
+            XCTAssertEqual(try hit(.zero), "panel")
+            XCTAssertEqual(try hit(spot), "panel", "\(name) retains Depth")
+            XCTAssertNil(try hit(SIMD3(half.x + 0.04, 0, 0)), "Looking beyond the padding clears Depth")
+        }
+
+        let bar = SIMD3<Float>(0, -half.y - gap, face)
+        XCTAssertTrue(controller.beginDrag(agentID: "panel", at: try drawn(bar, of: "panel", in: controller)))
+        XCTAssertNil(try hit(bar))
+        controller.endHandMoves(release: .init(agentID: "panel", velocity: SIMD3(0.12, 0, 0)))
+        XCTAssertNotNil(controller.windowCoasts["panel"])
+        XCTAssertNil(try hit(bar), "The bar alone cannot start Depth during a coast")
+
+        XCTAssertEqual(try hit(.zero), "panel")
+        controller.depthDistance = 0
+        XCTAssertNil(try hit(bar))
+        controller.depthDistance = 1
+        XCTAssertNil(try hit(bar), "Re-enabling Depth cannot reuse a stale target")
+    }
+
+    func testDepthTransfersToAnotherPanelInsideTheOldPadding() throws {
+        let first = eye + SIMD3<Float>(0, 0, -1.55)
+        let second = eye + SIMD3<Float>(0.326, 0, -1.55)
+        let controller = workspace(["first": first, "second": second], head: head())
+        controller.setSize(CGSize(width: 180, height: 400), for: "second")
+        for (id, position) in [("first", first), ("second", second)] {
+            var shown = try XCTUnwrap(controller.window(for: id))
+            shown.localPosition = position
+            SpatialTurntableController.aim(&shown, at: eye)
+            controller.drawn[id]?.snapPose(to: shown)
+            controller.drawn[id]?.viewEffects = SIMD2(1, 0)
+        }
+        controller.depthDistance = 1
+        controller.latestHeadTransform = head(toward: first)
+        XCTAssertEqual(controller.stepViewEffects(deltaTime: 0), "first")
+        let overlapWithPadding = eye + SIMD3<Float>(0.267, 0, -1.55)
+        controller.latestHeadTransform = head(toward: overlapWithPadding)
+        XCTAssertEqual(controller.stepViewEffects(deltaTime: 0), "second", "A precise new hit wins over retention")
+        controller.syncOpenWindows(agentIDs: ["first"], headTransform: head(toward: overlapWithPadding))
+        XCTAssertNil(controller.depthTargetID)
+        XCTAssertNil(controller.stepViewEffects(deltaTime: 0), "An old padding hit cannot reacquire focus")
     }
 
     func testOneMeterDepthClearsTheHeadAndUnwindsWhileHeld() throws {

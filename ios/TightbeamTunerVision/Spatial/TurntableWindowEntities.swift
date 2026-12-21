@@ -110,9 +110,7 @@ final class TurntableWindowEntities {
         // A generous hit target around the thin bar for easy look-and-pinch grabbing.
         handle.components.set(
             CollisionComponent(
-                shapes: [.generateBox(size: SIMD3<Float>(
-                    width + ChatWindowControlLayout.grabBarHitWidthAllowance, ChatWindowControlLayout.grabBarHitHeight, 0.03
-                ))]
+                shapes: [.generateBox(size: SIMD3<Float>(width + 0.02, 0.04, 0.03))]
             )
         )
         handle.components.set(InputTargetComponent(allowedInputTypes: .all))
