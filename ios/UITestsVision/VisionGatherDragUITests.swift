@@ -114,6 +114,53 @@ final class VisionGatherDragUITests: XCTestCase {
         }
     }
 
+    func testGatherAndIndicatorFocusKeepGeneralForwardDuringAGlance() throws {
+        let key = "s_uitest"
+        for (entry, degrees) in [("gather", 22.0), ("indicator", -66.0)] {
+            app.terminate()
+            hands.set { $0.left = .none; $0.pinch = nil; $0.carry = nil }
+            hands.clearReports()
+            let azimuth = degrees * .pi / 180
+            let values: [Double] = [1.55 * sin(azimuth), 1.4, -1.55 * cos(azimuth), 680, 760]
+            let placement = values.map { "<real>\($0)</real>" }.joined()
+            app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+            app.launchEnvironment["TUNER_UITEST_HEAD_LOOK"] = "720"
+            app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+            app.launchArguments = UITestChat.seededDefaults() + [
+                "-immersiveChatLayout.v1", "<plist version=\"1.0\"><dict><key>\(key)</key><array>\(placement)</array></dict></plist>",
+                "-immersiveEdgeScaling.depthDistance", "0",
+            ]
+            app.launch()
+            enterImmersive()
+            wait("the saved window", for: 15) { $0.window(key) != nil }
+            let facing = try XCTUnwrap(hands.report).headForward
+            let heading = simd_normalize(SIMD2(facing[0], facing[2]))
+            hands.set { $0.left = .fist }
+            wait("the one-fist gather", for: 10) { $0.isGathering }
+            if entry == "indicator" {
+                wait("the peripheral flag", for: 10) { $0.flags.contains { $0.name == key } }
+            }
+            hands.look(-44)
+            wait("the brief glance before \(entry)", for: 4) {
+                simd_dot(simd_normalize(SIMD2($0.headForward[0], $0.headForward[2])), heading) < 0.79
+            }
+            if entry == "gather" {
+                try tapGatherSurface(of: key)
+            } else {
+                hands.set { $0.carry = .init(indicator: key, moved: [0, 0, 0], phase: .tapped, hand: "right") }
+                wait("the indicator tap to focus", for: 5) { $0.isFocusing }
+            }
+            hands.look(0)
+            wait("the \(entry) window to center on the original heading", for: 12) {
+                guard !$0.isFocusing, let window = $0.window(key), !window.isCarried else { return false }
+                let offset = self.point(window.anchor) - self.point($0.eye)
+                return simd_dot(simd_normalize(SIMD2(offset.x, offset.z)), heading) > 0.999
+            }
+            let final = try XCTUnwrap(hands.report)
+            print("FORWARD FOCUS \(entry) heading=\(heading) anchor=\(try XCTUnwrap(final.window(key)).anchor) eye=\(final.eye)")
+        }
+    }
+
     func testATapSwitchesToAHigherRow() throws {
         try checkTapSwitchesRow("s_uitest3", above: true)
     }
@@ -974,6 +1021,7 @@ private final class Hands: @unchecked Sendable {
     private struct ControlStep: Encodable {
         var number: Int
         var press: String?
+        var look: [Float]?
     }
 
     struct Held: Encodable {
@@ -1023,6 +1071,7 @@ private final class Hands: @unchecked Sendable {
     func set(_ change: (inout Held) -> Void) { lock.withLock { change(&held) } }
     /// Runs the action of one of the space's own buttons (`UITestControls`).
     func press(_ button: String) { lock.withLock { step = ControlStep(number: step.number + 1, press: button) } }
+    func look(_ degrees: Float) { lock.withLock { step = ControlStep(number: step.number + 1, look: [degrees]) } }
     /// The buttons there are to press.
     var buttons: [String] { lock.withLock { named } }
     func pageSaw(_ event: String) { lock.withLock { seen.append(event) } }

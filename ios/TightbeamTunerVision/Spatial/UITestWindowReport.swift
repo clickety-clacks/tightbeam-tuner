@@ -25,7 +25,8 @@ struct UITestWindowReport {
         deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4,
         bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?,
         visibleMarker: SpatialTurntableController.RowMarker.ID?,
-        scalingHeadPreview: WindowScalingHeadPreview, crosshair: [String: [Double]], size: (String) -> CGSize
+        scalingHeadPreview: WindowScalingHeadPreview, crosshair: [String: [Double]],
+        forwardRing: Entity, generalForward: Float?, size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
@@ -73,7 +74,7 @@ struct UITestWindowReport {
             }
         }
         let effectEye = turntable.turntableOrigin + turntable.headRay.eye
-        let values = [
+        var values = [
             "gaps": Dictionary(uniqueKeysWithValues: turntable.gapClosers().map { marker in
                 ("\(marker.pair.first) \(marker.pair.second)",
                  [Double(marker.gap.width), Double(marker.plan.target), Double(marker.radius)])
@@ -90,6 +91,11 @@ struct UITestWindowReport {
             "eye": ["eye": [Double(eye.x), Double(eye.y), Double(eye.z), Double(facing)]],
             "effectEye": ["eye": [Double(effectEye.x), Double(effectEye.y), Double(effectEye.z)]],
         ]
+        if let generalForward {
+            let p = forwardRing.position
+            values["forward"] = ["ring": [Double(generalForward), Double(forwardRing.scale.x), Double(p.x), Double(p.y), Double(p.z),
+                                          forwardRing.isEnabled ? 1 : 0]]
+        }
         var items = values.compactMapValues { try? JSONEncoder().encode($0) }.map {
             URLQueryItem(name: $0.key, value: String(decoding: $0.value, as: UTF8.self))
         }

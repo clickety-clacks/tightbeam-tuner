@@ -53,6 +53,7 @@ final class VisionLayoutUITests: XCTestCase {
             var visibleEdge: String?
             var crosshair: [String: [Double]]
             var indicatorOpacity: [String: Double]
+            var forward: [Double]
         }
 
         private let lock = NSLock()
@@ -74,7 +75,8 @@ final class VisionLayoutUITests: XCTestCase {
                     visibleGap: query["visibleGap"],
                     visibleEdge: query["visibleEdge"],
                     crosshair: read("crosshair") ?? [:],
-                    indicatorOpacity: (read("indicatorOpacity") ?? [:]).compactMapValues(\.first)
+                    indicatorOpacity: (read("indicatorOpacity") ?? [:]).compactMapValues(\.first),
+                    forward: read("forward")?["ring"] ?? []
                 ))
                 places.sort { $0.time < $1.time }
             }
@@ -103,12 +105,19 @@ final class VisionLayoutUITests: XCTestCase {
             var lookOffset: [Float]?
             var safeArea: [Double]?
             var indicatorAppearance: [Double]?
+            var lookPitch: Float?
+            var place: Placement?
         }
 
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
         /// (`UITestLayoutScript.Move`): meters up, and radians round to the left.
         struct Fists: Encodable {
             var lift = 0.0, turn = 0.0, spread = 1.0, seconds: Double, hold = 0.0
+        }
+
+        struct Placement: Encodable {
+            var window: String
+            var x: Float, y: Float, z: Float
         }
 
         private struct Report: Decodable {
@@ -123,6 +132,7 @@ final class VisionLayoutUITests: XCTestCase {
 
         func reset() { lock.withLock { (step, report) = (Step(), nil) } }
         func shows(_ name: String) -> Bool { lock.withLock { report?.buttons.contains(name) ?? false } }
+        var floorResetFailure: String? { lock.withLock { report?.buttons.first { $0.hasPrefix("Floor ring reset failed:") } } }
         func press(_ name: String) { lock.withLock { step = Step(number: step.number + 1, press: name) } }
         func move(_ fists: Fists) { lock.withLock { step = Step(number: step.number + 1, fists: fists) } }
         /// Taps a window's off-screen indicator.
@@ -130,6 +140,8 @@ final class VisionLayoutUITests: XCTestCase {
         func look(_ degreesLeft: Float, offset: [Float]? = nil) {
             lock.withLock { step = Step(number: step.number + 1, look: [degreesLeft], lookOffset: offset) }
         }
+        func pitch(_ degrees: Float) { lock.withLock { step = Step(number: step.number + 1, lookPitch: degrees) } }
+        func place(_ placement: Placement) { lock.withLock { step = Step(number: step.number + 1, place: placement) } }
         /// Sets how far out the indicators stand, as Settings does: top, bottom and sides in degrees.
         func setSafeArea(_ angles: [Double]) { lock.withLock { step = Step(number: step.number + 1, safeArea: angles) } }
         func setIndicatorAppearance(horizontal: Double, vertical: Double) {
@@ -487,6 +499,63 @@ final class VisionLayoutUITests: XCTestCase {
         print("ROW MARKERS quick close")
     }
 
+    func testEdgeAndHeldGapTileTheAddressedRowAroundGeneralForward() throws {
+        launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0])
+        XCTAssertTrue(waitFor(timeout: 30) { self.places.resting != nil })
+        let eye = try XCTUnwrap(places.resting).eye
+        let layout = [-68, -43, -18, 18, 43, 68].map { Left($0, up: 0) } + [Left(48, up: 0.85)]
+        let fixed = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100",
+                     "-immersiveEdgeScaling.depthDistance", "0", "-immersiveHeadStability.deadZone", "0"]
+        let gap = "s_uitest3 s_uitest4"
+        func press(_ step: String) {
+            buttons.press(step)
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, step)
+        }
+        func angularDistance(_ a: Double, _ b: Double) -> Double { abs(remainder(a - b, 2 * .pi)) }
+        for operation in ["edge", "hold"] {
+            launchTileRow(chats: layout, around: eye, every: 0.12,
+                          environment: ["TUNER_UITEST_HEAD_LOOK": "65"], scalingSettings: fixed)
+            XCTAssertTrue(waitFor(timeout: 30) {
+                self.places.resting.map { $0.visibleGap == gap && $0.forward.count == 6 } == true
+            })
+            if operation == "hold" {
+                buttons.look(-44)
+                XCTAssertTrue(waitFor(timeout: 15) {
+                    guard let p = self.places.all.last, let forward = p.forward.first else { return false }
+                    return abs(forward) > 0.6 && angularDistance(forward, p.eye[3]) < 0.06
+                })
+            }
+            let expected = try XCTUnwrap(places.all.last?.forward.first)
+            let lookDegreesLeft: Float = operation == "edge" ? -86 : 0
+            let targetYaw = -Double(lookDegreesLeft) * .pi / 180
+            buttons.look(lookDegreesLeft)
+            XCTAssertTrue(waitFor(timeout: 8) {
+                guard let p = self.places.all.last,
+                      angularDistance(p.eye[3], targetYaw) < 0.035 else { return false }
+                return operation == "edge" ? p.visibleEdge == "s_uitest6" : p.visibleGap == gap
+            }, "Marker missing after \(operation) glance. Eye \(places.all.last?.eye ?? []), edge \(places.all.last?.visibleEdge ?? "none"), gap \(places.all.last?.visibleGap ?? "none")")
+            let before = try XCTUnwrap(places.all.last)
+            XCTAssertGreaterThan(angularDistance(expected, before.eye[3]), 0.6)
+            XCTAssertLessThan(angularDistance(expected, try XCTUnwrap(before.forward.first)), 0.08)
+            press("Begin row marker press")
+            press(operation == "edge" ? "Release row marker press" : "Complete row marker hold")
+            XCTAssertTrue(waitFor(timeout: 10) {
+                self.places.resting.map { $0.windows["s_uitest4"] != before.windows["s_uitest4"] } == true
+            })
+            let after = try XCTUnwrap(places.resting)
+            var center = SIMD2<Double>.zero
+            for (id, w) in after.windows where id != "s_uitest7" {
+                let r = SIMD2(w[0] - after.eye[0], after.eye[2] - w[2])
+                center += simd_normalize(r)
+            }
+            let yaw = atan2(center.x, center.y)
+            XCTAssertLessThan(angularDistance(yaw, expected), 0.08)
+            XCTAssertEqual(after.windows["s_uitest7"], before.windows["s_uitest7"])
+            XCTAssertEqual(after.rows, before.rows)
+            print("FORWARD JOIN \(operation) raw=\(before.eye[3]) expected=\(expected) tiled=\(yaw) rows=\(after.rows)")
+        }
+    }
+
     private func checkPartialRowGap(around eye: [Double], settings: [String], label: String, depth: Double? = nil) throws -> [String: [Double]] {
         let selected = "s_uitest3 s_uitest4", degrees = 180 / Double.pi
         launchTileRow(chats: [-68, -43, -18, 18, 43, 68].map { Left($0 + (depth != nil ? 18 : 0), up: 0) } + [Left(48, up: 0.85)],
@@ -541,6 +610,95 @@ final class VisionLayoutUITests: XCTestCase {
         }
         let advance = (edges[1].azimuth - edges[0].azimuth + 2 * .pi).truncatingRemainder(dividingBy: 2 * .pi)
         return (advance - edges[1].reach - edges[0].reach) * 180 / .pi
+    }
+
+    func testGeneralForwardFloorRingAndMenuTileRow() throws {
+        launchTileRow(
+            chats: [Left(azimuth: 12, elevation: 0, distance: 1.7), Left(azimuth: -20, elevation: 28, distance: 2)],
+            around: [0, 1.4, 0, 0], every: 0.12,
+            environment: ["TUNER_UITEST_HEAD_LOOK": "720"]
+        )
+
+        func angle(_ degrees: Double) -> Double { degrees * .pi / 180 }
+        func distance(_ a: Double, _ b: Double) -> Double { abs(remainder(a - b, 2 * .pi)) }
+        func sample(_ label: String, timeout: Double = 10, _ predicate: (Places.Place) -> Bool) throws -> Places.Place {
+            XCTAssertTrue(waitFor(timeout: timeout) {
+                self.places.all.last.map { $0.forward.count == 6 && predicate($0) } ?? false
+            }, label)
+            let p = try XCTUnwrap(places.all.last)
+            print("FORWARD \(label) t=\(p.time) eye=\(p.eye) ring=\(p.forward) drawn=\(p.drawn)")
+            return p
+        }
+        func press(_ label: String) {
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.shows(label) }, label)
+            buttons.press(label)
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, label)
+        }
+        func checkRadius(_ p: Places.Place) {
+            let distances = p.drawn.values.map { hypot($0[0] - p.eye[0], $0[2] - p.eye[2]) }
+            XCTAssertEqual(p.forward[1], distances.reduce(0, +) / Double(distances.count), accuracy: 0.005)
+            XCTAssertEqual(p.forward[2], p.eye[0], accuracy: 0.005)
+            XCTAssertEqual(p.forward[3], 0.004, accuracy: 0.001)
+            XCTAssertEqual(p.forward[4], p.eye[2], accuracy: 0.005)
+        }
+        let start = try sample("initial", timeout: 25) { $0.forward[5] == 1 && $0.drawn.count == 2 }
+        let front = start.forward[0]
+        checkRadius(start)
+        buttons.place(.init(window: "s_uitest", x: 0.3, y: 0, z: -2.5))
+        let moved = try sample("moved") { $0.forward[1] > start.forward[1] + 0.15 }
+        checkRadius(moved)
+        buttons.move(.init(spread: 1.45, seconds: 0.9, hold: 0.7))
+        let scaled = try sample("scaled") { !$0.isMoving && abs($0.forward[1] - moved.forward[1]) > 0.12 }
+        checkRadius(scaled)
+
+        // Focusing the agent bar exposes its otherwise collapsed Menu.
+        press("Open Agent Search")
+        press("Menu")
+        buttons.look(58)
+        let glance = try sample("brief glance") { distance($0.eye[3], front - angle(58)) < angle(3) }
+        XCTAssertEqual(distance(glance.forward[0], front), 0, accuracy: angle(1))
+        press("Tile Row")
+        let tiled = try sample("menu tile while glancing") {
+            guard let w = $0.windows["s_uitest"] else { return false }
+            return distance(atan2(w[0] - $0.eye[0], $0.eye[2] - w[2]), front) < angle(3)
+        }
+        XCTAssertGreaterThan(distance(tiled.eye[3], tiled.forward[0]), angle(35))
+        XCTAssertEqual(tiled.windows["s_uitest2"] ?? [], scaled.windows["s_uitest2"] ?? [])
+
+        let easing = try sample("sustained turn easing") {
+            let moved = distance($0.forward[0], front)
+            return moved > angle(8) && moved < angle(42)
+        }
+        let settled = try sample("sustained turn settled") { distance($0.forward[0], $0.eye[3]) < angle(3) }
+        XCTAssertGreaterThan(settled.time, easing.time)
+
+        buttons.look(170)
+        let beforeReset = try sample("look toward wrap") { distance($0.eye[3], front - angle(170)) < angle(3) }
+        press("Tap back of floor ring")
+        XCTAssertTrue(buttons.shows("Floor ring reset hit"), buttons.floorResetFailure ?? "No rear-band hit")
+        let reset = try sample("back ring reset", timeout: 2) { distance($0.forward[0], $0.eye[3]) < angle(0.1) }
+        XCTAssertLessThan(reset.time - beforeReset.time, 2, "Reset must arrive before a sustained turn could move Forward")
+        XCTAssertGreaterThan(distance(reset.forward[0], settled.forward[0]), angle(100))
+
+        buttons.look(192)
+        _ = try sample("look across wrap") { distance($0.eye[3], front - angle(192)) < angle(2) }
+        let wrapped = try sample("wrap follows shortest path") {
+            distance($0.forward[0], reset.forward[0]) > angle(10) && distance($0.forward[0], $0.eye[3]) < angle(9)
+        }
+        for p in places.all where reset.time <= p.time && p.time <= wrapped.time {
+            XCTAssertLessThan(distance(p.forward[0], reset.forward[0]), angle(24))
+        }
+
+        // Pitch at the ring for a simulator camera capture of rest, then preview intensity one
+        // through the same material used by the system's native hover.
+        buttons.pitch(-17)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        print("FORWARD CAPTURE REST")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        press("Preview floor ring hover")
+        XCTAssertFalse(buttons.shows("Floor ring hover preview failed"))
+        print("FORWARD CAPTURE HOVER")
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
     }
 
     func testTileRowPutsTheWindowsAtEyeLevelNextToEachOtherInFront() throws {
