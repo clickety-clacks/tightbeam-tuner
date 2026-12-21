@@ -645,7 +645,7 @@ final class VisionGatherDragUITests: XCTestCase {
         wait("a new ID to carry despite the other ID's stale release", for: 5) { $0.window(flag)?.isCarried == true }
         hands.set { $0.carry?.phase = .opened }
         wait("the new carry to place", for: 5) { $0.indicatorPhase == "opened" && $0.window(flag)?.isCarried == false }
-        XCTAssertFalse(hands.reports.contains(\.isFocusing))
+        XCTAssertFalse(hands.reports.contains(where: \.isFocusing))
     }
 
     func testAnonymousIndicatorTapStillWorksWithoutHandTracking() throws {
