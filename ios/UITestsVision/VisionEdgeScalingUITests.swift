@@ -17,6 +17,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
 
         var windows: [String: Window]
         var eye: SIMD3<Double>
+        var effectEye: SIMD3<Double>?
         var indicatorOpacity: [String: Double]
         /// The way the eye faces, in radians to the right.
         var facing: Double
@@ -113,6 +114,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
             }
             let drawn = read("drawn"), scales = read("scales")
             guard let eye = read("eye")["eye"], !drawn.isEmpty else { return }
+            let effectEye = read("effectEye")["eye"].map { SIMD3($0[0], $0[1], $0[2]) }
             let windows = read("windows").compactMapValues { $0 }.reduce(into: [String: Seen.Window]()) { found, window in
                 guard let at = drawn[window.key], let scale = scales[window.key]?.first else { return }
                 let place = window.value
@@ -122,7 +124,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
             }
             lock.withLock {
                 all.append(Seen(
-                    windows: windows, eye: SIMD3(eye[0], eye[1], eye[2]),
+                    windows: windows, eye: SIMD3(eye[0], eye[1], eye[2]), effectEye: effectEye,
                     indicatorOpacity: read("indicatorOpacity").compactMapValues { $0.first }, facing: eye[3],
                     level: query["level"].flatMap(Double.init) ?? eye[1], isMoving: query["moving"] == "true",
                     time: query["time"].flatMap(Double.init) ?? 0, scalingPreview: read("scalingPreview")
@@ -363,12 +365,24 @@ final class VisionEdgeScalingUITests: XCTestCase {
         launch([[0, 4], [50, 4]], height: try eyeHeight(), depthDistance: 0.4,
                environment: ["TUNER_UITEST_HEAD_LOOK": "24"])
         let front = key(0), side = key(1)
-        space.stabilize(zone: 3, ramp: 4)
-        wait("one focused and one scaled window to settle", for: 15) {
+        space.stabilize(zone: 0, ramp: 4)
+        wait("both windows and the raw eye to be available", for: 15) {
             self.space.isPressed && self.depthTravel(front).map { abs($0 - 0.4) < 0.005 } == true
                 && self.space.seen.last?.windows[side].map { $0.scale < 0.9 } == true
         }
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        space.reset()
+        space.stabilize(zone: 3, ramp: 4)
+        wait("a stable baseline from both window springs", for: 15) {
+            let recent = self.space.seen.suffix(6)
+            guard self.space.isPressed, recent.count == 6, let last = recent.last,
+                  let effectEye = last.effectEye, simd_distance(last.eye, effectEye) < 0.001 else { return false }
+            return recent.allSatisfy { frame in
+                frame.effectEye == effectEye && [front, side].allSatisfy { id in
+                    guard let window = frame.windows[id], let current = last.windows[id] else { return false }
+                    return simd_distance(window.drawnAt, current.drawnAt) < 0.00005 && abs(window.scale - current.scale) < 0.00005
+                }
+            }
+        }
         let original = try XCTUnwrap(space.seen.last)
         for sign: Float in [1, -1, 1] {
             let offset: [Float] = [sign * 0.011, sign * 0.006, -0.006]
@@ -381,9 +395,12 @@ final class VisionEdgeScalingUITests: XCTestCase {
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
             let held = try XCTUnwrap(space.seen.last)
+            XCTAssertEqual(held.effectEye, original.effectEye)
             for id in [front, side] {
                 let old = try XCTUnwrap(original.windows[id]), current = try XCTUnwrap(held.windows[id])
-                XCTAssertLessThan(simd_distance(old.drawnAt, current.drawnAt), 0.0001)
+                let movement = simd_distance(old.drawnAt, current.drawnAt)
+                print("WINDOW_BOB UI \(id) sign \(sign): world \(movement) m, scale \(abs(old.scale - current.scale))")
+                XCTAssertLessThan(movement, 0.0001)
                 XCTAssertEqual(old.scale, current.scale, accuracy: 0.0001)
                 XCTAssertEqual(old.place, current.place)
             }
