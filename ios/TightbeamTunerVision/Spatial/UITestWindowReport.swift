@@ -67,7 +67,7 @@ struct UITestWindowReport {
         let values = [
             "gaps": Dictionary(uniqueKeysWithValues: turntable.gapClosers().map { marker in
                 ("\(marker.pair.first) \(marker.pair.second)",
-                 [Double(marker.gap.width), Double(marker.typical), Double(marker.radius)])
+                 [Double(marker.gap.width), Double(marker.plan.target), Double(marker.radius)])
             }),
             "settings": settingsCorners,
             "windows": report { turntable.worldPosition(for: $0) },

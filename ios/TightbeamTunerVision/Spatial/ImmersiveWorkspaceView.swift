@@ -352,8 +352,10 @@ struct ImmersiveWorkspaceView: View {
                 }
             }
         )
-        .pressedInUITests(as: "Close first marked gap") {
+        .pressedInUITests(as: "Close and re-tap first marked gap") {
             if let marker = turntableController.gapClosers().first {
+                turntableController.closeGap(marker.pair)
+                // The original marker is still drawn until the next frame.
                 turntableController.closeGap(marker.pair)
             }
         }

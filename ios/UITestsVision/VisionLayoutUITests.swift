@@ -274,25 +274,33 @@ final class VisionLayoutUITests: XCTestCase {
         print("GAP CLOSER two windows: \(try gapPadding("s_uitest", "s_uitest2", in: two))° and no marker")
         sleep(3)
 
-        try checkPartialRowGap(around: eye, settings: fixedFootprint, label: "fixed footprint")
-        let varyingFootprint = [
-            "-immersiveEdgeScaling.sidewaysEndpoint", "90", "-immersiveEdgeScaling.upDownEndpoint", "75", "-immersiveEdgeScaling.depthDistance", "0.15",
+        _ = try checkPartialRowGap(around: eye, settings: fixedFootprint, label: "fixed footprint")
+        let scaling = [
+            "-immersiveEdgeScaling.sidewaysEndpoint", "90", "-immersiveEdgeScaling.upDownEndpoint", "75",
         ]
-        try checkPartialRowGap(around: eye, settings: varyingFootprint, label: "with scaling and depth", depth: true)
+        let neutral = try checkPartialRowGap(around: eye, settings: scaling + ["-immersiveEdgeScaling.depthDistance", "0"],
+                                            label: "with scaling", depth: 0)
+        let focused = try checkPartialRowGap(around: eye, settings: scaling + ["-immersiveEdgeScaling.depthDistance", "0.15"],
+                                            label: "with scaling and depth", depth: 0.15)
+        for (id, before) in neutral {
+            for (a, b) in zip(before, try XCTUnwrap(focused[id])) {
+                XCTAssertEqual(a, b, accuracy: 0.002, "\(id): temporary Depth travel changed the saved anchor")
+            }
+        }
     }
 
-    private func checkPartialRowGap(around eye: [Double], settings: [String], label: String, depth: Bool = false) throws {
+    private func checkPartialRowGap(around eye: [Double], settings: [String], label: String, depth: Double? = nil) throws -> [String: [Double]] {
         let selected = "s_uitest3 s_uitest4", degrees = 180 / Double.pi
-        launchTileRow(chats: [-68, -43, -18, 18, 43, 68].map { Left($0 + (depth ? 18 : 0), up: 0) } + [Left(48, up: 0.85)],
+        launchTileRow(chats: [-68, -43, -18, 18, 43, 68].map { Left($0 + (depth != nil ? 18 : 0), up: 0) } + [Left(48, up: 0.85)],
                       around: eye, scalingSettings: settings)
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting?.gaps[selected] != nil })
         let before = try XCTUnwrap(places.resting)
         XCTAssertEqual(Set(before.gaps.keys), [selected], "The unused sector must have no marker")
         let marker = try XCTUnwrap(before.gaps[selected])
-        if depth {
+        if let depth {
             let own = offset(try XCTUnwrap(before.windows["s_uitest3"]), in: before)
             let shown = offset(try XCTUnwrap(before.drawn["s_uitest3"]), in: before)
-            XCTAssertEqual(simd_length(own) - simd_length(shown), 0.15, accuracy: 0.01)
+            XCTAssertEqual(simd_length(own) - simd_length(shown), depth, accuracy: 0.01)
             XCTAssertLessThan(try XCTUnwrap(before.scales["s_uitest6"]), 0.99)
         }
         sleep(3)
@@ -303,25 +311,27 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertEqual(was, now, accuracy: 0.002, "The higher row was drawn in a different place")
         }
 
-        let closed = try gapPadding("s_uitest3", "s_uitest4", in: after)
-        let ordinary = try gapPadding("s_uitest4", "s_uitest5", in: after)
-        print("GAP CLOSER partial row \(label): before \(marker[0] * degrees)°, typical \(marker[1] * degrees)°, after \(closed)°, neighbouring \(ordinary)°")
+        let closed = try gapPadding("s_uitest3", "s_uitest4", in: after, saved: true)
+        let shown = try gapPadding("s_uitest3", "s_uitest4", in: after)
+        let ordinary = try gapPadding("s_uitest4", "s_uitest5", in: after, saved: true)
+        print("GAP CLOSER partial row \(label): displayed before \(marker[0] * degrees)°, target \(marker[1] * degrees)°, saved after \(closed)°, displayed after \(shown)°, neighbouring saved \(ordinary)°")
         XCTAssertEqual(closed, marker[1] * degrees, accuracy: 0.2)
-        XCTAssertEqual(ordinary, try gapPadding("s_uitest4", "s_uitest5", in: before), accuracy: 0.2)
+        XCTAssertEqual(ordinary, try gapPadding("s_uitest4", "s_uitest5", in: before, saved: true), accuracy: 0.2)
         sleep(3)
+        return after.windows
     }
 
     private func closeMarkedGap() throws -> Places.Place {
-        buttons.press("Close first marked gap")
+        buttons.press("Close and re-tap first marked gap")
         XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed })
         places.reset()
         XCTAssertTrue(waitFor(timeout: 30) { self.places.resting?.gaps.isEmpty == true })
         return try XCTUnwrap(places.resting)
     }
 
-    private func gapPadding(_ a: String, _ b: String, in place: Places.Place) throws -> Double {
+    private func gapPadding(_ a: String, _ b: String, in place: Places.Place, saved: Bool = false) throws -> Double {
         let edges = try [a, b].map { id -> (azimuth: Double, reach: Double) in
-            let drawn = try XCTUnwrap(place.drawn[id])
+            let drawn = try XCTUnwrap((saved ? place.windows : place.drawn)[id])
             let center = offset(drawn, in: place), range = hypot(center.x, center.z)
             let half = try drawn.suffix(2).map { try $0 * XCTUnwrap(place.scales[id]) / 2720 }
             let near = range - half[1] * abs(sin(atan2(center.y, range)))
