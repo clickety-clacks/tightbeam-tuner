@@ -336,12 +336,16 @@ struct ImmersiveSpotlightHUD: View {
                     }
                 }
                 #endif
-            HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
-                guard visibility.controlsAreInteractive else { return }
-                isMenuShown = true
+            ZStack {
+                if visibility.showsControls {
+                    HUDIconButton(systemImage: "line.3.horizontal", label: "Menu") {
+                        guard visibility.controlsAreInteractive else { return }
+                        isMenuShown = true
+                    }
+                    .transition(.offset(x: -(Self.width - 2 * Self.fieldHeight - Self.spacing) / 2).combined(with: .opacity))
+                }
             }
-            .offset(x: visibility.showsControls ? 0 : -(Self.width - 2 * Self.fieldHeight - Self.spacing) / 2)
-            .opacity(visibility.showsControls ? 1 : 0)
+            .frame(width: Self.fieldHeight, height: Self.fieldHeight)
             .animation(.easeInOut(duration: AgentBarVisibility.idleTransitionDuration), value: visibility.showsControls)
             .allowsHitTesting(visibility.controlsAreInteractive)
             .accessibilityHidden(!visibility.controlsAreInteractive)
