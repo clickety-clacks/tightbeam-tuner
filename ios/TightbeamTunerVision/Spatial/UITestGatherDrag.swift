@@ -51,6 +51,8 @@ final class UITestGatherDrag {
             var key: String
             /// Where its center is in the space, in meters.
             var position: [Float]
+            /// The window's resting position in turntable space, independent of simulated gaze.
+            var restingPosition: [Float]
             var isDragged: Bool
             var isCarried: Bool
             /// The nearest its center has been to the eye in any frame since the last report, in meters.
@@ -73,6 +75,7 @@ final class UITestGatherDrag {
         }
 
         var eye: [Float]
+        var headForward: [Float]
         var isGathering: Bool
         /// What the app asks of the system.
         var areHandsHidden: Bool
@@ -115,6 +118,7 @@ final class UITestGatherDrag {
     }
 
     private var lastIndicatorTap: Carry?
+    private var indicatorPhase: Carry.Phase?
     private var indicatorPinch: IndicatorPinch?
     private var nearest: [String: Float] = [:]
 
@@ -177,6 +181,7 @@ final class UITestGatherDrag {
     ) -> [(agentID: String, indicator: PeripheralIndicatorModel, event: IndicatorPinchEvent)] {
         var events: [(String, PeripheralIndicatorModel, IndicatorPinchEvent)] = []
         if hands.carry?.phase != .tapped { lastIndicatorTap = nil }
+        if hands.carry == nil { indicatorPhase = nil }
         let target = hands.carry.flatMap { indicators[$0.indicator] }
         if let pinch = indicatorPinch, target?.model !== pinch.model {
             events.append((pinch.agentID, pinch.model, IndicatorPinchEvent(id: pinch.id, source: pinch.source, phase: .cancelled)))
@@ -209,6 +214,7 @@ final class UITestGatherDrag {
         case .cancelled: .cancelled
         }
         indicatorPinch = carry.phase == .held ? pinch : nil
+        indicatorPhase = carry.phase
         events.append((pinch.agentID, pinch.model, IndicatorPinchEvent(id: pinch.id, source: pinch.source, phase: phase)))
         return events
     }
@@ -236,14 +242,16 @@ final class UITestGatherDrag {
         func array(_ point: SIMD3<Float>) -> [Float] { [point.x, point.y, point.z] }
         let eye = Self.eye(head)
         let report = Report(
-            eye: array(eye), isGathering: isGathering, areHandsHidden: areHandsHidden,
+            eye: array(eye), headForward: array(-SIMD3(head.columns.2.x, head.columns.2.y, head.columns.2.z)),
+            isGathering: isGathering, areHandsHidden: areHandsHidden,
             isTurntableGrabbed: turntable.isTurntableGrabbed, isFocusing: turntable.isAnimatingFocus,
-            indicatorPhase: hands.carry?.phase,
+            indicatorPhase: indicatorPhase,
             windows: turntable.windows.compactMap { window in
                 guard let entity = windows[window.agentID] else { return nil }
                 let position = entity.position(relativeTo: nil)
                 return Report.Window(
-                    key: window.agentID, position: array(position), isDragged: window.activity == .dragging,
+                    key: window.agentID, position: array(position),
+                    restingPosition: array(window.restingWindow.localPosition), isDragged: window.activity == .dragging,
                     isCarried: window.activity.carry != nil, nearest: nearest[window.agentID] ?? .infinity,
                     opacity: entity.components[OpacityComponent.self]?.opacity ?? 1,
                     isCovered: !Self.targets(from: eye, through: position, in: entity.scene).isEmpty,

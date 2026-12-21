@@ -1157,13 +1157,15 @@ struct ImmersiveWorkspaceView: View {
         guard !trackingCoordinator.isTwoHandFistEngaged else { return false }
         let left = trackingCoordinator.latestLeftHand, right = trackingCoordinator.latestRightHand
         if let side {
-            guard let sample = side == .left ? left : right else { return !hold.hasTrackedHand }
+            let sample = side == .left ? left : right
+            guard !rig.fisting.ownsIndicatorInput(on: side, sample: sample) else { return false }
+            if sample == nil { return !hold.hasTrackedHand }
             hold.hasTrackedHand = true
-            return !rig.fisting.isClosedFist(sample, on: side)
+            return true
         }
         // A hand event can arrive without a side. Only a two-fist claim can disambiguate it.
-        guard let left, let right else { return true }
-        return !rig.fisting.isClosedFist(left, on: .left) || !rig.fisting.isClosedFist(right, on: .right)
+        return !rig.fisting.ownsIndicatorInput(on: .left, sample: left)
+            || !rig.fisting.ownsIndicatorInput(on: .right, sample: right)
     }
 
     private func cancelIndicatorPinch(_ pinch: IndicatorPinchHold, agentID: String) {
