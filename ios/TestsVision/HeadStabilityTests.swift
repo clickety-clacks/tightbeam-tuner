@@ -18,6 +18,51 @@ final class HeadStabilityTests: XCTestCase {
         return SIMD3(forward.x, forward.y, forward.z)
     }
 
+    func testSettledWindowWorldPosesAndSizeHoldAcrossSmallHeadBobs() throws {
+        let eye = SIMD3<Float>(0, 1.4, 0)
+        let rest = head(yaw: 0, at: eye)
+        for (name, turns, translates) in [("rotation", true, false), ("translation", false, true), ("mixed", true, true)] {
+            let controller = SpatialTurntableController()
+            let ids = ["front", "neighbor", "rear", "side"]
+            controller.headStabilityZone = 3 * radians
+            controller.headStabilityRamp = 4 * radians
+            controller.depthDistance = 0.4
+            controller.arrangeAroundHead(agentIDs: ids, headTransform: rest)
+            let locations: [SIMD3<Float>] = [[0, 1.4, -1.35], [0.45, 1.4, -1.28], [0.01, 1.63, -1.98], [1.1, 1.4, -1.1]]
+            for (id, position) in zip(ids, locations) { controller.moveWindow(agentID: id, toLocalPosition: position, headTransform: rest) }
+            controller.restoreOverlaps([:])
+            for _ in 0..<540 { controller.step(deltaTime: 1 / 90, headTransform: rest) }
+            let anchors = controller.savedCustomPlacements
+            let original = Dictionary(uniqueKeysWithValues: controller.windows.map { window in
+                let shown = controller.drawnWindow(window)
+                return (window.agentID, (controller.worldPosition(for: shown), SIMD2(shown.localYaw, shown.localPitch), controller.drawnScale(window.agentID)))
+            })
+            let front = try XCTUnwrap(controller.window(for: "front"))
+            XCTAssertEqual(simd_distance(front.localPosition, eye) - simd_distance(controller.drawnWindow(front).localPosition, eye), 0.4, accuracy: 0.005)
+            XCTAssertFalse(controller.peeks.isEmpty)
+            var peakPosition: Float = 0, peakScale: Float = 0, peakFacing: Float = 0
+            for frame in 0..<235 {
+                let phase = Float(frame) / 24
+                let bob = translates ? SIMD3<Float>(0.010 * sin(phase), 0.006 * cos(phase), 0.007 * sin(phase * 0.7)) : .zero
+                let raw = head(yaw: turns ? 1.3 * sin(phase) : 0, pitch: turns ? 1.2 * cos(phase) : 0, at: eye + bob)
+                controller.step(deltaTime: 1 / 90, headTransform: raw)
+                XCTAssertEqual(controller.latestHeadTransform.columns.3, raw.columns.3)
+                for window in controller.windows {
+                    let shown = controller.drawnWindow(window)
+                    let (position, facing, scale) = try XCTUnwrap(original[window.agentID])
+                    peakPosition = max(peakPosition, simd_distance(controller.worldPosition(for: shown), position))
+                    peakFacing = max(peakFacing, simd_distance(SIMD2(shown.localYaw, shown.localPitch), facing))
+                    peakScale = max(peakScale, abs(controller.drawnScale(window.agentID) - scale))
+                }
+            }
+            print("WINDOW_BOB \(name): \(peakPosition) m, scale \(peakScale), facing \(peakFacing) rad")
+            XCTAssertEqual(peakPosition, 0, accuracy: 1e-5, name)
+            XCTAssertEqual(peakFacing, 0, accuracy: 1e-5, name)
+            XCTAssertEqual(peakScale, 0, accuracy: 1e-6, name)
+            XCTAssertEqual(controller.savedCustomPlacements, anchors)
+        }
+    }
+
     func testRestingConeHoldsDirectionButNotEyePosition() throws {
         var filter = HeadStability()
         let rest = head(yaw: 112, pitch: -29)
