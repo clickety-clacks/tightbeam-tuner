@@ -36,10 +36,9 @@ exec "$allocator" "${lease[@]}" -- /bin/bash -c '
         xcodebuild build "${args[@]}" -configuration Release \
             -destination "generic/platform=visionOS" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$output/xcodebuild.log"
     else
-        selectors=()
-        for identifier in "$@"; do selectors+=("-only-testing:$identifier"); done
+        for identifier in "$@"; do args+=("-only-testing:$identifier"); done
         xcodebuild test "${args[@]}" -destination "id=$MAC_TEST_SIMULATOR_UDID" \
             -parallel-testing-enabled NO -resultBundlePath "$output/vision.xcresult" \
-            "${selectors[@]}" 2>&1 | tee "$output/xcodebuild.log"
+            2>&1 | tee "$output/xcodebuild.log"
     fi
 ' _ "$root" "$mode" "$output" "$@"

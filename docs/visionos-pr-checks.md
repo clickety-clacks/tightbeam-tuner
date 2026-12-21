@@ -28,7 +28,10 @@ Invoke the same command later to retry **through the allocator**; a successful
 build is reused for that head and selection, and each attempt keeps its own logs.
 Do not bypass the allocator or stop other jobs. A changed head or test selection
 needs a new output directory. Other check exits publish failure; rerunning can
-retry them too. If the operator is interrupted, its pending status needs another
+retry them too. Saved successful results are reposted to GitHub on reuse, so a
+transient status/comment write failure does not require another build or suite.
+An unrelated base-branch advancement does not require rebasing or rerunning an
+unchanged head and selection. If the operator is interrupted, its pending status needs another
 invocation. Keep evidence until the lead has recorded it, then remove your own
 output directory (including candidate, DerivedData and result bundles).
 
@@ -92,6 +95,7 @@ python3 ios/ci_scripts/check_pr_checks.py
 This exercises the complete operator command against disposable local Git and
 GitHub/Xcode command fixtures, including two independent heads, the union and
 unmapped fallback, capacity refusal/retry, status publication, and forwarding
-through the real shared wrapper. It does not replace running the real checks on
+through the real shared wrapper. Run this command on a Mac too, so the zero-identifier fallback is
+exercised through Apple Bash 3.2. It does not replace running the real checks on
 disposable GitHub PRs and a full suite on the integration candidate before
 cutover.

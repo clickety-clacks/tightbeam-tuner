@@ -92,7 +92,7 @@ def run(pr, output):
     if saved.exists():
         evidence = json.loads(saved.read_text())
         # Output directories belong to one selection on one exact PR head.
-        if any(evidence[key] != current[key] for key in current):
+        if any(evidence[key] != current[key] for key in current if key != 'base_sha'):
             raise RuntimeError('PR revision or selection changed; use a new output directory')
     else:
         evidence = current
@@ -101,9 +101,15 @@ def run(pr, output):
                                      '-f', f'body={render(evidence)}')['id']
         save(output, evidence)
     target = f'{evidence["url"]}#issuecomment-{evidence["comment_id"]}'
+    # Reconcile durable results with GitHub before reuse: a previous status or
+    # comment write may have failed after the check result was saved locally.
+    api(f'repos/{REPO}/issues/comments/{evidence["comment_id"]}', '-X', 'PATCH',
+        '-f', f'body={render(evidence)}')
     for kind in CONTEXTS:
         result = evidence['results'].get(kind)
-        if not result or result['state'] != 'success':
+        if result and result['state'] == 'success':
+            status(evidence, kind, 'success', result['description'], target)
+        else:
             status(evidence, kind, 'pending', 'Waiting for allocator / check', target)
     checkout = output / 'candidate'
     if not checkout.exists():

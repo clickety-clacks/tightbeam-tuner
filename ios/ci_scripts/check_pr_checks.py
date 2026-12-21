@@ -22,7 +22,7 @@ def executable(path, source):
 
 
 with tempfile.TemporaryDirectory(prefix='vision-pr-contract-') as tmp:
-    root = Path(tmp)
+    root = Path(tmp).resolve()
     remote = root / 'origin'
     remote.mkdir()
     call([REAL_GIT, 'init', str(remote)])
@@ -69,6 +69,9 @@ for i,a in enumerate(args):
  if a=='-f':
   k,v=args[i+1].split('=',1); fields[k]=v
 with open(os.environ['FIXTURE_RECORD'],'a') as f: f.write(json.dumps({'tool':'gh','path':path,'fields':fields})+'\\n')
+fail=Path(os.environ['FIXTURE_FAIL_STATUS'])
+if '/statuses/' in path and fields.get('state')=='success' and fail.exists():
+ fail.unlink(); sys.exit(1)
 data=json.loads(Path(os.environ['FIXTURE_DATA']).read_text())
 if path.endswith('/comments'):
  result={'id':int(path.split('/')[-2])+100}
@@ -102,6 +105,7 @@ os.execvpe(args[i+1],args[i+1:],os.environ)
     env = {**os.environ, 'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
            'REAL_GIT': REAL_GIT, 'FIXTURE_REMOTE': str(remote), 'FIXTURE_DATA': str(data),
            'FIXTURE_RECORD': str(record), 'FIXTURE_BUSY': str(busy),
+           'FIXTURE_FAIL_STATUS': str(root / 'fail-status-once'),
            'MAC_TEST_ALLOCATOR': str(bin_dir / 'allocator')}
 
     def invoke(pr, expected):
@@ -115,7 +119,10 @@ os.execvpe(args[i+1],args[i+1:],os.environ)
     pending = invoke(1, 75)
     assert pending['results']['build']['state'] == 'pending'
     scene = invoke(2, 0)  # A different PR finishes while the first remains pending.
-    edge = invoke(1, 0)
+    (root / 'fail-status-once').touch()
+    lost_status = invoke(1, 1)
+    assert lost_status['results']['build']['state'] == 'success'
+    edge = invoke(1, 0)  # Repost saved success, without rebuilding.
     full = invoke(3, 0)
     union = json.loads(call([sys.executable, str(HERE / 'pr_checks.py'), 'plan', '4'], env=env))
     assert set(union['identifiers']) == set(edge['identifiers']) | set(scene['identifiers'])
@@ -142,7 +149,9 @@ os.execvpe(args[i+1],args[i+1:],os.environ)
         passed = [r for r in statuses if r['path'].endswith(evidence['sha']) and r['fields']['state']=='success']
         assert {r['fields']['context'] for r in passed} == {'tuner/visionos-build', 'tuner/visionos-tests'}
         assert all(f'/pull/{pr}#issuecomment-' in r['fields']['target_url'] for r in passed)
-    # Retry after success reuses results and does not duplicate suite work.
+    # A base advancement does not force another head build or require rebasing.
+    subjects['1']['base']['sha'] = 'a' * 40
+    data.write_text(json.dumps({'subjects': subjects, 'paths': paths}))
     invoke(1, 0)
     assert len([r for r in record.read_text().splitlines() if '"tool": "xcodebuild"' in r]) == 6
-    print('PASS: independent PR heads, union, full fallback, capacity pending/retry, exact-SHA statuses, wrapper forwarding, result reuse')
+    print('PASS: independent PR heads, union, full fallback, capacity pending/retry, exact-SHA statuses, wrapper forwarding, lost-status reconciliation, base advancement, result reuse')
