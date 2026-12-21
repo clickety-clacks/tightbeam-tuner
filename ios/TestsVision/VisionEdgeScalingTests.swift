@@ -53,6 +53,7 @@ final class VisionEdgeScalingTests: XCTestCase {
 
     func testDepthFollowsTheBarDuringDragAndCoast() throws {
         let controller = workspace(["held": place(0), "side": place(50)], head: head())
+        controller.holdTime = .infinity
         controller.edgeScaling.upDown.endpointPercent = 100
         let window = try XCTUnwrap(controller.window(for: "held"))
         let bar = SIMD3<Float>(
@@ -215,12 +216,21 @@ final class VisionEdgeScalingTests: XCTestCase {
             XCTAssertEqual(controller.savedCustomPlacements, anchors)
             XCTAssertGreaterThanOrEqual(simd_distance(seen(rear, in: controller).center, eye), 0.35 - 1e-5)
 
-            // The anchor sight line was occluded; choose the actual front panel where both overlap.
-            settle(controller, head: head(toward: seen(front, in: controller).center))
-            XCTAssertEqual(controller.drawn["front"]?.viewEffects?.y, 1)
-            XCTAssertEqual(controller.drawn["rear"]?.viewEffects?.y, 0)
+            // Let the windows return to their original depth and find a ray that hits both
+            // rendered panels. The covered part of the rear panel cannot win that ray.
             settle(controller, head: head(turned: 150))
             XCTAssertEqual(controller.drawn["front"]?.viewEffects?.y, 0)
+            XCTAssertEqual(controller.drawn["rear"]?.viewEffects?.y, 0)
+            let frontAgain = seen(front, in: controller), rearAgain = seen(rear, in: controller)
+            let occluded = try XCTUnwrap(points.map { rearAgain.center + rearAgain.right * (rearAgain.halfWidth * $0) }.first { point in
+                let ray = simd_normalize(point - eye)
+                guard let near = frontAgain.hitDistance(from: eye, along: ray),
+                      let far = rearAgain.hitDistance(from: eye, along: ray) else { return false }
+                return near < far
+            })
+            controller.depthDistance = 0.4
+            settle(controller, head: head(toward: occluded))
+            XCTAssertEqual(controller.drawn["front"]?.viewEffects?.y, 0.4)
             XCTAssertEqual(controller.drawn["rear"]?.viewEffects?.y, 0)
             controller.moveWindow(agentID: "front", toLocalPosition: place(75), headTransform: head(turned: 150))
             settle(controller, head: head(turned: 150))

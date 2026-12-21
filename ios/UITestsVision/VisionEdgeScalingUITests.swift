@@ -598,7 +598,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         }
         let pulled = try XCTUnwrap(depthTravel(id))
         XCTAssertLessThan(simd_distance(try XCTUnwrap(space.seen.last?.windows[id]?.place), anchor), 0.005)
-        space.pinch(nil)
+        space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [0, 0, 0], end: "release"))
         wait("the stationary grip to open", for: 10) {
             self.space.report?.windows.first.map { !$0.isDragged && !$0.isCoasting } ?? false
         }
