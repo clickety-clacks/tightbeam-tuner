@@ -1,0 +1,41 @@
+{
+  "version": "1.0",
+  "build": 149,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "rectangle.dashed",
+      "title": "See Gap Closer when you face an empty gap",
+      "detail": "In Immersive, a hollow dotted outline appears when your head points into a gap that can be closed. Nearby windows take precedence, and selecting the outline closes the gap in its own row.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "keyboard",
+      "title": "Capture a keyboard trace",
+      "detail": "For internal testing, start an opt-in keyboard trace in Settings → General. After a normal focus attempt, return to General and select Stop and Copy Keyboard Trace. The trace excludes typed text. Keyboard behavior is unchanged in this build.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Face an empty gap in Immersive and check that the outline appears. Turn toward a neighboring window and check that it disappears. Select the outline to close the gap when it reappears.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
