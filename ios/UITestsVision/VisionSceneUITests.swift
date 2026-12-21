@@ -91,6 +91,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             "/orrery.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/telemetry.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/triangles.jsx": { _ in PageServer.Response(body: chat.file()) },
+            "/wings.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/heard": { chat.hear($0.query["command"] ?? ""); return PageServer.Response(body: "") },
         ])
         app = XCUIApplication()
@@ -587,6 +588,75 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             return restored.vertices == mesh.vertices && restored.normals == mesh.normals
                 && restored.indices == mesh.indices && abs(restored.position[1] - 0.12) < 0.001
                 && report.sceneRoomHandles.contains(name) && drawsLivePrimitive(report)
+        }
+    }
+
+    func testSkinnedWingsFlexAsOneSurfaceOverAStaticNativeMesh() throws {
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "skinned-wings", withExtension: "jsx"))
+        let full = try String(contentsOf: fixture, encoding: .utf8)
+        // A coarser grid keeps every deformed vertex within one controls report.
+        let columns = 6, width = 2 * columns + 1
+        let coarse = full.replacingOccurrences(of: "const COLUMNS = 24", with: "const COLUMNS = \(columns)")
+        XCTAssertNotEqual(coarse, full)
+        let name = "Wings"
+        launchIntoImmersive()
+        chat.offer(server.url("/wings.jsx"), source: coarse, name: name)
+        wait("seven skinned bands") { report in
+            report.sceneTriangles[name]?.filter { $0.skin != nil }.count == 7
+        }
+        // Order the bands from the leading edge by where each crosses the body.
+        func bands(_ report: Controls.Report?) -> [Controls.SceneTriangles] {
+            (report?.sceneTriangles[name] ?? []).filter { $0.skin != nil }.sorted { $0.vertices[columns][2] < $1.vertices[columns][2] }
+        }
+        let first = bands(controls.report)
+        for band in first {
+            let skin = try XCTUnwrap(band.skin)
+            XCTAssertEqual(skin.joints, 7)
+            XCTAssertEqual(skin.influencesPerVertex, 4)
+            XCTAssertEqual(skin.jointTransforms.count, 7)
+            XCTAssertEqual(skin.deformed.count, band.vertices.count)
+            XCTAssertNil(band.normals)
+        }
+        func angle(_ a: [Float], _ b: [Float]) -> Float { atan2(b[1] - a[1], b[0] - a[0]) }
+        var tipHeights: [Float] = [], bends: [Float] = [], sampled: [Double] = []
+        let start = Date()
+        while sampled.count < 12, Date().timeIntervalSince(start) < 30 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.55))
+            let now = bands(controls.report)
+            guard now.count == 7 else { continue }
+            sampled.append(Date().timeIntervalSince(start))
+            for (band, rest) in zip(now, first) {
+                XCTAssertEqual(band.resource, rest.resource, "the native mesh is reused while the bones move")
+                XCTAssertEqual(band.vertices, rest.vertices, "the bind-pose vertex buffer stays static")
+                XCTAssertEqual(band.indices, rest.indices)
+            }
+            // Neighbouring bands share their boundary vertices; a seam or tear would separate them.
+            for (outer, inner) in zip(now, now.dropFirst()) {
+                let edge = outer.skin!.deformed.suffix(width), next = inner.skin!.deformed.prefix(width)
+                for (a, b) in zip(edge, next) {
+                    XCTAssertLessThan(simd_distance(SIMD3(a[0], a[1], a[2]), SIMD3(b[0], b[1], b[2])), 1e-5)
+                }
+            }
+            let row = now[3].skin!.deformed
+            tipHeights.append(row[width - 1][1] - row[columns][1])
+            // Root-to-middle and middle-to-tip directions of the right wing differ while it flexes.
+            bends.append(abs(angle(row[columns], row[columns + 3]) - angle(row[columns + 3], row[width - 1])))
+        }
+        XCTAssertGreaterThanOrEqual(sampled.count, 8)
+        XCTAssertGreaterThan((tipHeights.max() ?? 0) - (tipHeights.min() ?? 0), 0.06, "the wing tips sweep through the stroke")
+        XCTAssertGreaterThan(bends.max() ?? 0, 0.15, "the membrane bends rather than hinging rigidly")
+        add(XCTAttachment(string: "tip heights \(tipHeights)\nbends \(bends)\nseconds \(sampled)"))
+
+        // The full-resolution demo, captured at distinct points of the wingbeat.
+        chat.edit(full)
+        chat.linkTo("tuner://scene/move?name=\(name)&position=front&distance=0.55")
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
+        for frame in 0..<8 {
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = "skinned-wings-\(frame)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
     }
 

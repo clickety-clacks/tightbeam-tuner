@@ -33,6 +33,45 @@ function triangleMesh(geometry) {
   return { positions, normals, indices }
 }
 
+// Three.js skins a vertex as bindMatrixInverse · Σ weight · bone.matrixWorld · boneInverse · bindMatrix.
+// The static half goes to RealityKit as each joint's inverse bind pose and the moving half as
+// its transform relative to the mesh, so a frame only carries the joint transforms.
+function skin(mesh, count) {
+  const { geometry, skeleton } = mesh
+  if (!skeleton?.bones.length) throw new Error('SkinnedMesh needs a Skeleton with bones')
+  const index = geometry.getAttribute('skinIndex')
+  const weight = geometry.getAttribute('skinWeight')
+  if (index?.itemSize !== 4 || weight?.itemSize !== 4) {
+    throw new Error('SkinnedMesh needs four skinIndex and skinWeight components per vertex')
+  }
+  if (index.count !== count || weight.count !== count) {
+    throw new Error('SkinnedMesh needs one skinIndex and skinWeight per position')
+  }
+  const bones = skeleton.bones.length
+  const joints = [], weights = []
+  for (let i = 0; i < count; i++) {
+    const vertexJoints = [], vertexWeights = []
+    for (let c = 0; c < 4; c++) {
+      const w = weight.getComponent(i, c)
+      let j = index.getComponent(i, c)
+      if (!Number.isFinite(w)) throw new Error('SkinnedMesh has a nonfinite skinWeight')
+      // Three.js skips an influence with no weight, whatever its index.
+      if (w === 0) j = 0
+      else if (!Number.isInteger(j) || j < 0 || j >= bones) throw new Error('SkinnedMesh has a skinIndex outside its skeleton')
+      vertexJoints.push(j)
+      vertexWeights.push(w)
+    }
+    joints.push(vertexJoints)
+    weights.push(vertexWeights)
+  }
+  const inverseBindPoses = skeleton.bones.map((_, i) =>
+    new THREE.Matrix4().multiplyMatrices(skeleton.boneInverses[i], mesh.bindMatrix).toArray())
+  return { joints, weights, inverseBindPoses }
+}
+
+const jointPoses = mesh => mesh.skeleton.bones.map(bone =>
+  new THREE.Matrix4().multiplyMatrices(mesh.bindMatrixInverse, bone?.matrixWorld ?? new THREE.Matrix4()).toArray())
+
 export async function openScene(source, moves, honorReset = false) {
   const runtime = await load(source)
   const { scene, flush } = runtime
@@ -152,7 +191,7 @@ export async function openScene(source, moves, honorReset = false) {
             throw new Error(`${material.type} with this material configuration is not available`)
           }
           const parameters = geometry.parameters
-          if (['SphereGeometry', 'CircleGeometry', 'PlaneGeometry'].includes(geometry.type)) {
+          if (!object.isSkinnedMesh && ['SphereGeometry', 'CircleGeometry', 'PlaneGeometry'].includes(geometry.type)) {
             if (geometry.type === 'CircleGeometry' && parameters.thetaLength < 2 * Math.PI) {
               throw new Error('Partial CircleGeometry is not available')
             }
@@ -163,12 +202,16 @@ export async function openScene(source, moves, honorReset = false) {
             part = { kind: geometry.type, radius: parameters.radius, width: parameters.width, height: parameters.height }
           } else if (geometry.isBufferGeometry) {
             part = { kind: 'BufferGeometry', triangles: triangleMesh(geometry) }
+            if (object.isSkinnedMesh) {
+              part.triangles.skin = skin(object, part.triangles.positions.length)
+              part.joints = jointPoses(object)
+            }
           } else {
             throw new Error(`${geometry.type} is not available`)
           }
           part.opacity = material.opacity
           part.color = material.color
-        } else if (!object.isScene && !object.isGroup && !object.isLight && object.type !== 'Object3D') {
+        } else if (!object.isScene && !object.isGroup && !object.isLight && !object.isBone && object.type !== 'Object3D') {
           throw new Error(`${object.type} is not available`)
         }
       }
