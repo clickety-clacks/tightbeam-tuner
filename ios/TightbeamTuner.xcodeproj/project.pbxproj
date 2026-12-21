@@ -141,6 +141,7 @@
 		B6C7F33212E057E8AD30DB87 /* SoundEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FEA2C5EE86D0F0E44728D73 /* SoundEngineTests.swift */; };
 		BA4126CAD577820F6804838B /* VisionGatherArmUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 167AC2EC332605EAD5CDBFF7 /* VisionGatherArmUITests.swift */; };
 		BBD67A858232EA357D06B29E /* VisionEdgeScalingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A164DE8CB9802925E6BF9C /* VisionEdgeScalingSettings.swift */; };
+		BC4EF3FDE297BDD2BFFBB4C5 /* skinned-wings.jsx in Resources */ = {isa = PBXBuildFile; fileRef = 12218BB63462A2E125138322 /* skinned-wings.jsx */; };
 		BDEAD2F79386D0AE69E592B4 /* TurntableWindowEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D88A2E36210B50BDF242028 /* TurntableWindowEntities.swift */; };
 		BFD33986031B52EFA16F83F3 /* Replied.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF57441B6732A2AF8915BA63 /* Replied.swift */; };
 		C0A111621DAC966D7FDE41E3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E849A636E74EE986F0D51A87 /* Assets.xcassets */; };
@@ -235,6 +236,7 @@
 		0F7BDB9A5AADD32C6110D720 /* RowCircle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowCircle.swift; sourceTree = "<group>"; };
 		1002610F5FD92DFCCE889EBE /* DM-Sans-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "DM-Sans-OFL.txt"; sourceTree = "<group>"; };
 		11F2C59C362438EA719BB882 /* ForwardFloorRing.usda */ = {isa = PBXFileReference; path = ForwardFloorRing.usda; sourceTree = "<group>"; };
+		12218BB63462A2E125138322 /* skinned-wings.jsx */ = {isa = PBXFileReference; path = "skinned-wings.jsx"; sourceTree = "<group>"; };
 		14B57F2DDEE42B558885EA0C /* VisionSoundVolumeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionSoundVolumeUITests.swift; sourceTree = "<group>"; };
 		167AC2EC332605EAD5CDBFF7 /* VisionGatherArmUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionGatherArmUITests.swift; sourceTree = "<group>"; };
 		18B5E41F047CE9E6C322D958 /* ImmersiveWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveWorkspaceView.swift; sourceTree = "<group>"; };
@@ -450,6 +452,7 @@
 			children = (
 				3D1F49A3FF428DCF07A694F6 /* bezier.jsx */,
 				DED17DA5FEA0F9066820632B /* orrery.jsx */,
+				12218BB63462A2E125138322 /* skinned-wings.jsx */,
 			);
 			name = playground;
 			path = ../tools/playground;
@@ -894,6 +897,7 @@
 			files = (
 				C3EF9FC271EC7081E21DAA11 /* bezier.jsx in Resources */,
 				B4AC08422F6F187FE08346ED /* orrery.jsx in Resources */,
+				BC4EF3FDE297BDD2BFFBB4C5 /* skinned-wings.jsx in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
