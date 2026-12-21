@@ -77,6 +77,7 @@ private final class ImmersiveChatPanelState {
     var size: CGSize
     var reloadRequests = 0
     var popover: ImmersiveChatPopover?
+    @ObservationIgnored var popoverCardFrame: CGRect = .zero
     /// While a fist gathers the indicators, a pinch drags the window instead of pressing in it.
     var isGathering = false
     /// How far the window has come out of its off-screen indicator when a long pinch picks it up
@@ -147,10 +148,112 @@ private struct ImmersiveChatPopover {
     let source: CGRect
 }
 
+/// Collision-only dismissal surface. While the card is open, a near shell catches taps anywhere
+/// around the user except through an opening projected from the exact visible card bounds.
+private struct ComposerPopoverOutsideTarget: Component {}
+
+@MainActor
+private final class ComposerPopoverOutsideSurface {
+    let root = Entity()
+    private let panels: [Entity] = (0..<9).map { _ in
+        let entity = Entity()
+        let shape = ShapeResource.generateBox(size: SIMD3(repeating: 1))
+        entity.components.set(CollisionComponent(shapes: [shape]))
+        entity.components.set(InputTargetComponent(allowedInputTypes: .indirect))
+        entity.components.set(ComposerPopoverOutsideTarget())
+        return entity
+    }
+
+    init() {
+        panels.forEach { root.addChild($0) }
+    }
+
+    func remove() {
+        root.removeFromParent()
+    }
+
+    #if DEBUG
+    func testOutsideTap(through card: SIMD3<Float>) -> (passed: Bool, diagnostic: String) {
+        guard let scene = root.scene else {
+            return (false, "outside surface has no scene, parent=\(root.parent != nil)")
+        }
+        let eye = root.position(relativeTo: nil)
+        func surfaceHits(_ point: SIMD3<Float>) -> [Float] {
+            scene.raycast(from: eye, to: point, query: .all).filter {
+                $0.entity.components.has(ComposerPopoverOutsideTarget.self)
+            }.map(\.distance)
+        }
+        // The projected card center passes through the front aperture. A right-facing ray next
+        // to the head crosses the shell even if there is no window or scene object in that direction.
+        let outside = root.convert(position: SIMD3(0.9, 0, 0), to: nil)
+        let insideHits = surfaceHits(card), outsideHits = surfaceHits(outside)
+        let front = root.convert(position: SIMD3(0.25, 0.15, -0.5), to: nil)
+        let diagnostic = "eye=\(eye) card=\(card) inside=\(insideHits) outside=\(outsideHits) front=\(surfaceHits(front)) active=\(root.isActive)"
+        return (insideHits.isEmpty && !outsideHits.isEmpty, diagnostic)
+    }
+    #endif
+
+    func place(parent: Entity, panel: Entity, card: CGRect, panelSize: CGSize, eye: SIMD3<Float>) {
+        let ppm = ImmersiveSpotlightHUD.pointsPerMeter
+        let cardPosition = SIMD3(
+            Float(card.midX - panelSize.width / 2) / ppm,
+            Float(panelSize.height / 2 - card.midY) / ppm,
+            24 / ppm
+        )
+        let orientation = panel.orientation(relativeTo: nil)
+        let delta = orientation.inverse.act(panel.convert(position: cardPosition, to: nil) - eye)
+        let depth = -delta.z
+        guard depth > 0.08 else { remove(); return }
+
+        // A plane parallel to the card gives an exact rectangular aperture under projection.
+        let distance = min(0.35, depth / 2)
+        let fraction = distance / depth
+        let scale = panel.scale(relativeTo: nil).x
+        let center = SIMD2(delta.x, delta.y) * fraction
+        let half = SIMD2(Float(card.width), Float(card.height)) / (2 * ppm) * (scale * fraction)
+        let lower = center - half, upper = center + half
+        let extent = max(0.45, abs(lower.x) + 0.03, abs(upper.x) + 0.03,
+                         abs(lower.y) + 0.03, abs(upper.y) + 0.03)
+
+        func plate(_ index: Int, _ x: Float, _ y: Float, _ z: Float, _ width: Float, _ height: Float, _ deep: Float) {
+            panels[index].position = SIMD3(x, y, z)
+            panels[index].scale = SIMD3(width, height, deep)
+        }
+
+        let thickness: Float = 0.004
+        let width = 2 * extent
+        plate(0, (lower.x - extent) / 2, 0, -distance, lower.x + extent, width, thickness)
+        plate(1, (upper.x + extent) / 2, 0, -distance, extent - upper.x, width, thickness)
+        plate(2, center.x, (lower.y - extent) / 2, -distance, upper.x - lower.x, lower.y + extent, thickness)
+        plate(3, center.x, (upper.y + extent) / 2, -distance, upper.x - lower.x, extent - upper.y, thickness)
+        // The five other sides cover rays that don't cross the front plane.
+        let middle = (extent - distance) / 2
+        let length = extent + distance + thickness
+        plate(4, -extent, 0, middle, thickness, width, length)
+        plate(5, extent, 0, middle, thickness, width, length)
+        plate(6, 0, -extent, middle, width, thickness, length)
+        plate(7, 0, extent, middle, width, thickness, length)
+        plate(8, 0, 0, extent, width, width, thickness)
+
+        if root.parent == nil { parent.addChild(root) }
+        root.setPosition(eye, relativeTo: nil)
+        root.setOrientation(orientation, relativeTo: nil)
+    }
+}
+
 /// Mutable RealityKit scene graph holder kept in `@State` across SwiftUI view updates.
 @MainActor
 private final class ImmersiveSceneRig {
     /// Follows the head on a spring; the search field HUD rides on it.
+    let composerPopoverOutsideSurface = ComposerPopoverOutsideSurface()
+    var composerPopoverOwner: String?
+
+    func dismissComposerPopover() {
+        if let owner = composerPopoverOwner { chatPanelStates[owner]?.popover = nil }
+        composerPopoverOwner = nil
+        composerPopoverOutsideSurface.remove()
+    }
+
     let hudHead = Entity()
     var hudFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.hud.defaultStiffness)
     /// Brings the search field down while the matches above it would leave the top of the view.
@@ -236,6 +339,7 @@ private final class ImmersiveSceneRig {
     /// The panels' views hold the workspace's state, which holds this rig: without letting go of
     /// them here, each visit would keep its whole scene alive.
     func tearDown() {
+        dismissComposerPopover()
         updateSubscription?.cancel()
         updateSubscription = nil
         for root in [hudHead, indicatorHead, palmPanel, turntableRoot, spotlightContainer, gatherBadgeRoot] {
@@ -353,6 +457,30 @@ struct ImmersiveWorkspaceView: View {
                 }
             }
         )
+        .simultaneousGesture(
+            SpatialTapGesture().targetedToEntity(where: .has(ComposerPopoverOutsideTarget.self)).onEnded { _ in
+                rig.dismissComposerPopover()
+            }
+        )
+        .pressedInUITests(as: "Tap outside composer popover") {
+            #if DEBUG
+            if let owner = rig.composerPopoverOwner, let state = rig.chatPanelStates[owner],
+               let panel = rig.chatPanelEntities[owner]?.findEntity(named: "chat-attachment-\(owner)") {
+                let frame = state.popoverCardFrame
+                let ppm = Self.pointsPerMeter
+                let center = panel.convert(position: SIMD3(
+                    Float(frame.midX - state.size.width / 2) / ppm,
+                    Float(state.size.height / 2 - frame.midY) / ppm, 24 / ppm
+                ), to: nil)
+                let result = rig.composerPopoverOutsideSurface.testOutsideTap(through: center)
+                if result.passed {
+                    rig.dismissComposerPopover()
+                } else {
+                    UITestControls.actions["Outside ray: \(result.diagnostic), frame=\(frame)"] = {}
+                }
+            }
+            #endif
+        }
         .pressedInUITests(as: "Close and re-tap first marked gap") {
             if let marker = turntableController.gapClosers().first {
                 turntableController.closeGap(marker.pair)
@@ -572,6 +700,7 @@ struct ImmersiveWorkspaceView: View {
         resizeToHand()
         finishCarries()
         applySceneTransforms()
+        updateComposerPopoverOutsideSurface()
         updatePeripheralIndicators(deltaTime: deltaTime)
         updateIndicatorPinches()
         model.playground.step(head: trackingCoordinator.headTransform, sample: sampleSceneSource)
@@ -579,6 +708,20 @@ struct ImmersiveWorkspaceView: View {
         let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
         rig.wasTurntableMoving = turntableMoving
+    }
+
+    private func updateComposerPopoverOutsideSurface() {
+        guard let owner = rig.composerPopoverOwner else { return }
+        guard let state = rig.chatPanelStates[owner], state.popover != nil,
+              let attachment = rig.chatPanelEntities[owner]?.findEntity(named: "chat-attachment-\(owner)") else {
+            rig.dismissComposerPopover()
+            return
+        }
+        guard trackingCoordinator.hasHeadPose, !state.popoverCardFrame.isEmpty else { return }
+        let eye = SpatialTurntableController.eyePoint(from: trackingCoordinator.headTransform)
+        rig.composerPopoverOutsideSurface.place(
+            parent: rig.hudHead, panel: attachment, card: state.popoverCardFrame, panelSize: state.size, eye: eye
+        )
     }
 
     private func updateScalingHeadPreview() {
@@ -1534,8 +1677,16 @@ struct ImmersiveWorkspaceView: View {
         // SwiftUI presents no popovers, menus or pickers in an Immersive Space, so the message
         // field's popovers are drawn in the window itself, at the button they belong to.
         let popoverHost = ComposerPopoverHost(
-            present: { [state] content, source in state.popover = ImmersiveChatPopover(content: content, source: source) },
-            dismiss: { [state] in state.popover = nil }
+            present: { [weak rig, weak state] content, source in
+                guard let rig, let state else { return }
+                rig.dismissComposerPopover()
+                rig.composerPopoverOwner = agentID
+                state.popoverCardFrame = .zero
+                state.popover = ImmersiveChatPopover(content: content, source: source)
+            },
+            dismiss: { [weak rig] in
+                if rig?.composerPopoverOwner == agentID { rig?.dismissComposerPopover() }
+            }
         )
 
         let flame = Entity()
@@ -2163,9 +2314,10 @@ private struct ImmersiveChatPanelAttachment: View {
             .glassBackgroundEffect()
             .overlay(alignment: .topLeading) {
                 if let popover = state.popover {
-                    ImmersiveChatPopoverCard(popover: popover, windowSize: state.size) {
-                        state.popover = nil
-                    }
+                    ImmersiveChatPopoverCard(
+                        popover: popover, windowSize: state.size, onDismiss: popoverHost.dismiss,
+                        onFrame: { state.popoverCardFrame = $0 }
+                    )
                     .id(popover.id)
                     // It stands in front of the surface the window is dragged by.
                     .allowsHitTesting(!state.isGathering)
@@ -2311,6 +2463,7 @@ private struct ImmersiveChatPopoverCard: View {
     let popover: ImmersiveChatPopover
     let windowSize: CGSize
     let onDismiss: () -> Void
+    let onFrame: (CGRect) -> Void
 
     @State private var cardSize: CGSize = .zero
     private static let margin: CGFloat = 12
@@ -2334,6 +2487,10 @@ private struct ImmersiveChatPopoverCard: View {
                 .opacity(cardSize == .zero ? 0 : 1)
         }
         .frame(width: windowSize.width, height: windowSize.height)
+        .onChange(of: CGRect(origin: cardOrigin, size: cardSize), initial: true) { _, frame in
+            onFrame(frame)
+        }
+        .pressedInUITests(as: "Dismiss presented composer popover", onDismiss)
     }
 
     /// Above the button and centered on it where the window has room, inside the window.
