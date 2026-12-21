@@ -769,9 +769,9 @@ extension SpatialTurntableController {
         return places
     }
 
-    /// Where a window stands now, around the center the turntable will swing to.
+    /// Where a window stands at the drawn spacing, before any occlusion peek, around the swing's center.
     func standingAzimuth(of target: SpatialChatWindow) -> Float {
-        let position = spread(standingRows())[target.agentID]?.localPosition ?? target.localPosition
+        let position = spread(standingRows(), includeDepth: true)[target.agentID]?.localPosition ?? target.localPosition
         return Self.horizontalAzimuth(of: position - levelMiddle)
     }
 

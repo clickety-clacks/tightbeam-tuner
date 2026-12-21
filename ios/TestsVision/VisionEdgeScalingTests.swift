@@ -244,6 +244,72 @@ final class VisionEdgeScalingTests: XCTestCase {
         return head(turned: -atan2(ray.x, -ray.z) / degree, up: atan2(ray.y, hypot(ray.x, ray.z)) / degree)
     }
 
+    func testFocusCentersTheVisibleRowWithDepthAndKeepsRealAnchors() throws {
+        let stationary = head(at: SIMD3(0, 1.35, 0))
+        let bearings: [(Float, Float)] = [(15, 36), (60, 81)]
+        for (first, second) in bearings {
+            for side: Float in [-1, 1] {
+                for depth: Float in [0, 0.4, 1] {
+                    let controller = SpatialTurntableController()
+                    let ids = ["front", "neighbor"]
+                    controller.depthDistance = depth
+                    controller.arrangeAroundHead(agentIDs: ids, headTransform: stationary)
+                    for (id, angle) in zip(ids, [first, second]) {
+                        controller.moveWindow(
+                            agentID: id, toLocalPosition: SpatialTurntableController.arcPosition(
+                                azimuth: side * angle * degree, radius: 1.55, height: 1.2
+                            ), headTransform: stationary
+                        )
+                    }
+                    controller.restoreOverlaps([:])
+                    settle(controller, head: stationary)
+                    XCTAssertNotNil(controller.focusWindow(agentID: "front", headTransform: stationary))
+                    settle(controller, seconds: 6, head: stationary)
+                    let target = try XCTUnwrap(controller.window(for: "front"))
+                    let rendered = controller.worldPosition(for: controller.drawnWindow(target))
+                    let relative = SpatialTurntableController.localPoint(rendered, in: stationary)
+                    let azimuth = SpatialTurntableController.horizontalAzimuth(of: relative) / degree
+                    print("DEPTH_CENTER \(side * first)°, setting \(depth) m: drawn bearing \(azimuth)°, center \(relative)")
+                    XCTAssertEqual(azimuth, 0, accuracy: 0.05)
+                    XCTAssertNil(controller.peeks["front"])
+                    XCTAssertFalse(controller.isAnimatingFocus)
+                    XCTAssertEqual(hypot(target.localPosition.x, target.localPosition.z), 1.55, accuracy: 0.002)
+                    XCTAssertGreaterThanOrEqual(simd_length(relative), 0.35 - 1e-5)
+                    XCTAssertEqual(try XCTUnwrap(controller.drawn["front"]?.viewEffects?.y), depth, accuracy: 0.001)
+
+                    let anchors = controller.savedCustomPlacements
+                    controller.depthDistance = 0
+                    settle(controller, head: stationary)
+                    XCTAssertEqual(controller.savedCustomPlacements, anchors)
+                    for window in controller.windows { XCTAssertEqual(window.localPosition, anchors[window.agentID]) }
+                }
+            }
+        }
+    }
+
+    func testFocusKeepsAnOccludedWindowPeeking() throws {
+        let stationary = head(at: SIMD3(0, 1.35, 0))
+        for side: Float in [-1, 1] {
+            let controller = SpatialTurntableController()
+            controller.arrangeAroundHead(agentIDs: ["target", "occluder"], headTransform: stationary)
+            controller.moveWindow(agentID: "target", toLocalPosition: SpatialTurntableController.arcPosition(
+                azimuth: side * 15 * degree, radius: 1.55, height: 1.2
+            ), headTransform: stationary)
+            controller.moveWindow(agentID: "occluder", toLocalPosition: SpatialTurntableController.arcPosition(
+                azimuth: side * 16 * degree, radius: 1, height: 1.2
+            ), headTransform: stationary)
+            controller.restoreOverlaps([:])
+            settle(controller, head: stationary)
+            XCTAssertNotNil(controller.focusWindow(agentID: "target", headTransform: stationary))
+            settle(controller, seconds: 6, head: stationary)
+            let target = try XCTUnwrap(controller.window(for: "target"))
+            let angle = controller.standingAzimuth(of: target) / degree
+            XCTAssertEqual(angle, 0, accuracy: 0.05)
+            XCTAssertNotNil(controller.peeks["target"])
+            XCTAssertEqual(controller.savedCustomPlacements["target"], target.localPosition)
+        }
+    }
+
     // MARK: - The Falloffs
 
     func testWindowsShrinkSidewaysAndUpAndDownApart() {
