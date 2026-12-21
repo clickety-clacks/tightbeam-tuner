@@ -955,13 +955,24 @@ final class VisionLayoutUITests: XCTestCase {
         try page("Down to the middle row", .init(lift: 0.125, seconds: 0.25), to: middle)
         XCTAssertLessThan(try turn("Flicking the middle row round", .init(turn: -0.5, seconds: 0.3), middle), -0.7, "T3: it did not coast on")
 
-        // Pushed out: every row, and all the rows as they were.
-        let near = try XCTUnwrap(places.resting)
+        // Pulled in and pushed out: every row comes nearer or goes farther, each window at its own height,
+        // and all the rows as they were.
+        func away(_ place: [Double]) -> Double { hypot(place[0] - eye[0], place[2] - eye[2]) }
+        let far = try XCTUnwrap(places.resting)
+        let pulled = try move("Pulling in") { buttons.move(.init(spread: 0.75, seconds: 0.5, hold: 1.5)) }
+        let near = try XCTUnwrap(pulled.last)
+        XCTAssertEqual(near.rows, far.rows, "Pulling in: the rows changed")
+        for (key, place) in far.windows {
+            XCTAssertEqual(away(near.windows[key]!), away(place) * 0.75, accuracy: 0.02, "Pulling in: \(key)")
+            let heights = pulled.compactMap { $0.windows[key]?[1] }
+            let drift = heights.map { abs($0 - place[1]) }.max() ?? 0
+            XCTAssertLessThan(drift, 0.002, "Pulling in: \(key) went up or down by \(drift) m")
+        }
         let pushed = try XCTUnwrap(try move("Pushing out") { buttons.move(.init(spread: 1.3, seconds: 0.5, hold: 1.5)) }.last)
         XCTAssertEqual(pushed.rows, near.rows)
         for (key, place) in near.windows {
-            func away(_ place: [Double]) -> Double { hypot(place[0] - eye[0], place[2] - eye[2]) }
             XCTAssertEqual(away(pushed.windows[key]!), away(place) * 1.3, accuracy: 0.02, "T2: \(key)")
+            XCTAssertEqual(pushed.windows[key]![1], place[1], accuracy: 0.002, "Pushing out: \(key) went up or down")
         }
 
         // Quitting, and leaving and coming back, leave everything where it is. Quitting first: the places
