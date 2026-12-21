@@ -1,0 +1,29 @@
+{
+  "version": "1.0",
+  "build": 145,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "rectangle.split.1x2",
+      "title": "Keep short windows in separate rows",
+      "detail": "A clear vertical gap between short windows keeps them in separate rows even when taller windows are open elsewhere. Focusing an upper short window can now bring its own row forward.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Stack two short windows with a little space between them and open taller windows on another row. Focus the upper short window and check that its row becomes active. Then leave a window spanning that gap and check that the overlapping panels stay grouped.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

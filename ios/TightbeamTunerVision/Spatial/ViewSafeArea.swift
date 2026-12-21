@@ -37,3 +37,29 @@ struct ViewSafeArea: Equatable, Sendable {
         self.init(top: Edge.top.angle(in: defaults), bottom: Edge.bottom.angle(in: defaults), sides: Edge.sides.angle(in: defaults))
     }
 }
+
+/// The head-relative boundary that starts showing an off-screen indicator. Angles are saved in
+/// degrees and converted for the layout on each frame, independently of its safe-area edge.
+enum IndicatorAppearanceAxis: String, CaseIterable, Identifiable, Sendable {
+    case horizontal, vertical
+
+    var id: String { rawValue }
+    var title: String { "\(rawValue.capitalized) threshold" }
+    var defaultsKey: String { "indicatorAppearance.\(rawValue)" }
+    var defaultAngle: Double { self == .horizontal ? 45 : 30 }
+    var range: ClosedRange<Double> { self == .horizontal ? 15...90 : 8...60 }
+
+    func angle(in defaults: UserDefaults) -> Double {
+        defaults.object(forKey: defaultsKey) == nil ? defaultAngle : defaults.double(forKey: defaultsKey)
+    }
+
+    static let standardHalfAngles = radians(horizontal: horizontal.defaultAngle, vertical: vertical.defaultAngle)
+
+    static func halfAngles(in defaults: UserDefaults = .standard) -> SIMD2<Float> {
+        radians(horizontal: horizontal.angle(in: defaults), vertical: vertical.angle(in: defaults))
+    }
+
+    private static func radians(horizontal: Double, vertical: Double) -> SIMD2<Float> {
+        SIMD2(Float(horizontal), Float(vertical)) * (.pi / 180)
+    }
+}

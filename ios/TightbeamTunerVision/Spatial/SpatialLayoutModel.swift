@@ -623,8 +623,8 @@ extension SpatialTurntableController {
         return RoomPlacement(positions: positions, expansion: expansion)
     }
 
-    private func layoutFootprint(_ window: SpatialChatWindow) -> WindowFootprint {
-        Self.footprint(of: window, scale: viewEffects(window.agentID).x)
+    private func layoutFootprint(_ window: SpatialChatWindow, scale: Float? = nil) -> WindowFootprint {
+        Self.footprint(of: window, scale: scale ?? viewEffects(window.agentID).x)
     }
 
     /// Keeps the room when the hand lets go inside it. The held window then uses the ordinary drop path.
@@ -1144,12 +1144,27 @@ extension SpatialTurntableController {
     private nonisolated static func parted(_ windows: [SpatialChatWindow], spread: Float) -> [[SpatialChatWindow]] {
         let sorted = windows.sorted { ($0.localPosition.y, $0.agentID) < ($1.localPosition.y, $1.agentID) }
         let heights = sorted.map(\.localPosition.y)
+        let halfHeights = sorted.map { Float($0.size.height) / WindowOcclusion.pointsPerMeter / 2 }
+        var topBelow = zip(heights, halfHeights).map { $0 + $1 }
+        var bottomAbove = zip(heights, halfHeights).map { $0 - $1 }
+        for index in topBelow.indices.dropFirst() {
+            topBelow[index] = max(topBelow[index], topBelow[index - 1])
+        }
+        for index in bottomAbove.indices.dropLast().reversed() {
+            bottomAbove[index] = min(bottomAbove[index], bottomAbove[index + 1])
+        }
         // The best way to part the first `count` windows: how many groups, how loose they are, and
         // where the last one starts.
         var best: [(groups: Int, looseness: Float, start: Int)] = [(0, 0, 0)]
+        var first = 0
         for count in 1..<(sorted.count + 1) {
+            let last = count - 1
+            // Only a clear band across every panel is a boundary. A taller panel can bridge it.
+            if last > 0, bottomAbove[last] > topBelow[last - 1] {
+                first = last
+            }
             var choice = (groups: Int.max, looseness: Float.infinity, start: count - 1)
-            for start in (0..<count).reversed() where heights[count - 1] - heights[start] <= spread {
+            for start in (first..<count).reversed() where heights[last] - heights[start] <= spread {
                 let group = heights[start..<count], middle = group.reduce(0, +) / Float(group.count)
                 let looseness = best[start].looseness + group.reduce(0) { $0 + ($1 - middle) * ($1 - middle) }
                 if (best[start].groups + 1, looseness) < (choice.groups, choice.looseness) {
@@ -1215,6 +1230,126 @@ extension SpatialTurntableController {
             return abs(atan2(row.height - eye.y, Self.median(distances)) - tilt)
         }
         return rows.min { off($0) < off($1) }
+    }
+
+    // MARK: - Gap Closers
+
+    struct GapMove: Equatable {
+        let agentID: String
+        let padding: Float
+    }
+
+    struct GapCloser: Equatable {
+        let pair: WindowPair
+        let gap: RowCircle.Gap
+        let center: SIMD3<Float>
+        let radius: Float
+        let halfHeight: Float
+        let plan: RowCircle.GapPlan
+        /// Windows following the gap, up to the open sector or around to the fixed window.
+        let moving: [GapMove]
+        /// In a full circle the last gap is between the last moved window and the fixed one.
+        let closingGap: RowCircle.Gap?
+    }
+
+    func gapClosers(displayed: Bool = true) -> [GapCloser] {
+        let center = levelMiddle
+        return rows().flatMap { row -> [GapCloser] in
+            guard row.agentIDs.count >= 2 else { return [] }
+            let order = circle(windows.filter { row.agentIDs.contains($0.agentID) })
+            let rowWindows = order.windows.compactMap { window(for: $0.agentID) }
+            func gaps(in footprints: [WindowFootprint]) -> [RowCircle.Gap] {
+                order.gaps(edges: zip(order.windows, footprints).map { item, footprint in
+                    Self.gapEdges(of: footprint, about: center, relativeTo: Self.horizontalAzimuth(of: item.offset))
+                })
+            }
+            let stable = rowWindows.map { gapFootprint($0, at: $0.localPosition) }
+            let gapsAtRest = gaps(in: stable)
+            let plans = RowCircle.gapPlans(gapsAtRest)
+            guard !plans.isEmpty else { return [] }
+            let footprints = displayed ? rowWindows.map(heldFootprint) : stable
+            let visibleGaps = displayed ? gaps(in: footprints) : gapsAtRest
+            let radii = footprints.map { hypot($0.panel.center.x - center.x, $0.panel.center.z - center.z) }
+            let radius = radii.reduce(0, +) / Float(radii.count)
+            let height = footprints.reduce(0) { $0 + $1.panel.center.y } / Float(footprints.count)
+            return plans.compactMap { plan in
+                let index = plan.index, gap = visibleGaps[index], countInRow = gapsAtRest.count
+                guard gap.width > 0 else { return nil }
+                let next = (index + 1) % countInRow
+                let count = plan.openSector.map { ($0 - index + countInRow) % countInRow } ?? countInRow - 1
+                let moving = (0..<count).map { offset in
+                    GapMove(agentID: order.windows[(next + offset) % countInRow].agentID,
+                            padding: offset == 0 ? plan.reference : gapsAtRest[(index + offset) % countInRow].width)
+                }
+                let closingGap = plan.openSector == nil ? gapsAtRest[(index + countInRow - 1) % countInRow] : nil
+                return GapCloser(
+                    pair: WindowPair(order.windows[index].agentID, order.windows[next].agentID),
+                    gap: gap, center: SIMD3(center.x, height, center.z), radius: radius,
+                    halfHeight: min(footprints[index].panel.halfHeight, footprints[next].panel.halfHeight),
+                    plan: plan, moving: moving, closingGap: closingGap
+                )
+            }
+        }
+    }
+
+    private func gapFootprint(_ window: SpatialChatWindow, at position: SIMD3<Float>) -> WindowFootprint {
+        var candidate = window
+        candidate.localPosition = position
+        Self.aim(&candidate, at: localEyePoint(from: latestHeadTransform))
+        return layoutFootprint(candidate, scale: edgeScale(at: position))
+    }
+
+    private nonisolated static func gapEdges(
+        of footprint: WindowFootprint, about center: SIMD3<Float>, relativeTo middle: Float
+    ) -> (left: Float, right: Float) {
+        let angles = footprint.quads.flatMap(\.corners).map {
+            Self.shortestAngleDelta(from: middle, to: Self.horizontalAzimuth(of: $0 - center))
+        }
+        return (angles.min()!, angles.max()!)
+    }
+
+    @discardableResult
+    func closeGap(_ pair: WindowPair) -> Bool {
+        guard !isTurntableManipulated, let closer = gapClosers(displayed: false).first(where: { $0.pair == pair }) else { return false }
+        finishWindowCoasts(Set(closer.moving.map(\.agentID) + [pair.first, pair.second]))
+        let center = levelMiddle
+        func place(sharing share: Float) -> (positions: [String: SIMD3<Float>], lastEdge: Float) {
+            var previousEdge = closer.gap.start
+            var positions: [String: SIMD3<Float>] = [:]
+            for move in closer.moving {
+                guard let window = window(for: move.agentID) else { continue }
+                let offset = window.localPosition - center
+                let radius = hypot(offset.x, offset.z)
+                var angle = Self.horizontalAzimuth(of: offset)
+                func position() -> SIMD3<Float> { center + Self.arcPosition(azimuth: angle, radius: radius, height: offset.y) }
+                func edges() -> (left: Float, right: Float) {
+                    Self.gapEdges(of: gapFootprint(window, at: position()), about: center, relativeTo: angle)
+                }
+                let target = previousEdge + move.padding + share
+                for _ in 0..<12 {
+                    let error = Self.shortestAngleDelta(from: angle + edges().left, to: target)
+                    angle += error
+                    if abs(error) < 1e-4 { break }
+                }
+                positions[move.agentID] = position()
+                previousEdge = angle + edges().right
+            }
+            return (positions, previousEdge)
+        }
+        var share = closer.plan.share
+        var result = place(sharing: share)
+        if let last = closer.closingGap {
+            // Scale can change the sum of window widths. Reconcile the gap back
+            // to the fixed window with the same share already given to the other gaps.
+            for _ in 0..<12 {
+                let error = Self.shortestAngleDelta(from: result.lastEdge + last.width + share, to: last.end)
+                if abs(error) < 1e-4 { break }
+                share += error / Float(closer.moving.count + 1)
+                result = place(sharing: share)
+            }
+        }
+        makePermanent(result.positions)
+        return true
     }
 
     // MARK: - Tile Row

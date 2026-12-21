@@ -152,15 +152,18 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
 
     func testCopySettingsPastesAllTabsWithSavedConnectionAndEffectiveValues() throws {
         app.launchArguments += [
+            "-indicatorAppearance.horizontal", "52.5",
+            "-indicatorAppearance.vertical", "24.75",
             "-settingsTab", "general",
             "-safeArea.top", "21.25",
+            "-agentBarIdleDelay", "7.0",
             "-immersiveEdgeScaling.sidewaysZone", "12",
             "-immersiveEdgeScaling.sidewaysRamp", "14",
             "-immersiveEdgeScaling.sidewaysEndpoint", "63",
             "-immersiveEdgeScaling.upDownZone", "19",
             "-immersiveEdgeScaling.upDownRamp", "24",
             "-immersiveEdgeScaling.upDownEndpoint", "81",
-            "-immersiveEdgeScaling.depthDistance", "0.125",
+            "-immersiveEdgeScaling.depthDistance", "1.0",
         ]
         let field = try openChat()
 
@@ -185,12 +188,14 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         app.buttons["Cancel"].tap()
 
         paste(into: field)
-        XCTAssertTrue(waitFor { (field.value as? String)?.hasSuffix("Depth: 12.5 cm") == true })
+        XCTAssertTrue(waitFor { (field.value as? String)?.hasSuffix("Depth: 100 cm") == true })
         let pasted = try XCTUnwrap(field.value as? String)
         let sections = pasted.components(separatedBy: "\n\n").map { $0.components(separatedBy: "\n") }
         XCTAssertEqual(sections.compactMap(\.first), [
-            "General", "Sounds", "Flames", "Gestures", "Safe Area", "Following", "Window Scaling",
+            "General", "Sounds", "Flames", "Gestures", "Indicators", "Following", "Window Scaling",
         ])
+        let following = try XCTUnwrap(sections.first { $0.first == "Following" })
+        XCTAssertTrue(following.contains("Agent bar idle delay: 7.0 s"))
         let names = sections.flatMap { section in
             section.dropFirst().map { line in
                 String(line.prefix(while: { $0 != ":" })).trimmingCharacters(in: .whitespaces)
@@ -201,7 +206,8 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out",
             "Distance", "Speed", "Size", "Flicker", "Brightness",
             "Turntable, following the fists", "Row height", "Force to switch rows", "Hold to make room",
-            "Top", "Bottom", "Sides", "Search field", "Off-screen window indicators", "Arm list",
+            "Horizontal threshold", "Vertical threshold",
+            "Top", "Bottom", "Sides", "Agent bar idle delay", "Search field", "Off-screen window indicators", "Arm list",
             "Sideways keep full size for", "Sideways ease into shrinking over", "Sideways size at a 90° turn",
             "Up and down keep full size for", "Up and down ease into shrinking over", "Up and down size at a 90° turn", "Depth",
         ])
@@ -214,10 +220,13 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Search field: 6.0 rad/s",
             "Sideways keep full size for: 12°", "Sideways ease into shrinking over: 14°", "Sideways size at a 90° turn: 63%",
             "Up and down keep full size for: 19°", "Up and down ease into shrinking over: 24°", "Up and down size at a 90° turn: 81%",
-            "Depth: 12.5 cm",
+            "Depth: 100 cm",
         ] {
             XCTAssertTrue(lines.contains(expected), "Missing \(expected)")
         }
+
+        let indicators = try XCTUnwrap(sections.first { $0.first == "Indicators" })
+        XCTAssertEqual(Array(indicators.dropFirst().prefix(2)), ["Horizontal threshold: 52.5°", "Vertical threshold: 24.75°"])
 
         app.buttons["Settings"].tap()
         XCTAssertTrue(user.waitForExistence(timeout: 5))

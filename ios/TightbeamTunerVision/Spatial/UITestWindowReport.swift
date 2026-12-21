@@ -65,11 +65,16 @@ struct UITestWindowReport {
             settingsCorners["tabs"] = corners(of: strip, from: CGPoint(x: left, y: -up), to: CGPoint(x: left + VisionSettingsTabStrip.width, y: up))
         }
         let values = [
+            "gaps": Dictionary(uniqueKeysWithValues: turntable.gapClosers().map { marker in
+                ("\(marker.pair.first) \(marker.pair.second)",
+                 [Double(marker.gap.width), Double(marker.plan.target), Double(marker.radius)])
+            }),
             "settings": settingsCorners,
             "windows": report { turntable.worldPosition(for: $0) },
             "drawn": report { turntable.worldPosition(for: turntable.drawnWindow($0)) },
             "scales": Dictionary(uniqueKeysWithValues: turntable.windows.map { ($0.agentID, [Double(turntable.drawnScale($0.agentID))]) }),
             "indicators": indicatorPlaces,
+            "indicatorOpacity": turntable.indicators.items.mapValues { [Double($0.opacity)] },
             "bar": ["bar": [Double(field.x), Double(field.y), Double(field.z)]],
             "eye": ["eye": [Double(eye.x), Double(eye.y), Double(eye.z), Double(facing)]],
         ]

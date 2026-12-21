@@ -22,7 +22,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         ("Sounds", ["Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out"]),
         ("Flames", ["Distance", "Speed", "Size", "Flicker", "Brightness"]),
         ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
-        ("Safe Area", ["Top", "Bottom", "Sides"]),
+        ("Indicators", ["Horizontal threshold", "Vertical threshold"]),
         ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
         ("Window Scaling", ["Try a head turn", "Preview angle", "Keep full size for", "Ease into shrinking over", "Size at a 90° turn", "Depth"]),
     ]
@@ -223,9 +223,8 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
 
         let depth = try control("immersiveEdgeScaling.depthDistance")
         XCTAssertEqual(depth.value as? String, "0 cm")
-        drag(depth, to: 0.8)
-        let depthValue = try XCTUnwrap(depth.value as? String)
-        XCTAssertNotEqual(depthValue, "0 cm")
+        drag(depth, to: 1)
+        XCTAssertEqual(depth.value as? String, "100 cm")
 
         try choose("Sideways")
         XCTAssertEqual(try values(), sideways)
@@ -234,7 +233,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         XCTAssertEqual(try values(), sideways)
         try choose("Up and down")
         XCTAssertEqual(try values(), vertical)
-        XCTAssertEqual(try control("immersiveEdgeScaling.depthDistance").value as? String, depthValue)
+        XCTAssertEqual(try control("immersiveEdgeScaling.depthDistance").value as? String, "100 cm")
     }
 
     private func knob(of slider: XCUIElement) -> XCUIElement {

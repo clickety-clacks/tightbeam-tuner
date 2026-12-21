@@ -49,7 +49,7 @@ final class ScenePlayground: ChatSceneHost {
         for scene in scenes { scene.setActive(active) }
     }
 
-    var isHoldingRoomHandle: Bool { scenes.contains(where: \.isHoldingRoomHandle) }
+    var isHoldingContent: Bool { scenes.contains(where: \.isHoldingContent) }
 
     func moveRoomHandle(_ entity: Entity, from start: SIMD3<Float>, to current: SIMD3<Float>) {
         guard case .playgroundScene(let id)? = entity.components[SpatialDragTargetComponent.self]?.role,

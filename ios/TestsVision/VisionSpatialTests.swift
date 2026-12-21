@@ -937,11 +937,28 @@ final class VisionSpatialTests: XCTestCase {
         }
         XCTAssertEqual(opacity(0), 0)
         XCTAssertEqual(opacity(36), 0)
-        XCTAssertGreaterThan(opacity(49), 0)
+        XCTAssertEqual(opacity(49), 0.286774, accuracy: 1e-5)
         XCTAssertLessThan(opacity(49), opacity(52))
         XCTAssertEqual(opacity(60), 1)
         XCTAssertEqual(opacity(180), 1)
         XCTAssertEqual(opacity(-60), 1)
+    }
+
+    func testAppearanceMovesOnlyTheFadeBoundary() throws {
+        let panel = window("high", at: 0, elevation: 34)
+        func layout(_ halfAngles: SIMD2<Float>) -> PeripheralIndicatorTarget? {
+            PeripheralIndicatorLayout.layout(
+                windows: [panel], agentList: nil, headTransform: head, appearanceHalfAngles: halfAngles
+            ).first
+        }
+
+        let shipped = try XCTUnwrap(layout(PeripheralIndicatorLayout.viewHalfAngles))
+        XCTAssertEqual(shipped.opacity, 0.234332, accuracy: 1e-5)
+        let sooner = try XCTUnwrap(layout(SIMD2(45, 25) * (.pi / 180)))
+        XCTAssertGreaterThan(sooner.opacity, shipped.opacity)
+        XCTAssertEqual(sooner.heading, shipped.heading)
+        XCTAssertEqual(sooner.angles, shipped.angles)
+        XCTAssertNil(layout(SIMD2(45, 36) * (.pi / 180)))
     }
 
     func testIndicatorsSitWellInsideTheEdgeOfView() {

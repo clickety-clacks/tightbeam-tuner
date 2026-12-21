@@ -3,7 +3,24 @@ import SwiftUI
 /// Settings for how tightly the search field, the off-screen window indicators and the arm list
 /// follow in the Immersive Space, each on its own slider from loose to tight.
 struct VisionFollowSettingsSection: View {
+    @AppStorage(AgentBarIdleDelay.key) private var idleDelay = AgentBarIdleDelay.defaultValue
+
     var body: some View {
+        Section {
+            Stepper {
+                LabeledContent("Agent bar idle delay", value: "\(idleDelay.formatted()) s")
+                    .accessibilityValue(Text("\(idleDelay.formatted()) seconds"))
+            } onIncrement: {
+                idleDelay += 1
+            } onDecrement: {
+                idleDelay = max(0, idleDelay - 1)
+            }
+        } header: {
+            Text("Agent bar")
+        } footer: {
+            Text("How long the bar stays open after you look away when there are no results.")
+        }
+
         Section {
             ForEach(ImmersiveFollowSpring.allCases.filter { $0 != .turntable }) { spring in
                 FollowSpringSlider(spring: spring)
@@ -67,4 +84,9 @@ private struct FollowSpringSlider: View {
             .accessibilityValue(Text(String(format: "%.0f%%", position.wrappedValue * 100)))
         }
     }
+}
+
+enum AgentBarIdleDelay {
+    static let key = "agentBarIdleDelay"
+    static let defaultValue: Double = 3
 }
