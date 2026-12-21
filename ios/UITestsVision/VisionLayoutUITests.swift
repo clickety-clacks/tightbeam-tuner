@@ -230,7 +230,7 @@ final class VisionLayoutUITests: XCTestCase {
         launchTileRow(chats: (0..<4).map { Left(Double($0) * 28 - 45, up: 0) }, around: eye)
         try checkTileRow("four", inRow: 4)
         launchTileRow(chats: (0..<4).map { Left(Double($0) * 28 - 45, up: 0, away: 1.4) }, around: eye)
-        try checkTileRow("four nearer", inRow: 4, gap: nil, frontFitAtDistance: 1.4)
+        try checkTileRow("four nearer", inRow: 4, gap: nil, fillsFront: true)
         launchTileRow(chats: (0..<6).map { Left(Double($0) * 28 - 70, up: 0) }, around: eye)
         try checkTileRow("six", inRow: 6)
 
@@ -239,7 +239,7 @@ final class VisionLayoutUITests: XCTestCase {
             pages: [Left(azimuth: 8, elevation: -3, distance: 1.6, size: [1300, 800]), Left(azimuth: 50, elevation: 5, distance: 1.8, size: [900, 600])],
             around: eye
         )
-        try checkTileRow("a mix of widths, one behind", inRow: 4)
+        try checkTileRow("a mix of widths, one behind", inRow: 4, gap: nil, fillsFront: true)
         // They are still there after quitting.
         let tiled = try XCTUnwrap(places.resting).windows
         app.terminate()
@@ -338,7 +338,7 @@ final class VisionLayoutUITests: XCTestCase {
     /// Chooses Tile Row in the space's menu and checks what it did: the windows of the row at
     /// the level, and no others, now stand next to each other at one distance and height, in the order they
     /// were in, centered ahead, and behind only as far as they need.
-    private func checkTileRow(_ name: String, inRow count: Int, gap: Double? = 5, frontFitAtDistance: Double? = nil) throws {
+    private func checkTileRow(_ name: String, inRow count: Int, gap: Double? = 5, fillsFront: Bool = false) throws {
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
         let before = try XCTUnwrap(places.resting, name)
         for button in ["Menu", "Tile Row"] {
@@ -389,8 +389,11 @@ final class VisionLayoutUITests: XCTestCase {
         print("Tile Row, \(name): \(count) windows \(distance(after.windows[tiled[0]]!)) m away, gaps \(gaps), \(reach) degrees from end to end")
         for shown in gaps { XCTAssertEqual(shown, gap ?? gaps[0], accuracy: 0.1, "\(name): not next to each other") }
         if let gap = gap ?? gaps.first { XCTAssertTrue((2.4...360.2 - reach).contains(gap), "\(name): \(gap) apart") }
-        if let frontFitAtDistance {
-            XCTAssertEqual(distance(after.windows[tiled[0]]!), frontFitAtDistance, accuracy: 0.002, "\(name): moved out to fit")
+        if fillsFront {
+            func radius(_ place: [Double]) -> Double { hypot(offset(place).x, offset(place).z) }
+            let beforeRadii = row.map { radius(before.windows[$0]!) }.sorted()
+            let medianRadius = (beforeRadii[(count - 1) / 2] + beforeRadii[count / 2]) / 2
+            XCTAssertEqual(radius(after.windows[tiled[0]]!), medianRadius, accuracy: 0.002, "\(name): changed radius to fit")
             XCTAssertEqual(edges[0].left * degrees, -45, accuracy: 0.1, "\(name): left edge does not fill the front")
             XCTAssertEqual(edges[last].right * degrees, 45, accuracy: 0.1, "\(name): right edge does not fill the front")
             for shown in gaps { XCTAssertLessThan(shown, 5, "\(name): did not squeeze the gap to fit the front") }
