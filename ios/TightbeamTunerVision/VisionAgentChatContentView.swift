@@ -21,20 +21,21 @@ struct VisionAgentChatContentView: View {
         self.reloadRequests = reloadRequests
         let initialURL = model.chatURL(for: agentID)
         _bridgeURL = State(initialValue: initialURL)
-        _bridge = State(initialValue: initialURL.map { url in
-            ChatHostBridge(
-                chatURL: url,
-                outgoingObserver: { outgoing in
-                    model.repliedFeed.observePromptStatus(
-                        outgoing.status,
-                        sessionKey: outgoing.sessionKey,
-                        correlationID: outgoing.correlationId
-                    )
-                },
-                sceneHost: model.playground,
-                shouldShowSceneLinks: { (model.isImmersiveActive || model.isOpeningImmersive) && model.openChatIDs.contains(agentID) }
-            )
-        })
+        _bridge = State(initialValue: initialURL.map { Self.makeBridge(url: $0, agentID: agentID, model: model) })
+    }
+
+    private static func makeBridge(url: URL, agentID: String, model: VisionAppModel) -> ChatHostBridge {
+        let bridge = ChatHostBridge(
+            chatURL: url,
+            outgoingObserver: { [feed = model.repliedFeed] outgoing in
+                feed.observePromptStatus(outgoing.status, sessionKey: outgoing.sessionKey,
+                                         correlationID: outgoing.correlationId)
+            },
+            sceneHost: model.playground,
+            shouldShowSceneLinks: { (model.isImmersiveActive || model.isOpeningImmersive) && model.openChatIDs.contains(agentID) }
+        )
+        bridge.promptSubmitted = { [feed = model.repliedFeed] key in feed.observeNativeSubmission(to: key) }
+        return bridge
     }
 
     private var agent: Agent? {
@@ -73,8 +74,16 @@ struct VisionAgentChatContentView: View {
                     // their own there, the right side of the window outside.
                     onOpenLink: { model.openBrowser($0) }
                 )
+                // The representable installs its page's script handler at creation.
+                .id(ObjectIdentifier(activeBridge))
                 .onChange(of: ObjectIdentifier(activeBridge), initial: true) {
-                    panelWebPages?.add { [weak activeBridge] in activeBridge?.webView?.removeFromSuperview() }
+                    if let panelWebPages {
+                        model.bindSceneChat(activeBridge, window: agentID)
+                        panelWebPages.add { [weak activeBridge, weak model, agentID] in
+                            activeBridge?.webView?.removeFromSuperview()
+                            if let activeBridge { model?.unbindSceneChat(activeBridge, window: agentID) }
+                        }
+                    }
                 }
                 // As on iOS, the page runs under the composer and insets its own content.
                 .ignoresSafeArea(.container, edges: .bottom)
@@ -133,24 +142,15 @@ struct VisionAgentChatContentView: View {
 
     private func syncBridge(for url: URL?) {
         guard let url else {
+            if let bridge { model.unbindSceneChat(bridge, window: agentID) }
             bridge = nil
             bridgeURL = nil
             return
         }
         guard bridgeURL != url || bridge == nil else { return }
+        if let bridge { model.unbindSceneChat(bridge, window: agentID) }
         bridgeURL = url
-        bridge = ChatHostBridge(
-            chatURL: url,
-            outgoingObserver: { outgoing in
-                model.repliedFeed.observePromptStatus(
-                    outgoing.status,
-                    sessionKey: outgoing.sessionKey,
-                    correlationID: outgoing.correlationId
-                )
-            },
-            sceneHost: model.playground,
-                shouldShowSceneLinks: { (model.isImmersiveActive || model.isOpeningImmersive) && model.openChatIDs.contains(agentID) }
-        )
+        bridge = Self.makeBridge(url: url, agentID: agentID, model: model)
     }
 }
 

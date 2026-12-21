@@ -352,7 +352,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             import { DragControls } from '@react-three/drei'
             import { Matrix4, Vector3 } from 'three'
             export const subscribe = ['windows', 'rows', 'turntable', 'indicators', 'head', 'hands']
-            const names = ['window room', 'window local', 'sample', 'tracking', 'finger']
+            const names = ['window room', 'window local', 'sample', 'tracking', 'finger', 'activity']
             export default function Scene({ getTunerFrame }) {
                 const markers = useRef({})
                 useFrame(() => {
@@ -371,6 +371,8 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
                     mark('tracking', [head == null ? -1 : Number(head.tracked),
                         Number(hands.left !== null), Number(Array.isArray(indicators))])
                     mark('finger', hands.left?.jointsM.indexTip ?? [0, 0, 0])
+                    mark('activity', [Number(panel.activity?.kind === 'chat'),
+                        Number(panel.activity?.mode === 'idle'), Number(panel.activity?.unread)])
                 })
                 return names.map(name => <DragControls key={name} name={name}>
                     <mesh ref={value => { markers.current[name] = value }}>
@@ -392,7 +394,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         wait("the first shared sample with a window, row, head and hand") {
             guard let markers = positions($0) else { return false }
             return markers["tracking"] == [1, 1, 1] && markers["sample"]?[1] == 1
-                && markers["finger"] == [-0.2, 1, -0.5]
+                && markers["finger"] == [-0.2, 1, -0.5] && markers["activity"] == [1, 1, 0]
         }
         let before = try places(name)
         let key = try XCTUnwrap(controls.report?.windowsOpen.keys.first)

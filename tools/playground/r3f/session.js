@@ -187,8 +187,8 @@ export async function openScene(source, moves, honorReset = false) {
   if (!resetsMoves) replay(moves)
   // Validate drawing before this scene can replace the current one.
   snapshot()
-  function advance(seconds, input) {
-    if (seconds !== null && (runtime.hasFrames || input !== undefined)) flush(() => runtime.frame(seconds, input))
+  function advance(seconds, input, activityDelta) {
+    if (seconds !== null && (runtime.hasFrames || input !== undefined)) flush(() => runtime.frame(seconds, input, activityDelta))
     return snapshot()
   }
   return { input, replay, snapshot, advance }

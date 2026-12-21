@@ -458,7 +458,8 @@ final class PlaygroundScene {
         needsFrame = false
         needsRefresh = false
         running = true
-        script.refresh(animate: animate, input: input) { [weak self, weak script] result in
+        let activity = subscriptions.contains(.windows) ? latestRoom?.windowActivity : nil
+        script.refresh(animate: animate, input: input, activity: activity) { [weak self, weak script] result in
             guard let self, let script, self.script === script else { return }
             running = false
             switch result.flatMap(drawing.validate) {

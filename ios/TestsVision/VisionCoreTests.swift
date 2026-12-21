@@ -181,6 +181,112 @@ final class VisionCoreTests: XCTestCase {
         XCTAssertEqual(model.flameState(for: agent.id), .none)
     }
 
+    func testSceneChatActivityKeepsEventsAcrossSamplesAndBridgeRebinding() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let feed = RepliedFeed(defaults: defaults)
+        let model = VisionAppModel(store: TunerStore(defaults: defaults), repliedFeed: feed, defaults: defaults)
+        feed.activateConnection(makeConnection())
+        let key = "agent:telemetry"
+        model.openChatIDs = [key]
+        let url = try XCTUnwrap(URL(string: "http://localhost/chat"))
+        func bridge(_ lifetime: String) -> ChatHostBridge {
+            let bridge = ChatHostBridge(chatURL: url, outgoingObserver: {
+                feed.observePromptStatus($0.status, sessionKey: $0.sessionKey, correlationID: $0.correlationId)
+            })
+            bridge.promptSubmitted = { feed.observeNativeSubmission(to: $0) }
+            bridge.handle(type: "ready", event: ["version": 1, "sessionKey": key, "lifetimeId": lifetime])
+            return bridge
+        }
+        func activity() throws -> SceneWindowActivity {
+            try XCTUnwrap(model.sceneWindowActivitySnapshot().values[key])
+        }
+        func message(_ seq: Int, _ role: String, prompt: String? = nil) throws {
+            var row: [String: Any] = ["seq": seq, "sessionKey": key, "role": role, "turnIncludesHuman": true]
+            row["clientMessageId"] = prompt
+            let payload = try JSONSerialization.data(withJSONObject: row)
+            feed.apply(.message(try JSONDecoder().decode(RepliedMessage.self, from: payload)), userID: "fixture")
+        }
+        func accept(_ bridge: ChatHostBridge, lifetime: String, id: String, seq: Int) throws {
+            try message(seq, "user", prompt: id)
+            bridge.handle(type: "accepted", event: ["correlationId": id, "lifetimeId": lifetime, "attempt": 1])
+            bridge.handle(type: "delivered", event: ["correlationId": id, "lifetimeId": lifetime, "attempt": 1])
+        }
+
+        let first = bridge("first")
+        model.bindSceneChat(first, window: key)
+        XCTAssertEqual(try activity().mode, "idle")
+        var delivered = SceneWindowActivityDelivery()
+        let initial = model.sceneWindowActivitySnapshot()
+        XCTAssertNotNil(delivered.delta(for: initial))
+        for _ in 0..<20 {
+            let unchanged = model.sceneWindowActivitySnapshot()
+            XCTAssertEqual(unchanged.revision, initial.revision)
+            XCTAssertNil(delivered.delta(for: unchanged))
+        }
+        first.send("first prompt")
+        XCTAssertEqual(try activity().mode, "sending")
+        XCTAssertEqual(try activity().submissionSequence, 1)
+        let firstID = try XCTUnwrap(first.outgoing?.correlationId)
+        try accept(first, lifetime: "first", id: firstID, seq: 11)
+        XCTAssertEqual(try activity().mode, "awaitingReply")
+
+        // The reply feed receives background messages even when this window isn't the shown chat.
+        feed.updateShownSessionKey("agent:other")
+        try message(12, "assistant")
+        XCTAssertEqual(try activity().mode, "unread")
+        XCTAssertEqual(try activity().replySequence, 12)
+        XCTAssertEqual(try activity().unread, true)
+        feed.markOpened(key)
+
+        let second = bridge("second")
+        model.bindSceneChat(second, window: key)
+        model.unbindSceneChat(first, window: key)
+        first.pageEnded()
+        XCTAssertEqual(try activity().mode, "idle")
+        second.send("second prompt")
+        let secondID = try XCTUnwrap(second.outgoing?.correlationId)
+        try accept(second, lifetime: "second", id: secondID, seq: 13)
+        try message(14, "assistant")
+        feed.markOpened(key)
+        // A scene sampling only now still sees both new event markers.
+        let sampled = try activity()
+        XCTAssertEqual(sampled.mode, "idle")
+        XCTAssertEqual(sampled.submissionSequence, 2)
+        XCTAssertEqual(sampled.promptSequence, 13)
+        XCTAssertEqual(sampled.replySequence, 14)
+        let newest = model.sceneWindowActivitySnapshot()
+        let skippedDelta = try XCTUnwrap(delivered.delta(for: newest))
+        let updates = try JSONDecoder().decode([String: SceneWindowActivity].self, from: skippedDelta)
+        XCTAssertEqual(updates, [key: sampled])
+        XCTAssertNil(delivered.delta(for: newest))
+        var reloaded = SceneWindowActivityDelivery()
+        let reloadedDelta = try XCTUnwrap(reloaded.delta(for: newest))
+        XCTAssertEqual(try JSONDecoder().decode([String: SceneWindowActivity].self, from: reloadedDelta), updates)
+        try message(12, "assistant")
+        XCTAssertEqual(try activity().replySequence, 14)
+        XCTAssertNil(delivered.delta(for: model.sceneWindowActivitySnapshot()))
+        second.handle(type: "connection", event: ["version": 1, "lifetimeId": "second", "state": "disconnected"])
+        XCTAssertEqual(try activity().mode, "disconnected")
+        second.pageEnded()
+        XCTAssertEqual(try activity().mode, "error")
+        model.closeChatWindow(for: key)
+        let closed = model.sceneWindowActivitySnapshot()
+        XCTAssertNil(closed.values[key])
+        let removal = try XCTUnwrap(delivered.delta(for: closed))
+        XCTAssertTrue((try JSONSerialization.jsonObject(with: removal) as? [String: Any])?[key] is NSNull)
+        model.openChatIDs = [key]
+        XCTAssertEqual(try activity().mode, "unknown")
+        XCTAssertEqual(try activity().replySequence, 14)
+        var reconnection = makeConnection()
+        reconnection.tightbeamUser = "other"
+        feed.activateConnection(reconnection)
+        let reset = try activity()
+        XCTAssertNil(reset.promptSequence)
+        XCTAssertNil(reset.replySequence)
+        XCTAssertNil(reset.submissionSequence)
+    }
+
     /// Entering Immersive floats the chat on the right beside those left there before; leaving
     /// brings back one window showing what was used last in Immersive.
     func testOneWindowAndImmersiveTradeTheChatInUse() throws {
