@@ -29,6 +29,7 @@ final class UITestControls {
         /// The field's accessibility identifier, placeholder or label.
         var type: String?
         var paste: String?
+        var place: Placement?
         var fists: UITestLayoutScript.Move?
         /// The window key of the indicator to tap.
         var tap: String?
@@ -55,6 +56,12 @@ final class UITestControls {
         var window: String
         var width: Double
         var height: Double
+    }
+
+    /// A window center in meters relative to the leveled head.
+    struct Placement: Codable, Equatable {
+        var window: String
+        var x: Float, y: Float, z: Float
     }
 
     struct Report: Codable {
@@ -86,7 +93,8 @@ final class UITestControls {
     private var isAsking = false
 
     /// `windows` gives each open window's center as the head sees it, and which way it faces.
-    func step(deltaTime: Float, windows: () -> [String: [Float]], resize: @escaping (Resize) -> Bool) {
+    func step(deltaTime: Float, windows: () -> [String: [Float]], resize: @escaping (Resize) -> Bool,
+              place: @escaping (Placement) -> Bool) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
         guard untilNext <= 0, !isAsking else { return }
@@ -150,6 +158,9 @@ final class UITestControls {
             }
             if let size = step.resize {
                 report.found = resize(size)
+            }
+            if let placement = step.place {
+                report.found = place(placement)
             }
             if let drag = step.drag {
                 let scene = Self.playground?.scenes.first { $0.name == drag.scene }

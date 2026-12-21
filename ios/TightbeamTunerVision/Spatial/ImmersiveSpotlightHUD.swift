@@ -315,18 +315,8 @@ struct ImmersiveSpotlightHUD: View {
             .submitLabel(.go)
             .focused($searchFocused)
             .onAppear { if Self.typingTest != nil { searchFocused = true } }
-            .onSubmit {
-                if let word = Self.typingTest, query == word {
-                    onExitImmersive()
-                } else if let queryURL {
-                    openAddress(queryURL)
-                } else if let top = rows.first {
-                    query = ""
-                    onOpenAgent(top)
-                } else if let top = pages.first {
-                    openAddress(top.url)
-                }
-            }
+            .onSubmit(submitQuery)
+            .pressedInUITests(as: "Submit HUD query", submitQuery)
 
             if !query.isEmpty {
                 Button {
@@ -362,6 +352,19 @@ struct ImmersiveSpotlightHUD: View {
             return false
         }
         return true
+    }
+
+    private func submitQuery() {
+        if let word = Self.typingTest, query == word {
+            onExitImmersive()
+        } else if let queryURL {
+            openAddress(queryURL)
+        } else if let top = rows.first {
+            query = ""
+            onOpenAgent(top)
+        } else if let top = pages.first {
+            openAddress(top.url)
+        }
     }
 
     private func openAddress(_ url: URL) {

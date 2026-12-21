@@ -14,6 +14,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var press: String?
             var type: String?
             var paste: String?
+            var place: Placement?
             var fists: Fists?
             var resize: Resize?
             var drag: Drag?
@@ -31,6 +32,11 @@ class ImmersiveControlsTestCase: XCTestCase {
         struct Resize: Codable {
             var window: String
             var width: Double, height: Double
+        }
+
+        struct Placement: Codable {
+            var window: String
+            var x: Float, y: Float, z: Float
         }
 
         struct Drag: Codable {
@@ -61,9 +67,11 @@ class ImmersiveControlsTestCase: XCTestCase {
 
         var report: Report? { lock.withLock { latest } }
 
-        func next(press: String? = nil, type: String? = nil, paste: String? = nil, fists: Fists? = nil, resize: Resize? = nil, drag: Drag? = nil) -> Int {
+        func next(press: String? = nil, type: String? = nil, paste: String? = nil, place: Placement? = nil,
+                  fists: Fists? = nil, resize: Resize? = nil, drag: Drag? = nil) -> Int {
             lock.withLock {
-                step = Step(number: step.number + 1, press: press, type: type, paste: paste, fists: fists, resize: resize, drag: drag)
+                step = Step(number: step.number + 1, press: press, type: type, paste: paste, place: place,
+                            fists: fists, resize: resize, drag: drag)
                 return step.number
             }
         }

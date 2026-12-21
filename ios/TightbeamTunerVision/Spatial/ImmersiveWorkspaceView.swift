@@ -459,7 +459,15 @@ struct ImmersiveWorkspaceView: View {
                     let place = head * window.transformMatrix(relativeTo: nil)
                     return [place.columns.3, place.columns.2].flatMap { [$0.x, $0.y, $0.z] }
                 }
-            }, resize: { resizeChatWindow($0.window, to: CGSize(width: $0.width, height: $0.height)) })
+            }, resize: { resizeChatWindow($0.window, to: CGSize(width: $0.width, height: $0.height)) }, place: { placement in
+                guard turntableController.window(for: placement.window) != nil else { return false }
+                let head = trackingCoordinator.headTransform
+                let world = HeadSpace.leveled(head) * SIMD4(placement.x, placement.y, placement.z, 1)
+                let local = turntableController.turntableWorldTransform.inverse * world
+                turntableController.moveWindow(agentID: placement.window,
+                                               toLocalPosition: SIMD3(local.x, local.y, local.z), headTransform: head)
+                return true
+            })
         }
         #endif
         turntableController.setRowLevel(ImmersiveRowSetting.height.value())
