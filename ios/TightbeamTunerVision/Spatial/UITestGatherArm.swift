@@ -41,6 +41,7 @@ struct UITestGatherArm {
             var name: String
             var isRight: Bool
             var opacity: Float
+            var isLaidOut: Bool
             /// Bottom left, bottom right, top right and top left as the eye sees it, with no flame.
             var corners: [[Float]]
         }
@@ -122,11 +123,13 @@ struct UITestGatherArm {
             eye: array(eyes.center), eyes: [array(eyes.left), array(eyes.right)], palm: array(palm), areHandsHidden: isHidden,
             ring: ring.map(array), lineOpacity: lineOpacity,
             flags: flags.map { name, flag in
-                let half = SIMD2(Float(flag.model.flagSize.width), Float(flag.model.flagSize.height)) / 2 / ImmersiveSpotlightHUD.pointsPerMeter
+                let size = flag.model.flagSize
+                let half = SIMD2(Float(size.width), Float(size.height)) / 2 / ImmersiveSpotlightHUD.pointsPerMeter
                 let matrix = flag.entity.transformMatrix(relativeTo: nil)
                 return Report.Flag(
                     name: name, isRight: flag.model.side == .right,
                     opacity: flag.entity.components[OpacityComponent.self]?.opacity ?? 1,
+                    isLaidOut: size.width > 0 && size.height > 0,
                     corners: [SIMD2<Float>(-1, -1), SIMD2(1, -1), SIMD2(1, 1), SIMD2(-1, 1)].map { room(SIMD3($0 * half, 0), in: matrix) }
                 )
             }
