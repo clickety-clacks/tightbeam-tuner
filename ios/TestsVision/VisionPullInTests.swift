@@ -670,4 +670,166 @@ final class VisionPullInTests: XCTestCase {
         settle(controller)
         XCTAssertLessThan(away(controller, "a2"), full - 0.03, "Closing one did not let the row come nearer")
     }
+
+    // MARK: - Zoom as a Cylinder
+
+    /// Three rows the user put at different heights and distances: one with windows a little above and
+    /// below the level, one above it and one below.
+    private let stacked: [String: SIMD3<Float>] = {
+        let level = SIMD3<Float>(0, 1.4 + ImmersiveRowSetting.height.defaultValue, 0)
+        func place(_ right: Float, _ up: Float, _ radius: Float) -> SIMD3<Float> {
+            level + SpatialTurntableController.arcPosition(azimuth: right * .pi / 180, radius: radius, height: up)
+        }
+        return [
+            "l0": place(-50, -0.12, 1.3), "l1": place(-18, 0.04, 1.55), "l2": place(15, 0.12, 1.8), "l3": place(48, -0.04, 1.45),
+            "u0": place(-32, 0.55, 1.6), "u1": place(0, 0.55, 1.4), "u2": place(33, 0.55, 1.7),
+            "d0": place(-22, -0.55, 1.5), "d1": place(24, -0.55, 1.75),
+        ]
+    }()
+
+    /// What a zoom must leave as it was: every window's own height, where each stands in height before
+    /// any Depth, and which windows share a row.
+    @MainActor
+    private final class ZoomWatch {
+        let heights: [String: Float]
+        let rows: Set<Set<String>>
+        var savedDrift: Float = 0
+        var standingDrift: Float = 0
+        var regrouped = 0
+        var regroupings: Set<Set<Set<String>>> = []
+
+        init(_ controller: SpatialTurntableController) {
+            heights = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, $0.localPosition.y) })
+            rows = Set(controller.rows().map(\.agentIDs))
+        }
+
+        func callAsFunction(_ controller: SpatialTurntableController) {
+            let standing = controller.spread(controller.standingRows())
+            for window in controller.windows {
+                let height = heights[window.agentID]!
+                savedDrift = max(savedDrift, abs(window.localPosition.y - height))
+                standingDrift = max(standingDrift, abs((standing[window.agentID]?.localPosition.y ?? window.localPosition.y) - height))
+            }
+            let now = Set(controller.rows().map(\.agentIDs))
+            if now != rows {
+                regrouped += 1
+                regroupings.insert(now)
+            }
+        }
+
+        func check(_ stage: String, file: StaticString = #filePath, line: UInt = #line) {
+            print("Cylinder zoom, \(stage): saved height drift \(savedDrift) m, standing height drift \(standingDrift) m, "
+                  + "frames with other rows \(regrouped) \(regroupings.map { $0.map { $0.sorted() }.sorted { $0[0] < $1[0] } })")
+            XCTAssertLessThan(savedDrift, 1e-4, "\(stage): a window's own height moved", file: file, line: line)
+            XCTAssertLessThan(standingDrift, 1e-3, "\(stage): a window stood at another height", file: file, line: line)
+            XCTAssertEqual(regrouped, 0, "\(stage): the rows changed", file: file, line: line)
+        }
+    }
+
+    /// The horizontal offset of each window's own place from the middle of the level.
+    private func across(_ controller: SpatialTurntableController) -> [String: SIMD2<Float>] {
+        let level = place(0, distance: 0)
+        return Dictionary(uniqueKeysWithValues: controller.windows.map {
+            ($0.agentID, SIMD2($0.localPosition.x - level.x, $0.localPosition.z - level.z))
+        })
+    }
+
+    /// Zooming in and out, by the fists and by what coasts on after them, changes only how far round
+    /// the user each window is: every height, so every gap between rows, stays as the user put it, the
+    /// rows stay the same rows, and at the nearest the turntable goes, the proportions come back.
+    func testZoomKeepsEveryHeightAndRow() throws {
+        let controller = workspace(stacked)
+        let start = across(controller), watch = ZoomWatch(controller)
+        XCTAssertEqual(controller.rows().count, 3, "Three rows to begin with")
+
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.5) { watch(controller) }
+        controller.endTwoHandGrab()
+        for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+        watch.check("pulled in and let go")
+
+        // As near as it goes, and past that.
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.05, seconds: 3) { watch(controller) }
+        controller.endTwoHandGrab()
+        for _ in 0..<450 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+        watch.check("pulled in as far as it goes")
+        XCTAssertFalse(controller.isTurntableManipulated)
+        let limit = across(controller)
+        let ratios = start.map { id, offset in simd_length(limit[id]!) / simd_length(offset) }
+        print("Cylinder zoom, at the limit: horizontal ratios from \(ratios.min()!) to \(ratios.max()!)")
+        XCTAssertLessThan(ratios.max()! - ratios.min()!, 1e-3 * ratios.max()!, "Windows came in by different amounts")
+        for (id, offset) in start {
+            let turn = SpatialTurntableController.shortestAngleDelta(
+                from: atan2(offset.x, -offset.y), to: atan2(limit[id]!.x, -limit[id]!.y)
+            )
+            XCTAssertEqual(turn, 0, accuracy: 1e-3, "\(id) went round")
+        }
+
+        // Back out by as much, and everything is where it was put.
+        let ratio = ratios.reduce(0, +) / Float(ratios.count)
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 1 / ratio, seconds: 3) { watch(controller) }
+        controller.endTwoHandGrab()
+        for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+        watch.check("back out")
+        for (id, offset) in across(controller) {
+            XCTAssertLessThan(simd_distance(offset, start[id]!), 2e-3, "\(id) did not come back")
+        }
+
+        // Farther out than it was, the rows stay apart.
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 2.2, seconds: 3) { watch(controller) }
+        controller.endTwoHandGrab()
+        for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+        watch.check("pushed out")
+        let out = across(controller)
+        for (id, offset) in start {
+            XCTAssertEqual(simd_length(out[id]!) / simd_length(offset), 2.2, accuracy: 0.01, "\(id) went out by another amount")
+        }
+    }
+
+    /// A quick zoom let go at speed coasts on, in and out, with every height and row as it was.
+    func testAZoomThatCoastsKeepsEveryHeightAndRow() {
+        let controller = workspace(stacked)
+        let watch = ZoomWatch(controller)
+        for to in [Float(0.6), 1.8, 0.4] {
+            controller.beginTwoHandGrab(headTransform: head())
+            pull(controller, to: to, seconds: 0.25) { watch(controller) }
+            controller.endTwoHandGrab()
+            for _ in 0..<450 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+            XCTAssertFalse(controller.isTurntableManipulated)
+        }
+        watch.check("coasting")
+    }
+
+    /// Lifting with the fists as they zoom still takes every row up or down together, and the next row
+    /// comes to the level once they let go: the gaps between the rows stay as they were.
+    func testLiftingAsTheFistsZoomKeepsTheGapsBetweenRows() throws {
+        let controller = workspace(stacked)
+        let before = controller.windows.reduce(into: [String: Float]()) { $0[$1.agentID] = $1.localPosition.y }
+        let rows = Set(controller.rows().map(\.agentIDs))
+        let upper = try XCTUnwrap(controller.rows().last)
+        controller.beginTwoHandGrab(headTransform: head())
+        let frames = 135
+        for frame in 0...(frames + 45) {
+            let share = Float(min(frame, frames)) / Float(frames)
+            controller.updateTwoHandGrab(rotation: 0, separationScale: exp(share * log(0.7)), lift: -0.55 * share, headTransform: head())
+            controller.step(deltaTime: 1.0 / 90, headTransform: head())
+        }
+        controller.endTwoHandGrab()
+        settle(controller, seconds: 5)
+        XCTAssertFalse(controller.isTurntableManipulated)
+        XCTAssertEqual(Set(controller.rows().map(\.agentIDs)), rows, "The rows changed")
+        let level = place(0, distance: 0).y
+        let landed = try XCTUnwrap(controller.rows().first { $0.agentIDs == upper.agentIDs })
+        XCTAssertEqual(landed.height, level, accuracy: 0.01, "The upper row did not come to the level")
+        let rise = controller.window(for: "u1")!.localPosition.y - before["u1"]!
+        var spacing: Float = 0
+        for window in controller.windows {
+            spacing = max(spacing, abs(window.localPosition.y - before[window.agentID]! - rise))
+        }
+        print("Cylinder zoom, lifted: everything rose \(rise) m, heights apart by up to \(spacing) m more or less")
+        XCTAssertLessThan(spacing, 1e-4, "The gaps between rows changed")
+    }
 }
