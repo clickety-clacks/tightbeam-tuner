@@ -112,6 +112,27 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertEqual(slope(after: 25), slope(after: 60), accuracy: 1e-4)
     }
 
+    func testShapeDelaysShrinkWithoutMovingTheDeadZoneOrEndpoint() {
+        var response = WindowScalingResponse(zoneDegrees: 15, rampDegrees: 10, endpointPercent: 60)
+        let neutral = response.scale(atDegrees: 45)
+        let step: Float = 0.02
+        for shape: Float in [0, 25, 50, 75, 100] {
+            response.shape = shape
+            let scales = (0...100).map { response.scale(atDegrees: Float($0)) }
+            XCTAssertTrue(zip(scales, scales.dropFirst()).allSatisfy { $0 >= $1 })
+            XCTAssertEqual(response.scale(atDegrees: -15), 1)
+            XCTAssertEqual(response.scale(atDegrees: 90), 0.6, accuracy: 1e-6)
+            XCTAssertEqual(response.scale(atDegrees: -160), 0.6, accuracy: 1e-6)
+            XCTAssertEqual(response.scale(atDegrees: 15 + step), 1, accuracy: 1e-5)
+            let atJoin = response.scale(atDegrees: 25)
+            let incoming = (atJoin - response.scale(atDegrees: 25 - step)) / step
+            let outgoing = (response.scale(atDegrees: 25 + step) - atJoin) / step
+            XCTAssertEqual(incoming, outgoing, accuracy: 1e-4)
+            if shape < 50 { XCTAssertLessThan(response.scale(atDegrees: 45), neutral) }
+            if shape > 50 { XCTAssertGreaterThan(response.scale(atDegrees: 45), neutral) }
+        }
+    }
+
     func testEachAxisKeepsItsOwnZoneRampAndEndpoint() {
         let scaling = EdgeScaling(
             sideways: WindowScalingResponse(zoneDegrees: 40, rampDegrees: 30, endpointPercent: 20),

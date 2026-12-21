@@ -8,6 +8,7 @@ struct WindowScalingResponse: Equatable, Sendable {
     var zoneDegrees: Float
     var rampDegrees: Float
     var endpointPercent: Float
+    var shape: Float = 50
 
     func scale(atDegrees angle: Float) -> Float {
         let travel = max(min(abs(angle), Self.endpointDegrees) - zoneDegrees, 0)
@@ -15,7 +16,12 @@ struct WindowScalingResponse: Equatable, Sendable {
         let eased = min(travel, rampDegrees)
         let distance = eased * eased / (2 * rampDegrees) + max(travel - rampDegrees, 0)
         let fullDistance = Self.endpointDegrees - zoneDegrees - rampDegrees / 2
-        return 1 - (1 - endpointPercent / 100) * (distance / fullDistance)
+        let progress = distance / fullDistance
+        // Bend the existing eased progress. Its endpoints stay fixed and the derivative of
+        // this map is nonnegative for every preference (0...100).
+        let bend = (50 - shape) / 50
+        let shaped = progress + bend * progress * (1 - progress)
+        return 1 - (1 - endpointPercent / 100) * shaped
     }
 }
 
@@ -26,16 +32,17 @@ enum WindowScalingAxis: String, CaseIterable, Identifiable, Sendable {
     var title: String { self == .sideways ? "Sideways" : "Up and down" }
     var zoneSetting: ImmersiveEdgeSetting { self == .sideways ? .sidewaysZone : .upDownZone }
     var rampSetting: ImmersiveEdgeSetting { self == .sideways ? .sidewaysRamp : .upDownRamp }
+    var shapeSetting: ImmersiveEdgeSetting { self == .sideways ? .sidewaysShape : .upDownShape }
     var endpointSetting: ImmersiveEdgeSetting { self == .sideways ? .sidewaysEndpoint : .upDownEndpoint }
 
     var defaultResponse: WindowScalingResponse {
         WindowScalingResponse(zoneDegrees: zoneSetting.defaultValue, rampDegrees: rampSetting.defaultValue,
-                              endpointPercent: endpointSetting.defaultValue)
+                              endpointPercent: endpointSetting.defaultValue, shape: shapeSetting.defaultValue)
     }
 
     func response(in defaults: UserDefaults = .standard) -> WindowScalingResponse {
         WindowScalingResponse(zoneDegrees: zoneSetting.value(in: defaults), rampDegrees: rampSetting.value(in: defaults),
-                              endpointPercent: endpointSetting.value(in: defaults))
+                              endpointPercent: endpointSetting.value(in: defaults), shape: shapeSetting.value(in: defaults))
     }
 }
 
@@ -78,7 +85,9 @@ struct EdgeScaling: Equatable, Sendable {
 
 /// Scaling and Depth preferences, read live by Settings and the Immersive layout.
 enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
-    case sidewaysZone, sidewaysRamp, sidewaysEndpoint, upDownZone, upDownRamp, upDownEndpoint, depthDistance
+    case sidewaysZone, sidewaysRamp, sidewaysShape, sidewaysEndpoint
+    case upDownZone, upDownRamp, upDownShape, upDownEndpoint
+    case depthDistance
 
     var id: String { rawValue }
     var defaultsKey: String { "immersiveEdgeScaling.\(rawValue)" }
@@ -87,9 +96,11 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .sidewaysZone: "Sideways full-size zone"
         case .sidewaysRamp: "Sideways ease-in ramp"
+        case .sidewaysShape: "Sideways shrink sooner or later"
         case .sidewaysEndpoint: "Sideways size at 90°"
         case .upDownZone: "Up and down full-size zone"
         case .upDownRamp: "Up and down ease-in ramp"
+        case .upDownShape: "Up and down shrink sooner or later"
         case .upDownEndpoint: "Up and down size at 90°"
         case .depthDistance: "Depth"
         }
@@ -99,6 +110,7 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .sidewaysZone, .upDownZone: 10
         case .sidewaysRamp, .upDownRamp: 10
+        case .sidewaysShape, .upDownShape: 50
         case .sidewaysEndpoint: 60
         case .upDownEndpoint: 75
         case .depthDistance: 0
@@ -109,6 +121,7 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .sidewaysZone, .upDownZone: 0...40
         case .sidewaysRamp, .upDownRamp: 1...30
+        case .sidewaysShape, .upDownShape: 0...100
         case .sidewaysEndpoint, .upDownEndpoint: 20...100
         case .depthDistance: 0...1
         }
@@ -132,7 +145,7 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         case .sidewaysZone, .upDownZone: key = "immersiveEdgeScaling.deadZone"
         case .sidewaysEndpoint: key = "immersiveEdgeScaling.sidewaysAmount"
         case .upDownEndpoint: key = "immersiveEdgeScaling.upDownAmount"
-        case .sidewaysRamp, .upDownRamp, .depthDistance: return nil
+        case .sidewaysRamp, .upDownRamp, .sidewaysShape, .upDownShape, .depthDistance: return nil
         }
         guard defaults.object(forKey: key) != nil else { return nil }
         let value = defaults.double(forKey: key)
