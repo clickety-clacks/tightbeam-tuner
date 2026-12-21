@@ -431,9 +431,12 @@ final class VisionLayoutUITests: XCTestCase {
                 })
             }
             let expected = try XCTUnwrap(places.all.last?.forward.first)
-            buttons.look(operation == "edge" ? -86 : 0)
+            let lookDegreesLeft: Float = operation == "edge" ? -86 : 0
+            let targetYaw = -Double(lookDegreesLeft) * .pi / 180
+            buttons.look(lookDegreesLeft)
             XCTAssertTrue(waitFor(timeout: 8) {
-                guard let p = self.places.all.last else { return false }
+                guard let p = self.places.all.last,
+                      angularDistance(p.eye[3], targetYaw) < 0.035 else { return false }
                 return operation == "edge" ? p.visibleEdge == "s_uitest6" : p.visibleGap == gap
             }, "Marker missing after \(operation) glance. Eye \(places.all.last?.eye ?? []), edge \(places.all.last?.visibleEdge ?? "none"), gap \(places.all.last?.visibleGap ?? "none")")
             let before = try XCTUnwrap(places.all.last)
