@@ -211,7 +211,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         return try XCTUnwrap(space.seen.last).eye.y
     }
 
-    func testCurveEditsChangeTheOpenImmersiveWindows() throws {
+    func testPreviewLeavesWindowsAloneAndEndpointEditsChangeLiveScale() throws {
         launch([[55, 0], [-8, 28]], height: try eyeHeight(), editingCurves: true, environment: [:])
         func press(_ label: String) {
             // The existing Immersive test driver scrolls until the requested control appears.
@@ -233,19 +233,29 @@ final class VisionEdgeScalingUITests: XCTestCase {
         let sideScale = try XCTUnwrap(original.windows[side]).scale
         let upScale = try XCTUnwrap(original.windows[up]).scale
 
-        press("Earlier Sideways curve")
+        press("Preview a head turn")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let preview = try XCTUnwrap(space.seen.last)
+        for id in [side, up] {
+            XCTAssertEqual(try XCTUnwrap(preview.windows[id]).scale, try XCTUnwrap(original.windows[id]).scale, accuracy: 0.002)
+            let drawn = try XCTUnwrap(preview.windows[id]?.drawnAt)
+            let before = try XCTUnwrap(original.windows[id]?.drawnAt)
+            XCTAssertLessThan(simd_distance(drawn, before), 0.002)
+        }
+
+        press("Set sideways endpoint to 20 percent")
         wait("the sideways panel to shrink", for: 10) {
             self.space.seen.last?.windows[side].map { $0.scale < sideScale - 0.02 } ?? false
         }
-        press("Earlier Up and down curve")
+        press("Choose Up and down")
+        press("Set vertical endpoint to 20 percent")
         wait("the upper panel to shrink", for: 10) {
             self.space.seen.last?.windows[up].map { $0.scale < upScale - 0.01 } ?? false
         }
         RunLoop.current.run(until: Date().addingTimeInterval(3))
         let resized = try XCTUnwrap(space.seen.last)
-        XCTAssertEqual(radius(resized, side), radius(original, side), accuracy: 0.01)
-
         for id in [side, up] {
+            XCTAssertEqual(radius(resized, id), radius(original, id), accuracy: 0.01)
             XCTAssertEqual(resized.windows[id]?.place, original.windows[id]?.place)
             XCTAssertEqual(resized.windows[id]?.size, Self.ownSize)
         }
