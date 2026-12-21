@@ -54,6 +54,8 @@ final class SceneScript: @unchecked Sendable {
         let kind: String
         let handle: String?
         let billboard: String?
+        let manipulation: String?
+        let name: String?
         let matrix: [Float]
         let color: [Float]?
         let points: [[Float]]?

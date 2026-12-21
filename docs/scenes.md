@@ -60,6 +60,32 @@ export default function Scene() {
 
 Give each `DragControls` a unique name and keep that name when you edit the file. In `onDrag`, set the position from the first argument, a matrix in the handle's parent space. Use `autoTransform={false}` when React owns the position. Pinching moves the object freely in three dimensions. The [three-tangent Bezier scene](../tools/playground/bezier.jsx) uses the same callback to move either endpoint of a tangent or both endpoints by grabbing its middle.
 
+### Move, rotate, and scale a model
+
+Import `ManipulationControls` from `@react-three/drei` and wrap the parts you want to move together. In Vision Pro Immersive, pinch the model to move it and twist your wrist to rotate it. Pinch with both hands to rotate and scale it. The model stays in its new pose when released.
+
+```jsx
+import { ManipulationControls } from '@react-three/drei'
+
+export default function Scene() {
+  return <ManipulationControls name="model" position={[0, 0.1, 0]}>
+    <mesh position={[-0.06, 0, 0]}>
+      <sphereGeometry args={[0.04]} />
+      <meshBasicMaterial color="orange" />
+    </mesh>
+    <mesh position={[0.06, 0, 0]}>
+      <sphereGeometry args={[0.03]} />
+      <meshBasicMaterial color="cyan" />
+    </mesh>
+  </ManipulationControls>
+}
+```
+
+`name` is unique among scene controls. Keep it stable across live edits to keep the model's pose. Optional `position`, `rotation`, and `scale` are standard Three.js group transforms in the authored parent's coordinates, with positions in meters and Euler rotations in radians. The group's origin is the model's pivot. Place the model outside other controls and billboards. It can contain billboards and named `DragControls`. Pinching a child handle translates that handle with its existing callbacks and replay. Pinching the model's other geometry moves the model as one piece.
+
+RealityKit applies the model pose after JavaScript draws the scene. `ManipulationControls` has no drag callbacks and does not change Three.js matrices or the scene's room placement. The model pose lasts while the scene is loaded. Scene state reports the model origin and its child handle positions in scene-local meters, including native movement. Scene telemetry and the optional whole-scene grab bar continue to use the scene's room placement.
+
+
 Tuner checks a visible scene's file about once a second. It runs each edited version separately and replays the person's moves in their original order. A new version appears when it is ready and the person's hands are free. A broken edit leaves the last working scene in place. Export `const reset = true` to start fresh when the file changes. Removing a scene also removes its saved moves.
 
 ## Static triangle meshes
