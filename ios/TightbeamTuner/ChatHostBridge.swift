@@ -187,12 +187,12 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
 
     @ObservationIgnored private let outgoingObserver: OutgoingObserver?
     @ObservationIgnored var promptSubmitted: ((String) -> Void)?
-    @ObservationIgnored private var pageFailed = false
+    private var pageFailed = false
     @ObservationIgnored private weak var sceneHost: ChatSceneHost?
     @ObservationIgnored private let shouldShowSceneLinks: () -> Bool
     @ObservationIgnored private let pageOpened = Date()
     @ObservationIgnored var recoveryStateObserver: (@MainActor () -> Void)?
-    @ObservationIgnored private(set) var hostModeDeclined = false
+    private(set) var hostModeDeclined = false
 
     private(set) var phase: Phase = .waiting
     private(set) var outgoing: Outgoing?

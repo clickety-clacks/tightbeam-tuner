@@ -127,7 +127,9 @@ final class VisionAppModel {
         weak var bridge: ChatHostBridge?
     }
 
-    @ObservationIgnored private var sceneChats: [String: SceneChat] = [:]
+    private var sceneChats: [String: SceneChat] = [:]
+    @ObservationIgnored private var sceneActivityDirty = true
+    @ObservationIgnored private var sceneActivities = SceneWindowActivities()
     @ObservationIgnored private var browserPages: [UUID: BrowserPage] = [:]
     /// The pages open at the last quit as they were then, until each is shown again.
     @ObservationIgnored private var restoredPages: [UUID: SavedEnvironment.Page] = [:]
@@ -338,24 +340,41 @@ final class VisionAppModel {
         if sceneChats[window]?.bridge === bridge { sceneChats[window] = nil }
     }
 
-    func sceneWindowActivity(for id: String, waitingForReply: Bool) -> [String: Any]? {
-        if id == Self.settingsWindowKey { return nil }
-        if BrowserWindowRequest.isWindowKey(id) {
-            guard let request = browserRequest(forWindowKey: id), let page = browserPages[request.id] else { return nil }
-            var activity: [String: Any] = ["kind": "browser", "mode": page.navigationPhase.rawValue]
-            if page.navigationPhase == .loading { activity["progress"] = page.loadProgress }
-            return activity
+    func sceneWindowActivitySnapshot() -> SceneWindowActivities {
+        guard sceneActivityDirty else { return sceneActivities }
+        let values = withObservationTracking {
+            let waiting = repliedFeed.state.pendingPromptSessionKeys()
+            var values: [String: SceneWindowActivity] = [:]
+            for id in openChatIDs {
+                let unread = repliedFeed.state.hasUnreadReply(id)
+                let bridge = sceneChats[id]?.bridge
+                let replyMode = waiting.contains(id) ? "awaitingReply" : unread ? "unread" : bridge == nil ? "unknown" : "idle"
+                values[id] = SceneWindowActivity(
+                    kind: "chat", mode: bridge?.windowActivityMode(for: id) ?? replyMode, unread: unread,
+                    submissionSequence: repliedFeed.nativeSubmissionSequences[id],
+                    promptSequence: repliedFeed.latestPromptSequences[id],
+                    replySequence: repliedFeed.state.latestAssistantSequence(for: id)
+                )
+            }
+            _ = browserPagesMade
+            for request in openBrowsers {
+                guard let page = browserPages[request.id] else { continue }
+                let phase = page.navigationPhase
+                let progress: Double? = phase == .loading ? page.loadProgress : nil
+                values[request.windowKey] = SceneWindowActivity(
+                    kind: "browser", mode: phase.rawValue, progress: progress.flatMap { $0.isFinite ? $0 : nil }
+                )
+            }
+            return values
+        } onChange: { [weak self] in
+            // The model, feed and WebKit observations all change on the main actor.
+            MainActor.assumeIsolated { self?.sceneActivityDirty = true }
         }
-        let unread = repliedFeed.state.hasUnreadReply(id)
-        let bridge = sceneChats[id]?.bridge
-        let replyMode = waitingForReply ? "awaitingReply" : unread ? "unread" : bridge == nil ? "unknown" : "idle"
-        var activity: [String: Any] = [
-            "kind": "chat", "mode": bridge?.windowActivityMode(for: id) ?? replyMode, "unread": unread,
-        ]
-        activity["submissionSequence"] = repliedFeed.nativeSubmissionSequences[id]
-        activity["promptSequence"] = repliedFeed.latestPromptSequences[id]
-        activity["replySequence"] = repliedFeed.state.latestAssistantSequence(for: id)
-        return activity
+        sceneActivityDirty = false
+        if values != sceneActivities.values {
+            sceneActivities = SceneWindowActivities(revision: sceneActivities.revision + 1, values: values)
+        }
+        return sceneActivities
     }
 
     func flameState(for agentID: String) -> ChatFlameState {

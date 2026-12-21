@@ -105,26 +105,26 @@ final class BrowserTabIndicatorTests: XCTestCase {
         model.isImmersiveActive = true
         let request = model.openBrowser(server.url("/slow"))
         let page = model.browserPage(for: request)
-        func activity() -> [String: Any]? { model.sceneWindowActivity(for: request.windowKey, waitingForReply: false) }
+        func activity() -> SceneWindowActivity? { model.sceneWindowActivitySnapshot().values[request.windowKey] }
 
         try await waitFor("part of the page") { page.isLoading && page.title == "Slow" }
-        XCTAssertEqual(activity()?["mode"] as? String, "loading")
-        let progress = try XCTUnwrap(activity()?["progress"] as? Double)
+        XCTAssertEqual(activity()?.mode, "loading")
+        let progress = try XCTUnwrap(activity()?.progress)
         XCTAssertGreaterThan(progress, 0)
         XCTAssertLessThan(progress, 1)
         try await waitFor("the whole page") { page.navigationPhase == .loaded && !page.isLoading }
         XCTAssertEqual(page.loadProgress, 1)
-        XCTAssertEqual(activity()?["mode"] as? String, "loaded")
-        XCTAssertNil(activity()?["progress"])
+        XCTAssertEqual(activity()?.mode, "loaded")
+        XCTAssertNil(activity()?.progress)
 
         let stopped = try await PageServer.start(pages: [:], routes: [:])
         let unavailable = stopped.url("/offline")
         stopped.stop()
         page.load(unavailable)
-        try await waitFor("the real WebKit navigation failure") { activity()?["mode"] as? String == "failed" }
-        XCTAssertNil(activity()?["progress"])
+        try await waitFor("the real WebKit navigation failure") { activity()?.mode == "failed" }
+        XCTAssertNil(activity()?.progress)
         page.load(server.url("/icons"))
-        try await waitFor("recovery after navigation failure") { activity()?["mode"] as? String == "loaded" }
+        try await waitFor("recovery after navigation failure") { activity()?.mode == "loaded" }
         model.closeBrowser(request.windowKey)
         XCTAssertNil(activity())
     }

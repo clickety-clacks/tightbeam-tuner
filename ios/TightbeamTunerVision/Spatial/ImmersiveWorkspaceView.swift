@@ -481,7 +481,8 @@ struct ImmersiveWorkspaceView: View {
         applySceneTransforms()
         updatePeripheralIndicators(deltaTime: deltaTime)
         updateIndicatorPinches()
-        model.playground.step(head: trackingCoordinator.headTransform, sample: sampleSceneSource)
+        model.playground.step(head: trackingCoordinator.headTransform, sample: sampleSceneSource,
+                              windowActivity: model.sceneWindowActivitySnapshot)
 
         let turntableMoving = turntableController.isTurntableManipulated
         if rig.wasTurntableMoving && !turntableMoving { saveChatLayout() }
@@ -506,21 +507,18 @@ struct ImmersiveWorkspaceView: View {
         }
         switch source {
         case .windows:
-            let waiting = model.repliedFeed.state.pendingPromptSessionKeys()
             return rig.chatPanelEntities.keys.sorted().compactMap { id -> [String: Any]? in
                 guard let entity = rig.chatPanelEntities[id], entity.parent != nil,
                       let state = rig.chatPanelStates[id] else { return nil }
                 let size = state.appliedCarryOutline ?? state.size
                 let scale = entity.scale(relativeTo: nil)
-                var window: [String: Any] = [
+                return [
                     "id": id,
                     "centerM": vector(entity.position(relativeTo: nil)),
                     "rotation": quaternion(entity.orientation(relativeTo: nil).vector),
                     "sizeM": [Float(size.width) * scale.x / Self.pointsPerMeter,
                               Float(size.height) * scale.y / Self.pointsPerMeter],
                 ]
-                window["activity"] = model.sceneWindowActivity(for: id, waitingForReply: waiting.contains(id))
-                return window
             }
         case .rows:
             let order = turntableController.windows.map { window in

@@ -513,8 +513,8 @@ struct RepliedShownChat {
 
     private(set) var state = RepliedState()
     // Read by scene samples. Updated only when the existing feed or native composer gets an event.
-    @ObservationIgnored private(set) var latestPromptSequences: [String: Int] = [:]
-    @ObservationIgnored private(set) var nativeSubmissionSequences: [String: Int] = [:]
+    private(set) var latestPromptSequences: [String: Int] = [:]
+    private(set) var nativeSubmissionSequences: [String: Int] = [:]
     private(set) var shownSessionKey: String?
     private static let localReadMarkersKey = "repliedLocalReadMarkers"
     private static let stateSnapshotKey = "repliedStateSnapshot.v1"
