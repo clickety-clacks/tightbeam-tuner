@@ -419,10 +419,6 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        finishNavigation(.failed)
-    }
-
     private func finishNavigation(_ phase: NavigationPhase) {
         navigationInFlight = nil
         lastNavigationPhase = phase
@@ -455,6 +451,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finishNavigation(.failed)
         reload()
     }
 }
