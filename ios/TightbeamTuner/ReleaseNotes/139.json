@@ -1,0 +1,81 @@
+{
+  "version": "1.0",
+  "build": 139,
+  "date": "December 20, 2026",
+  "items": [
+    {
+      "symbol": "chart.xyaxis.line",
+      "title": "Edit window response curves directly",
+      "detail": "In Settings → Window Scaling, drag a curve handle to change how window size responds as you look sideways or up and down, or how distance changes as you look away from the center of a window.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "doc.on.clipboard",
+      "title": "Copy your Settings",
+      "detail": "Copy Settings in General puts your current settings into one block of text you can paste into chat.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "link",
+      "title": "Control playground scenes from chat",
+      "detail": "Ask an agent to hide, show, remove, move or resize a playground scene in Immersive, or to close all playground scenes. Tuner remembers each scene’s position and size.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "hand.raised",
+      "title": "Keep Recents attached during its fade",
+      "detail": "The Recents menu follows your arm until it finishes fading out.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "hand.pinch",
+      "title": "Pick up indicator windows with a held pinch",
+      "detail": "A brief pinch on a peripheral indicator brings its window forward. Hold the pinch on that indicator to pick up and place the window. Releasing or interrupting a pinch before pickup no longer starts a carry.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "textformat.size",
+      "title": "Keep chat text size in sync",
+      "detail": "When you pinch to change chat text size on Vision Pro, other open chats pick up the same size right away. The saved size follows you into and out of Immersive.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "flame",
+      "title": "Keep flames visible around the whole window",
+      "detail": "Active chat flames cover every edge and rounded corner, including when the window is drawn smaller near the edge of view.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "In Immersive, drag a curve handle in Window Scaling and watch nearby windows respond. Tap Copy Settings in General and paste the result into chat. Ask an agent to move the orrery in front of you and hide it. Ask to show it again and check that it returns to the new spot. Lower your hand as Recents fades and check that it follows your arm. Briefly pinch a peripheral indicator while opening your fist, then try a deliberate hold and release to place the window. With two chats open, pinch to change text size in one and check that both update. Leave and re-enter Immersive to check the saved size. Look at the flame around a small chat window and a larger one, including the corners.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains the previous build's compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening scene links from chat replies requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

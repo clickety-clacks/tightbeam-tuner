@@ -11,11 +11,19 @@ import WebKit
 ///   number of a floating page in the order they opened.
 /// - `tap <window>`: taps that window's off-screen indicator.
 /// - `focus <window>`: gives that page's first field the keyboard, as a tap in the field does.
+/// - `report`: sends the stored chat scales to the test's page server.
 enum UITestZoomKeys {
     /// What a tap on each indicator drawn so far does, by its window's key.
     @MainActor static var indicatorTaps: [String: () -> Void] = [:]
 
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_ZOOM_KEYS"].flatMap(URL.init(string:))
+
+    static func chatURL(_ url: URL, immersive: Bool) -> URL {
+        guard ProcessInfo.processInfo.environment["TUNER_UITEST_ZOOM_SPACES"] != nil,
+              !immersive, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "testSpace", value: "shared")]
+        return components.url ?? url
+    }
 
     @MainActor
     static func start(model: VisionAppModel) {
@@ -37,6 +45,14 @@ enum UITestZoomKeys {
         case "in": model.changeZoom(.zoomIn)
         case "out": model.changeZoom(.zoomOut)
         case "actual": model.changeZoom(.actualSize)
+        case "report":
+            guard let address, var report = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return }
+            report.path = "/saved-zoom"
+            report.queryItems = ["chatTextZoom", "chatPageZoom"].map { key in
+                URLQueryItem(name: key, value: UserDefaults.standard.object(forKey: key).map { "\($0)" })
+            }
+            guard let url = report.url else { return }
+            Task { _ = try? await URLSession.shared.data(from: url) }
         case "use": model.recordWindowInteraction(for: windowKey(words[1], in: model))
         case "tap": indicatorTaps[windowKey(words[1], in: model)]?()
         case "focus":

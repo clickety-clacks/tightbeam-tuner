@@ -71,24 +71,94 @@ final class ScenePlayground: ChatSceneHost {
         save()
     }
 
+    private enum Link {
+        case scene(URL)
+        case closeAll
+        case named(String, Command)
+
+        enum Command {
+            case hide, show, remove
+            case move(RoomPlacement.Direction, Float)
+            case resize(Float)
+        }
+
+        init?(_ href: String) {
+            if let url = ScenePlayground.sceneURL(href) {
+                self = .scene(url)
+                return
+            }
+            guard let url = URLComponents(string: href), url.scheme == "tuner", url.host == "scene",
+                  url.fragment == nil else { return nil }
+            if url.path == "/close-all" {
+                self = .closeAll
+                return
+            }
+            let items = url.queryItems ?? []
+            func value(_ key: String) -> String? { items.first { $0.name == key }?.value }
+            guard let name = value("name"), !name.isEmpty else { return nil }
+            let command: Command
+            switch url.path {
+            case "/close", "/hide": command = .hide
+            case "/show": command = .show
+            case "/remove": command = .remove
+            case "/move":
+                guard let position = value("position"), let direction = RoomPlacement.Direction(rawValue: position)
+                else { return nil }
+                let distance: Float
+                if let item = items.first(where: { $0.name == "distance" }) {
+                    guard let raw = item.value, let number = Float(raw), number.isFinite, number > 0 else { return nil }
+                    distance = number
+                } else {
+                    distance = RoomPlacement.defaultDistance
+                }
+                command = .move(direction, distance)
+            case "/resize":
+                guard let raw = value("scale"), let scale = Float(raw), scale.isFinite, scale > 0 else { return nil }
+                command = .resize(scale)
+            default: return nil
+            }
+            self = .named(name, command)
+        }
+    }
+
     func received(_ link: ChatHostLink, chatOpened: Date) {
-        guard let url = Self.sceneURL(link.href) else { return }
-        if !link.text.isEmpty { names[link.sessionKey, default: [:]][url] = link.text }
+        guard let action = Link(link.href) else { return }
+        if case .scene(let url) = action, !link.text.isEmpty { names[link.sessionKey, default: [:]][url] = link.text }
         guard let activeSince, let createdAt = link.createdAt, createdAt >= max(activeSince, chatOpened) else { return }
         let id = "\(link.messageID)/\(link.index)"
         guard !(saved.handled[link.sessionKey] ?? []).contains(id) else { return }
         saved.handled[link.sessionKey, default: []].append(id)
-        show(url, sessionKey: link.sessionKey)
+        perform(action, sessionKey: link.sessionKey)
+        save()
     }
 
     @discardableResult
-    func open(_ href: URL, sessionKey: String? = nil) -> Bool {
-        guard let url = Self.sceneURL(href.absoluteString) else { return false }
-        show(url, sessionKey: sessionKey)
-        return true
+    func open(_ href: URL, sessionKey: String? = nil) -> ChatSceneLinkKind? {
+        guard let action = Link(href.absoluteString) else { return nil }
+        perform(action, sessionKey: sessionKey)
+        if case .scene = action { return .scene }
+        return .command
     }
 
-    private static func sceneURL(_ href: String) -> URL? {
+    private func perform(_ action: Link, sessionKey: String?) {
+        switch action {
+        case .scene(let url):
+            show(url, sessionKey: sessionKey)
+        case .closeAll:
+            for scene in scenes { scene.hide() }
+        case .named(let name, let command):
+            guard let scene = scenes.first(where: { $0.name == name }) else { return }
+            switch command {
+            case .hide: scene.hide()
+            case .show: scene.show()
+            case .remove: remove(scene)
+            case .move(let direction, let distance): scene.move(direction, distance: distance)
+            case .resize(let scale): scene.resize(scale)
+            }
+        }
+    }
+
+    nonisolated private static func sceneURL(_ href: String) -> URL? {
         let prefix = "tuner://scene?url="
         guard href.hasPrefix(prefix), let url = URL(string: String(href.dropFirst(prefix.count))),
               let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",

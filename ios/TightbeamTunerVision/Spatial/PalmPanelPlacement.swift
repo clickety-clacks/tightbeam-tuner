@@ -106,10 +106,15 @@ struct PalmPanelDetector: Sendable {
     /// text always faces them. Without a palm direction (a degenerate sample) it stands upright and
     /// faces the head.
     static func panelTransform(beside hand: HandJointSample, side: HandSide, headPosition: SIMD3<Float>) -> simd_float4x4 {
+        trackedPanelTransform(beside: hand, side: side) ?? facingTransform(at: hand.palmCenter, toward: headPosition)
+    }
+
+    /// The panel's pose when the joints define a usable hand frame.
+    static func trackedPanelTransform(beside hand: HandJointSample, side: HandSide) -> simd_float4x4? {
         let fingers = hand.middleKnuckle - hand.wrist
         guard let forward = palmNormal(of: hand, side: side),
               simd_length(fingers - simd_dot(fingers, forward) * forward) > 1e-6 else {
-            return facingTransform(at: hand.palmCenter, toward: headPosition)
+            return nil
         }
         let up = simd_normalize(fingers - simd_dot(fingers, forward) * forward)
         let right = simd_cross(up, forward)

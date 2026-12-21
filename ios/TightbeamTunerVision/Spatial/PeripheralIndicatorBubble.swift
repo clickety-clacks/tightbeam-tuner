@@ -71,11 +71,17 @@ struct PointerFlagShape: PointedOutline {
 /// What a pinch on an indicator is doing. Locations are in points from the flag's center, in
 /// the flag's own view (+Y down, +Z toward the user), with the size of that view, which has room
 /// all round the flag for its point.
-enum IndicatorPinchEvent: Equatable, Sendable {
-    case changed(location: SIMD3<Float>, flagSize: CGSize)
-    case ended(location: SIMD3<Float>, flagSize: CGSize)
-    /// The system ended the pinch without it opening.
-    case cancelled
+struct IndicatorPinchEvent: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
+        case began(location: SIMD3<Float>, flagSize: CGSize)
+        case changed(location: SIMD3<Float>, flagSize: CGSize)
+        case ended(location: SIMD3<Float>)
+        /// The system ended the pinch without it opening.
+        case cancelled
+    }
+
+    let id: UUID
+    let phase: Phase
 }
 
 /// A pointer flag at the edge of view naming an off-screen chat window, with the window's own

@@ -27,15 +27,27 @@ final class VisionChatZoomUITests: XCTestCase {
         private var clear: [String: Double] = [:]
         private var typed: [String: String] = [:]
         private var textSizes: [String: Double] = [:]
+        private var pageIDs: [String: String] = [:]
+        private var textAdjustments: [String: String] = [:]
         private var pinches: [String: Double] = [:]
+        private var savedZoom: [String: String] = [:]
 
         func send(_ command: String) { lock.withLock { commands.append(command) } }
         func next() -> String { lock.withLock { commands.isEmpty ? "" : commands.removeFirst() } }
-        func note(_ name: String, width: Double, overflow: Double, clear bottom: Double, typed text: String, textSize: Double) {
-            lock.withLock { widths[name] = width; overflows[name] = overflow; clear[name] = bottom; typed[name] = text; textSizes[name] = textSize }
+        func note(_ name: String, id: String, width: Double, overflow: Double, clear bottom: Double, typed text: String, textSize: Double, textAdjustment: String) {
+            lock.withLock {
+                pageIDs[name] = id
+                widths[name] = width; overflows[name] = overflow; clear[name] = bottom; typed[name] = text; textSizes[name] = textSize
+                textAdjustments[name] = textAdjustment
+            }
         }
         /// Forgets what the pages reported, so that only pages opened from here on count.
-        func forget() { lock.withLock { widths = [:]; overflows = [:]; clear = [:]; typed = [:]; textSizes = [:] } }
+        func forget() {
+            lock.withLock {
+                widths = [:]; overflows = [:]; clear = [:]; typed = [:]; textSizes = [:]
+                pageIDs = [:]; textAdjustments = [:]
+            }
+        }
         /// What the page keeps clear at the bottom, as a part of its window's width, which its zoom
         /// does not change.
         func clearShare(_ name: String) -> Double? { lock.withLock { clear[name].flatMap { bottom in widths[name].map { bottom / $0 } } } }
@@ -44,9 +56,14 @@ final class VisionChatZoomUITests: XCTestCase {
         var allWidths: [String: Double] { lock.withLock { widths } }
         /// How large each page's text is, in points of its own, so its zoom does not count.
         var allTextSizes: [String: Double] { lock.withLock { textSizes } }
-        func pinch(_ name: String, by scale: Double) { lock.withLock { pinches[name] = scale } }
-        func nextPinch(_ name: String) -> String { lock.withLock { pinches.removeValue(forKey: name).map { "\($0)" } ?? "" } }
+        func pinch(_ name: String, by scale: Double) {
+            lock.withLock { if let id = pageIDs[name] { pinches[id] = scale } }
+        }
+        func nextPinch(_ id: String) -> String { lock.withLock { pinches.removeValue(forKey: id).map { "\($0)" } ?? "" } }
+        var adjustments: [String: String] { lock.withLock { textAdjustments } }
         func text(_ name: String) -> String { lock.withLock { typed[name] ?? "" } }
+        func noteSavedZoom(_ values: [String: String]) { lock.withLock { savedZoom = values } }
+        var saved: [String: String] { lock.withLock { savedZoom } }
     }
 
     private let pages = Pages()
@@ -54,7 +71,9 @@ final class VisionChatZoomUITests: XCTestCase {
     /// Reports the page's state whenever it changes.
     private static let reporter = """
         <script>(() => {
-          const name = new URLSearchParams(location.search).get('session') || location.pathname.slice(1);
+          const query = new URLSearchParams(location.search);
+          const name = (query.get('session') || location.pathname.slice(1)) + (query.get('testSpace') === 'shared' ? ':shared' : '');
+          const id = window.__testPageID = Math.random().toString(36).slice(2);
           const bottom = document.body.appendChild(document.createElement('div'));
           bottom.style.cssText = 'position: fixed; visibility: hidden; height: env(safe-area-inset-bottom)';
           const text = document.body.appendChild(document.createElement('span'));
@@ -63,8 +82,9 @@ final class VisionChatZoomUITests: XCTestCase {
           let last = '';
           setInterval(() => {
             const now = new URLSearchParams({
-              name, width: innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-              clear: bottom.getBoundingClientRect().height, textSize: text.getBoundingClientRect().height, typed: document.querySelector('input')?.value ?? ''
+              name, id, width: innerWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+              clear: bottom.getBoundingClientRect().height, textSize: text.getBoundingClientRect().height,
+              textAdjustment: document.documentElement.style.webkitTextSizeAdjust, typed: document.querySelector('input')?.value ?? ''
             }).toString();
             if (now !== last && innerWidth > 0) fetch('/page-state?' + (last = now));
           }, 100);
@@ -75,8 +95,7 @@ final class VisionChatZoomUITests: XCTestCase {
     private static let chatPage = UITestChat.page
         .replacingOccurrences(of: "initial-scale=1", with: "initial-scale=1, viewport-fit=cover") + reporter + """
         <script>setInterval(async () => {
-          const chat = new URLSearchParams(location.search).get('session');
-          const scale = Number(await (await fetch('/pinches?' + new URLSearchParams({ chat }))).text());
+          const scale = Number(await (await fetch('/pinches?' + new URLSearchParams({ id: window.__testPageID }))).text());
           if (!scale) return;
           for (const type of ['gesturestart', 'gesturechange', 'gestureend'])
             document.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale: type === 'gesturestart' ? 1 : scale }));
@@ -96,12 +115,16 @@ final class VisionChatZoomUITests: XCTestCase {
             pages: ["/chat": Self.chatPage, "/first": Self.webPage("First page"), "/second": Self.webPage("Second page")],
             routes: [
                 "/keys": { [pages] _ in PageServer.Response(body: pages.next()) },
-                "/pinches": { [pages] request in PageServer.Response(body: pages.nextPinch(request.query["chat"] ?? "")) },
+                "/saved-zoom": { [pages] request in
+                    pages.noteSavedZoom(request.query)
+                    return PageServer.Response(body: "")
+                },
+                "/pinches": { [pages] request in PageServer.Response(body: pages.nextPinch(request.query["id"] ?? "")) },
                 "/page-state": { [pages] request in
                     if let name = request.query["name"], let width = request.query["width"].flatMap(Double.init) {
-                        pages.note(name, width: width, overflow: request.query["overflow"].flatMap(Double.init) ?? 0,
+                        pages.note(name, id: request.query["id"] ?? "", width: width, overflow: request.query["overflow"].flatMap(Double.init) ?? 0,
                                    clear: request.query["clear"].flatMap(Double.init) ?? 0, typed: request.query["typed"] ?? "",
-                                   textSize: request.query["textSize"].flatMap(Double.init) ?? 0)
+                                   textSize: request.query["textSize"].flatMap(Double.init) ?? 0, textAdjustment: request.query["textAdjustment"] ?? "")
                     }
                     return PageServer.Response(body: "")
                 },
@@ -217,37 +240,72 @@ final class VisionChatZoomUITests: XCTestCase {
     /// chats the zoom the keys set and the text size a pinch set.
     func testSizesInImmersiveComeBackAfterQuitting() throws {
         let first = "first", second = "second", chats = ["s_uitest", "s_uitest2"]
+        let shared = chats[0] + ":shared"
+        let spaces = ["TUNER_UITEST_ZOOM_SPACES": "1"]
         launchForKeys(environment: [
             "TUNER_UITEST_FLOAT_ALL_CHATS": "1",
             "TUNER_UITEST_FLOAT_PAGES": ["/first", "/second"].map { server.url($0).absoluteString }.joined(separator: " "),
-        ])
+        ].merging(spaces) { _, space in space })
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.tap()
+        XCTAssertTrue(waitFor { self.pages.allWidths[shared] != nil })
+        sleep(2)
+        let outside = [shared: try XCTUnwrap(pages.allWidths[shared])]
+        let outsideText = [shared: try XCTUnwrap(pages.allTextSizes[shared])]
+        pages.forget()
         immersive.tap()
-        XCTAssertTrue(waitFor(timeout: 60) { self.pages.allWidths.count == 4 }, "Reported: \(pages.allWidths)")
+        let inSpace = [first, second] + chats
+        XCTAssertTrue(waitFor(timeout: 60) { inSpace.allSatisfy { self.pages.allWidths[$0] != nil } }, "Reported: \(pages.allWidths)")
         sleep(3)
-        let start = pages.allWidths, text = pages.allTextSizes
+        let start = pages.allWidths.filter { inSpace.contains($0.key) }
+        let text = pages.allTextSizes.filter { inSpace.contains($0.key) }
+        checkTextSizes([:], from: [chats[0]: try XCTUnwrap(outsideText[shared])])
         try press(["use page0", "in", "in", "in", "in"], zooms: [first: 1.2], from: start)
         try press(["use page1", "out", "out"], zooms: [first: 1.2, second: 0.9], from: start)
         let zooms = [first: 1.2, second: 0.9, chats[0]: 1.1, chats[1]: 1.1]
         try press(["use " + chats[0], "in", "in"], zooms: zooms, from: start)
-        pages.pinch(chats[0], by: 1.3)
-        checkTextSizes([chats[0]: 1.3], from: text)
+        pages.pinch(chats[0], by: 0.6)
+        checkTextSizes([chats[0]: 0.7], from: text.filter { $0.key == chats[0] })
+        checkSavedZoom(text: 0.7, page: 1.1)
+        // Keep collecting transition and relaunch evidence if an already-open chat is stale.
+        continueAfterFailure = true
+        checkTextSizes([chats[0]: 0.7, chats[1]: 0.7], from: text)
+        continueAfterFailure = false
 
         // Twice, so what came back is also kept.
         for _ in 0..<2 {
-            quitAndReopen()
-            XCTAssertTrue(waitFor(timeout: 60) { self.pages.allWidths.count == 4 }, "Reported: \(pages.allWidths)")
+            quitAndReopen(environment: spaces)
+            XCTAssertTrue(waitFor(timeout: 60) { inSpace.allSatisfy { self.pages.allWidths[$0] != nil } }, "Reported: \(pages.allWidths)")
             XCTAssertFalse(immersive.exists, "Tuner did not go back into Immersive")
             try press([], zooms: zooms, from: start)
-            // A pinch changes the chat it is made on, and every chat opened after it.
-            checkTextSizes([chats[0]: 1.3, chats[1]: 1.3], from: text)
+            checkSavedZoom(text: 0.7, page: 1.1)
+            checkTextSizes([chats[0]: 0.7, chats[1]: 0.7], from: text)
         }
 
+        pages.forget()
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        app.activate()
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30), "The Digital Crown did not leave Immersive")
+        XCTAssertTrue(waitFor { self.pages.allWidths[shared] != nil }, "The same chat did not come back")
+        try press([], zooms: [shared: 1.1], from: outside)
+        checkSavedZoom(text: 0.7, page: 1.1)
+        checkTextSizes([shared: 0.7], from: outsideText)
+
+        pages.forget()
+        immersive.tap()
+        XCTAssertTrue(waitFor(timeout: 60) { self.pages.allWidths[chats[0]] != nil && self.pages.allWidths[chats[1]] != nil })
+        try press([], zooms: zooms, from: start.filter { self.pages.allWidths[$0.key] != nil })
+        checkSavedZoom(text: 0.7, page: 1.1)
+        checkTextSizes([chats[0]: 0.7, chats[1]: 0.7], from: text.filter { chats.contains($0.key) })
+
         // Leaves the chats at their usual size, which is kept, for other tests.
-        try press(["use " + chats[0], "actual"], zooms: [first: 1.2, second: 0.9], from: start)
-        pages.pinch(chats[0], by: 1 / 1.3)
-        checkTextSizes([chats[1]: 1.3], from: text)
+        try press(["use " + chats[0], "actual"], zooms: [:], from: start.filter { chats.contains($0.key) })
+        pages.pinch(chats[0], by: 1 / 0.7)
+        checkTextSizes([:], from: text.filter { chats.contains($0.key) })
     }
 
     /// Quitting outside the Immersive Space and opening again: the page on the right has the zoom it
@@ -294,10 +352,10 @@ final class VisionChatZoomUITests: XCTestCase {
     }
 
     /// Opens the app again as it was, with nothing the tests set at launch standing in for a size.
-    private func quitAndReopen() {
+    private func quitAndReopen(environment: [String: String] = [:]) {
         app.terminate()
         pages.forget()
-        launchForKeys(reopening: true)
+        launchForKeys(environment: environment, reopening: true)
     }
 
     /// Each page's text size since `start` becomes what `sizes` says, and 1 for the pages it leaves out.
@@ -306,7 +364,17 @@ final class VisionChatZoomUITests: XCTestCase {
         _ = waitFor { now().allSatisfy { abs($1 - (sizes[$0] ?? 1)) < 0.02 } }
         sleep(1)
         print("Text sizes: \(now().sorted { $0.key < $1.key }.map { "\($0.key) \(String(format: "%.2f", $0.value))" }.joined(separator: ", "))")
+        print("DOM text adjustments: \(pages.adjustments)")
         for (name, size) in now() { XCTAssertEqual(size, sizes[name] ?? 1, accuracy: 0.02, "\(name)'s text size") }
+    }
+
+    private func checkSavedZoom(text: Double, page: Double) {
+        pages.noteSavedZoom([:])
+        pages.send("report")
+        XCTAssertTrue(waitFor { !self.pages.saved.isEmpty }, "The app did not report its saved zoom")
+        print("Saved chat zoom: \(pages.saved)")
+        XCTAssertEqual(pages.saved["chatTextZoom"].flatMap(Double.init), text)
+        XCTAssertEqual(pages.saved["chatPageZoom"].flatMap(Double.init), page)
     }
 
     private func launchForKeys(environment: [String: String] = [:], reopening: Bool = false) {
