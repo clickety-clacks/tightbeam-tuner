@@ -154,20 +154,41 @@ struct ChatWebView: UIViewControllerRepresentable {
           // The keyboard's page zoom, where the web view itself scales the page: the text size set
           // here includes it, since a set text size otherwise holds text at that size through it.
           let page = Number(window.__tunerPageZoom) || 1;
+          const unified = UNIFIED_CHAT_TEXT_ZOOM;
           let start = zoom;
-          const apply = () => { document.documentElement.style.webkitTextSizeAdjust = Math.round(zoom * page * 100) + '%'; };
-          window.__tunerSetTextZoom = (value) => { zoom = value; apply(); };
+          let gestureZoom = null;
+          const apply = (text = zoom) => { document.documentElement.style.webkitTextSizeAdjust = Math.round(text * page * 100) + '%'; };
+          window.__tunerSetTextZoom = (value) => {
+            zoom = value;
+            // A shared update becomes the next pinch's starting size, without interrupting this pinch.
+            if (gestureZoom === null) apply();
+          };
           window.__tunerSetPageZoom = (value) => { page = value; apply(); };
           apply();
-          document.addEventListener('gesturestart', (event) => { event.preventDefault(); start = zoom; }, { passive: false });
+          document.addEventListener('gesturestart', (event) => {
+            event.preventDefault();
+            start = zoom;
+            if (unified) gestureZoom = zoom;
+          }, { passive: false });
           document.addEventListener('gesturechange', (event) => {
             event.preventDefault();
             // Step in 5% increments so text reflows only when its size visibly changes.
-            const next = Math.min(Math.max(Math.round(start * event.scale * 20) / 20, MIN_ZOOM), MAX_ZOOM);
-            if (next !== zoom) { zoom = next; apply(); }
+            const stepped = unified ? start + Math.round(start * (event.scale - 1) * 20) / 20
+                                   : Math.round(start * event.scale * 20) / 20;
+            const next = Math.min(Math.max(stepped, MIN_ZOOM), MAX_ZOOM);
+            if (unified) {
+              if (next !== gestureZoom) { gestureZoom = next; apply(next); }
+            } else if (next !== zoom) { zoom = next; apply(); }
           }, { passive: false });
           document.addEventListener('gestureend', (event) => {
             event.preventDefault();
+            if (gestureZoom !== null) {
+              const finished = gestureZoom;
+              gestureZoom = null;
+              if (finished === start && zoom !== start) { apply(); return; }
+              zoom = finished;
+              apply();
+            }
             window.webkit.messageHandlers.tunerPinch.postMessage({ zoom });
           }, { passive: false });
           // Swiping down on the conversation puts the keyboard away, as in Messages.
@@ -193,8 +214,14 @@ struct ChatWebView: UIViewControllerRepresentable {
         configuration.userContentController.addUserScript(bridge.declarationScript)
         configuration.userContentController.add(bridge, name: ChatHostBridge.messageHandlerName)
         let zoomRange = Coordinator.zoomRange
-        let pinchScript = "window.__tunerTextZoom = \(context.coordinator.savedZoom);\n"
+        #if os(visionOS)
+        let unifiedTextZoom = true
+        #else
+        let unifiedTextZoom = false
+        #endif
+        let pinchScript = "window.__tunerTextZoom = \(Coordinator.savedTextZoom);\n"
             + "window.__tunerPageZoom = \(Coordinator.webViewPageZoom);\n" + Self.pinchScript
+            .replacingOccurrences(of: "UNIFIED_CHAT_TEXT_ZOOM", with: "\(unifiedTextZoom)")
             .replacingOccurrences(of: "MIN_ZOOM", with: "\(zoomRange.lowerBound)")
             .replacingOccurrences(of: "MAX_ZOOM", with: "\(zoomRange.upperBound)")
         configuration.userContentController.addUserScript(WKUserScript(
@@ -241,13 +268,6 @@ struct ChatWebView: UIViewControllerRepresentable {
         webView.load(URLRequest(url: url))
         context.coordinator.loadedURL = url
         let controller = UIViewController()
-        #if os(visionOS)
-        let holder = ZoomedPageHolder()
-        holder.zoom = Coordinator.savedPageZoom
-        holder.autoresizesSubviews = false
-        controller.view = holder
-        context.coordinator.holder = holder
-        #endif
         controller.view.backgroundColor = UIColor(resource: .chatBackground)
         controller.view.clipsToBounds = true
         let pageController = UIViewController()
@@ -257,15 +277,7 @@ struct ChatWebView: UIViewControllerRepresentable {
         controller.addChild(pageController)
         pageController.view.frame = controller.view.bounds
         pageController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        #if os(visionOS)
-        // The holder enlarges a view around the page, not the page's own: UIKit stops passing
-        // `additionalSafeAreaInsets` on to a controller's view that is itself enlarged.
-        let enlarged = UIView(frame: holder.bounds)
-        enlarged.addSubview(pageController.view)
-        holder.addSubview(enlarged)
-        #else
         controller.view.addSubview(pageController.view)
-        #endif
         pageController.didMove(toParent: controller)
         return controller
     }
@@ -297,10 +309,6 @@ struct ChatWebView: UIViewControllerRepresentable {
         var loadedURL: URL?
         var reloadToken = 0
         var pageController: UIViewController?
-        #if os(visionOS)
-        /// Shows the page at the keyboard's page zoom.
-        weak var holder: ZoomedPageHolder?
-        #endif
         /// Height of the native composer over the bottom of the page, as it looks on screen.
         var composerInset: CGFloat = 0 {
             didSet { if composerInset != oldValue { insetPage() } }
@@ -316,33 +324,63 @@ struct ChatWebView: UIViewControllerRepresentable {
         private var reconnectPendingTimeoutElapsed = false
         private var reconnectTimeoutTask: Task<Void, Never>?
 
-        // Text size set by pinching, shared by every chat and kept across launches.
+        // Text size set by pinching (and by keyboard on Vision Pro), kept across launches.
         private static let zoomKey = "chatTextZoom"
         #if os(visionOS)
         private static let textZoomDidChange = Notification.Name("ChatTextZoomDidChange")
         #endif
         static let zoomRange: ClosedRange<Double> = 0.7...2.0
 
-        var savedZoom: Double {
-            let value = UserDefaults.standard.double(forKey: Self.zoomKey)
-            return value > 0 ? min(max(value, Self.zoomRange.lowerBound), Self.zoomRange.upperBound) : 1
+        static var savedTextZoom: Double {
+            let defaults = UserDefaults.standard
+            #if os(visionOS)
+            // Keep an explicit pinch preference, including normal size. Only migrate a page-only preference.
+            if defaults.object(forKey: zoomKey) == nil, defaults.object(forKey: pageZoomKey) != nil {
+                let migrated = clampedZoom(defaults.double(forKey: pageZoomKey))
+                defaults.set(migrated, forKey: zoomKey)
+                return migrated
+            }
+            #endif
+            return clampedZoom(defaults.double(forKey: zoomKey))
         }
 
-        // Page zoom set from the keyboard, as Safari's: the whole page scales, text, bubbles and
-        // spacing alike. Shared by every chat and kept across launches. It is separate from the
-        // pinch text size and multiplies with it, so neither undoes the other.
+        private static func clampedZoom(_ value: Double) -> Double {
+            value > 0 ? min(max(value, zoomRange.lowerBound), zoomRange.upperBound) : 1
+        }
+
+        private static func saveTextZoom(_ value: Double) {
+            UserDefaults.standard.set(value, forKey: zoomKey)
+            #if os(visionOS)
+            NotificationCenter.default.post(name: textZoomDidChange, object: nil)
+            #endif
+        }
+
+        #if os(visionOS)
+        static func changeTextZoom(_ change: ChatPageZoomChange) {
+            let current = savedTextZoom
+            let next = switch change {
+            case .zoomIn: clampedZoom(current + 0.05)
+            case .zoomOut: clampedZoom(current - 0.05)
+            case .actualSize: 1.0
+            }
+            saveTextZoom(next)
+        }
+        #endif
+
+        // The legacy Vision Pro preference is read for migration. On iPhone and iPad this still
+        // drives whole-page zoom separately from pinch text size.
         private static let pageZoomKey = "chatPageZoom"
-        private static let pageZoomDidChange = Notification.Name("ChatPageZoomDidChange")
-        /// Page zoom steps of 5% each across the pinch's range, finer than Safari's.
+        /// Five-point page zoom grid used by the browser and by non-Vision chat page zoom.
         static let pageZoomSteps: [Double] = stride(from: 70, through: 200, by: 5).map { Double($0) / 100 }
 
+        #if !os(visionOS)
+        private static let pageZoomDidChange = Notification.Name("ChatPageZoomDidChange")
         static var savedPageZoom: Double {
-            let value = UserDefaults.standard.double(forKey: pageZoomKey)
-            return value > 0 ? min(max(value, zoomRange.lowerBound), zoomRange.upperBound) : 1
+            clampedZoom(UserDefaults.standard.double(forKey: pageZoomKey))
         }
+        #endif
 
-        /// The part of the page zoom the web view itself does: all of it on iPhone and iPad, and none
-        /// on Vision Pro, where the page is laid out again by its holder.
+        /// Dedicated Vision Pro chats change text without magnifying the page.
         static var webViewPageZoom: Double {
             #if os(visionOS)
             1
@@ -351,15 +389,11 @@ struct ChatWebView: UIViewControllerRepresentable {
             #endif
         }
 
-        /// The page measures its bottom inset in its own points, which its holder scales.
         private func insetPage() {
-            var inset = composerInset
-            #if os(visionOS)
-            inset /= Self.savedPageZoom
-            #endif
-            pageController?.additionalSafeAreaInsets.bottom = inset
+            pageController?.additionalSafeAreaInsets.bottom = composerInset
         }
 
+        #if !os(visionOS)
         /// Zooms every open chat page and keeps the new size.
         static func changePageZoom(_ change: ChatPageZoomChange) {
             guard let next = change.zoom(from: savedPageZoom) else { return }
@@ -368,15 +402,11 @@ struct ChatWebView: UIViewControllerRepresentable {
         }
 
         @objc private func pageZoomChanged() {
-            #if os(visionOS)
-            holder?.zoom = Self.savedPageZoom
-            insetPage()
-            #else
             guard let webView else { return }
             webView.pageZoom = Self.savedPageZoom
             webView.evaluateJavaScript("window.__tunerSetPageZoom?.(\(Self.savedPageZoom))")
-            #endif
         }
+        #endif
 
         @objc func handleScrollPan(_ recognizer: UIPanGestureRecognizer) {
             if recognizer.state == .began {
@@ -396,10 +426,7 @@ struct ChatWebView: UIViewControllerRepresentable {
             guard let body = message.body as? [String: Any],
                   let zoom = (body["zoom"] as? NSNumber)?.doubleValue,
                   Self.zoomRange.contains(zoom) else { return }
-            UserDefaults.standard.set(zoom, forKey: Self.zoomKey)
-            #if os(visionOS)
-            NotificationCenter.default.post(name: Self.textZoomDidChange, object: nil)
-            #endif
+            Self.saveTextZoom(zoom)
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
@@ -442,16 +469,17 @@ struct ChatWebView: UIViewControllerRepresentable {
                                                    name: UIApplication.willResignActiveNotification, object: nil)
             NotificationCenter.default.addObserver(self, selector: #selector(becameActive),
                                                    name: UIApplication.didBecomeActiveNotification, object: nil)
-            NotificationCenter.default.addObserver(self, selector: #selector(pageZoomChanged),
-                                                   name: Self.pageZoomDidChange, object: nil)
             #if os(visionOS)
             NotificationCenter.default.addObserver(self, selector: #selector(applySavedTextZoom),
                                                    name: Self.textZoomDidChange, object: nil)
+            #else
+            NotificationCenter.default.addObserver(self, selector: #selector(pageZoomChanged),
+                                                   name: Self.pageZoomDidChange, object: nil)
             #endif
         }
 
         @objc private func applySavedTextZoom() {
-            webView?.evaluateJavaScript("window.__tunerSetTextZoom?.(\(savedZoom))")
+            webView?.evaluateJavaScript("window.__tunerSetTextZoom?.(\(Self.savedTextZoom))")
         }
 
         @objc private func willResignActive() {

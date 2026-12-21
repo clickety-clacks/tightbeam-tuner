@@ -29,7 +29,7 @@ final class VisionChatZoomUITests: XCTestCase {
         private var textSizes: [String: Double] = [:]
         private var pageIDs: [String: String] = [:]
         private var textAdjustments: [String: String] = [:]
-        private var pinches: [String: Double] = [:]
+        private var pinches: [String: String] = [:]
         private var savedZoom: [String: String] = [:]
 
         func send(_ command: String) { lock.withLock { commands.append(command) } }
@@ -57,9 +57,12 @@ final class VisionChatZoomUITests: XCTestCase {
         /// How large each page's text is, in points of its own, so its zoom does not count.
         var allTextSizes: [String: Double] { lock.withLock { textSizes } }
         func pinch(_ name: String, by scale: Double) {
-            lock.withLock { if let id = pageIDs[name] { pinches[id] = scale } }
+            pinch(name, command: "\(scale)")
         }
-        func nextPinch(_ id: String) -> String { lock.withLock { pinches.removeValue(forKey: id).map { "\($0)" } ?? "" } }
+        func pinch(_ name: String, command: String) {
+            lock.withLock { if let id = pageIDs[name] { pinches[id] = command } }
+        }
+        func nextPinch(_ id: String) -> String { lock.withLock { pinches.removeValue(forKey: id) ?? "" } }
         var adjustments: [String: String] { lock.withLock { textAdjustments } }
         func text(_ name: String) -> String { lock.withLock { typed[name] ?? "" } }
         func noteSavedZoom(_ values: [String: String]) { lock.withLock { savedZoom = values } }
@@ -95,10 +98,16 @@ final class VisionChatZoomUITests: XCTestCase {
     private static let chatPage = UITestChat.page
         .replacingOccurrences(of: "initial-scale=1", with: "initial-scale=1, viewport-fit=cover") + reporter + """
         <script>setInterval(async () => {
-          const scale = Number(await (await fetch('/pinches?' + new URLSearchParams({ id: window.__testPageID }))).text());
-          if (!scale) return;
-          for (const type of ['gesturestart', 'gesturechange', 'gestureend'])
-            document.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale: type === 'gesturestart' ? 1 : scale }));
+          const command = await (await fetch('/pinches?' + new URLSearchParams({ id: window.__testPageID }))).text();
+          if (!command) return;
+          const [first, value] = command.split(' ');
+          const dispatch = (type, scale) => document.dispatchEvent(Object.assign(
+            new Event('gesture' + type, { bubbles: true, cancelable: true }), { scale }));
+          if (first === 'end') { dispatch('end', 1); return; }
+          const scale = Number(value ?? first);
+          dispatch('start', 1);
+          dispatch('change', scale);
+          if (first !== 'begin') dispatch('end', scale);
         }, 300)</script>
         """
 
@@ -147,13 +156,14 @@ final class VisionChatZoomUITests: XCTestCase {
         for zoom in [1.05, 1.5, 2, 0.7] {
             app.terminate()
             let zoomed = try openedChats(zoom: zoom)
+            XCTAssertEqual(zoomed.widths, normal.widths, "Text size must keep the same viewport")
             for (when, space) in normal.clear {
                 XCTAssertEqual(try XCTUnwrap(zoomed.clear[when]), space, accuracy: 1.5, "Space for the message field at \(zoom), \(when)")
             }
             for (before, after) in zip(normal.frames, zoomed.frames) {
                 XCTAssertEqual(after.height / before.height, zoom, accuracy: 0.08, "Text: \(before) -> \(after)")
                 XCTAssertEqual(after.width / before.width, zoom, accuracy: 0.08, "Text: \(before) -> \(after)")
-                XCTAssertEqual(after.minY / before.minY, zoom, accuracy: 0.08, "Layout: \(before) -> \(after)")
+                XCTAssertEqual(after.minX, before.minX, accuracy: 2, "Left gutter: \(before) -> \(after)")
             }
         }
     }
@@ -172,13 +182,14 @@ final class VisionChatZoomUITests: XCTestCase {
         immersive.tap()
         XCTAssertTrue(waitFor(timeout: 60) { self.pages.allWidths.count == 4 }, "Reported: \(pages.allWidths)")
         sleep(3)
-        let start = pages.allWidths
+        let start = pages.allWidths, text = pages.allTextSizes
         let clear = try XCTUnwrap(pages.clearShare(chats[0]))
 
         try press(["tap page0", "in", "in", "in", "in"], zooms: [first: 1.2], from: start)
         try press(["use page1", "out", "out"], zooms: [first: 1.2, second: 0.9], from: start)
-        try press(["tap " + chats[0], "in", "in"], zooms: [first: 1.2, second: 0.9, chats[0]: 1.1, chats[1]: 1.1], from: start)
+        try press(["tap " + chats[0], "in", "in"], zooms: [first: 1.2, second: 0.9], from: start)
 
+        checkTextSizes([chats[0]: 1.1, chats[1]: 1.1], from: text)
         for chat in chats { try assertClear(chat, clear) }
 
         // The first page's field takes the keyboard and a real key is typed in it.
@@ -186,10 +197,11 @@ final class VisionChatZoomUITests: XCTestCase {
         sleep(1)
         XCTAssertTrue(waitFor { app.typeKey(XCUIKeyboardKey(rawValue: "z"), modifierFlags: []); return !pages.text(first).isEmpty }, "Typing did not reach the page")
         for page in [first, second] + chats { XCTAssertEqual(pages.overflow(page), 0, "\(page) runs past its window's side") }
-        try press(["in"], zooms: [first: 1.25, second: 0.9, chats[0]: 1.1, chats[1]: 1.1], from: start)
-        try press(["actual"], zooms: [second: 0.9, chats[0]: 1.1, chats[1]: 1.1], from: start)
-        // Leaves the chats at their usual size, which is kept, for other tests.
+        try press(["in"], zooms: [first: 1.25, second: 0.9], from: start)
+        try press(["actual"], zooms: [second: 0.9], from: start)
+        checkTextSizes([chats[0]: 1.1, chats[1]: 1.1], from: text)
         try press(["use " + chats[0], "actual"], zooms: [second: 0.9], from: start)
+        checkTextSizes([:], from: text)
     }
 
     /// Outside it the page on the right is the selected window, also while its field has the
@@ -204,7 +216,9 @@ final class VisionChatZoomUITests: XCTestCase {
         XCTAssertTrue(waitFor { self.pages.allWidths.count == 1 })
         sleep(1)
         let clear = try XCTUnwrap(pages.clearShare("s_uitest"))
-        try press(["in", "in"], zooms: ["s_uitest": 1.1], from: pages.allWidths)
+        let chatText = pages.allTextSizes
+        try press(["in", "in"], zooms: [:], from: pages.allWidths)
+        checkTextSizes(["s_uitest": 1.1], from: chatText)
         try assertClear("s_uitest", clear)
         let chatWidth = pages.allWidths["s_uitest"]
         XCTAssertEqual(pages.overflow("s_uitest"), 0, "The zoomed chat runs past the window's side")
@@ -233,7 +247,9 @@ final class VisionChatZoomUITests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(pages.allWidths["s_uitest"]), width, accuracy: 2)
         try assertClear("s_uitest", clear)
         // Leaves the chats at their usual size, which is kept, for other tests.
-        try press(["actual"], zooms: ["s_uitest": 1 / 1.1], from: ["s_uitest": width])
+        checkTextSizes(["s_uitest": 1.1], from: chatText)
+        try press(["actual"], zooms: [:], from: ["s_uitest": width])
+        checkTextSizes([:], from: chatText)
     }
 
     /// Quitting in the Immersive Space and opening again: each web page has the zoom it had, and the
@@ -265,15 +281,21 @@ final class VisionChatZoomUITests: XCTestCase {
         checkTextSizes([:], from: [chats[0]: try XCTUnwrap(outsideText[shared])])
         try press(["use page0", "in", "in", "in", "in"], zooms: [first: 1.2], from: start)
         try press(["use page1", "out", "out"], zooms: [first: 1.2, second: 0.9], from: start)
-        let zooms = [first: 1.2, second: 0.9, chats[0]: 1.1, chats[1]: 1.1]
+        let zooms = [first: 1.2, second: 0.9]
+        func checkChats(_ size: Double) {
+            checkTextSizes([chats[0]: size, chats[1]: size], from: text)
+            checkSavedZoom(text: size)
+        }
         try press(["use " + chats[0], "in", "in"], zooms: zooms, from: start)
+        checkChats(1.1)
         pages.pinch(chats[0], by: 0.6)
-        checkTextSizes([chats[0]: 0.7], from: text.filter { $0.key == chats[0] })
-        checkSavedZoom(text: 0.7, page: 1.1)
-        // Keep collecting transition and relaunch evidence if an already-open chat is stale.
-        continueAfterFailure = true
-        checkTextSizes([chats[0]: 0.7, chats[1]: 0.7], from: text)
-        continueAfterFailure = false
+        checkChats(0.7)
+        try press(["out"], zooms: zooms, from: start)
+        checkChats(0.7)
+        try press(["in"], zooms: zooms, from: start)
+        checkChats(0.75)
+        try press(["out"], zooms: zooms, from: start)
+        checkChats(0.7)
 
         // Twice, so what came back is also kept.
         for _ in 0..<2 {
@@ -281,7 +303,7 @@ final class VisionChatZoomUITests: XCTestCase {
             XCTAssertTrue(waitFor(timeout: 60) { inSpace.allSatisfy { self.pages.allWidths[$0] != nil } }, "Reported: \(pages.allWidths)")
             XCTAssertFalse(immersive.exists, "Tuner did not go back into Immersive")
             try press([], zooms: zooms, from: start)
-            checkSavedZoom(text: 0.7, page: 1.1)
+            checkSavedZoom(text: 0.7)
             checkTextSizes([chats[0]: 0.7, chats[1]: 0.7], from: text)
         }
 
@@ -291,21 +313,21 @@ final class VisionChatZoomUITests: XCTestCase {
         app.activate()
         XCTAssertTrue(immersive.waitForExistence(timeout: 30), "The Digital Crown did not leave Immersive")
         XCTAssertTrue(waitFor { self.pages.allWidths[shared] != nil }, "The same chat did not come back")
-        try press([], zooms: [shared: 1.1], from: outside)
-        checkSavedZoom(text: 0.7, page: 1.1)
+        try press([], zooms: [:], from: outside)
+        checkSavedZoom(text: 0.7)
         checkTextSizes([shared: 0.7], from: outsideText)
 
         pages.forget()
         immersive.tap()
         XCTAssertTrue(waitFor(timeout: 60) { self.pages.allWidths[chats[0]] != nil && self.pages.allWidths[chats[1]] != nil })
         try press([], zooms: zooms, from: start.filter { self.pages.allWidths[$0.key] != nil })
-        checkSavedZoom(text: 0.7, page: 1.1)
+        checkSavedZoom(text: 0.7)
         checkTextSizes([chats[0]: 0.7, chats[1]: 0.7], from: text.filter { chats.contains($0.key) })
 
         // Leaves the chats at their usual size, which is kept, for other tests.
         try press(["use " + chats[0], "actual"], zooms: [:], from: start.filter { chats.contains($0.key) })
-        pages.pinch(chats[0], by: 1 / 0.7)
         checkTextSizes([:], from: text.filter { chats.contains($0.key) })
+        checkSavedZoom(text: 1)
     }
 
     /// Quitting outside the Immersive Space and opening again: the page on the right has the zoom it
@@ -337,18 +359,21 @@ final class VisionChatZoomUITests: XCTestCase {
         XCTAssertTrue(waitFor { self.pages.allWidths[chat] != nil }, "The chat did not open")
         sleep(2)
         let start = [chat: try XCTUnwrap(pages.allWidths[chat])], text = pages.allTextSizes
-        try press(["in", "in"], zooms: [chat: 1.1], from: start)
+        let chatText = text.filter { $0.key == chat }
         pages.pinch(chat, by: 1.5)
-        checkTextSizes([chat: 1.5], from: text.filter { $0.key == chat })
+        checkTextSizes([chat: 1.5], from: chatText)
+        try press(["in"], zooms: [:], from: start)
+        checkTextSizes([chat: 1.55], from: chatText)
+        try press(["out"], zooms: [:], from: start)
+        checkTextSizes([chat: 1.5], from: chatText)
+        checkSavedZoom(text: 1.5)
         quitAndReopen()
         XCTAssertTrue(waitFor(timeout: 30) { self.pages.allWidths[chat] != nil }, "The chat did not come back")
-        try press([], zooms: [chat: 1.1], from: start)
-        checkTextSizes([chat: 1.5], from: text.filter { $0.key == chat })
-
-        // Leaves the chats at their usual size, which is kept, for other tests.
+        try press([], zooms: [:], from: start)
+        checkTextSizes([chat: 1.5], from: chatText)
+        checkSavedZoom(text: 1.5)
         try press(["actual"], zooms: [:], from: start)
-        pages.pinch(chat, by: 1 / 1.5)
-        checkTextSizes([:], from: text.filter { $0.key == chat })
+        checkTextSizes([:], from: chatText)
     }
 
     /// Opens the app again as it was, with nothing the tests set at launch standing in for a size.
@@ -356,6 +381,45 @@ final class VisionChatZoomUITests: XCTestCase {
         app.terminate()
         pages.forget()
         launchForKeys(environment: environment, reopening: true)
+    }
+
+    func testLegacyChatZoomAndOffGridPinchKeepOneScale() throws {
+        let chat = "s_uitest"
+        for (seed, expected, legacy) in [(",1.25", 1.25, 1.25), ("1,1.5", 1.0, 1.5), ("1.32,1.5", 1.32, 1.5)] {
+            app?.terminate()
+            pages.forget()
+            launchForKeys(environment: ["TUNER_UITEST_CHAT_ZOOM_PREFS": seed])
+            let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 20))
+            row.tap()
+            XCTAssertTrue(waitFor { self.pages.allTextSizes[chat] != nil })
+            sleep(1)
+            let viewport = [chat: try XCTUnwrap(pages.allWidths[chat])]
+            checkSavedZoom(text: expected, legacyPage: legacy)
+            XCTAssertEqual(pages.adjustments[chat], "\(Int((100 * expected).rounded()))%")
+            if expected == 1.32 {
+                try press(["in"], zooms: [:], from: viewport)
+                checkSavedZoom(text: 1.37, legacyPage: legacy)
+                XCTAssertEqual(pages.adjustments[chat], "137%")
+
+                // The next gesture begins at 137%. A live key update must not interrupt its preview.
+                pages.pinch(chat, command: "begin 0.9")
+                XCTAssertTrue(waitFor { self.pages.adjustments[chat] == "122%" })
+                try press(["out"], zooms: [:], from: viewport)
+                checkSavedZoom(text: 1.32, legacyPage: legacy)
+                XCTAssertEqual(pages.adjustments[chat], "122%")
+                pages.pinch(chat, command: "end")
+                XCTAssertTrue(waitFor { self.pages.adjustments[chat] == "122%" })
+                sleep(1)
+                checkSavedZoom(text: 1.22, legacyPage: legacy)
+                try press(["out"], zooms: [:], from: viewport)
+                checkSavedZoom(text: 1.17, legacyPage: legacy)
+                XCTAssertEqual(pages.adjustments[chat], "117%")
+            }
+            try press(["actual"], zooms: [:], from: viewport)
+            checkSavedZoom(text: 1, legacyPage: legacy)
+            XCTAssertEqual(pages.adjustments[chat], "100%")
+        }
     }
 
     /// Each page's text size since `start` becomes what `sizes` says, and 1 for the pages it leaves out.
@@ -368,19 +432,23 @@ final class VisionChatZoomUITests: XCTestCase {
         for (name, size) in now() { XCTAssertEqual(size, sizes[name] ?? 1, accuracy: 0.02, "\(name)'s text size") }
     }
 
-    private func checkSavedZoom(text: Double, page: Double) {
+    private func checkSavedZoom(text: Double, legacyPage: Double? = nil) {
         pages.noteSavedZoom([:])
         pages.send("report")
         XCTAssertTrue(waitFor { !self.pages.saved.isEmpty }, "The app did not report its saved zoom")
         print("Saved chat zoom: \(pages.saved)")
-        XCTAssertEqual(pages.saved["chatTextZoom"].flatMap(Double.init), text)
-        XCTAssertEqual(pages.saved["chatPageZoom"].flatMap(Double.init), page)
+        XCTAssertEqual(pages.saved["chatTextZoom"].flatMap(Double.init) ?? 0, text, accuracy: 0.0001)
+        XCTAssertEqual(pages.saved["chatPageZoom"].flatMap(Double.init), legacyPage)
     }
 
     private func launchForKeys(environment: [String: String] = [:], reopening: Bool = false) {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_ZOOM_KEYS"] = server.url("/keys").absoluteString
+        if !reopening {
+            // Fresh scenarios start with no zoom preferences unless the scenario seeds its own.
+            app.launchEnvironment["TUNER_UITEST_CHAT_ZOOM_PREFS"] = ","
+        }
         app.launchEnvironment.merge(environment) { $1 }
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: [Self.secondAgent], reopening: reopening)
         app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
@@ -414,18 +482,19 @@ final class VisionChatZoomUITests: XCTestCase {
     /// both in the Immersive Space, then the second one outside again. The message field in the
     /// second chat grows and shrinks on the way. Returns the reply's frame on each chat's page, and how much each
     /// chat kept clear at the bottom, as it looks on screen.
-    private func openedChats(zoom: Double) throws -> (frames: [CGRect], clear: [String: Double]) {
+    private func openedChats(zoom: Double) throws -> (frames: [CGRect], clear: [String: Double], widths: [String: Double]) {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: [Self.secondAgent])
-        app.launchArguments += ["-chatPageZoom", "\(zoom)", "-immersiveChatLayout.v1", "{}"]
+        app.launchArguments += ["-chatTextZoom", "\(zoom)", "-immersiveChatLayout.v1", "{}"]
         pages.forget()
         app.launch()
-        var clear: [String: Double] = [:]
+        var clear: [String: Double] = [:], widths: [String: Double] = [:]
         func note(_ when: String, _ chat: String) {
-            clear[when] = pages.clear(chat) * zoom
-            print("Clear at \(zoom), \(when): \(pages.clear(chat)) on the page, \(clear[when]!) on screen")
+            clear[when] = pages.clear(chat)
+            widths[when] = pages.allWidths[chat]
+            print("At \(zoom), \(when): inset \(pages.clear(chat)), viewport \(widths[when] ?? 0)")
         }
         let chats = [("outside, first", UITestChat.agentName, "s_uitest"), ("outside, second", Self.secondAgent, "s_uitest2")]
         let frames = try chats.map { when, name, chat in
@@ -471,7 +540,7 @@ final class VisionChatZoomUITests: XCTestCase {
         XCTAssertTrue(waitFor { self.pages.allWidths["s_uitest2"] != nil }, "The chat did not come back")
         sleep(2)
         note("outside again, field grown", "s_uitest2")
-        return (frames, clear)
+        return (frames, clear, widths)
     }
 
     private func waitFor(timeout: TimeInterval = 15, _ condition: () -> Bool) -> Bool {

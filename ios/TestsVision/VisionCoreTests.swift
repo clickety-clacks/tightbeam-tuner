@@ -534,15 +534,16 @@ final class VisionCoreTests: XCTestCase {
         try await waitUntil { bridge.webView == nil }
     }
 
-    /// Command-plus, Command-minus and Command-0 change the zoom of every open chat page together
-    /// and keep it for pages opened later. The visionOS simulator drops the Command key, so the
-    /// keys themselves are tested on iPad (ChatZoomKeyUITests).
-    func testKeyboardZoomReachesEveryOpenChatPageAndIsKept() async throws {
-        UserDefaults.standard.removeObject(forKey: "chatPageZoom")
-        defer { UserDefaults.standard.removeObject(forKey: "chatPageZoom") }
-        var pages: [WKWebView] = []
+    /// The keyboard changes each chat's text together without magnifying its web view.
+    func testKeyboardTextZoomReachesEveryOpenChatAndIsKept() async throws {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: "chatPageZoom")
+        defaults.removeObject(forKey: "chatTextZoom")
+        defer { defaults.removeObject(forKey: "chatTextZoom") }
+
         var windows: [UIWindow] = []
-        for name in ["one", "two"] {
+        defer { windows.forEach { $0.rootViewController = UIViewController() } }
+        func open(_ name: String) async throws -> WKWebView {
             let url = try XCTUnwrap(URL(string: "https://chat.example.test/\(name)"))
             let bridge = ChatHostBridge(chatURL: url)
             let window = try makeWindow()
@@ -550,41 +551,36 @@ final class VisionCoreTests: XCTestCase {
             window.isHidden = false
             windows.append(window)
             try await waitUntil { bridge.webView != nil }
-            pages.append(try XCTUnwrap(bridge.webView))
+            let page = try XCTUnwrap(bridge.webView)
+            page.loadHTMLString("<html><body>Chat</body></html>", baseURL: url)
+            return page
         }
-        func shownZooms() -> [Double] { pages.map(shownZoom) }
-        XCTAssertEqual(shownZooms(), [1, 1])
+        var pages = [try await open("one"), try await open("two")]
+        func assertScale(_ percent: Int) async throws {
+            for page in pages {
+                try await waitUntil {
+                    await Self.value("document.documentElement.style.webkitTextSizeAdjust === '\(percent)%'", in: page)
+                }
+                XCTAssertEqual(page.pageZoom, 1)
+                XCTAssertEqual(page.convert(CGRect(x: 0, y: 0, width: 100, height: 100), to: nil).width, 100)
+            }
+        }
+        try await assertScale(100)
+        ChatWebView.Coordinator.changeTextZoom(.zoomIn)
+        try await assertScale(105)
+        ChatWebView.Coordinator.changeTextZoom(.zoomOut)
+        ChatWebView.Coordinator.changeTextZoom(.zoomOut)
+        try await assertScale(95)
+        ChatWebView.Coordinator.changeTextZoom(.actualSize)
+        try await assertScale(100)
 
-        ChatWebView.Coordinator.changePageZoom(.zoomIn)
-        XCTAssertEqual(shownZooms(), [1.05, 1.05])
-        ChatWebView.Coordinator.changePageZoom(.zoomOut)
-        ChatWebView.Coordinator.changePageZoom(.zoomOut)
-        XCTAssertEqual(shownZooms(), [0.95, 0.95])
-        ChatWebView.Coordinator.changePageZoom(.actualSize)
-        XCTAssertEqual(shownZooms(), [1, 1])
+        for _ in 0..<30 { ChatWebView.Coordinator.changeTextZoom(.zoomIn) }
+        try await assertScale(200)
+        for _ in 0..<30 { ChatWebView.Coordinator.changeTextZoom(.zoomOut) }
+        try await assertScale(70)
 
-        // The steps stop at the pinch's range.
-        for _ in 0..<30 { ChatWebView.Coordinator.changePageZoom(.zoomIn) }
-        XCTAssertEqual(shownZooms(), [2, 2])
-        for _ in 0..<30 { ChatWebView.Coordinator.changePageZoom(.zoomOut) }
-        XCTAssertEqual(shownZooms(), [0.7, 0.7])
-
-        // A chat opened later starts at the kept size.
-        let url = try XCTUnwrap(URL(string: "https://chat.example.test/three"))
-        let bridge = ChatHostBridge(chatURL: url)
-        let window = try makeWindow()
-        window.rootViewController = UIHostingController(rootView: ChatWebView(url: url, reloadToken: 0, bridge: bridge))
-        window.isHidden = false
-        try await waitUntil { bridge.webView != nil }
-        XCTAssertEqual(shownZoom(try XCTUnwrap(bridge.webView)), 0.7)
-        windows.forEach { $0.rootViewController = UIViewController() }
-        window.rootViewController = UIViewController()
-    }
-
-    /// How many times its usual size a chat page is drawn.
-    private func shownZoom(_ page: WKWebView) -> Double {
-        page.superview?.superview?.layoutIfNeeded()
-        return page.convert(CGRect(x: 0, y: 0, width: 100, height: 100), to: nil).width / 100
+        pages.append(try await open("three"))
+        try await assertScale(70)
     }
 
     func testPageHoldsChatsOwnReadUntilTheChatIsUsed() async throws {
