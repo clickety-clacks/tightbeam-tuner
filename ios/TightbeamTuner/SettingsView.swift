@@ -299,6 +299,7 @@ private enum VisionSettingsExport {
                 lines = ["Agent bar idle delay: \(idleDelay) s"]
                     + ImmersiveFollowSpring.allCases.filter { $0 != .turntable }.map(follow)
                     + HeadStabilitySetting.allCases.map { "\($0.title): \($0.degrees(in: defaults).formatted())°" }
+                    + ["\(ForwardHysteresisSetting.title): \(ForwardHysteresisSetting.seconds(in: defaults).formatted()) s"]
             case .windowScaling:
                 func scalingValue(_ setting: ImmersiveEdgeSetting, multiplier: Float = 1) -> String {
                     (setting.value(in: defaults) * multiplier).formatted(

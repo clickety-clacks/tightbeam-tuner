@@ -40,6 +40,29 @@ struct VisionFollowSettingsSection: View {
         } footer: {
             Text("Keeps window scaling, Depth, peripheral indicators, and gap targeting steady during small head turns. A dead zone of 0° uses raw head direction.")
         }
+
+        Section {
+            ForwardHysteresisSlider()
+        } header: {
+            Text("Forward")
+        } footer: {
+            Text("How long you keep facing a new direction before Forward, and the bright arc on the floor, turn to follow it. Brief glances shorter than this leave Forward where it is.")
+        }
+    }
+}
+
+private struct ForwardHysteresisSlider: View {
+    @AppStorage(ForwardHysteresisSetting.defaultsKey) private var seconds = ForwardHysteresisSetting.defaultValue
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent("Forward Hysteresis", value: "\(seconds.formatted()) s")
+            Slider(value: $seconds, in: ForwardHysteresisSetting.range, step: 0.5) {
+                Text(ForwardHysteresisSetting.title)
+            }
+            .accessibilityValue("\(seconds.formatted()) seconds")
+            .accessibilityIdentifier(ForwardHysteresisSetting.defaultsKey)
+        }
     }
 }
 

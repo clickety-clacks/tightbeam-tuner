@@ -88,10 +88,20 @@ def Xform "Root"
             float outputs:out
         }
 
+        # Blend from the resting tint to neon green as hover intensity rises.
+        def Shader "Tint"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:bg = (0.75, 0.86, 1)
+            color3f inputs:fg = (0.22, 1, 0.08)
+            float inputs:mix.connect = </Root/ForwardFloorRing/Hover.outputs:out>
+            color3f outputs:out
+        }
+
         def Shader "Surface"
         {
             uniform token info:id = "ND_realitykit_unlit_surfaceshader"
-            color3f inputs:color = (0.75, 0.86, 1)
+            color3f inputs:color.connect = </Root/ForwardFloorRing/Tint.outputs:out>
             float inputs:opacity.connect = </Root/ForwardFloorRing/Opacity.outputs:out>
             token outputs:out
         }

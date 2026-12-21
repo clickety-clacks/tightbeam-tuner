@@ -107,6 +107,7 @@ final class VisionLayoutUITests: XCTestCase {
             var indicatorAppearance: [Double]?
             var lookPitch: Float?
             var place: Placement?
+            var forwardHysteresis: Double?
         }
 
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
@@ -142,6 +143,10 @@ final class VisionLayoutUITests: XCTestCase {
         }
         func pitch(_ degrees: Float) { lock.withLock { step = Step(number: step.number + 1, lookPitch: degrees) } }
         func place(_ placement: Placement) { lock.withLock { step = Step(number: step.number + 1, place: placement) } }
+        /// Stores Forward hysteresis in seconds as Settings does, live; zero clears it.
+        func setForwardHysteresis(_ seconds: Double) {
+            lock.withLock { step = Step(number: step.number + 1, forwardHysteresis: seconds) }
+        }
         /// Sets how far out the indicators stand, as Settings does: top, bottom and sides in degrees.
         func setSafeArea(_ angles: [Double]) { lock.withLock { step = Step(number: step.number + 1, safeArea: angles) } }
         func setIndicatorAppearance(horizontal: Double, vertical: Double) {
@@ -616,7 +621,9 @@ final class VisionLayoutUITests: XCTestCase {
         launchTileRow(
             chats: [Left(azimuth: 12, elevation: 0, distance: 1.7), Left(azimuth: -20, elevation: 28, distance: 2)],
             around: [0, 1.4, 0, 0], every: 0.12,
-            environment: ["TUNER_UITEST_HEAD_LOOK": "720"]
+            environment: ["TUNER_UITEST_HEAD_LOOK": "720"],
+            // The ring, reset and wrap timings here were proven at the original 3.5 s dwell.
+            rowSettings: Self.usualRowSettings + ["-immersiveForwardHysteresis", "3.5"]
         )
 
         func angle(_ degrees: Double) -> Double { degrees * .pi / 180 }
@@ -699,6 +706,70 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertFalse(buttons.shows("Floor ring hover preview failed"))
         print("FORWARD CAPTURE HOVER")
         RunLoop.current.run(until: Date().addingTimeInterval(3))
+    }
+
+    func testForwardHysteresisDwellFollowsTheLiveSetting() throws {
+        launchTileRow(
+            chats: [Left(azimuth: 12, elevation: 0, distance: 1.7)],
+            around: [0, 1.4, 0, 0], every: 0.12,
+            environment: ["TUNER_UITEST_HEAD_LOOK": "720"]
+        )
+        func angle(_ degrees: Double) -> Double { degrees * .pi / 180 }
+        func distance(_ a: Double, _ b: Double) -> Double { abs(remainder(a - b, 2 * .pi)) }
+        func sample(_ label: String, timeout: Double = 10, _ predicate: (Places.Place) -> Bool) throws -> Places.Place {
+            XCTAssertTrue(waitFor(timeout: timeout) {
+                self.places.all.last.map { $0.forward.count == 6 && predicate($0) } ?? false
+            }, label)
+            let p = try XCTUnwrap(places.all.last)
+            print("FORWARD \(label) t=\(p.time) eye=\(p.eye[3]) forward=\(p.forward[0])")
+            return p
+        }
+        func setHysteresis(_ seconds: Double) throws -> Places.Place {
+            buttons.setForwardHysteresis(seconds)
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "set \(seconds) s")
+            return try XCTUnwrap(places.all.last)
+        }
+        defer {
+            buttons.setForwardHysteresis(0)
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "clear Forward hysteresis")
+        }
+        let start = try sample("initial", timeout: 25) { $0.forward[5] == 1 }
+        let front = start.forward[0]
+
+        /// Looks `degrees` left of the start and measures how long Forward holds before following.
+        func dwell(_ label: String, look degrees: Double, longest: Double) throws -> (arrived: Places.Place, moved: Places.Place) {
+            let held = try XCTUnwrap(places.all.last).forward[0]
+            buttons.look(Float(degrees))
+            let arrived = try sample("\(label) look") { distance($0.eye[3], front - angle(degrees)) < angle(2) }
+            let moved = try sample("\(label) follows", timeout: longest + 6) { distance($0.forward[0], held) > angle(2) }
+            for p in places.all where arrived.time <= p.time && p.time < moved.time {
+                XCTAssertLessThan(distance(p.forward[0], held), angle(2), "\(label) moved early")
+            }
+            _ = try sample("\(label) settled") { distance($0.forward[0], $0.eye[3]) < angle(2) }
+            print("FORWARD DWELL \(label) waited=\(moved.time - arrived.time)")
+            return (arrived, moved)
+        }
+        func check(_ result: (arrived: Places.Place, moved: Places.Place), seconds: Double, _ label: String) {
+            XCTAssertEqual(result.moved.time - result.arrived.time, seconds, accuracy: 0.6, label)
+        }
+
+        // The default, then shorter and longer values set live while the space stays open.
+        check(try dwell("default", look: 58, longest: 8), seconds: 8, "default 8 s")
+        _ = try setHysteresis(2)
+        check(try dwell("short", look: 0, longest: 2), seconds: 2, "short 2 s")
+        _ = try setHysteresis(30)
+        check(try dwell("long", look: 58, longest: 30), seconds: 30, "long 30 s")
+
+        // Shortening it during a long dwell lets the already sustained heading take Forward at once.
+        let held = try XCTUnwrap(places.all.last).forward[0]
+        buttons.look(0)
+        _ = try sample("live change look") { distance($0.eye[3], front) < angle(2) }
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
+        XCTAssertLessThan(distance(try XCTUnwrap(places.all.last).forward[0], held), angle(2), "30 s held after 4 s")
+        let changed = try setHysteresis(2)
+        let followed = try sample("live change follows", timeout: 3) { distance($0.forward[0], held) > angle(2) }
+        print("FORWARD DWELL live change followed=\(followed.time - changed.time)")
+        XCTAssertLessThan(followed.time - changed.time, 1.5)
     }
 
     func testTileRowPutsTheWindowsAtEyeLevelNextToEachOtherInFront() throws {

@@ -44,6 +44,8 @@ final class UITestControls {
         /// Appearance thresholds in degrees: horizontal and vertical.
         var indicatorAppearance: [Double]?
         var headStability: [Double]?
+        /// Forward hysteresis in seconds, as Settings stores it; zero or less clears it.
+        var forwardHysteresis: Double?
         var resize: Resize?
         var sceneTracking: Bool?
         var manipulation: Manipulation?
@@ -237,6 +239,14 @@ final class UITestControls {
             if let angles = step.headStability {
                 for (setting, angle) in zip(HeadStabilitySetting.allCases, angles) {
                     UserDefaults.standard.set(angle, forKey: setting.defaultsKey)
+                }
+                report.found = true
+            }
+            if let seconds = step.forwardHysteresis {
+                if seconds > 0 {
+                    UserDefaults.standard.set(seconds, forKey: ForwardHysteresisSetting.defaultsKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: ForwardHysteresisSetting.defaultsKey)
                 }
                 report.found = true
             }

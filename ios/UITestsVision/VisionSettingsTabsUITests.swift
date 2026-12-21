@@ -104,7 +104,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
     }
 
     func testHeadStabilityControlsRememberDegreesAfterRelaunch() throws {
-        let controls = ["immersiveHeadStability.deadZone", "immersiveHeadStability.smoothRamp"]
+        let controls = ["immersiveHeadStability.deadZone", "immersiveHeadStability.smoothRamp", "immersiveForwardHysteresis"]
         func openFollowing() {
             launch()
             openSettingsOutside()

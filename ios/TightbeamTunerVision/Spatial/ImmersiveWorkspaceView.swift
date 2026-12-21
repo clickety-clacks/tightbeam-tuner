@@ -750,6 +750,7 @@ struct ImmersiveWorkspaceView: View {
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand || RoomGrab.shared.isHolding
             || model.playground.isHoldingContent
         trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
+        rig.generalForward.requiredDwell = Float(ForwardHysteresisSetting.seconds())
         rig.generalForward.step(rawYaw: rawTrackedYaw, seconds: deltaTime)
 
         if !rig.hasArrangedWindows {
