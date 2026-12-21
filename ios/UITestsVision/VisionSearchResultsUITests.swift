@@ -64,3 +64,84 @@ final class VisionSearchResultsUITests: XCTestCase {
         for key in text { app.typeKey(XCUIKeyboardKey(rawValue: String(key)), modifierFlags: []) }
     }
 }
+
+/// Drives the actual custom hover phases in the RealityView attachment. Use simctl to capture
+/// the attachment, which XCTest cannot see in its screenshots.
+@MainActor
+final class VisionAgentBarIdleUITests: ImmersiveControlsTestCase {
+    private var server: PageServer!
+    private let search = "Search agents or URL"
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        let controls = controls
+        server = try await PageServer.start(pages: [:], routes: [
+            "/controls": { PageServer.Response(body: controls.answer($0.query["state"] ?? "")) },
+        ])
+        app = XCUIApplication()
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        app.launchArguments += UITestChat.seededDefaults()
+    }
+
+    override func tearDown() async throws {
+        app?.terminate()
+        server?.stop()
+    }
+
+    func testQuerySurvivesCollapseAndResultsKeepBarExpanded() throws {
+        app.launch()
+        let immersive = app.buttons["Immersive"]
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30))
+        immersive.tap()
+        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20))
+
+        try press("Show agent bar hover")
+        XCTAssertNil(controls.report?.keyboard, "Visual hover must leave keyboard focus alone")
+        try typeIn(search, "")
+        typeFirst("q", "The agent bar") { controls.report?.fields[search] == "q" }
+        // This query has no matches. Appending .com adds an address result.
+        type("uartz")
+        wait("the unmatched query") { $0.fields[search] == "quartz" }
+
+        shot("expanded")
+        try press("End agent bar hover")
+        wait("the query while idle") { $0.fields[search] == "quartz" }
+        shot("during-idle-delay", for: 1)
+        RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+        shot("circle")
+        XCTAssertEqual(controls.report?.fields[search], "quartz")
+
+        try press("Show agent bar hover")
+        shot("expanded-again")
+        XCTAssertEqual(controls.report?.fields[search], "quartz")
+        type(".com")
+        wait("the matched query") { $0.fields[search] == "quartz.com" }
+        try press("End agent bar hover")
+        RunLoop.current.run(until: Date().addingTimeInterval(3.5))
+        shot("results")
+        XCTAssertEqual(controls.report?.fields[search], "quartz.com")
+    }
+
+    func testIdleDelayIsExposedInFollowingSettings() {
+        app.launchArguments += ["-settingsTab", "following"]
+        app.launch()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 20))
+        settings.tap()
+        let defaultDelay = app.staticTexts["Agent bar idle delay, 3 s"]
+        let increasedDelay = app.staticTexts["Agent bar idle delay, 4 s"]
+        XCTAssertTrue(defaultDelay.waitForExistence(timeout: 10))
+        app.steppers.buttons["plus"].tap()
+        XCTAssertTrue(increasedDelay.waitForExistence(timeout: 5))
+        app.buttons["Cancel"].tap()
+        settings.tap()
+        XCTAssertTrue(increasedDelay.waitForExistence(timeout: 5))
+        app.steppers.buttons["minus"].tap()
+        XCTAssertTrue(defaultDelay.waitForExistence(timeout: 5))
+    }
+
+    private func shot(_ name: String, for duration: TimeInterval = 3) {
+        print("AGENT_BAR_SHOT \(name)")
+        RunLoop.current.run(until: Date().addingTimeInterval(duration))
+    }
+}

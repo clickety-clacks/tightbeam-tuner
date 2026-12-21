@@ -26,6 +26,11 @@ struct ImmersiveSpotlightHUD: View {
     @State private var query = ""
     @State private var isMenuShown = false
     @AppStorage(CurveSettings.shownKey) private var isCurveShown = true
+    @AppStorage(AgentBarIdleDelay.key) private var idleDelay = AgentBarIdleDelay.defaultValue
+    @Namespace private var searchHover
+    #if DEBUG
+    @State private var searchHoverOverride: HoverEffectPhaseOverride?
+    #endif
     @FocusState private var searchFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
 
@@ -261,7 +266,18 @@ struct ImmersiveSpotlightHUD: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: Self.spacing) {
+        #if DEBUG
+        let phase = searchHoverOverride
+        #else
+        let phase: HoverEffectPhaseOverride? = nil
+        #endif
+        let hover = AgentBarHover(
+            group: phase == nil ? HoverEffectGroup(searchHover) : nil,
+            phase: phase,
+            keepExpanded: !matches.isEmpty,
+            delay: idleDelay
+        )
+        return HStack(spacing: Self.spacing) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: Self.iconSize, weight: .medium))
                 .accessibilityHidden(true)
@@ -302,11 +318,17 @@ struct ImmersiveSpotlightHUD: View {
         }
         .padding(.horizontal, Self.horizontalPadding)
         .frame(height: Self.fieldHeight)
+        .compositingGroup()
+        .hoverEffect(hover.effect { $0.opacity($1 ? 1 : 0) }, in: hover.group)
         .background {
-            Capsule(style: .continuous)
-                .strokeBorder(.white, lineWidth: Self.strokeWidth)
+            AgentBarOutline(hover: hover, stroke: Self.strokeWidth)
+                .allowsHitTesting(false)
         }
-        .contentShape(.hoverEffect, Capsule(style: .continuous))
+        .contentShape(.hoverEffect, Capsule(style: .circular))
+        #if DEBUG
+        .pressedInUITests(as: "Show agent bar hover") { searchHoverOverride = .active }
+        .pressedInUITests(as: "End agent bar hover") { searchHoverOverride = .inactive }
+        #endif
     }
 
     private func openAddress(_ url: URL) {
@@ -323,6 +345,60 @@ struct ImmersiveSpotlightHUD: View {
                 onRotateTurntableStep(Self.rotateStepRadians)
             }
         }
+    }
+}
+
+/// The same system phase and timing drive the outline and the field contents.
+private struct AgentBarHover {
+    let group: HoverEffectGroup?
+    let phase: HoverEffectPhaseOverride?
+    let keepExpanded: Bool
+    let delay: Double
+
+    func effect<Effect: HoverEffectContent>(
+        _ transform: @escaping (EmptyHoverEffectContent, Bool) -> Effect
+    ) -> some CustomHoverEffect {
+        ContentHoverEffect.hoverEffect { effect, isActive, _ in
+            let expanded = isActive || keepExpanded
+            return effect.animation(.easeInOut(duration: 0.25).delay(expanded ? 0 : delay)) {
+                transform($0, expanded)
+            }
+        }
+        .hoverEffectPhaseOverride(phase)
+    }
+}
+
+/// A capsule's semicircles slide together as its straight edges shorten at the same rate.
+private struct AgentBarOutline: View {
+    let hover: AgentBarHover
+    let stroke: CGFloat
+
+    var body: some View {
+        GeometryReader { proxy in
+            let diameter = proxy.size.height
+            let straight = proxy.size.width - diameter
+            ZStack {
+                VStack(spacing: diameter - 2 * stroke) {
+                    Rectangle().frame(height: stroke)
+                    Rectangle().frame(height: stroke)
+                }
+                .frame(width: straight)
+                .hoverEffect(hover.effect { $0.scaleEffect(x: $1 ? 1 : 0) }, in: hover.group)
+                cap(.leading, diameter: diameter, travel: -straight / 2)
+                cap(.trailing, diameter: diameter, travel: straight / 2)
+            }
+            .frame(width: proxy.size.width, height: diameter)
+        }
+        .foregroundStyle(.white)
+        .accessibilityHidden(true)
+    }
+
+    private func cap(_ side: UnitPoint, diameter: CGFloat, travel: CGFloat) -> some View {
+        Circle()
+            .strokeBorder(lineWidth: stroke)
+            .frame(width: diameter, height: diameter)
+            .clipShape(Rectangle().size(width: diameter / 2, height: diameter, anchor: side))
+            .hoverEffect(hover.effect { $0.offset(x: $1 ? travel : 0) }, in: hover.group)
     }
 }
 
