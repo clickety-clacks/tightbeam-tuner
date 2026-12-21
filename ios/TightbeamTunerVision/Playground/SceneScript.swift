@@ -208,3 +208,5 @@ final class SceneScript: @unchecked Sendable {
     globalThis.queueMicrotask ??= f => Promise.resolve().then(f);
     """
 }
+
+// Disposable scene PR check probe; no behavior change.
