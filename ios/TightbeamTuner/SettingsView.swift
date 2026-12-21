@@ -10,7 +10,6 @@ struct SettingsView: View {
     /// Whether the window Settings is in draws its tabs, as in the Immersive Space. Anywhere else they
     /// sit along the leading edge of the sheet.
     var windowDrawsTabs = false
-    var windowScalingSample: @MainActor () -> WindowScalingSample? = { nil }
     @State private var copiedSettings = false
     @AppStorage(VisionSettingsTab.defaultsKey) private var tab = VisionSettingsTab.general
 #endif
@@ -72,7 +71,7 @@ struct SettingsView: View {
         case .following:
             VisionFollowSettingsSection()
         case .windowScaling:
-            VisionEdgeScalingSection(sample: windowScalingSample())
+            VisionEdgeScalingSection()
         }
     }
 
@@ -281,6 +280,7 @@ private enum VisionSettingsExport {
                     let unit = switch setting {
                     case .sidewaysAmount, .upDownAmount: " (fraction of size)"
                     case .depthDistance: " m"
+                    case .deadZone: "°"
                     default: "" // Response curves are unitless coefficients on 0–1.
                     }
                     return "\(setting.title): \(setting.value(in: defaults))\(unit)"

@@ -25,7 +25,6 @@ private struct IndicatorEntity {
 private final class ImmersiveChatPanelState {
     var size: CGSize
     var reloadRequests = 0
-    var scalingSample: WindowScalingSample?
     var popover: ImmersiveChatPopover?
     /// While a fist gathers the indicators, a pinch drags the window instead of pressing in it.
     var isGathering = false
@@ -483,10 +482,6 @@ struct ImmersiveWorkspaceView: View {
             }
         }
         turntableController.step(deltaTime: deltaTime, headTransform: trackingCoordinator.headTransform)
-        if let settings = rig.chatPanelStates[VisionAppModel.settingsWindowKey] {
-            let sample = turntableController.windowScalingSample(for: VisionAppModel.settingsWindowKey)
-            if settings.scalingSample != sample { settings.scalingSample = sample }
-        }
         if turntableController.takeLayoutChange() { saveChatLayout() }
         resizeToHand()
         finishCarries()
@@ -1975,7 +1970,7 @@ private struct ImmersiveSettingsPanel: View {
             SettingsView(store: model.store, showing: Binding(
                 get: { model.isSettingsFloating },
                 set: { if !$0 { model.closeFloatingSettings() } }
-            ), windowDrawsTabs: true, windowScalingSample: { state.scalingSample })
+            ), windowDrawsTabs: true)
             .frame(width: state.size.width, height: state.size.height)
             .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
             .glassBackgroundEffect(in: .rect(cornerRadius: cornerRadius, style: .continuous))

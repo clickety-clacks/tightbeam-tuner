@@ -266,13 +266,6 @@ extension SpatialTurntableController {
         edgeScaling.scale(ofWindowAt: position, from: localEyePoint(from: latestHeadTransform), head: latestHeadTransform)
     }
 
-    func windowScalingSample(for agentID: String) -> WindowScalingSample? {
-        guard let window = window(for: agentID) else { return nil }
-        let angles = EdgeScaling.angles(ofWindowAt: window.localPosition, from: localEyePoint(from: latestHeadTransform),
-                                        head: latestHeadTransform)
-        return WindowScalingSample(angles: angles, drawnScale: drawnScale(agentID))
-    }
-
     /// Advance the effects from the real position, before row spacing or peek can move it.
     func stepViewEffects(deltaTime: Float) {
         let eye = localEyePoint(from: latestHeadTransform), forward = -latestHeadTransform.columns.2

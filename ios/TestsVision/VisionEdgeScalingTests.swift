@@ -56,13 +56,13 @@ final class VisionEdgeScalingTests: XCTestCase {
     func testWindowsShrinkSidewaysAndUpAndDownApart() {
         let scaling = EdgeScaling()
         func scale(_ right: Float, _ up: Float = 0) -> Float { scaling.scale(ofWindowAt: place(right, up), from: eye, head: head()) }
-        XCTAssertEqual(scale(0), 1)
-        XCTAssertLessThan(scale(5), 1)
-        XCTAssertLessThan(scale(0, -5), 1)
+        for (right, up) in [(Float(0), Float(0)), (9.9, 0), (-9.9, 0), (0, 9.9), (0, -9.9), (7, -7)] {
+            XCTAssertEqual(scale(right, up), 1, accuracy: 1e-5, "Not full size in the center, at \(right), \(up)")
+        }
         for far: Float in [90, 120, 179, -90, -150] { XCTAssertEqual(scale(far), 0.6, accuracy: 1e-4, "\(far) to the side") }
         for far: Float in [45, 70, -45, -80] { XCTAssertEqual(scale(0, far), 0.75, accuracy: 1e-4, "\(far) up") }
         XCTAssertEqual(scale(90, 45), 0.6 * 0.75, accuracy: 1e-4)
-        XCTAssertEqual(scale(40, 30), scale(40) * scale(0, 30), accuracy: 1e-5)
+        XCTAssertLessThan(scale(40, 30), scale(40) * scale(0, 30), "The shared cone ends sooner along a diagonal")
         for elevation: Float in [-89.9, 89.9] {
             XCTAssertEqual(scale(179, elevation), scale(0, elevation), accuracy: 0.001)
         }
@@ -80,6 +80,18 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertEqual(scale(place(50, distance: 4), head()), scale(place(50), head()), accuracy: 1e-5, "Distance changes it")
     }
 
+    func testFarOffAxisWindowsKeepTheirMinorAxisFalloff() {
+        let scaling = EdgeScaling()
+        func scale(_ right: Float, _ up: Float) -> Float {
+            scaling.scale(ofWindowAt: place(right, up), from: eye, head: head())
+        }
+        for tilt: Float in [-10, 10] {
+            XCTAssertEqual(scale(120, tilt), 0.6, accuracy: 1e-4)
+            XCTAssertEqual(scale(tilt, -50), 0.75, accuracy: 1e-4)
+        }
+        XCTAssertLessThan(scale(120, 16), 0.6)
+    }
+
     func testAmountAndCurve() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defaults.removePersistentDomain(forName: #function)
@@ -91,11 +103,11 @@ final class VisionEdgeScalingTests: XCTestCase {
 
         // Steadily: halfway from the edge of the center to the far edge, half as much.
         defaults.set(0.0, forKey: ImmersiveEdgeSetting.sidewaysCurve.defaultsKey)
-        XCTAssertEqual(scale(45), 0.8, accuracy: 1e-4)
+        XCTAssertEqual(scale(50), 0.8, accuracy: 1e-4)
         XCTAssertEqual(scale(90), 0.6, accuracy: 1e-4)
         // Late: hardly at all there, and as small at the edge.
         defaults.set(1.0, forKey: ImmersiveEdgeSetting.sidewaysCurve.defaultsKey)
-        XCTAssertGreaterThan(scale(45), 0.95)
+        XCTAssertGreaterThan(scale(50), 0.95)
         XCTAssertEqual(scale(90), 0.6, accuracy: 1e-4)
         // One way off leaves the other.
         defaults.set(0.0, forKey: ImmersiveEdgeSetting.sidewaysAmount.defaultsKey)
@@ -290,6 +302,21 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertEqual(ImmersiveEdgeSetting.depthDistance.value(in: defaults), 0.2)
     }
 
+    func testDeadZoneStillShapesSizeAndLeavesFocusedDepthAlone() throws {
+        let controller = workspace(["window": place(7, 7)], head: head())
+        controller.depthDistance = 0.25
+        settle(controller, head: head())
+        let window = try XCTUnwrap(controller.window(for: "window"))
+        XCTAssertEqual(controller.drawnScale("window"), 1)
+        XCTAssertEqual(simd_distance(seen(window, in: controller).center, eye), 1.3, accuracy: 1e-4)
+
+        controller.edgeScaling.deadZone = 0
+        settle(controller, head: head())
+        XCTAssertLessThan(controller.drawnScale("window"), 0.999)
+        XCTAssertEqual(simd_distance(seen(window, in: controller).center, eye), 1.3, accuracy: 1e-4)
+        XCTAssertEqual(controller.window(for: "window"), window)
+    }
+
     func testSmallHeadMovementsDoNotPulse() {
         let controller = workspace(["reading": place(0), "beside": place(40)], head: head())
         var seen: [String: ClosedRange<Float>] = [:]
@@ -301,7 +328,7 @@ final class VisionEdgeScalingTests: XCTestCase {
                 seen[id] = min(range.lowerBound, scale)...max(range.upperBound, scale)
             }
         }
-        XCTAssertGreaterThan(seen["reading"]!.lowerBound, 0.99, "The window being read shrank noticeably")
+        XCTAssertEqual(seen["reading"], 1...1, "The window being read changed size")
         let beside = seen["beside"]!
         print("Beside, a window went between \(beside.lowerBound) and \(beside.upperBound) of its size")
         XCTAssertLessThan(beside.upperBound - beside.lowerBound, 0.08)

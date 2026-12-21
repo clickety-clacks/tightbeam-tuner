@@ -180,7 +180,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         app.buttons["Cancel"].tap()
 
         paste(into: field)
-        XCTAssertTrue(waitFor { (field.value as? String)?.hasSuffix("Depth: 0.125 m") == true })
+        XCTAssertTrue(waitFor { (field.value as? String)?.hasSuffix("Dead Zone: 10.0°") == true })
         let pasted = try XCTUnwrap(field.value as? String)
         let sections = pasted.components(separatedBy: "\n\n").map { $0.components(separatedBy: "\n") }
         XCTAssertEqual(sections.compactMap(\.first), [
@@ -198,7 +198,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Distance", "Speed", "Size", "Flicker", "Brightness",
             "Turntable, following the fists", "Row height", "Force to switch rows", "Hold to make room",
             "Top", "Bottom", "Sides", "Search field", "Off-screen window indicators", "Arm list",
-            "Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth",
+            "Sideways amount", "Sideways curve", "Up and down amount", "Up and down curve", "Depth", "Dead Zone",
         ])
         let lines = sections.flatMap { $0 }
         for expected in [
@@ -207,7 +207,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "  Thickness: 0.005 m", "Master: 1.0×", "Distance: 114.0 pt",
             "Hold to make room: 4.0 s", "Top: 21.25°", "Bottom: 18.0°",
             "Search field: 6.0 rad/s", "Sideways curve: 0.375", "Up and down curve: 0.5",
-            "Depth: 0.125 m",
+            "Depth: 0.125 m", "Dead Zone: 10.0°",
         ] {
             XCTAssertTrue(lines.contains(expected), "Missing \(expected)")
         }
