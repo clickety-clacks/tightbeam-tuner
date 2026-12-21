@@ -51,6 +51,8 @@ function Planet({ planet }) {
   </group>
 }
 
+export const draggable = true
+
 export default function Scene() {
   return <group position={[0, 0.12, 0]} rotation={[0.60, 0, 0]}>
     <Body name="Sun" size={0.041} color="#ffcc57" />
