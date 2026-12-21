@@ -208,13 +208,15 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Theme: Dark", "  Chat server URL: https://chat.invalid",
             "  Gateway URL: http://127.0.0.1:9", "  Tightbeam user: tester",
             "  Thickness: 0.005 m", "Master: 1.0×", "Distance: 114.0 pt",
-            "Horizontal threshold: 52.5°", "Vertical threshold: 24.75°",
             "Hold to make room: 4.0 s", "Top: 21.25°", "Bottom: 18.0°",
             "Search field: 6.0 rad/s", "Sideways curve: 0.375", "Up and down curve: 0.5",
             "Depth curve: 0.625", "Dead Zone: 10.0°",
         ] {
             XCTAssertTrue(lines.contains(expected), "Missing \(expected)")
         }
+
+        let indicators = try XCTUnwrap(sections.first { $0.first == "Indicators" })
+        XCTAssertEqual(Array(indicators.dropFirst().prefix(2)), ["Horizontal threshold: 52.5°", "Vertical threshold: 24.75°"])
 
         app.buttons["Settings"].tap()
         XCTAssertTrue(user.waitForExistence(timeout: 5))
