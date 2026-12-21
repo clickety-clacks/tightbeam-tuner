@@ -451,21 +451,22 @@ struct ImmersiveSpotlightHUD: View {
             AgentBarOutline(hover: hover, stroke: Self.strokeWidth)
                 .allowsHitTesting(false)
         }
+        // Keep the outline's hover target outside the contents' fully transparent idle layer.
+        .contentShape(.hoverEffect, Capsule(style: .circular))
+        .hoverEffect(hover.aperture, in: hover.targetGroup)
         .overlay {
             if !keepExpanded {
                 Button(action: focusSearch) {
-                    Color.clear
+                    Circle()
+                        .strokeBorder(.white, lineWidth: Self.strokeWidth)
                         .frame(width: Self.fieldHeight, height: Self.fieldHeight)
+                        .hoverEffect(hover.effect { $0.opacity($1 ? 0 : 1) }, in: hover.followingGroup)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open Agent Search")
             }
         }
-        // The hover target surrounds both the opaque outline and its tap target. Keep it
-        // outside the contents' compositing group, whose opacity reaches zero when idle.
-        .contentShape(.hoverEffect, Capsule(style: .circular))
-        .hoverEffect(hover.aperture, in: hover.targetGroup)
         #if DEBUG
         .pressedInUITests(as: "Open Agent Search", focusSearch)
         .pressedInUITests(as: "End the Immersive visit", onExitImmersive)
