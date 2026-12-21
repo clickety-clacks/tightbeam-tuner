@@ -36,6 +36,7 @@ final class UITestControls {
         /// The ways the head turns, one after another (`UITestHeadTurn`).
         var look: [Float]?
         var lookPitch: Float?
+        var lookOffset: [Float]?
         /// The thing in a chat's scene to drag.
         var drag: Drag?
         /// The safe area in degrees: top, bottom, and sides. Empty for one never set.
@@ -176,6 +177,10 @@ final class UITestControls {
             }
             if let pitch = step.lookPitch {
                 UITestHeadTurn.lookPitch = pitch
+                report.found = true
+            }
+            if let offset = step.lookOffset, offset.count == 3 {
+                UITestHeadTurn.lookOffset = SIMD3(offset[0], offset[1], offset[2])
                 report.found = true
             }
             if let window = step.tap {
