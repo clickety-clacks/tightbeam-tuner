@@ -1,0 +1,41 @@
+{
+  "version": "1.0",
+  "build": 162,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "safari",
+      "title": "Tile and focus around your usual forward direction",
+      "detail": "In Vision Pro Immersive, Tile Row, fist-and-tap, and peripheral indicator taps now center on your usual forward direction. Brief glances leave it steady. Face a new direction for a few seconds to move it.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "circle.dashed",
+      "title": "Reset Forward from the floor ring",
+      "detail": "A thin arc marks Forward at the average distance of your windows. The radius follows turntable scaling. Look anywhere along the ring to reveal it, then tap to reset Forward to the direction your head is pointing.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Glance aside and tile a row, then hold a new heading and tile again. Look down to reveal the ring, tap it to reset Forward, and scale the turntable to check that its radius follows the windows.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
