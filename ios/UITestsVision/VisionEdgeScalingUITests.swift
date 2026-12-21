@@ -613,9 +613,10 @@ final class VisionEdgeScalingUITests: XCTestCase {
             let point = try XCTUnwrap(space.report?.windows.first?.anchor)
             return SIMD3(point[0], point[1], point[2])
         }
-        // Raise the physical grip to eye height. Live Depth draws the grip on that same ray.
+        // Raise the physical grip just above eye height so the head ray is clearly below the panel.
+        // Live Depth draws the grip on the same sight ray as the hand.
         let barBelowEye = -fromEye.y + window.scale * (bar * hypot(fromEye.x, fromEye.z) + 0.008 * fromEye.y) / distance
-        let rise = Float(barBelowEye)
+        let rise = Float(barBelowEye + 0.008)
         space.pinch(.init(window: id, at: [0, -Float(bar)], moved: [sideways, rise, 0]))
         wait("the head ray to pass below the drawn panel while Depth stays active", for: 10) {
             guard let scene = self.space.seen.last, let gap = gapBelowPanel(in: scene) else { return false }
