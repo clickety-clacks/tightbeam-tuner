@@ -145,3 +145,46 @@ private final class Visits: @unchecked Sendable {
         }
     }
 }
+
+/// Tests the app's handling of a URL delivered to the Immersive drop destination.
+/// The debug controls deliver items directly because XCTest cannot target that attachment.
+@MainActor
+final class VisionLinkDropRoutingUITests: ImmersiveControlsTestCase {
+    private var server: PageServer!
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        let controls = controls
+        server = try await PageServer.start(pages: ["/chat": UITestChat.page, "/dropped": "Dropped browser link"], routes: [
+            "/controls": { PageServer.Response(body: controls.answer($0.query["state"] ?? "")) },
+        ])
+        app = XCUIApplication()
+        app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        app.launchEnvironment["TUNER_UITEST_DROPPED_LINK"] = server.url("/dropped").absoluteString
+        app.launchArguments += UITestChat.seededDefaults()
+    }
+
+    override func tearDown() async throws {
+        app?.terminate()
+        server?.stop()
+    }
+
+    func testDeliveredLinksUseInternalBrowserAndNativeAgentRoutes() throws {
+        app.launch()
+        let immersive = app.buttons["Immersive"]
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30))
+        immersive.tap()
+        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20))
+        wait("the empty room") { $0.windowsOpen.isEmpty }
+
+        try press("Deliver browser URL to drop destination")
+        wait("one new internal browser") { $0.windowsOpen.count == 1 && $0.windowsOpen.keys.allSatisfy { $0.hasPrefix("browser:") } }
+        let browser = try XCTUnwrap(controls.report?.windowsOpen.keys.first)
+
+        try press("Deliver tuner URL to drop destination")
+        wait("the agent and the original browser") { Set($0.windowsOpen.keys) == [browser, "s_uitest"] }
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertFalse(immersive.exists)
+    }
+}
