@@ -51,6 +51,110 @@ final class VisionEdgeScalingTests: XCTestCase {
         return shown.localPosition + controller.drawnOrientation(window).act(spot * controller.drawnScale(id))
     }
 
+    func testDepthFollowsTheBarDuringDragAndCoast() throws {
+        let controller = workspace(["held": place(0), "side": place(50)], head: head())
+        controller.edgeScaling.upDown.endpointPercent = 100
+        let window = try XCTUnwrap(controller.window(for: "held"))
+        let bar = SIMD3<Float>(
+            0, -Float(window.size.height) / 2 / WindowOcclusion.pointsPerMeter - ChatWindowControlLayout.controlGap,
+            ChatWindowControlLayout.frontOffset
+        )
+        let hand = try drawn(bar, of: "held", in: controller)
+        func toward(_ point: SIMD3<Float>) -> simd_float4x4 {
+            let ray = point - eye
+            return head(turned: -atan2(ray.x, -ray.z) / degree, up: atan2(ray.y, hypot(ray.x, ray.z)) / degree)
+        }
+        func anchor(_ id: String = "held") throws -> SpatialChatWindow { try XCTUnwrap(controller.window(for: id)) }
+        func depth(_ id: String = "held") throws -> Float {
+            let own = try anchor(id)
+            return simd_distance(own.localPosition, eye) - simd_distance(seen(own, in: controller).center, eye)
+        }
+
+        let lookAtBar = toward(hand)
+        controller.depthDistance = 0.4
+        settle(controller, head: lookAtBar)
+        XCTAssertEqual(try depth(), 0, accuracy: 1e-4, "At rest the existing panel ray rule still applies")
+        XCTAssertTrue(controller.beginDrag(agentID: "held", at: hand))
+        controller.moveHand(to: hand)
+        XCTAssertLessThan(simd_distance(try drawn(bar, of: "held", in: controller), hand), 1e-4)
+
+        let moved = hand + SIMD3<Float>(0.02, 0, 0)
+        controller.moveHand(to: moved)
+        let movedAnchor = try anchor().localPosition
+        controller.step(deltaTime: 1.0 / 90, headTransform: lookAtBar)
+        XCTAssertGreaterThan(try depth(), 0)
+        XCTAssertLessThan(try depth(), 0.1, "Depth eases in")
+        settle(controller, head: lookAtBar)
+        print("DEPTH_DRAG at bar fixed gaze, real \(movedAnchor), drawn pull \(try depth())")
+        XCTAssertEqual(try depth(), 0.4, accuracy: 1e-4)
+        XCTAssertEqual(try anchor().localPosition, movedAnchor)
+        XCTAssertEqual(controller.savedCustomPlacements["held"], movedAnchor)
+        let shownBar = try drawn(bar, of: "held", in: controller)
+        XCTAssertEqual(simd_dot(simd_normalize(shownBar - eye), simd_normalize(moved - eye)), 1, accuracy: 1e-5)
+
+        let shownBeforeRelease = seen(try anchor(), in: controller).center
+        let velocity = SIMD3<Float>(0.12, 0, 0)
+        controller.endHandMoves(release: .init(agentID: "held", velocity: velocity))
+        XCTAssertEqual(controller.windowCoasts["held"], velocity)
+        XCTAssertLessThan(simd_distance(seen(try anchor(), in: controller).center, shownBeforeRelease), 1e-4)
+        settle(controller, seconds: 0.3, head: lookAtBar)
+        XCTAssertNotNil(controller.windowCoasts["held"])
+        XCTAssertEqual(try depth(), 0.4, accuracy: 0.002)
+        XCTAssertEqual(controller.savedCustomPlacements["held"], movedAnchor)
+
+        // Follow the moving bar just before catching the window with Depth already applied.
+        let coastGrip = try drawn(bar, of: "held", in: controller)
+        let shownBeforeCatch = seen(try anchor(), in: controller).center
+        XCTAssertTrue(controller.beginDrag(agentID: "held", at: coastGrip))
+        controller.moveHand(to: coastGrip)
+        XCTAssertNil(controller.windowCoasts["held"])
+        XCTAssertLessThan(simd_distance(seen(try anchor(), in: controller).center, shownBeforeCatch), 1e-4)
+        settle(controller, head: toward(coastGrip))
+        XCTAssertEqual(try depth(), 0.4, accuracy: 1e-4)
+
+        let sideLook = head(turned: -50)
+        controller.step(deltaTime: 1.0 / 90, headTransform: sideLook)
+        XCTAssertGreaterThan(try depth(), 0)
+        XCTAssertLessThan(try depth(), 0.4)
+        settle(controller, head: sideLook)
+        XCTAssertEqual(try depth(), 0, accuracy: 1e-4)
+        XCTAssertEqual(try depth("side"), 0.4, accuracy: 1e-4)
+        XCTAssertLessThan(controller.drawnScale("held"), 1, "The held window still scales toward the periphery")
+        let lastDrawn = seen(try anchor(), in: controller).center
+        let lastAnchor = try anchor().localPosition
+        controller.endHandMoves()
+        XCTAssertNil(controller.windowCoasts["held"])
+        XCTAssertLessThan(simd_distance(seen(try anchor(), in: controller).center, lastDrawn), 1e-4)
+        XCTAssertEqual(controller.savedCustomPlacements["held"], lastAnchor)
+    }
+
+    func testOneMeterDepthClearsTheHeadAndUnwindsWhileHeld() throws {
+        let controller = workspace(["held": place(0, distance: 0.47)], head: head())
+        let window = try XCTUnwrap(controller.window(for: "held"))
+        controller.depthDistance = 1
+        settle(controller, head: head())
+        let hand = seen(window, in: controller).center
+        XCTAssertEqual(simd_distance(hand, eye), 0.35, accuracy: 1e-4)
+        XCTAssertTrue(controller.beginDrag(agentID: "held", at: hand))
+        let moved = hand + SIMD3<Float>(0.025, 0, 0.02)
+        controller.moveHand(to: moved)
+        settle(controller, head: head())
+        let near = try XCTUnwrap(controller.window(for: "held"))
+        XCTAssertEqual(simd_distance(seen(near, in: controller).center, eye), 0.35, accuracy: 1e-4)
+        let before = near.localPosition
+
+        let away = head(turned: 70)
+        controller.step(deltaTime: 1.0 / 90, headTransform: away)
+        let returning = simd_distance(seen(near, in: controller).center, eye)
+        XCTAssertLessThanOrEqual(returning, simd_distance(before, eye))
+        settle(controller, head: away)
+        let off = try XCTUnwrap(controller.window(for: "held"))
+        XCTAssertEqual(simd_distance(seen(off, in: controller).center, eye), simd_distance(before, eye), accuracy: 1e-4)
+        XCTAssertEqual(controller.savedCustomPlacements["held"], before)
+        controller.endHandMoves()
+        XCTAssertNil(controller.windowCoasts["held"])
+    }
+
     // MARK: - The Falloffs
 
     func testWindowsShrinkSidewaysAndUpAndDownApart() {
