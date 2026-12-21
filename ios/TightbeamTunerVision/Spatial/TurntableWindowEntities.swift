@@ -128,65 +128,73 @@ struct GapCloserTarget: Component {
 @MainActor
 final class GapCloserEntities {
     let root = Entity()
-    private var markers: [WindowPair: (entity: ModelEntity, gap: SpatialTurntableController.GapCloser)] = [:]
+    private struct Marker {
+        let root: Entity
+        let border: ModelEntity
+        let gap: SpatialTurntableController.GapCloser
+        let dots: [SIMD2<Float>]
+        var covered: Set<Int> = []
+    }
 
-    func apply(_ gaps: [SpatialTurntableController.GapCloser]) {
-        let pairs = Set(gaps.map(\.pair))
+    private var markers: [WindowPair: Marker] = [:]
+    var visiblePair: WindowPair? { markers.keys.first }
+    private static let stroke = ChatWindowControlLayout.strokeWidth
+
+    func apply(_ gaps: [SpatialTurntableController.GapCloser], eye: SIMD3<Float> = .zero, peeks: [WindowQuad] = []) {
+        let drawable = gaps.filter { $0.border.width * $0.radius > Self.stroke && 2 * $0.halfHeight > Self.stroke }
+        let pairs = Set(drawable.map(\.pair))
         for pair in Array(markers.keys) where !pairs.contains(pair) {
-            markers.removeValue(forKey: pair)?.entity.removeFromParent()
+            markers.removeValue(forKey: pair)?.root.removeFromParent()
         }
-        for gap in gaps {
-            let entity: ModelEntity
+        for gap in drawable {
+            var marker: Marker
             if let old = markers[gap.pair], abs(old.gap.radius - gap.radius) < 0.002,
-               abs(old.gap.gap.width - gap.gap.width) < 0.002,
+               abs(old.gap.border.width - gap.border.width) < 0.002,
                abs(old.gap.halfHeight - gap.halfHeight) < 0.002 {
-                entity = old.entity
+                marker = old
             } else {
+                markers.removeValue(forKey: gap.pair)?.root.removeFromParent()
                 guard let replacement = Self.makeMarker(gap) else { continue }
-                markers.removeValue(forKey: gap.pair)?.entity.removeFromParent()
-                root.addChild(replacement)
-                markers[gap.pair] = (replacement, gap)
-                entity = replacement
+                marker = replacement
+                root.addChild(marker.root)
             }
-            entity.position = gap.center
-            entity.orientation = simd_quatf(angle: -(gap.gap.start + gap.gap.end) / 2, axis: SIMD3(0, 1, 0))
+            let middle = (gap.border.start + gap.border.end) / 2
+            let turn = simd_quatf(angle: -middle, axis: SIMD3(0, 1, 0))
+            marker.root.position = gap.center
+            marker.root.orientation = turn
+
+            // Give a peeking panel priority in projection, even if its real radius is larger.
+            // The marker stays on its own circle and the exposed dots remain in place.
+            let radius = marker.gap.radius
+            let covered = peeks.isEmpty ? Set<Int>() : Set(marker.dots.indices.filter { index in
+                let dot = marker.dots[index]
+                let local = SpatialTurntableController.arcPosition(azimuth: dot.x / radius, radius: radius, height: dot.y)
+                let ray = gap.center + turn.act(local) - eye
+                return peeks.contains { $0.hitDistance(from: eye, along: ray) != nil }
+            })
+            if covered != marker.covered {
+                let mesh = Self.borderMesh(marker.dots, radius: radius, excluding: covered)
+                if let mesh { marker.border.model?.mesh = mesh }
+                marker.border.isEnabled = mesh != nil
+                marker.covered = covered
+            }
+            markers[gap.pair] = marker
         }
     }
 
-    private static func makeMarker(_ marker: SpatialTurntableController.GapCloser) -> ModelEntity? {
-        let span = marker.gap.width, radius = marker.radius, halfHeight = marker.halfHeight
-        let corner = min(0.08, span * radius / 4, halfHeight / 2)
-        let shoulder = span / 2 - corner / radius
-        let segments = max(12, Int(ceil(2 * shoulder / 0.05)))
-        // Keep the center strips broad. Sample the two rounded ends along the quarter-circle,
-        // including the almost vertical part of the curve nearest the side.
-        let cornerSegments = 6
-        let leading = (0..<cornerSegments).map { index in
-            let t = Float.pi / 2 * Float(index) / Float(cornerSegments)
-            return (angle: -shoulder - corner * cos(t) / radius, y: halfHeight - corner + corner * sin(t))
-        }
-        let middle = (0...segments).map { index in
-            (angle: shoulder * (2 * Float(index) / Float(segments) - 1), y: halfHeight)
-        }
-        let trailing = leading.reversed().map { (angle: -$0.angle, y: $0.y) }
-        var positions: [SIMD3<Float>] = [], triangles: [UInt32] = []
-        for (index, (angle, y)) in (leading + middle + trailing).enumerated() {
-            positions.append(SpatialTurntableController.arcPosition(azimuth: angle, radius: radius, height: -y))
-            positions.append(SpatialTurntableController.arcPosition(azimuth: angle, radius: radius, height: y))
-            if index > 0 {
-                let i = UInt32(2 * index)
-                triangles += [i - 2, i, i - 1, i - 1, i, i + 1]
-            }
-        }
-        var descriptor = MeshDescriptor(name: "Row gap")
-        descriptor.positions = MeshBuffers.Positions(positions)
-        descriptor.primitives = .triangles(triangles)
-        guard let mesh = try? MeshResource.generate(from: [descriptor]) else { return nil }
-        var material = UnlitMaterial(color: .cyan)
+    private static func makeMarker(_ gap: SpatialTurntableController.GapCloser) -> Marker? {
+        let span = gap.border.width, radius = gap.radius, halfHeight = gap.halfHeight
+        let dots = borderDots(halfWidth: gap.halfWidth - stroke / 2, halfHeight: halfHeight - stroke / 2,
+                              corner: max(0, gap.cornerRadius - stroke / 2))
+        var material = UnlitMaterial(color: .white)
         material.faceCulling = .none
-        material.blending = .transparent(opacity: .init(scale: 0.24))
-        let entity = ModelEntity(mesh: mesh, materials: [material])
-        // Narrow tangent boxes follow the curved hit area without reaching across the chord.
+        material.writesDepth = false
+        guard let mesh = borderMesh(dots, radius: radius, excluding: []) else { return nil }
+        let border = ModelEntity(mesh: mesh, materials: [material])
+        let root = Entity()
+        root.addChild(border)
+
+        // The hollow center has no visible material. Tangent collision targets keep it tappable.
         let slices = max(1, Int(ceil(span / 0.15)))
         for slice in 0..<slices {
             let angle = span * ((Float(slice) + 0.5) / Float(slices) - 0.5)
@@ -197,9 +205,58 @@ final class GapCloserEntities {
                 .generateBox(size: SIMD3(radius * span / Float(slices), 2 * halfHeight, 0.025))
             ]))
             target.components.set(InputTargetComponent(allowedInputTypes: .all))
-            target.components.set(GapCloserTarget(pair: marker.pair))
-            entity.addChild(target)
+            target.components.set(GapCloserTarget(pair: gap.pair))
+            root.addChild(target)
         }
-        return entity
+        return Marker(root: root, border: border, gap: gap, dots: dots)
+    }
+
+    /// Evenly spaced dots on the rounded rectangle in unrolled arc length and height.
+    private static func borderDots(halfWidth: Float, halfHeight: Float, corner: Float) -> [SIMD2<Float>] {
+        let x = halfWidth - corner, y = halfHeight - corner
+        let corners = [SIMD2(x, y), SIMD2(-x, y), SIMD2(-x, -y), SIMD2(x, -y)]
+        let path = corners.enumerated().flatMap { index, middle in
+            (0...6).map { step in
+                let angle = (Float(index) + Float(step) / 6) * .pi / 2
+                return middle + corner * SIMD2(cos(angle), sin(angle))
+            }
+        }
+        let segments = zip(path, path.dropFirst() + path.prefix(1)).map { ($0, $1, simd_distance($0, $1)) }
+        let length = segments.reduce(Float(0)) { $0 + $1.2 }
+        let count = max(1, Int((length / (2 * stroke)).rounded()))
+        let spacing = length / Float(count)
+        var passed: Float = 0
+        var next: Float = 0
+        var dots: [SIMD2<Float>] = []
+        for (from, to, distance) in segments {
+            while dots.count < count, next < passed + distance {
+                dots.append(from + (to - from) * ((next - passed) / distance))
+                next = Float(dots.count) * spacing
+            }
+            passed += distance
+        }
+        return dots
+    }
+
+    private static func borderMesh(_ dots: [SIMD2<Float>], radius: Float, excluding covered: Set<Int>) -> MeshResource? {
+        let sides = 8
+        var positions: [SIMD3<Float>] = [], triangles: [UInt32] = []
+        func project(_ point: SIMD2<Float>) -> SIMD3<Float> {
+            SpatialTurntableController.arcPosition(azimuth: point.x / radius, radius: radius, height: point.y)
+        }
+        for (index, dot) in dots.enumerated() where !covered.contains(index) {
+            let center = UInt32(positions.count)
+            positions.append(project(dot))
+            for vertex in 0..<sides {
+                let t = 2 * Float.pi * Float(vertex) / Float(sides)
+                positions.append(project(dot + stroke / 2 * SIMD2(cos(t), sin(t))))
+                triangles += [center, center + 1 + UInt32(vertex), center + 1 + UInt32((vertex + 1) % sides)]
+            }
+        }
+        guard !positions.isEmpty else { return nil }
+        var descriptor = MeshDescriptor(name: "Dotted row gap")
+        descriptor.positions = MeshBuffers.Positions(positions)
+        descriptor.primitives = .triangles(triangles)
+        return try? MeshResource.generate(from: [descriptor])
     }
 }
