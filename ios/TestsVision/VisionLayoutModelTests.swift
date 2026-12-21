@@ -1571,6 +1571,66 @@ final class VisionLayoutModelTests: XCTestCase {
 
     /// The gap in rows of like windows: full, squeezed as far as brings two more in front, full where no
     /// squeezing would, and what the full circle leaves.
+    func testEdgeMarkersUseTheDominantSectorAndTileOnlyTheAddressedRow() throws {
+        func sectors(_ degrees: [Float]) -> [RowCircle.Gap] {
+            degrees.map { .init(start: 0, end: $0 * (.pi / 180)) }
+        }
+        XCTAssertNil(RowCircle.openSector(in: sectors([20, 45])))
+        XCTAssertNil(RowCircle.openSector(in: sectors([30, 60])))
+        XCTAssertEqual(RowCircle.openSector(in: sectors([30, 61])), 1)
+        XCTAssertNil(RowCircle.openSector(in: sectors([38, 41, 43, 44, 46, 47])))
+
+        let head = self.head()
+        let ids = ["current", "left", "middle", "right"]
+        let controller = workspace(ids, head: head, scaling: false)
+        place(controller, "current", azimuth: 0, distance: 1.55, head: head)
+        for (id, angle) in zip(ids.dropFirst(), [-55, -27, 25] as [Float]) {
+            place(controller, id, azimuth: angle, elevation: 23, distance: 1.7, head: head)
+        }
+        settle(controller, head: head)
+        let eye = self.eye(controller, head)
+        XCTAssertEqual(controller.currentRow(eye: eye)?.agentIDs, ["current"])
+        let edges = controller.rowMarkers().filter { if case .edge = $0 { return true }; return false }
+        XCTAssertEqual(Set(edges.map(\.id)), [.edge("left"), .edge("right")])
+        let edge = try XCTUnwrap(edges.first { $0.id == .edge("right") })
+        let surface = edge.surface
+        func ray(_ angle: Float) -> SIMD3<Float> {
+            surface.center + SpatialTurntableController.arcPosition(azimuth: angle, radius: surface.radius, height: 0) - eye
+        }
+        XCTAssertNotNil(surface.hitDistance(from: eye, along: ray((surface.border.start + surface.border.end) / 2)))
+        let justOutside = surface.border.end + 0.04 / surface.radius
+        XCTAssertNil(surface.hitDistance(from: eye, along: ray(justOutside)))
+        XCTAssertNotNil(surface.hitDistance(from: eye, along: ray(justOutside), padding: 0.08))
+        let untouched = try home(controller, "current").localPosition
+        let previous = try home(controller, "right").localPosition
+        controller.tileRow(headTransform: head, windowInRow: edge.id.rowWindow)
+        XCTAssertEqual(try home(controller, "current").localPosition, untouched)
+        XCTAssertNotEqual(try home(controller, "right").localPosition, previous)
+    }
+
+    func testRowMarkerPressCannotCloseAfterGrowthOrConsumeAnotherRow() {
+        let pair = WindowPair("a", "b"), marker = SpatialTurntableController.RowMarker.ID.gap(pair)
+        var press = RowMarkerPress(marker: marker, began: 0)
+        XCTAssertEqual(press.release(at: 0.10, matching: marker), .close(pair))
+
+        press = RowMarkerPress(marker: marker, began: 0)
+        XCTAssertNotNil(press.growth(at: 0.30))
+        XCTAssertNil(press.release(at: 0.35, matching: marker))
+        XCTAssertNil(press.advance(at: 0.6, matching: marker))
+
+        press = RowMarkerPress(marker: marker, began: 0)
+        XCTAssertEqual(press.advance(at: 0.50, matching: marker), .tile(marker))
+        XCTAssertNil(press.advance(at: 0.6, matching: marker))
+        XCTAssertNil(press.release(at: 0.7, matching: marker))
+
+        press = RowMarkerPress(marker: marker, began: 0)
+        XCTAssertNil(press.advance(at: 0.21, matching: .edge("other")))
+        XCTAssertNil(press.release(at: 0.22, matching: marker))
+        let edge = SpatialTurntableController.RowMarker.ID.edge("b")
+        press = RowMarkerPress(marker: edge, began: 0)
+        XCTAssertEqual(press.release(at: 0.1, matching: edge), .tile(edge))
+    }
+
     func testGapPlansSettleSmallFullCirclesInOneTap() throws {
         func gaps(_ degrees: [Float]) -> [RowCircle.Gap] {
             degrees.map { RowCircle.Gap(start: 0, end: $0 * .pi / 180) }
