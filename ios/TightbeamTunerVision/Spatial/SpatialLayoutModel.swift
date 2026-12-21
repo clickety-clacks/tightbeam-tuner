@@ -1587,11 +1587,12 @@ extension SpatialTurntableController {
     /// its windows share that and the middle one of their distances. These are real moves: homes change and are
     /// saved, and the windows spring there. The gap between them shrinks first, if that keeps more of them
     /// in front or saves moving out (`tileRowGap(between:)`).
-    func tileRow(headTransform: simd_float4x4, windowInRow: String? = nil) {
+    func tileRow(headTransform: simd_float4x4, windowInRow: String? = nil, centeringAzimuth: Float? = nil) {
         finishMoves()
         latestHeadTransform = headTransform
         settlePutDown()
-        let eye = localEyePoint(from: headTransform), ahead = Self.headForwardAzimuth(from: headTransform)
+        let eye = localEyePoint(from: headTransform), gaze = Self.headForwardAzimuth(from: headTransform)
+        let ahead = centeringAzimuth ?? gaze
         let selected = windowInRow.map { id in rows().first { $0.agentIDs.contains(id) } } ?? currentRow(eye: eye)
         guard let current = selected else { return }
         stopTurning(current.agentIDs)
@@ -1601,7 +1602,7 @@ extension SpatialTurntableController {
         let shown = spread(standingRows())
         let row = windows.indices.filter { current.agentIDs.contains(windows[$0].agentID) }.map { index in
             let offset = (shown[windows[index].agentID] ?? windows[index]).localPosition - eye
-            return (index: index, aside: Self.shortestAngleDelta(from: ahead, to: Self.horizontalAzimuth(of: offset)),
+            return (index: index, aside: Self.shortestAngleDelta(from: gaze, to: Self.horizontalAzimuth(of: offset)),
                     distance: hypot(offset.x, offset.z))
         }.sorted { ($0.aside, $0.index) < ($1.aside, $1.index) }
 

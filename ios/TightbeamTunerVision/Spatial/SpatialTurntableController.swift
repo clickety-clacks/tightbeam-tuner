@@ -702,14 +702,15 @@ final class SpatialTurntableController {
 
     // MARK: - Turntable Rotation & Shortest-Path Focus
 
-    /// Swings `agentID`'s window straight ahead of the user's gaze by the shortest way round, and
+    /// Swings `agentID`'s window to the requested heading by the shortest way round, and
     /// brings the turntable back around the user if they have moved since, every window turning to face
     /// the user's head as it goes. Only the window's own row turns. If that is not the current row it
     /// comes to the level, and the other rows go up or down with it.
     @discardableResult
     func focusWindow(
         agentID: String,
-        headTransform: simd_float4x4 = matrix_identity_float4x4
+        headTransform: simd_float4x4 = matrix_identity_float4x4,
+        centeringAzimuth: Float? = nil
     ) -> Float? {
         guard let target = window(for: agentID) else { return nil }
         latestHeadTransform = headTransform
@@ -724,7 +725,7 @@ final class SpatialTurntableController {
         // center is then its direction from the head. Turning by +yaw takes yaw off an azimuth.
         settlePull()
         layoutEye = SIMD3(0, eye.y, 0)
-        let targetAzimuth = Self.headForwardAzimuth(from: headTransform)
+        let targetAzimuth = centeringAzimuth ?? Self.headForwardAzimuth(from: headTransform)
         let turn = Self.shortestAngleDelta(from: targetAzimuth, to: standingAzimuth(of: target))
         // Rows already on their way somewhere else go on to this one.
         let isRising = paging != nil || (swing?.left.y ?? 0) != 0
