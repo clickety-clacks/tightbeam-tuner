@@ -335,7 +335,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
                 && self.depthTravel(near).map { abs($0) < 0.005 } == true
         }
         let before = try XCTUnwrap(space.seen.last)
-        space.look([-6])
+        space.look([-6], pitch: 2)
         wait("the raw head to turn inside the shared dead zone", for: 10) {
             self.space.seen.last.map { abs($0.facing * 180 / .pi - 6) < 0.1 } ?? false
         }
