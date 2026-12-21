@@ -61,14 +61,19 @@ struct RowCircle: Equatable, Sendable {
         var target: Float { reference + share }
     }
 
+    static func openSector(in gaps: [Gap]) -> Int? {
+        let positive = gaps.indices.filter { gaps[$0].width > 0 }.sorted { gaps[$0].width < gaps[$1].width }
+        guard let largest = positive.last, positive.count >= 2 else { return nil }
+        let second = gaps[positive[positive.count - 2]].width
+        return gaps[largest].width > max(openSectorMinimum, 2 * second) ? largest : nil
+    }
+
     /// Leave out a single dominant open sector and use the mean of the other ordinary
     /// gaps as the reference. On a full circle the selected gap gets its share too.
     static func gapPlans(_ gaps: [Gap]) -> [GapPlan] {
         let positive = gaps.indices.filter { gaps[$0].width > 0 }.sorted { gaps[$0].width < gaps[$1].width }
         guard positive.count >= 2 else { return [] }
-        let largest = positive[positive.count - 1]
-        let second = gaps[positive[positive.count - 2]].width
-        let openSector = gaps[largest].width > max(openSectorMinimum, 2 * second) ? largest : nil
+        let openSector = openSector(in: gaps)
         let ordinary = positive.filter { $0 != openSector }
         guard ordinary.count >= 2 else { return [] }
         let total = ordinary.reduce(Float(0)) { $0 + gaps[$1].width }

@@ -1,3 +1,4 @@
+import Foundation
 import RealityKit
 import simd
 
@@ -121,24 +122,71 @@ final class TurntableWindowEntities {
 }
 
 struct GapCloserTarget: Component {
-    let pair: WindowPair
+    let marker: SpatialTurntableController.RowMarker.ID
+}
+
+/// One gesture owns both actions, so an interrupted or completed hold cannot close a gap.
+struct RowMarkerPress {
+    typealias ID = SpatialTurntableController.RowMarker.ID
+    enum Action: Equatable { case close(WindowPair), tile(ID) }
+    static let growthDelay: TimeInterval = 0.18
+    let marker: ID
+    let began: TimeInterval
+    private(set) var consumed = false
+
+    init(marker: ID, began: TimeInterval) {
+        self.marker = marker
+        self.began = began
+    }
+
+    func growth(at time: TimeInterval) -> Float? {
+        guard !consumed, case .gap = marker, time - began >= Self.growthDelay else { return nil }
+        return min(1, Float((time - began - Self.growthDelay) / (IndicatorPinchHold.holdDuration - Self.growthDelay)))
+    }
+
+    mutating func advance(at time: TimeInterval, matching shown: ID?) -> Action? {
+        guard !consumed else { return nil }
+        guard shown == marker else { consumed = true; return nil }
+        guard case .gap = marker, time - began >= IndicatorPinchHold.holdDuration else { return nil }
+        consumed = true
+        return .tile(marker)
+    }
+
+    mutating func release(at time: TimeInterval, matching shown: ID?) -> Action? {
+        guard !consumed, shown == marker else { return nil }
+        defer { consumed = true }
+        switch marker {
+        case .edge: return .tile(marker)
+        case .gap(let pair): return time - began < Self.growthDelay ? .close(pair) : nil
+        }
+    }
 }
 
 /// Puts the layout model's gap markers on the turntable with their windows.
 @MainActor
 final class GapCloserEntities {
+    typealias RowMarker = SpatialTurntableController.RowMarker
     let root = Entity()
     private struct Marker {
         let root: Entity
-        let border: ModelEntity
+        let border: ModelEntity?
         let label: Label?
-        let gap: SpatialTurntableController.GapCloser
+        let tile: Label?
+        let surface: SpatialTurntableController.RowMarkerSurface
         let dots: [SIMD2<Float>]
         var covered: Set<Int> = []
+        var opacity: Float
+        var velocity: Float = 0
     }
 
-    private var markers: [WindowPair: Marker] = [:]
-    var visiblePair: WindowPair? { markers.keys.first }
+    private var markers: [RowMarker.ID: Marker] = [:]
+    private(set) var visibleID: RowMarker.ID?
+    var visiblePair: WindowPair? {
+        if case .gap(let pair) = visibleID { return pair }
+        return nil
+    }
+    private var pop: (id: RowMarker.ID, elapsed: Float)?
+    private static let popDuration: Float = 0.22
     private static let stroke = ChatWindowControlLayout.strokeWidth
     private static let labelPadding: Float = 0.035
     private static let minimumLetterHeight: Float = 0.04
@@ -152,64 +200,125 @@ final class GapCloserEntities {
     }
 
     func apply(_ gaps: [SpatialTurntableController.GapCloser], eye: SIMD3<Float> = .zero, peeks: [WindowQuad] = []) {
-        let drawable = gaps.filter { $0.border.width * $0.radius > Self.stroke && 2 * $0.halfHeight > Self.stroke }
-        let pairs = Set(drawable.map(\.pair))
-        for pair in Array(markers.keys) where !pairs.contains(pair) {
-            markers.removeValue(forKey: pair)?.root.removeFromParent()
+        present(gaps.first.map(RowMarker.gap), eye: eye, peeks: peeks)
+    }
+
+    func clear() {
+        for marker in markers.values { marker.root.removeFromParent() }
+        markers.removeAll()
+        visibleID = nil
+        pop = nil
+    }
+
+    func popTile(_ id: RowMarker.ID) {
+        pop = (id, 0)
+    }
+
+    func present(
+        _ selected: RowMarker?, eye: SIMD3<Float>, peeks: [WindowQuad],
+        growth: Float? = nil, deltaTime: Float = 0
+    ) {
+        visibleID = selected?.id
+        if let active = pop {
+            pop = active.elapsed + deltaTime < Self.popDuration ? (active.id, active.elapsed + deltaTime) : nil
         }
-        for gap in drawable {
-            var marker: Marker
-            if let old = markers[gap.pair], abs(old.gap.radius - gap.radius) < 0.002,
-               abs(old.gap.border.width - gap.border.width) < 0.002,
-               abs(old.gap.halfHeight - gap.halfHeight) < 0.002 {
-                marker = old
-            } else {
-                markers.removeValue(forKey: gap.pair)?.root.removeFromParent()
-                guard let replacement = Self.makeMarker(gap) else { continue }
-                marker = replacement
-                root.addChild(marker.root)
+        if let selected {
+            let surface = selected.surface
+            let matches = markers[selected.id].map {
+                abs($0.surface.radius - surface.radius) < 0.002
+                    && abs($0.surface.border.width - surface.border.width) < 0.002
+                    && abs($0.surface.halfHeight - surface.halfHeight) < 0.002
+            } ?? false
+            if !matches {
+                markers.removeValue(forKey: selected.id)?.root.removeFromParent()
+                if let marker = Self.makeMarker(selected) {
+                    markers[selected.id] = marker
+                    root.addChild(marker.root)
+                } else {
+                    visibleID = nil
+                }
             }
-            let middle = (gap.border.start + gap.border.end) / 2
-            let turn = simd_quatf(angle: -middle, axis: SIMD3(0, 1, 0))
-            marker.root.position = gap.center
-            marker.root.orientation = turn
+            markers[selected.id]?.root.position = surface.center
+            let middle = (surface.border.start + surface.border.end) / 2
+            markers[selected.id]?.root.orientation = simd_quatf(angle: -middle, axis: SIMD3(0, 1, 0))
+        }
+        for id in Array(markers.keys) {
+            guard var marker = markers[id] else { continue }
+            let current = id == visibleID
+            let popping = pop.flatMap { $0.id == id ? $0.elapsed / Self.popDuration : nil }
+            if marker.border == nil {
+                LayoutSpring.step(&marker.opacity, &marker.velocity, toward: current ? 1 : 0,
+                                  omega: 24, deltaTime: deltaTime)
+            } else {
+                marker.opacity = current ? 1 : 0
+            }
+            let opacity = popping.map { 1 - $0 } ?? min(max(marker.opacity, 0), 1)
+            if !current, opacity < 0.01 {
+                markers.removeValue(forKey: id)?.root.removeFromParent()
+                continue
+            }
+            marker.root.components.set(OpacityComponent(opacity: opacity))
+            for target in marker.root.children where target.components.has(GapCloserTarget.self) {
+                target.isEnabled = current && popping == nil
+            }
+            let center = marker.root.position, turn = marker.root.orientation, radius = marker.surface.radius
+            let tileScale = popping.map { 1 + 0.36 * sin(.pi * $0) }
+                ?? (current ? growth : nil).map { 0.45 + 0.55 * $0 }
             if let label = marker.label {
-                label.entity.isEnabled = !Self.labelIsCovered(label, at: gap.center, turned: turn,
-                                                             radius: marker.gap.radius, eye: eye, peeks: peeks)
+                label.entity.isEnabled = tileScale == nil && !Self.centerIsCovered(
+                    label.halfSize, at: center, turned: turn, radius: radius, eye: eye, peeks: peeks
+                )
+            }
+            if let tile = marker.tile {
+                let scale = tileScale ?? 1
+                tile.entity.isEnabled = (marker.border == nil || tileScale != nil) && !Self.centerIsCovered(
+                    tile.halfSize * scale, at: center, turned: turn, radius: radius, eye: eye, peeks: peeks
+                )
+                tile.entity.scale = SIMD3(repeating: scale)
+                tile.entity.position.z = (scale - 1) * radius
             }
 
             // Give a peeking panel priority in projection, even if its real radius is larger.
             // The marker stays on its own circle and the exposed dots remain in place.
-            let radius = marker.gap.radius
             let covered = peeks.isEmpty ? Set<Int>() : Set(marker.dots.indices.filter { index in
                 let dot = marker.dots[index]
                 let local = SpatialTurntableController.arcPosition(azimuth: dot.x / radius, radius: radius, height: dot.y)
-                let ray = gap.center + turn.act(local) - eye
+                let ray = center + turn.act(local) - eye
                 return peeks.contains { $0.hitDistance(from: eye, along: ray) != nil }
             })
-            if covered != marker.covered {
+            if let border = marker.border, covered != marker.covered {
                 let mesh = Self.borderMesh(marker.dots, radius: radius, excluding: covered)
-                if let mesh { marker.border.model?.mesh = mesh }
-                marker.border.isEnabled = mesh != nil
+                if let mesh { border.model?.mesh = mesh }
+                border.isEnabled = mesh != nil
                 marker.covered = covered
             }
-            markers[gap.pair] = marker
+            markers[id] = marker
         }
     }
 
-    private static func makeMarker(_ gap: SpatialTurntableController.GapCloser) -> Marker? {
-        let span = gap.border.width, radius = gap.radius, halfHeight = gap.halfHeight
-        let dots = borderDots(halfWidth: gap.halfWidth - stroke / 2, halfHeight: halfHeight - stroke / 2,
-                              corner: max(0, gap.cornerRadius - stroke / 2))
+    private static func makeMarker(_ marker: RowMarker) -> Marker? {
+        let surface = marker.surface
+        let span = surface.border.width, radius = surface.radius, halfHeight = surface.halfHeight
+        guard surface.halfWidth > stroke / 2, halfHeight > stroke / 2 else { return nil }
         var material = UnlitMaterial(color: .white)
         material.faceCulling = .none
         material.writesDepth = false
-        guard let mesh = borderMesh(dots, radius: radius, excluding: []) else { return nil }
-        let border = ModelEntity(mesh: mesh, materials: [material])
         let root = Entity()
-        root.addChild(border)
-        let label = makeLabel(for: gap, material: material)
-        if let label { root.addChild(label.entity) }
+        var dots: [SIMD2<Float>] = []
+        var border: ModelEntity?
+        var label: Label?
+        if case .gap(let gap) = marker {
+            dots = borderDots(halfWidth: gap.halfWidth - stroke / 2, halfHeight: halfHeight - stroke / 2,
+                              corner: max(0, gap.cornerRadius - stroke / 2))
+            guard let mesh = borderMesh(dots, radius: radius, excluding: []) else { return nil }
+            let outline = ModelEntity(mesh: mesh, materials: [material])
+            root.addChild(outline)
+            border = outline
+            label = makeLabel(for: gap, material: material)
+            if let label { root.addChild(label.entity) }
+        }
+        let tile = makeTile(for: surface, material: material)
+        if let tile { root.addChild(tile.entity) }
 
         // The text has no input target. The existing tangent collision targets handle the tap.
         let slices = max(1, Int(ceil(span / 0.15)))
@@ -222,10 +331,48 @@ final class GapCloserEntities {
                 .generateBox(size: SIMD3(radius * span / Float(slices), 2 * halfHeight, 0.025))
             ]))
             target.components.set(InputTargetComponent(allowedInputTypes: .all))
-            target.components.set(GapCloserTarget(pair: gap.pair))
+            target.components.set(GapCloserTarget(marker: marker.id))
             root.addChild(target)
         }
-        return Marker(root: root, border: border, label: label, gap: gap, dots: dots)
+        return Marker(root: root, border: border, label: label, tile: tile, surface: surface, dots: dots,
+                      opacity: border == nil ? 0 : 1)
+    }
+
+    private static func makeTile(
+        for surface: SpatialTurntableController.RowMarkerSurface, material: UnlitMaterial
+    ) -> Label? {
+        let width = min(surface.halfWidth * 1.72, surface.halfHeight * 2)
+        let box = width * 0.26, spacing = width * 0.34
+        let line = min(stroke, box / 4)
+        var vertices: [SIMD3<Float>] = [], indices: [UInt32] = []
+        func strip(_ x: Float, _ y: Float, _ w: Float, _ h: Float) {
+            let steps = max(1, Int(ceil(w / 0.02)))
+            let base = UInt32(vertices.count)
+            for step in 0...steps {
+                let u = (x + w * Float(step) / Float(steps)) / surface.radius
+                vertices.append(SpatialTurntableController.arcPosition(azimuth: u, radius: surface.radius, height: y))
+                vertices.append(SpatialTurntableController.arcPosition(azimuth: u, radius: surface.radius, height: y + h))
+                if step > 0 {
+                    let i = base + UInt32(2 * step)
+                    indices += [i - 2, i, i - 1, i, i + 1, i - 1]
+                }
+            }
+        }
+        for column in -1...1 {
+            let x = Float(column) * spacing - box / 2
+            let h = width * (column == 0 ? 0.72 : 0.55)
+            strip(x, -h / 2, box, line)
+            strip(x, h / 2 - line, box, line)
+            strip(x, -h / 2 + line, line, h - 2 * line)
+            strip(x + box - line, -h / 2 + line, line, h - 2 * line)
+        }
+        var mesh = MeshDescriptor(name: "Tile row icon")
+        mesh.positions = MeshBuffers.Positions(vertices)
+        mesh.primitives = .triangles(indices)
+        guard let resource = try? MeshResource.generate(from: [mesh]) else { return nil }
+        let tile = ModelEntity(mesh: resource, materials: [material])
+        tile.name = "tile-row-marker-icon"
+        return Label(entity: tile, halfSize: SIMD2(width / 2, width * 0.36))
     }
 
     private static func makeLabel(for gap: SpatialTurntableController.GapCloser, material: UnlitMaterial) -> Label? {
@@ -244,8 +391,8 @@ final class GapCloserEntities {
         return Label(entity: label, halfSize: size * scale / 2)
     }
 
-    private static func labelIsCovered(
-        _ label: Label, at center: SIMD3<Float>, turned turn: simd_quatf, radius: Float,
+    private static func centerIsCovered(
+        _ halfSize: SIMD2<Float>, at center: SIMD3<Float>, turned turn: simd_quatf, radius: Float,
         eye: SIMD3<Float>, peeks: [WindowQuad]
     ) -> Bool {
         guard !peeks.isEmpty else { return false }
@@ -259,7 +406,7 @@ final class GapCloserEntities {
         let furthest = peeks.flatMap(\.corners).map { simd_dot($0 - eye, normal) / depth }.max() ?? 1
         let stretch = max(1, furthest)
         let panel = WindowQuad(center: eye + offset * stretch, right: right, up: up,
-                               halfWidth: label.halfSize.x * stretch, halfHeight: label.halfSize.y * stretch)
+                               halfWidth: halfSize.x * stretch, halfHeight: halfSize.y * stretch)
         return peeks.contains { WindowOcclusion.covers($0, panel, from: eye) }
     }
 

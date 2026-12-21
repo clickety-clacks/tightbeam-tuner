@@ -23,7 +23,8 @@ struct UITestWindowReport {
     @MainActor
     mutating func step(
         deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4,
-        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?, visibleGap: WindowPair?,
+        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?,
+        visibleMarker: SpatialTurntableController.RowMarker.ID?,
         scalingHeadPreview: WindowScalingHeadPreview, size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
@@ -96,8 +97,13 @@ struct UITestWindowReport {
             URLQueryItem(name: "level", value: "\(turntable.levelPoint(around: eye).y)"),
             URLQueryItem(name: "time", value: "\(time)"),
         ]
-        if let visibleGap {
-            items.append(URLQueryItem(name: "visibleGap", value: "\(visibleGap.first) \(visibleGap.second)"))
+        switch visibleMarker {
+        case .gap(let pair):
+            items.append(URLQueryItem(name: "visibleGap", value: "\(pair.first) \(pair.second)"))
+        case .edge(let window):
+            items.append(URLQueryItem(name: "visibleEdge", value: window))
+        case nil:
+            break
         }
         URLSession.shared.dataTask(with: address.appending(queryItems: items)).resume()
     }
