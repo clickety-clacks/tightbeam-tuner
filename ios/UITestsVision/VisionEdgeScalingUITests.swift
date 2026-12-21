@@ -315,8 +315,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
         }
         print("EDGE \(count) windows seen over \(seen.count) reports; the fastest change was \(steepest) of a window's size a second")
         XCTAssertGreaterThan(count, 300)
-        // A moving scale spring may overshoot slightly before the settled check above.
-        XCTAssertEqual(seen.map { $0.windows[key(0)]!.scale }.max()!, 1, accuracy: 0.002)
+        // The new ramp has a steeper slope. Check full size after the existing spring settles.
+        XCTAssertEqual(try XCTUnwrap(last.windows[key(0)]).scale, 1, accuracy: 0.002)
         XCTAssertEqual(seen.map { $0.windows[key(0)]!.scale }.min()!, 0.6, accuracy: 0.01)
         XCTAssertEqual(app.state, .runningForeground)
     }

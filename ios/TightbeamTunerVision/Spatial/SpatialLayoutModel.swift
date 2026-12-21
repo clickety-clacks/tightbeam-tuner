@@ -1191,22 +1191,43 @@ extension SpatialTurntableController {
         tileRowGap(between: reaches.map { (left: $0, right: $0) })
     }
 
-    private nonisolated static func tileRowGap(between reaches: [(left: Float, right: Float)]) -> Float {
+    private struct TileRowSpan {
+        let left: Float
+        let right: Float
+        let gaps: Float
+
+        nonisolated func isInFront(at gap: Float) -> Bool {
+            left + gaps * gap > -SpatialTurntableController.tileRowFront - 1e-4
+                && right + gaps * gap < SpatialTurntableController.tileRowFront + 1e-4
+        }
+
+        nonisolated func boundaryGap(leading: Bool) -> Float {
+            let front = SpatialTurntableController.tileRowFront
+            return leading ? (-front - left) / gaps : (front - right) / gaps
+        }
+    }
+
+    private nonisolated static func tileRowSpans(
+        between reaches: [(left: Float, right: Float)]
+    ) -> (windows: [TileRowSpan], width: Float, widest: Float) {
         let width = reaches.reduce(0) { $0 + $1.left + $1.right }, count = Float(reaches.count)
         let widest = min(tileRowGap, max((2 * .pi - width) / count, tileRowSmallestGap))
-        // Each window's edges without gaps, and how many gaps there are between its middle and the row's.
         var edge = -width / 2
         let windows = reaches.enumerated().map { index, reach in
-            let width = reach.left + reach.right
-            defer { edge += width }
-            return (left: edge, right: edge + width, gaps: Float(index) - (count - 1) / 2)
+            let right = edge + reach.left + reach.right
+            defer { edge = right }
+            return TileRowSpan(left: edge, right: right, gaps: Float(index) - (count - 1) / 2)
         }
-        // More come in front only at a gap that has one just reach the side of the front.
-        let candidates = windows.filter { $0.gaps != 0 }.flatMap { [(-tileRowFront - $0.left) / $0.gaps, (tileRowFront - $0.right) / $0.gaps] }
-        let inFront = { (gap: Float) in
-            windows.count { $0.left + $0.gaps * gap > -tileRowFront - 1e-4 && $0.right + $0.gaps * gap < tileRowFront + 1e-4 }
+        return (windows, width, widest)
+    }
+
+    private nonisolated static func tileRowGap(between reaches: [(left: Float, right: Float)]) -> Float {
+        let row = tileRowSpans(between: reaches)
+        let candidates = row.windows.filter { $0.gaps != 0 }.flatMap {
+            [$0.boundaryGap(leading: true), $0.boundaryGap(leading: false)]
         }
-        return ([widest] + candidates.filter { $0 >= tileRowSmallestGap && $0 < widest })
+        func inFront(_ gap: Float) -> Int { row.windows.count { $0.isInFront(at: gap) } }
+        return ([row.widest] + candidates.filter { $0 >= tileRowSmallestGap && $0 < row.widest })
             .max { (inFront($0), $0) < (inFront($1), $1) }!
     }
 
@@ -1238,32 +1259,47 @@ extension SpatialTurntableController {
         let height = SpatialRow(row.map { shown[windows[$0.index].agentID] ?? windows[$0.index] }).height, rise = height - eye.y
         let items = row.map { rowWindow(windows[$0.index]) }
         func place(_ aside: Float, at distance: Float) -> SIMD3<Float> { Self.arcPosition(azimuth: ahead + aside, radius: distance, height: rise) }
-        /// How far round to the right of ahead each window's middle is in a row `distance` away over the
-        /// floor, and how much of the circle they need: a window's size goes by its place, and the places by
-        /// the sizes. This preview solves for the new real anchors, before any of the
-        /// temporary spacing and peeking applied by the frame loop.
+        /// Settle the drawn widths for a particular gap or front boundary before comparing how
+        /// many fit in front. Changing the chosen boundary inside the size iteration can cycle.
         func tiled(at distance: Float) -> (asides: [Float], needed: Float) {
-            var asides: [Float] = [], needed: Float = 0, scales = [Float](repeating: 1, count: row.count)
-            for _ in 0..<60 {
-                let reaches = zip(items, scales).map { item, scale in
-                    RowCircle.reach(item.half * scale, leadingWidth: item.leadingWidth * scale, distance: distance, rise: rise)
+            typealias Preview = (asides: [Float], needed: Float, gap: Float, inFront: Int)
+            let center = place(0, at: distance)
+            func preview(boundary: (index: Int, leading: Bool)? = nil) -> Preview {
+                var scales = [Float](repeating: 1, count: row.count)
+                var result: Preview = ([], 0, Self.tileRowGap, 0)
+                for _ in 0..<60 {
+                    let reaches = zip(items, scales).map { item, scale in
+                        RowCircle.reach(item.half * scale, leadingWidth: item.leadingWidth * scale, distance: distance, rise: rise)
+                    }
+                    let spans = Self.tileRowSpans(between: reaches)
+                    let candidate = boundary.map { spans.windows[$0.index].boundaryGap(leading: $0.leading) } ?? spans.widest
+                    let gap = min(max(candidate, Self.tileRowSmallestGap), spans.widest)
+                    let asides = zip(spans.windows, reaches).map { span, reach in
+                        span.left + span.gaps * gap + reach.left
+                    }
+                    result = (asides, spans.width + Float(row.count) * Self.tileRowSmallestGap,
+                              gap, spans.windows.count { $0.isInFront(at: gap) })
+                    let next = asides.map {
+                        edgeScaling.scale(ofWindowAt: place(min(max($0, -.pi), .pi), at: distance), from: .zero, facing: center)
+                    }
+                    let change = zip(next, scales).map { abs($0 - $1) }.max() ?? 0
+                    if change < 1e-5 { break }
+                    scales = zip(scales, next).map { ($0 + $1) / 2 }
                 }
-                let gap = Self.tileRowGap(between: reaches)
-                let width = reaches.reduce(0) { $0 + $1.left + $1.right }
-                var edge = -(width + gap * Float(row.count - 1)) / 2
-                asides = reaches.map { reach in
-                    defer { edge += reach.left + reach.right + gap }
-                    return edge + reach.left
-                }
-                needed = width + Float(row.count) * Self.tileRowSmallestGap
-                let next = asides.map {
-                    edgeScaling.scale(ofWindowAt: place(min(max($0, -.pi), .pi), at: distance), from: .zero, facing: place(0, at: distance))
-                }
-                let change = zip(next, scales).map { abs($0 - $1) }.max() ?? 0
-                scales = zip(scales, next).map { ($0 + $1) / 2 }
-                if change < 1e-5 { break }
+                return result
             }
-            return (asides, needed)
+
+            var best = preview()
+            if best.inFront < row.count, best.gap > Self.tileRowSmallestGap {
+                // A smaller gap only earns its place by bringing another panel fully in front.
+                for index in row.indices where 2 * index != row.count - 1 {
+                    for leading in [true, false] {
+                        let candidate = preview(boundary: (index, leading))
+                        if (candidate.inFront, candidate.gap) > (best.inFront, best.gap) { best = candidate }
+                    }
+                }
+            }
+            return (best.asides, best.needed)
         }
         var distance = Self.median(row.map(\.distance))
         if !isTurntableGrabbed { layoutEye = eye }
