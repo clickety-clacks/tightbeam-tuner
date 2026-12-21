@@ -305,7 +305,8 @@ extension SpatialTurntableController {
             + panel.normal * (ChatWindowControlLayout.frontOffset * scale)
         let bar = WindowQuad(
             center: center, right: panel.right, up: panel.up,
-            halfWidth: ChatWindowControlLayout.barWidth * scale / 2, halfHeight: ChatWindowControlLayout.strokeWidth * scale / 2
+            halfWidth: (ChatWindowControlLayout.barWidth + ChatWindowControlLayout.grabBarHitWidthAllowance) * scale / 2,
+            halfHeight: ChatWindowControlLayout.grabBarHitHeight * scale / 2
         )
         return bar.hitDistance(from: eye, along: ray)
     }
