@@ -93,6 +93,8 @@ struct UITestWindowReport {
         items += [
             URLQueryItem(name: "rows", value: rows.joined(separator: ",")),
             URLQueryItem(name: "moving", value: "\(turntable.isTurntableManipulated)"),
+            URLQueryItem(name: "grabbed", value: "\(turntable.isTurntableGrabbed)"),
+            URLQueryItem(name: "depthTarget", value: turntable.depthTargetID ?? ""),
             URLQueryItem(name: "level", value: "\(turntable.levelPoint(around: eye).y)"),
             URLQueryItem(name: "time", value: "\(time)"),
         ]

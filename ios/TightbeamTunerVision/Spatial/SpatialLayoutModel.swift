@@ -114,15 +114,18 @@ struct RowPaging: Equatable, Sendable {
     private(set) var velocity: Float
     /// The row that comes to the level, once there is no pushing past it.
     private var ending: Int?
+    /// Whether this motion finishes a two-hand drag, rather than a change to the row level.
+    let followsGrab: Bool
 
     /// Nil without any rows. `rows` need not be near the level. `ending` is the row that comes to the
     /// level, or nil for the one their speed takes them to.
-    init?(rows: [Float], velocity: Float, pull: Float, ending: Int? = nil) {
+    init?(rows: [Float], velocity: Float, pull: Float, ending: Int? = nil, followsGrab: Bool = false) {
         guard !rows.isEmpty else { return nil }
         self.rows = rows
         self.velocity = velocity
         self.pull = pull
         self.ending = ending
+        self.followsGrab = followsGrab
     }
 
     /// The row at the level, or nearest to it.
@@ -279,16 +282,18 @@ extension SpatialTurntableController {
 
     /// Advance size from the real anchors and Depth from the rendered hit before updating placement.
     @discardableResult
-    func stepViewEffects(deltaTime: Float) -> String? {
+    func stepViewEffects(deltaTime: Float, allowsDepth: Bool = true) -> String? {
         let (eye, direction) = headRay
         let effectHead = stabilizedHeadTransform ?? latestHeadTransform
-        let targetID = depthTarget(from: eye, along: direction)
+        let targetID = allowsDepth ? depthTarget(from: eye, along: direction) : nil
         depthTargetID = targetID
         for window in windows {
             var state = drawn[window.agentID] ?? DrawnWindow(window)
             let scale = edgeScaling.scale(ofWindowAt: window.localPosition, from: eye, head: effectHead)
             let target = SIMD2(scale, window.agentID == targetID ? depthDistance : 0)
             var value = state.viewEffects ?? SIMD2(scale, 0)
+            // Stop any inward momentum at pickup without changing the displayed position.
+            if !allowsDepth { state.viewEffectsVelocity.y = min(state.viewEffectsVelocity.y, 0) }
             LayoutSpring.step(&value, &state.viewEffectsVelocity, toward: target, omega: EdgeScaling.stiffness, deltaTime: deltaTime)
             for axis in 0..<2 where abs(value[axis] - target[axis]) < 1e-5 && abs(state.viewEffectsVelocity[axis]) < 1e-4 {
                 value[axis] = target[axis]
