@@ -39,7 +39,8 @@ final class UITestControls {
         var lookOffset: [Float]?
         /// The thing in a chat's scene to drag.
         var drag: Drag?
-        /// The safe area in degrees: top, bottom, and sides. Empty for one never set.
+        /// The safe area in degrees: top, bottom and both sides as earlier builds saved them, or top,
+        /// bottom, left and right. Empty for one never set.
         var safeArea: [Double]?
         /// Appearance thresholds in degrees: horizontal and vertical.
         var indicatorAppearance: [Double]?
@@ -235,9 +236,14 @@ final class UITestControls {
                                                        planeHitSize: SIMD3(change.planeHitSize)) ?? false
             }
             if let angles = step.safeArea {
-                for (index, edge) in ViewSafeArea.Edge.allCases.enumerated() {
-                    UserDefaults.standard.set(angles.isEmpty ? nil : angles[index], forKey: edge.defaultsKey)
-                }
+                // None forgets every edge; top, bottom and sides saves both sides together, as earlier
+                // builds did; top, bottom, left and right saves each.
+                let keys = ViewSafeArea.Edge.allCases.map(\.defaultsKey) + [ViewSafeArea.Edge.legacySidesKey]
+                for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+                let saved = angles.count == 3
+                    ? ["safeArea.top", "safeArea.bottom", ViewSafeArea.Edge.legacySidesKey]
+                    : ViewSafeArea.Edge.allCases.map(\.defaultsKey)
+                for (key, angle) in zip(saved, angles) { UserDefaults.standard.set(angle, forKey: key) }
                 report.found = true
             }
             if let angles = step.indicatorAppearance {

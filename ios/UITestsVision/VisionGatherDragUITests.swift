@@ -788,6 +788,289 @@ final class VisionGatherDragUITests: XCTestCase {
         XCTAssertLessThan(simd_distance(point(try XCTUnwrap(hands.report?.window(flag)?.restingPosition)), point(before)), 0.01)
     }
 
+    // MARK: - Dragging an Edge of the Safe Area
+
+    /// Each edge's indicator drags only its own edge: up and down for the top and bottom, left and right
+    /// for the sides. The line along it and its indicator move with the hand, and letting go saves it.
+    /// Both sides start out saved together, as earlier builds saved them, and the side not yet dragged
+    /// keeps that. Tuner opened again shows the same in Settings.
+    func testEachEdgeIndicatorDragsOnlyItsOwnEdgeAndSavesIt() throws {
+        let flags = try openWithAnIndicatorOnEachEdge(safeArea: [18, 18, 22])
+        var saved: [Float] = [18, 18, 22, 22]
+        for (edge, by) in [
+            ("right", SIMD3<Float>(0.08, 0, 0)), ("left", SIMD3<Float>(-0.12, 0, 0)),
+            ("top", SIMD3<Float>(0, -0.06, 0)), ("bottom", SIMD3<Float>(0, -0.05, 0)),
+        ] {
+            let flag = try XCTUnwrap(flags[edge])
+            let index = try XCTUnwrap(Self.edges.firstIndex(of: edge))
+            let before = try XCTUnwrap(hands.report)
+            hands.clearReports()
+            let others = before.flags.filter { $0.name != flag && $0.edge != nil && $0.edge != edge }
+            let expected = try dragEdge(of: flag, on: edge, by: by)
+            saved[index] = expected
+            wait("the \(edge) edge and its indicator to follow the hand", for: 5) { report in
+                guard let guide = report.guide, let angles = report.flags.first(where: { $0.name == flag })?.angles else { return false }
+                let drawn = edge == "top" || edge == "bottom" ? abs(angles[1]) : abs(angles[0])
+                return report.edgeDrag == edge && guide.edge == edge && abs(drawn - expected) < 1
+            }
+            let report = try XCTUnwrap(hands.report)
+            for (live, want) in zip(report.safeArea, saved) { XCTAssertEqual(live, want, accuracy: 0.05, "\(edge): \(report.safeArea)") }
+            XCTAssertEqual(report.savedSafeArea, before.savedSafeArea, "\(edge) was saved before the pinch opened")
+            try checkGuide(report, along: edge)
+            for other in others {
+                let now = try XCTUnwrap(report.flags.first { $0.name == other.name }?.angles)
+                let was = try XCTUnwrap(other.angles)
+                let along = other.edge == "top" || other.edge == "bottom" ? 1 : 0
+                XCTAssertEqual(now[along], was[along], accuracy: 0.5, "\(edge): the \(other.edge ?? "") indicator moved off its edge")
+            }
+            XCTAssertFalse(report.isFocusing || report.windows.contains(where: \.isCarried), "\(edge): the drag tapped or carried")
+
+            hands.set { $0.carry?.phase = .opened }
+            wait("the \(edge) edge to be saved and its line to go", for: 5) { $0.edgeDrag == nil && $0.guide == nil && $0.indicatorPhase == "opened" }
+            let released = try XCTUnwrap(hands.report)
+            for (value, want) in zip(released.savedSafeArea, saved) { XCTAssertEqual(value, want, accuracy: 0.05, "\(edge): \(released.savedSafeArea)") }
+            XCTAssertEqual(released.safeArea, released.savedSafeArea)
+            assertNoIndicatorAction(flag)
+            hands.set { $0.carry = nil }
+        }
+
+        try checkSettings(shows: try XCTUnwrap(hands.report).savedSafeArea)
+    }
+
+    /// Before any edge is dragged, a Safe Area saved with both sides together lays out and shows in
+    /// Settings with each side at that angle.
+    func testBothSidesSavedTogetherAreEachSidesUntilOneIsSet() throws {
+        _ = try openWithAnIndicatorOnEachEdge(safeArea: [12, 24, 36])
+        let report = try XCTUnwrap(hands.report)
+        XCTAssertTrue(Self.same(report.safeArea, [12, 24, 36, 36]), "\(report.safeArea)")
+        try checkSettings(shows: [12, 24, 36, 36])
+    }
+
+    /// A quick tap on an edge's indicator still brings its window forward, a still hold still picks the
+    /// window up, and a hand that moves less than the threshold, or only once the window is picked up,
+    /// does neither drag the edge nor stop the carry. A drag cancelled by the system, or by losing the
+    /// hand, puts the edge back where it is saved.
+    func testTapHoldAndInterruptionsOnAnEdgeIndicatorLeaveTheSafeAreaAlone() throws {
+        let safeArea: [Double] = [18, 18, 30, 30]
+        var flag = try XCTUnwrap(try openWithAnIndicatorOnEachEdge(safeArea: safeArea)["right"])
+        let saved = try XCTUnwrap(hands.report?.savedSafeArea)
+        func assertNoEdgeDrag(_ what: String) {
+            XCTAssertFalse(hands.reports.contains { $0.edgeDrag != nil || $0.guide != nil || !Self.same($0.safeArea, saved) }, what)
+        }
+
+        hands.clearReports()
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .tapped, hand: "right") }
+        wait("a quick tap to bring the window forward", for: 5) { $0.isFocusing }
+        wait("the window to arrive in front", for: 5) { !$0.isFocusing && self.isAhead(flag, in: $0) }
+        assertNoEdgeDrag("a tap dragged the edge")
+
+        let holds: [(String, [Float])] = [("a still hold", [0, 0, 0]), ("a hold that moves less than the threshold", [0.006, 0, 0])]
+        for (what, moved) in holds {
+            // With the window back out of view, so its indicator is there again.
+            flag = try XCTUnwrap(try reopenWithAnIndicatorOnEachEdge(safeArea: safeArea)["right"])
+            hands.clearReports()
+            hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held, hand: "right", movedAfterBegin: moved) }
+            wait("\(what) to pick the window up", for: 5) { $0.window(flag)?.isCarried == true }
+            let carried = try XCTUnwrap(hands.report?.window(flag)?.position)
+            hands.set { $0.carry?.movedAfterBegin = [0.15, 0, 0] }
+            wait("the carried window to move with the hand", for: 5) {
+                guard let position = $0.window(flag)?.position else { return false }
+                return simd_distance(self.point(position), self.point(carried)) > 0.1
+            }
+            assertNoEdgeDrag("\(what) dragged the edge")
+            hands.set { $0.carry?.phase = .opened }
+            wait("the window to be put down", for: 5) { $0.window(flag)?.isCarried == false }
+            hands.set { $0.carry = nil }
+        }
+
+        flag = try XCTUnwrap(try reopenWithAnIndicatorOnEachEdge(safeArea: safeArea)["right"])
+        let interruptions: [(String, Hands.Held.Carry.Phase?, Hands.Held.Hand)] = [
+            ("a cancelled drag", .cancelled, .open), ("a drag that loses the hand", nil, .none),
+        ]
+        for (what, phase, hand) in interruptions {
+            hands.clearReports()
+            _ = try dragEdge(of: flag, on: "right", by: [0.08, 0, 0])
+            wait("\(what) to begin", for: 5) { $0.edgeDrag == "right" && $0.guide != nil }
+            hands.set {
+                if let phase { $0.carry?.phase = phase }
+                $0.right = hand
+            }
+            wait("\(what) to put the edge back", for: 5) { $0.edgeDrag == nil && $0.guide == nil && Self.same($0.safeArea, saved) }
+            XCTAssertTrue(Self.same(try XCTUnwrap(hands.report).savedSafeArea, saved), "\(what) saved the edge")
+            assertNoIndicatorAction(flag)
+            hands.set {
+                $0.carry = nil
+                $0.right = .open
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+    }
+
+    /// While a fist gathers the indicators, a moving pinch on one drags no edge, and a gather that starts
+    /// during a drag puts the edge back and gathers as usual.
+    func testAGatherExcludesDraggingTheSafeArea() throws {
+        let flags = try openWithAnIndicatorOnEachEdge(safeArea: [18, 18, 30, 30])
+        let saved = try XCTUnwrap(hands.report?.savedSafeArea)
+        let flag = try XCTUnwrap(flags["right"])
+
+        _ = try dragEdge(of: flag, on: "right", by: [0.08, 0, 0])
+        wait("the drag to begin", for: 5) { $0.edgeDrag == "right" }
+        hands.set { $0.left = .fist }
+        wait("the gather to take over and put the edge back", for: 5) {
+            $0.isGathering && $0.edgeDrag == nil && $0.guide == nil && Self.same($0.safeArea, saved)
+        }
+        hands.set { $0.carry?.phase = .opened }
+        wait("the stale pinch to open", for: 5) { $0.indicatorPhase == "opened" }
+        XCTAssertTrue(Self.same(try XCTUnwrap(hands.report).savedSafeArea, saved), "the gathered pinch saved the edge")
+        hands.set { $0.carry = nil }
+
+        hands.clearReports()
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held, hand: "right", movedAfterBegin: [0.08, 0, 0]) }
+        wait("the gathered indicator to be pinched and moved", for: 5) { $0.indicatorPhase == "held" }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertFalse(hands.reports.contains { $0.edgeDrag != nil || $0.guide != nil || !Self.same($0.safeArea, saved) }, "a gathered pinch dragged the edge")
+        XCTAssertEqual(hands.report?.isGathering, true, "the pinch ended the gather")
+        hands.set { $0.carry?.phase = .opened }
+        wait("the pinch to open", for: 5) { $0.indicatorPhase == "opened" }
+        XCTAssertTrue(Self.same(try XCTUnwrap(hands.report).savedSafeArea, saved))
+    }
+
+    private static let edges = ["top", "bottom", "left", "right"]
+
+    private static func same(_ angles: [Float], _ others: [Float]) -> Bool {
+        angles.count == others.count && zip(angles, others).allSatisfy { abs($0 - $1) < 0.01 }
+    }
+
+    /// Opens Immersive with a chat ahead and one out of view above, below, left and right of it, so an
+    /// indicator stands on each edge of the Safe Area, set to `safeArea` (`UITestControls`). Returns
+    /// each edge's indicator.
+    private func openWithAnIndicatorOnEachEdge(safeArea: [Double]) throws -> [String: String] {
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        // Where the eye starts in the simulator, near enough: each window is well past its edge.
+        let eye: [Double] = [0, 1.4, 0], distance = 1.6
+        let places: [(azimuth: Double, elevation: Double)] = [(0, 0), (0, 58), (0, -58), (-80, 0), (80, 0)]
+        let layout = "<plist version=\"1.0\"><dict>" + places.enumerated().map { index, place in
+            let azimuth = place.azimuth * .pi / 180, elevation = place.elevation * .pi / 180
+            let point = [
+                eye[0] + distance * cos(elevation) * sin(azimuth), eye[1] + distance * sin(elevation),
+                eye[2] - distance * cos(elevation) * cos(azimuth), 480, 560,
+            ]
+            return "<key>\(index == 0 ? "s_uitest" : "s_uitest\(index + 1)")</key><array>"
+                + point.map { "<real>\($0)</real>" }.joined() + "</array>"
+        }.joined() + "</dict></plist>"
+        app.launchArguments = UITestChat.seededDefaults(extraAgentNames: (2...places.count).map { "Edge Agent \($0)" }) + [
+            "-immersiveChatLayout.v1", layout, "-immersiveBrowserLayout.v1", "{}", "-immersiveWindowOverlaps.v1", "{}",
+        ]
+        app.launch()
+        enterImmersive()
+        return try setSafeAreaAndFindEdges(safeArea)
+    }
+
+    /// Back to where `openWithAnIndicatorOnEachEdge` left things after a window was moved.
+    private func reopenWithAnIndicatorOnEachEdge(safeArea: [Double]) throws -> [String: String] {
+        app.terminate()
+        hands.set { $0 = Hands.Held() }
+        hands.clearReports()
+        return try openWithAnIndicatorOnEachEdge(safeArea: safeArea)
+    }
+
+    private func setSafeAreaAndFindEdges(_ safeArea: [Double]) throws -> [String: String] {
+        let wanted = (safeArea.count == 3 ? safeArea + [safeArea[2]] : safeArea).map(Float.init)
+        hands.setSafeArea(safeArea)
+        hands.set { ($0.left, $0.right) = (.none, .open) }
+        wait("the Safe Area to be set and an indicator on each edge", for: 20) { report in
+            Self.same(report.savedSafeArea, wanted) && Self.same(report.safeArea, wanted)
+                && Set(report.flags.compactMap(\.edge)).isSuperset(of: Self.edges)
+        }
+        // Settled at the edge.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        let report = try XCTUnwrap(hands.report)
+        var flags: [String: String] = [:]
+        for edge in Self.edges {
+            // The one nearest the middle of the edge, clear of the corners.
+            let along = edge == "top" || edge == "bottom" ? 0 : 1
+            flags[edge] = try XCTUnwrap(report.flags.filter { $0.edge == edge }.min {
+                abs($0.angles?[along] ?? 99) < abs($1.angles?[along] ?? 99)
+            }?.name, "No indicator on the \(edge) edge: \(report.flags)")
+        }
+        return flags
+    }
+
+    /// Pinches the indicator `flag` on `edge` and moves the hand `by` meters in the head's own right,
+    /// up and back within a frame. Returns the angle the edge should then be at, in degrees.
+    private func dragEdge(of flag: String, on edge: String, by: SIMD3<Float>) throws -> Float {
+        _ = waitUntil(2) { hands.report != nil }
+        let report = try XCTUnwrap(hands.report)
+        let index = try XCTUnwrap(Self.edges.firstIndex(of: edge))
+        let start = point(try XCTUnwrap(report.flags.first { $0.name == flag }).position)
+        let forward = simd_normalize(point(report.headForward))
+        let right = simd_normalize(simd_cross(forward, SIMD3(0, 1, 0))), up = simd_cross(right, forward)
+        let moved = right * by.x + up * by.y - forward * by.z
+        func angles(_ point: SIMD3<Float>) -> SIMD2<Float> {
+            let away = point - self.point(report.eye)
+            let local = SIMD3(simd_dot(away, right), simd_dot(away, up), -simd_dot(away, forward))
+            return SIMD2(atan2(local.x, -local.z), atan2(local.y, hypot(local.x, local.z))) * (180 / .pi)
+        }
+        let turn = angles(start + moved) - angles(start)
+        let outward = [turn.y, -turn.y, -turn.x, turn.x][index]
+        let range: ClosedRange<Float> = index < 2 ? 8...30 : 15...45
+        hands.set {
+            $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held, hand: "right", movedAfterBegin: [moved.x, moved.y, moved.z])
+        }
+        return min(max(report.savedSafeArea[index] + outward, range.lowerBound), range.upperBound)
+    }
+
+    /// The line runs the whole length of the edge, at the edge as laid out: level for the top and
+    /// bottom, upright for the sides, as far from the eye as the indicators.
+    private func checkGuide(_ report: DragReport, along edge: String) throws {
+        let guide = try XCTUnwrap(report.guide)
+        let area = report.safeArea
+        let (top, bottom, left, right) = (area[0], area[1], area[2], area[3])
+        let expected: [[Float]] = switch edge {
+        case "top": [[-left, top], [right, top]]
+        case "bottom": [[-left, -bottom], [right, -bottom]]
+        case "left": [[-left, -bottom], [-left, top]]
+        default: [[right, -bottom], [right, top]]
+        }
+        for (end, want) in zip(guide.angles, expected) {
+            XCTAssertEqual(end[0], want[0], accuracy: 0.05, "\(edge) guide \(guide.angles)")
+            XCTAssertEqual(end[1], want[1], accuracy: 0.05, "\(edge) guide \(guide.angles)")
+        }
+        let eye = point(report.eye), ends = guide.ends.map(point)
+        for end in ends { XCTAssertEqual(simd_distance(end, eye), 1, accuracy: 0.05, "\(edge) guide is not at the indicators") }
+        if edge == "top" || edge == "bottom" {
+            XCTAssertEqual(ends[0].y, ends[1].y, accuracy: 0.01, "The \(edge) guide is not level")
+        } else {
+            let a = simd_normalize(SIMD2(ends[0].x - eye.x, ends[0].z - eye.z)), b = simd_normalize(SIMD2(ends[1].x - eye.x, ends[1].z - eye.z))
+            XCTAssertGreaterThan(simd_dot(a, b), 0.9999, "The \(edge) guide is not upright")
+            XCTAssertGreaterThan(ends[1].y - ends[0].y, 0.3, "The \(edge) guide does not run up the side")
+        }
+    }
+
+    /// Opens Tuner again, outside Immersive, and reads the Safe Area in Settings → Indicators.
+    private func checkSettings(shows angles: [Float]) throws {
+        app.terminate()
+        let settingsApp = XCUIApplication()
+        settingsApp.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        settingsApp.launchArguments = UITestChat.seededDefaults()
+        settingsApp.launch()
+        app = settingsApp
+        let settings = settingsApp.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 30))
+        settings.tap()
+        let tab = settingsTab("Indicators", in: settingsApp)
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "Settings has no Indicators tab")
+        tab.tap()
+        let form = settingsApp.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+            .allElementsBoundByIndex.last
+        for (edge, angle) in zip(Self.edges, angles) {
+            let slider = settingsApp.sliders["safeArea.\(edge)"]
+            for _ in 0..<8 where !slider.exists { form?.swipeUp(velocity: .slow) }
+            XCTAssertEqual(slider.value as? String, String(format: "%.0f°", angle), "Settings shows the \(edge) edge")
+        }
+    }
+
     private func gatherAnIndicator(
         left: Hands.Held.Hand = .fist, right: Hands.Held.Hand = .open
     ) throws -> String {
@@ -1067,6 +1350,14 @@ private struct DragReport: Decodable {
         var position: [Float]
         var distance: Float
         var nextDistance: Float?
+        var edge: String?
+        var angles: [Float]?
+    }
+
+    struct Guide: Decodable {
+        var edge: String
+        var ends: [[Float]]
+        var angles: [[Float]]
     }
 
     var eye: [Float]
@@ -1084,6 +1375,10 @@ private struct DragReport: Decodable {
     var pinchDown: Bool
     var pinchTravel: [Float]?
     var offHand: Float
+    var safeArea: [Float]
+    var savedSafeArea: [Float]
+    var edgeDrag: String?
+    var guide: Guide?
 
     func window(_ key: String) -> Window? { windows.first { $0.key == key } }
 }
@@ -1095,6 +1390,7 @@ private final class Hands: @unchecked Sendable {
         var number: Int
         var press: String?
         var look: [Float]?
+        var safeArea: [Double]?
     }
 
     struct Held: Encodable {
@@ -1121,6 +1417,7 @@ private final class Hands: @unchecked Sendable {
             var handAfterBegin: Hand? = nil
             var trackedSide: String? = nil
             var replayPreviousRelease: Bool? = nil
+            var movedAfterBegin: [Float]? = nil
         }
 
         var left = Hand.none
@@ -1145,6 +1442,8 @@ private final class Hands: @unchecked Sendable {
     /// Runs the action of one of the space's own buttons (`UITestControls`).
     func press(_ button: String) { lock.withLock { step = ControlStep(number: step.number + 1, press: button) } }
     func look(_ degrees: Float) { lock.withLock { step = ControlStep(number: step.number + 1, look: [degrees]) } }
+    /// Saves the Safe Area (`UITestControls`): top, bottom and both sides together, or each edge.
+    func setSafeArea(_ angles: [Double]) { lock.withLock { step = ControlStep(number: step.number + 1, safeArea: angles) } }
     /// The buttons there are to press.
     var buttons: [String] { lock.withLock { named } }
     func pageSaw(_ event: String) { lock.withLock { seen.append(event) } }

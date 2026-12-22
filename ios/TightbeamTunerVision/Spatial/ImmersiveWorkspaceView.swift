@@ -335,6 +335,11 @@ private final class ImmersiveSceneRig {
     var pinchHolds: [String: IndicatorPinchHold] = [:]
     /// The latest pinch on each indicator, until it is picked up or let go.
     var pinchLocations: [String: (location: SIMD3<Float>, flagSize: CGSize)] = [:]
+    /// Where each pinch on an indicator began in the space, to tell a hand that moves from a still one.
+    var pinchStarts: [String: SIMD3<Float>] = [:]
+    /// The edge of the Safe Area an indicator on it is dragging, until the pinch opens.
+    var safeAreaEdgeDrag: SafeAreaEdgeDrag?
+    let safeAreaGuide = SafeAreaGuideEntity()
     /// Indicators kept hidden after their window was carried out of them, `0` hidden to `1` shown.
     var indicatorOpacityOverride: [String: Float] = [:]
     var updateSubscription: EventSubscription?
@@ -384,6 +389,8 @@ private final class ImmersiveSceneRig {
         gatherBadgeOffsets.reset()
         pinchHolds = [:]
         pinchLocations = [:]
+        pinchStarts = [:]
+        safeAreaEdgeDrag = nil
         indicatorOpacityOverride = [:]
         searchListDrop = SearchListDrop()
         armList.shown = false
@@ -599,6 +606,7 @@ struct ImmersiveWorkspaceView: View {
             content.add(entity)
         }
         rig.indicatorHead.addChild(rig.gatherRing.entity)
+        rig.indicatorHead.addChild(rig.safeAreaGuide.entity)
         rig.gatherBadgeRoot.name = "gather-badges"
         content.add(rig.gatherBadgeRoot)
 
@@ -1223,11 +1231,13 @@ struct ImmersiveWorkspaceView: View {
             let half = SIMD2(Float(size.width), Float(size.height)) / 2 / Self.pointsPerMeter / PeripheralIndicatorLayout.distance
             return SIMD2(atan(half.x), atan(half.y))
         }
+        // An edge being dragged is where the hand has it until the pinch opens and it is saved.
+        let safeArea = rig.safeAreaEdgeDrag.map { $0.applied(to: ViewSafeArea()) } ?? ViewSafeArea()
         turntableController.indicators.step(
             deltaTime: deltaTime,
             head: leveledHead,
             stiffness: ImmersiveFollowSpring.indicators.stiffness(),
-            safeArea: ViewSafeArea(),
+            safeArea: safeArea,
             appearanceHalfAngles: IndicatorAppearanceAxis.halfAngles(),
             appearanceHead: turntableController.stabilizedHeadTransform,
             windows: windows,
@@ -1241,6 +1251,7 @@ struct ImmersiveWorkspaceView: View {
         if self.hidesHands != hidesHands { self.hidesHands = hidesHands }
         let head = indicators.follower.transform ?? leveledHead
         rig.indicatorHead.transform = Transform(matrix: head)
+        rig.safeAreaGuide.update(rig.safeAreaEdgeDrag?.edge, of: safeArea)
         // A gather begins when the ring forms and ends when the fist lets it go.
         let now = CACurrentMediaTime()
         if let fist { rig.lastFist = (fist.side, now) }
@@ -1309,7 +1320,8 @@ struct ImmersiveWorkspaceView: View {
         }
         rig.uiTestGatherDrag.report(
             deltaTime: deltaTime, head: head, isGathering: rig.gatherLook.isGathering, areHandsHidden: hidesHands, turntable: turntableController,
-            windows: rig.chatPanelEntities, indicators: rig.indicatorEntities.mapValues(\.entity)
+            windows: rig.chatPanelEntities, indicators: rig.indicatorEntities.mapValues(\.entity),
+            safeArea: safeArea, edgeDrag: rig.safeAreaEdgeDrag?.edge, guide: rig.safeAreaGuide
         )
         reportGather(palm: palm, deltaTime: deltaTime)
         rig.uiTestArmList.report(
@@ -1597,6 +1609,7 @@ struct ImmersiveWorkspaceView: View {
                   turntableController.indicators.targets[agentID] != nil else { return }
             rig.pinchHolds[agentID] = hold
             rig.pinchLocations[agentID] = (location, flagSize)
+            rig.pinchStarts[agentID] = pinchPoint(agentID: agentID, location: location)
             return
         }
 
@@ -1610,18 +1623,25 @@ struct ImmersiveWorkspaceView: View {
         case .began:
             break
         case .changed(let location, let flagSize):
-            rig.pinchHolds[agentID] = hold
             rig.pinchLocations[agentID] = (location, flagSize)
-            if hold.phase == .carrying, let hand = pinchPoint(agentID: agentID, location: location) {
+            let hand = pinchPoint(agentID: agentID, location: location)
+            if let hand { dragSafeAreaEdge(agentID: agentID, hold: &hold, hand: hand, at: now) }
+            rig.pinchHolds[agentID] = hold
+            if hold.phase == .carrying, let hand {
                 turntableController.moveCarry(agentID: agentID, hand: hand)
             }
         case .ended(let location):
+            let edgeDrag = rig.safeAreaEdgeDrag
             clearIndicatorPinch(agentID)
             switch hold.release() {
             case .tap:
                 if turntableController.indicators.targets[agentID] != nil { bringForward(agentID) }
             case .place:
                 turntableController.releaseCarry(agentID: agentID, hand: pinchPoint(agentID: agentID, location: location))
+            case .setEdge:
+                if let edgeDrag, edgeDrag.agentID == agentID {
+                    UserDefaults.standard.set(edgeDrag.degrees, forKey: edgeDrag.edge.defaultsKey)
+                }
             default: break
             }
         case .cancelled:
@@ -1645,7 +1665,7 @@ struct ImmersiveWorkspaceView: View {
                     || rig.fisting.ownsIndicatorInput(on: .right, sample: right) {
             // A free hand does not establish who produced an anonymous event. Only evidence
             // on this event can resume it, even if the fist opens meanwhile.
-            guard hold.phase != .carrying else { return false }
+            guard hold.phase != .carrying, hold.phase != .draggingEdge else { return false }
             hold.awaitHand()
         }
         return true
@@ -1657,9 +1677,33 @@ struct ImmersiveWorkspaceView: View {
         if hold.cancel() == .cancel { turntableController.cancelCarry(agentID: agentID) }
     }
 
+    /// Lets go of a pinch on an indicator. An edge it was dragging goes back to where it is saved;
+    /// a pinch that opens saves its edge itself.
     private func clearIndicatorPinch(_ agentID: String) {
         rig.pinchHolds[agentID] = nil
         rig.pinchLocations[agentID] = nil
+        rig.pinchStarts[agentID] = nil
+        if rig.safeAreaEdgeDrag?.agentID == agentID { rig.safeAreaEdgeDrag = nil }
+    }
+
+    /// A pinch on an indicator that moves before the window is picked up drags the edge of the Safe
+    /// Area the indicator stands on, and then follows the hand along it. Not while the indicators are
+    /// gathered round a fist or one is forming, and only one edge at a time.
+    private func dragSafeAreaEdge(agentID: String, hold: inout IndicatorPinchHold, hand: SIMD3<Float>, at time: TimeInterval) {
+        if hold.phase == .draggingEdge {
+            if rig.safeAreaEdgeDrag?.agentID == agentID { rig.safeAreaEdgeDrag?.move(to: hand) }
+            return
+        }
+        let indicators = turntableController.indicators
+        guard rig.safeAreaEdgeDrag == nil, !indicators.areGathered, !rig.fisting.isForming,
+              let start = rig.pinchStarts[agentID], simd_distance(hand, start) >= GatherGrabSurface.pickUpDistance,
+              let target = indicators.targets[agentID], let head = indicators.follower.transform,
+              hold.beginEdgeDrag(at: time) else { return }
+        let area = ViewSafeArea()
+        let edge = PeripheralIndicatorLayout.edge(of: target, safeArea: area)
+        var drag = SafeAreaEdgeDrag(agentID: agentID, edge: edge, head: head, hand: start, degrees: edge.angle(in: .standard))
+        drag.move(to: hand)
+        rig.safeAreaEdgeDrag = drag
     }
 
     /// Picks up only a live press on an indicator still in the layout. An indicator that is
@@ -1675,6 +1719,13 @@ struct ImmersiveWorkspaceView: View {
             guard hold.phase != .carrying else { continue }
             guard turntableController.indicators.targets[agentID] != nil else {
                 clearIndicatorPinch(agentID)
+                continue
+            }
+            // A fist gathering the indicators takes them over: the edge goes back.
+            if hold.phase == .draggingEdge {
+                if turntableController.indicators.areGathered || rig.fisting.isForming {
+                    cancelIndicatorPinch(hold, agentID: agentID)
+                }
                 continue
             }
             if hold.update(at: now) == .carryBegan {

@@ -15,6 +15,9 @@ struct IndicatorPinchHold: Sendable {
         case awaitingHand
         case pressing(since: TimeInterval)
         case carrying
+        /// The hand moved before the window was picked up: the pinch drags the edge of the Safe Area
+        /// the indicator stands on, and neither taps nor picks the window up.
+        case draggingEdge
     }
 
     enum Outcome: Equatable, Sendable {
@@ -27,6 +30,10 @@ struct IndicatorPinchHold: Sendable {
         case place
         /// The system ended the pinch without it opening: put everything back.
         case cancel
+        /// The pinch opened while dragging the edge of the Safe Area: keep it where it is.
+        case setEdge
+        /// The edge drag ended without the pinch opening: put the edge back.
+        case cancelEdge
     }
 
     let id: UUID
@@ -47,6 +54,14 @@ struct IndicatorPinchHold: Sendable {
 
     mutating func awaitHand() { phase = .awaitingHand }
 
+    /// The hand moved far enough before the window was picked up. Only a pinch still pressing, held
+    /// for less than `holdDuration`, can start dragging the edge.
+    mutating func beginEdgeDrag(at time: TimeInterval) -> Bool {
+        guard case .pressing(let since) = phase, time - since < Self.holdDuration else { return false }
+        phase = .draggingEdge
+        return true
+    }
+
     mutating func confirmHand(at time: TimeInterval) {
         if phase == .awaitingHand { phase = .pressing(since: time) }
     }
@@ -64,12 +79,68 @@ struct IndicatorPinchHold: Sendable {
         case .idle, .awaitingHand: return .none
         case .carrying: return .place
         case .pressing: return .tap
+        case .draggingEdge: return .setEdge
         }
     }
 
     mutating func cancel() -> Outcome {
         defer { phase = .idle }
-        return phase == .carrying ? .cancel : .none
+        switch phase {
+        case .carrying: return .cancel
+        case .draggingEdge: return .cancelEdge
+        default: return .none
+        }
+    }
+}
+
+/// Dragging one edge of the Safe Area by the indicator on it: up and down for the top and bottom,
+/// left and right for the sides. The hand is measured from where the drag began, in the head the
+/// indicators rode on at that moment, so the edge and its indicators moving with the hand never move
+/// what it is measured against.
+struct SafeAreaEdgeDrag: Sendable {
+    let agentID: String
+    /// Chosen when the drag begins and kept to its end, even if the indicator moves round a corner.
+    let edge: ViewSafeArea.Edge
+    private let head: simd_float4x4
+    private let start: SIMD2<Float>
+    private let startDegrees: Double
+    /// Where the edge is now, in degrees, within its range in Settings.
+    private(set) var degrees: Double
+
+    /// `hand` is where the pinch was when the drag began and `head` the indicators' head then, both in
+    /// world space. `degrees` is where the edge was.
+    init(agentID: String, edge: ViewSafeArea.Edge, head: simd_float4x4, hand: SIMD3<Float>, degrees: Double) {
+        self.agentID = agentID
+        self.edge = edge
+        self.head = head
+        start = Self.angles(of: hand, in: head)
+        startDegrees = degrees
+        self.degrees = degrees
+    }
+
+    /// Follows the hand at `hand`, in world space: the edge moves out as far as the hand moves out
+    /// from the middle of the view along it.
+    mutating func move(to hand: SIMD3<Float>) {
+        let moved = (Self.angles(of: hand, in: head) - start) * (180 / .pi)
+        let outward: Float = switch edge {
+        case .top: moved.y
+        case .bottom: -moved.y
+        case .left: -moved.x
+        case .right: moved.x
+        }
+        degrees = min(max(startDegrees + Double(outward), edge.range.lowerBound), edge.range.upperBound)
+    }
+
+    /// The Safe Area as set in Settings with this edge where the hand has it.
+    func applied(to area: ViewSafeArea) -> ViewSafeArea {
+        var area = area
+        area[edge] = Float(degrees) * .pi / 180
+        return area
+    }
+
+    private static func angles(of point: SIMD3<Float>, in head: simd_float4x4) -> SIMD2<Float> {
+        let local = head.inverse * SIMD4(point, 1)
+        return HeadSpace.angles(of: SIMD3(local.x, local.y, local.z))
     }
 }
 

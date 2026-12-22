@@ -58,25 +58,30 @@ final class VisionSoundVolumeUITests: XCTestCase {
         }
     }
 
-    /// The safe area sliders move and are remembered the same way.
+    /// The safe area sliders move and are remembered the same way, each edge on its own.
     func testEachSafeAreaSliderMovesAndIsRemembered() throws {
         try openSettings(tab: "Indicators")
         var left: [String: String] = [:]
-        for (index, title) in ["Top", "Bottom", "Sides"].enumerated() {
+        let rightBefore = try safeAreaSlider("Right").value as? String
+        for (index, title) in ["Top", "Bottom", "Left", "Right"].enumerated() {
             let slider = try safeAreaSlider(title)
             drag(slider, to: 0.9)
             let high = try XCTUnwrap(slider.value as? String)
-            drag(slider, to: [0.15, 0.30, 0.25][index])
+            drag(slider, to: [0.15, 0.30, 0.25, 0.7][index])
             let low = try XCTUnwrap(slider.value as? String)
             XCTAssertNotEqual(high, low, "\(title) did not move")
             left[title] = low
+            if title == "Left" {
+                XCTAssertEqual(try safeAreaSlider("Right").value as? String, rightBefore, "Moving Left moved Right")
+            }
             sleep(1) // For captures.
         }
         XCTAssertNotEqual(left["Top"], left["Bottom"], "Top and Bottom moved together")
+        XCTAssertNotEqual(left["Left"], left["Right"], "Left and Right moved together")
         app.terminate()
 
         try openSettings(tab: "Indicators")
-        for title in ["Top", "Bottom", "Sides"] {
+        for title in ["Top", "Bottom", "Left", "Right"] {
             XCTAssertEqual(try safeAreaSlider(title).value as? String, left[title], "\(title) was not remembered")
         }
     }
