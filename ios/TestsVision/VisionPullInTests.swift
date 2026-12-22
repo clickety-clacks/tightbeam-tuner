@@ -770,6 +770,8 @@ final class VisionPullInTests: XCTestCase {
         let ratio = ratios.reduce(0, +) / Float(ratios.count)
         controller.beginTwoHandGrab(headTransform: head())
         pull(controller, to: 1 / ratio, seconds: 3) { watch(controller) }
+        // Held there until the turntable stops, so nothing coasts on past it.
+        for _ in 0..<90 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
         controller.endTwoHandGrab()
         for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
         watch.check("back out")
@@ -780,6 +782,7 @@ final class VisionPullInTests: XCTestCase {
         // Farther out than it was, the rows stay apart.
         controller.beginTwoHandGrab(headTransform: head())
         pull(controller, to: 2.2, seconds: 3) { watch(controller) }
+        for _ in 0..<90 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
         controller.endTwoHandGrab()
         for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
         watch.check("pushed out")
@@ -846,5 +849,107 @@ final class VisionPullInTests: XCTestCase {
         }
         print("Cylinder zoom, lifted: everything rose \(rise) m, heights apart by up to \(spacing) m more or less")
         XCTAssertLessThan(spacing, 1e-4, "The gaps between rows changed")
+    }
+
+    /// Everything the trace reads at one moment: the turntable, the level and paging, the rows, and each
+    /// window's own place, height in the room, standing place before Depth and its row's stand-off.
+    private func zoomTrace(_ stage: String, _ controller: SpatialTurntableController, head: simd_float4x4) {
+        func list(_ v: SIMD3<Float>) -> [Double] { [Double(v.x), Double(v.y), Double(v.z)] }
+        let standing = controller.standingRows(), shown = controller.spread(standing)
+        var windows: [String: Any] = [:]
+        for window in controller.windows {
+            let row = standing.first { $0.circle.windows.contains { $0.agentID == window.agentID } }
+            windows[window.agentID] = [
+                "own": list(window.localPosition), "worldY": Double(controller.worldPosition(for: window).y),
+                "standing": list(shown[window.agentID]?.localPosition ?? window.localPosition),
+                "standOff": Double(row?.multiplier ?? 1),
+            ]
+        }
+        let record: [String: Any] = [
+            "stage": stage, "head": list(SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)),
+            "origin": list(controller.turntableOrigin), "levelMiddle": list(controller.levelMiddle),
+            "paging": controller.paging != nil, "rows": controller.rows().map { $0.agentIDs.sorted() },
+            "nearestPull": Double(controller.nearestPull()), "windows": windows,
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: record, options: .sortedKeys)
+        print("ZOOMTRACE " + String(decoding: data, as: UTF8.self))
+    }
+
+    /// The user pulls the rows in, steps back, spins the row in front while their head drifts aside, steps
+    /// back to where they were and pushes the rows out again by as much. Without the spin, that is a pure
+    /// zoom and its inverse about a moved head. With it, the spin turns one whole row and nothing else, and
+    /// every row comes back whole: the same windows, the same distances between them and the same heights.
+    func testWalkingSpinningAndZoomingLeaveEveryRowWhole() throws {
+        let home = head(), back = head(at: eye + SIMD3(0, -0.05, 0.35)), aside = head(at: eye + SIMD3(0.1, -0.05, 0.35))
+        for spins in [false, true] {
+            let name = spins ? "spun" : "control"
+            let controller = workspace(stacked)
+            let rows = Set(controller.rows().map(\.agentIDs))
+            let start = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, $0.localPosition) })
+            zoomTrace("\(name): start", controller, head: home)
+            func grab(_ from: simd_float4x4, to: simd_float4x4, seconds: Float, rotation: Float = 0, scale: Float = 1, hold: Bool) {
+                controller.beginTwoHandGrab(headTransform: from)
+                let frames = Int(seconds * 90)
+                for frame in 1...frames {
+                    let share = Float(frame) / Float(frames)
+                    let at = from.columns.3 + (to.columns.3 - from.columns.3) * share
+                    var now = from
+                    now.columns.3 = at
+                    controller.updateTwoHandGrab(rotation: rotation * share, separationScale: exp(log(scale) * share), headTransform: now)
+                    controller.step(deltaTime: 1.0 / 90, headTransform: now)
+                }
+                if hold { settle(controller, seconds: 1, head: to) }
+                controller.endTwoHandGrab()
+                settle(controller, seconds: 6, head: to)
+            }
+            grab(home, to: home, seconds: 2, scale: 0.5, hold: true)
+            zoomTrace("\(name): pulled in", controller, head: home)
+            settle(controller, seconds: 1, head: back)
+            zoomTrace("\(name): stepped back", controller, head: back)
+            let beforeSpin = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, $0.localPosition) })
+            if spins {
+                // Let go while still turning, so the row coasts on.
+                grab(back, to: aside, seconds: 0.5, rotation: 0.6, hold: false)
+            } else {
+                settle(controller, seconds: 1, head: aside)
+            }
+            zoomTrace("\(name): spun", controller, head: aside)
+            let turned = Set(controller.windows.filter { window in
+                let was = beforeSpin[window.agentID]!, now = window.localPosition
+                return hypot(now.x - was.x, now.z - was.z) > 1e-4
+            }.map(\.agentID))
+            settle(controller, seconds: 1, head: home)
+            zoomTrace("\(name): stepped forward", controller, head: home)
+            grab(home, to: home, seconds: 2, scale: 2, hold: true)
+            zoomTrace("\(name): pushed out", controller, head: home)
+
+            let end = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, $0.localPosition) })
+            let standing = controller.spread(controller.standingRows())
+            let standsAside = controller.windows.map { simd_distance(standing[$0.agentID]?.localPosition ?? $0.localPosition, $0.localPosition) }.max()!
+            var rowChange: Float = 0, heightChange: Float = 0, anyChange: Float = 0
+            for a in start.keys {
+                for b in start.keys where a < b {
+                    let was = start[a]! - start[b]!, now = end[a]! - end[b]!
+                    heightChange = max(heightChange, abs(now.y - was.y))
+                    anyChange = max(anyChange, simd_length(now - was))
+                    if rows.contains(where: { $0.contains(a) && $0.contains(b) }) {
+                        rowChange = max(rowChange, abs(simd_length(now) - simd_length(was)))
+                    }
+                }
+            }
+            print("ZOOMRESULT \(name): turned \(turned.sorted()), rows at the end \(controller.rows().map { $0.agentIDs.sorted() }), "
+                  + "within-row change \(rowChange) m, height difference change \(heightChange) m, any pair change \(anyChange) m, "
+                  + "drawn aside at the end \(standsAside) m")
+            XCTAssertEqual(Set(controller.rows().map(\.agentIDs)), rows, "\(name): the rows changed")
+            XCTAssertLessThan(heightChange, 1e-3, "\(name): heights moved apart or together")
+            XCTAssertLessThan(rowChange, 2e-3, "\(name): a row did not come back whole")
+            XCTAssertLessThan(standsAside, 2e-3, "\(name): a window still stands aside")
+            if spins {
+                XCTAssertTrue(rows.contains(turned), "The spin turned \(turned.sorted()), not one whole row")
+            } else {
+                XCTAssertEqual(turned, [], "Nothing was turned")
+                XCTAssertLessThan(anyChange, 2e-3, "The zoom and its inverse did not put every window back")
+            }
+        }
     }
 }
