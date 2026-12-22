@@ -193,7 +193,17 @@ final class VisionLayoutUITests: XCTestCase {
         )
     }
 
+    /// Preferences a test stored in the app, forgotten when it ends, even after a failure, so they
+    /// cannot reach the tests after it.
+    private var defaultsToForget: [String] = []
+
     override func tearDown() async throws {
+        if !defaultsToForget.isEmpty, app?.state == .runningForeground {
+            buttons.removeDefaults(defaultsToForget)
+            let deadline = Date().addingTimeInterval(5)
+            while !buttons.isPressed && Date() < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        defaultsToForget = []
         app?.terminate()
         server?.stop()
     }
@@ -634,10 +644,7 @@ final class VisionLayoutUITests: XCTestCase {
             )
         }
         launch()
-        defer {
-            buttons.removeDefaults(["immersiveHUDOffset.v1"])
-            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "forget the bar placement")
-        }
+        defaultsToForget = ["immersiveHUDOffset.v1"]
 
         func angle(_ degrees: Double) -> Double { degrees * .pi / 180 }
         func distance(_ a: Double, _ b: Double) -> Double { abs(remainder(a - b, 2 * .pi)) }
@@ -676,7 +683,8 @@ final class VisionLayoutUITests: XCTestCase {
             try XCTUnwrap(places.all.first { $0.time > time && !$0.forward.isEmpty && $0.bar.count == 3 && predicate($0) })
         }
 
-        let start = try sample("initial", timeout: 25) { $0.drawn.count == 2 }
+        // Once the head has been tracked for a moment, so the bar is placed from a real pose.
+        let start = try sample("initial", timeout: 25) { $0.drawn.count == 2 && $0.time > 1 }
         let front = start.forward[0], home = bar(start)
         XCTAssertLessThan(distance(home.azimuth, front), angle(0.5))
 
@@ -746,7 +754,7 @@ final class VisionLayoutUITests: XCTestCase {
 
         // The dropped distance and height come back after a relaunch, straight ahead.
         launch()
-        let reopened = try sample("relaunched", timeout: 25) { $0.drawn.count == 2 }
+        let reopened = try sample("relaunched", timeout: 25) { $0.drawn.count == 2 && $0.time > 1 }
         let kept = bar(reopened)
         XCTAssertEqual(kept.radius, moved.radius, accuracy: 0.005)
         XCTAssertEqual(kept.height, moved.height, accuracy: 0.005)
@@ -777,10 +785,7 @@ final class VisionLayoutUITests: XCTestCase {
         func first(after time: Double, _ predicate: (Places.Place) -> Bool) throws -> Places.Place {
             try XCTUnwrap(places.all.first { $0.time > time && !$0.forward.isEmpty && predicate($0) })
         }
-        defer {
-            buttons.setForwardHysteresis(0)
-            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "clear Forward hysteresis")
-        }
+        defaultsToForget = ["immersiveForwardHysteresis"]
         let start = try sample("initial", timeout: 25) { _ in true }
         let front = start.forward[0]
 
@@ -791,7 +796,8 @@ final class VisionLayoutUITests: XCTestCase {
             func arrivedAt(_ p: Places.Place) -> Bool { distance(p.eye[3], front - angle(degrees)) < angle(2) }
             func left(_ p: Places.Place) -> Bool { distance(p.forward[0], held) > angle(2) }
             _ = try sample("\(label) look", arrivedAt)
-            _ = try sample("\(label) follows", timeout: longest + 6, left)
+            // The app's clock can run behind the wall clock on a loaded simulator host.
+            _ = try sample("\(label) follows", timeout: longest * 1.5 + 10, left)
             // The first reports that met each, not the ones the waits happened to see.
             let arrived = try first(after: asked.time, arrivedAt), moved = try first(after: arrived.time, left)
             for p in places.all where arrived.time <= p.time && p.time < moved.time {
