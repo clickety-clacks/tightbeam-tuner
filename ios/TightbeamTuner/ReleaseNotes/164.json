@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 164,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "figure.wave",
+      "title": "Skeletal animation for 3D scenes",
+      "detail": "Vision Pro scenes can bend a continuous mesh with weighted bones, such as wings whose tips trail as they flap.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open the skinned wings example and watch the wings flex through a full flap. The surface should stay joined as the tips follow the roots.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
