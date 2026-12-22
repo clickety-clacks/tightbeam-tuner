@@ -671,6 +671,11 @@ final class VisionLayoutUITests: XCTestCase {
             }
         }
 
+        /// The first report after `time` that meets `predicate`.
+        func first(after time: Double, _ predicate: (Places.Place) -> Bool) throws -> Places.Place {
+            try XCTUnwrap(places.all.first { $0.time > time && !$0.forward.isEmpty && $0.bar.count == 3 && predicate($0) })
+        }
+
         let start = try sample("initial", timeout: 25) { $0.drawn.count == 2 }
         let front = start.forward[0], home = bar(start)
         XCTAssertLessThan(distance(home.azimuth, front), angle(0.5))
@@ -714,7 +719,9 @@ final class VisionLayoutUITests: XCTestCase {
         let before = try XCTUnwrap(places.all.last)
         buttons.dragBar((0..<3).map { Float(goal[$0] - before.bar[$0]) })
         XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
-        let dropped = try sample("bar dropped", timeout: 3) { distance($0.forward[0], aim) < angle(1) }
+        _ = try sample("bar dropped", timeout: 3) { distance($0.forward[0], aim) < angle(1) }
+        // The first report at the dropped direction, not the one the wait happened to see.
+        let dropped = try first(after: before.time) { distance($0.forward[0], aim) < angle(1) }
         XCTAssertLessThan(dropped.time - before.time, 2, "Dragging sets Forward without a dwell")
         let moved = bar(dropped)
         XCTAssertEqual(moved.radius, radius, accuracy: 0.02)
@@ -723,7 +730,8 @@ final class VisionLayoutUITests: XCTestCase {
 
         // Facing away from the dropped bar long enough brings it round at its new distance and height.
         let followed = try sample("follows after the drag") { distance($0.forward[0], $0.eye[3]) < angle(3) }
-        XCTAssertGreaterThan(followed.time - dropped.time, 3, "Forward left the dragged bar before the dwell")
+        let left = try first(after: dropped.time) { distance($0.forward[0], aim) > angle(2) }
+        XCTAssertGreaterThan(left.time - dropped.time, 3, "Forward left the dragged bar before the dwell")
         checkOnForward("after the drag", from: dropped, to: followed, radius: moved.radius, height: moved.height)
 
         buttons.look(192)
@@ -766,6 +774,9 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "set \(seconds) s")
             return try XCTUnwrap(places.all.last)
         }
+        func first(after time: Double, _ predicate: (Places.Place) -> Bool) throws -> Places.Place {
+            try XCTUnwrap(places.all.first { $0.time > time && !$0.forward.isEmpty && predicate($0) })
+        }
         defer {
             buttons.setForwardHysteresis(0)
             XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "clear Forward hysteresis")
@@ -775,10 +786,14 @@ final class VisionLayoutUITests: XCTestCase {
 
         /// Looks `degrees` left of the start and measures how long Forward holds before following.
         func dwell(_ label: String, look degrees: Double, longest: Double) throws -> (arrived: Places.Place, moved: Places.Place) {
-            let held = try XCTUnwrap(places.all.last).forward[0]
+            let asked = try XCTUnwrap(places.all.last), held = asked.forward[0]
             buttons.look(Float(degrees))
-            let arrived = try sample("\(label) look") { distance($0.eye[3], front - angle(degrees)) < angle(2) }
-            let moved = try sample("\(label) follows", timeout: longest + 6) { distance($0.forward[0], held) > angle(2) }
+            func arrivedAt(_ p: Places.Place) -> Bool { distance(p.eye[3], front - angle(degrees)) < angle(2) }
+            func left(_ p: Places.Place) -> Bool { distance(p.forward[0], held) > angle(2) }
+            _ = try sample("\(label) look", arrivedAt)
+            _ = try sample("\(label) follows", timeout: longest + 6, left)
+            // The first reports that met each, not the ones the waits happened to see.
+            let arrived = try first(after: asked.time, arrivedAt), moved = try first(after: arrived.time, left)
             for p in places.all where arrived.time <= p.time && p.time < moved.time {
                 XCTAssertLessThan(distance(p.forward[0], held), angle(2), "\(label) moved early")
             }
@@ -804,7 +819,8 @@ final class VisionLayoutUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(4))
         XCTAssertLessThan(distance(try XCTUnwrap(places.all.last).forward[0], held), angle(2), "30 s held after 4 s")
         let changed = try setHysteresis(2)
-        let followed = try sample("live change follows", timeout: 3) { distance($0.forward[0], held) > angle(2) }
+        _ = try sample("live change follows", timeout: 3) { distance($0.forward[0], held) > angle(2) }
+        let followed = try first(after: changed.time) { distance($0.forward[0], held) > angle(2) }
         print("FORWARD DWELL live change followed=\(followed.time - changed.time)")
         XCTAssertLessThan(followed.time - changed.time, 1.5)
     }

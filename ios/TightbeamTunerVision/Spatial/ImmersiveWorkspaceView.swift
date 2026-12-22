@@ -694,7 +694,7 @@ struct ImmersiveWorkspaceView: View {
             rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
             rig.uiTestReport.step(
                 deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
-                bar: agentBarWorldPosition, indicators: rig.indicatorEntities.mapValues(\.model),
+                bar: rig.hudHead.isEnabled ? agentBarWorldPosition : nil, indicators: rig.indicatorEntities.mapValues(\.model),
                 settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], visibleMarker: rig.gapClosers.visibleID,
                 scalingHeadPreview: rig.scalingHeadPreview, crosshair: rig.crosshair.testReport,
                 generalForward: generalForwardYaw
