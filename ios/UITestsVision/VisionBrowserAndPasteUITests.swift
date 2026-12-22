@@ -183,7 +183,10 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         XCTAssertTrue(draft.contains("-draft"))
 
         let copy = app.buttons["Copy Settings"]
-        if !copy.isHittable { app.swipeDown() }
+        // Back up the form to the top of General, where Copy Settings is, by scrolling the form itself.
+        let form = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+            .allElementsBoundByIndex.last
+        for _ in 0..<8 where !(copy.exists && copy.isHittable) { form?.swipeDown(velocity: .slow) }
         XCTAssertTrue(copy.isHittable)
         copy.tap()
         XCTAssertTrue(app.staticTexts["Settings copied to clipboard"].waitForExistence(timeout: 5))

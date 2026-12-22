@@ -53,9 +53,10 @@ struct GeneralForward {
         guard seconds > 0, seconds.isFinite else { return }
         // The prior observation represents the interval that just elapsed.
         let duration = min(seconds, historyLength)
-        // A shorter setting drops the oldest history at once, so it applies from this frame.
+        // Only what passes the history's length is dropped: a shorter setting drops the oldest history
+        // at once, and a longer one lets the history grow to its new length.
         let kept = history.reduce(0) { $0 + $1.seconds }
-        trim(by: max(duration, kept + duration - historyLength))
+        trim(by: max(0, kept + duration - historyLength))
         let previous = previousYaw
         previousYaw = rawYaw
         if let last = history.last, last.yaw == previous {
