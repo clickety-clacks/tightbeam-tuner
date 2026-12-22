@@ -109,11 +109,13 @@ final class TurntableWindowEntities {
         let handle = ModelEntity(mesh: mesh, materials: [material])
         handle.name = name
         // A generous hit target around the thin bar for easy look-and-pinch grabbing.
-        handle.components.set(
-            CollisionComponent(
-                shapes: [.generateBox(size: SIMD3<Float>(width + 0.02, 0.04, 0.03))]
-            )
-        )
+        let collider: ShapeResource
+        if case .chatWindow = role {
+            collider = ChatWindowControlLayout.collider(ChatWindowControlLayout.barTarget)
+        } else {
+            collider = .generateBox(size: SIMD3<Float>(width + 0.02, 0.04, 0.03))
+        }
+        handle.components.set(CollisionComponent(shapes: [collider]))
         handle.components.set(InputTargetComponent(allowedInputTypes: .all))
         handle.components.set(HoverEffectComponent(.highlight(.init(color: .white, strength: 1))))
         handle.components.set(SpatialDragTargetComponent(role: role))
