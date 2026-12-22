@@ -3,8 +3,9 @@ import XCTest
 /// SharePlay on Vision Pro: spatial Personas in the Immersive Space, and nothing of Tuner's shared.
 /// SharePlay is offered in the window and in the Agent Bar Menu while a FaceTime call can take it
 /// and no session is joined. A session is configured before it is joined, and opens the Immersive
-/// Space unless it is open already. When it ends, Tuner stays where it is; when the Digital Crown
-/// ends the space, the session stays joined and the Immersive button goes back in.
+/// Space unless it is open already, also one waiting as Tuner launches. When it ends, Tuner stays
+/// where it is; when the Digital Crown ends the space, the session stays joined, Tuner does not go
+/// back in by itself, and the Immersive button goes back in.
 ///
 /// The simulator has no FaceTime, so `TUNER_UITEST_SHAREPLAY` puts a stand-in in its place. These
 /// tests check Tuner's own steps; seeing another person's spatial Persona takes a FaceTime call
@@ -97,6 +98,33 @@ final class VisionSharePlayUITests: ImmersiveControlsTestCase {
         try press("End SharePlay Session")
         wait("the session to end") { $0.sharePlay == "none" }
         XCTAssertFalse(immersive.exists, "Ending the session left Immersive")
+    }
+
+    /// Join accepted in FaceTime with Tuner not running: the session is there as Tuner launches,
+    /// before its window is, and still opens Immersive, once.
+    func testASessionWaitingAtLaunchOpensImmersiveOnce() throws {
+        app.launchEnvironment["TUNER_UITEST_SHAREPLAY"] = "incoming"
+        app.launch()
+        wait("the session waiting at launch to open Immersive", timeout: 40) { $0.sharePlay?.hasSuffix("joined") == true }
+        assertJoined()
+        let immersive = app.buttons["Immersive"]
+        XCTAssertFalse(immersive.exists, "The window stayed open in Immersive")
+
+        // The Digital Crown ends the space. The window that comes back does not take the session
+        // into Immersive again.
+        controls.startOver()
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        app.activate()
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30), "The Digital Crown did not leave Immersive")
+        sleep(5)
+        XCTAssertTrue(immersive.exists, "Tuner went back into Immersive by itself")
+
+        immersive.tap()
+        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
+        wait("the same session, still joined") { $0.sharePlay?.hasSuffix("joined") == true }
+        try press("End SharePlay Session")
+        wait("the session to end") { $0.sharePlay == "none" }
     }
 
     /// With no FaceTime call, as in the simulator itself, nothing offers SharePlay.

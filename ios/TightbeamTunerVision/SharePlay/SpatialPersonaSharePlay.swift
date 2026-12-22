@@ -34,10 +34,12 @@ protocol SpatialPersonaSession: AnyObject {
 /// the Agent Bar Menu offer: SharePlay while a FaceTime call can take it and no session is joined.
 ///
 /// Each session is configured before it is joined, so Personas stand side by side and the Immersive
-/// Space is shared. Once joined, the window outside opens the Immersive Space unless it is open
-/// already (`immersiveRequests`). When the session ends, Tuner stays where it is. When the system
-/// ends the space, as the Digital Crown does, the session stays joined, and the Immersive button
-/// takes the person back into the shared space.
+/// Space is shared. Joining leaves a request to be in the Immersive Space (`wantsImmersive`), which
+/// is taken once: by the window outside, which opens the space, or by the space if it is open
+/// already. A session can arrive at launch before either is there, so the request waits for them.
+/// When the session ends, Tuner stays where it is. When the system ends the space, as the Digital
+/// Crown does, the session stays joined and the request is gone, so the window that comes back
+/// stays; the Immersive button takes the person back into the shared space.
 @MainActor @Observable
 final class SpatialPersonaSharePlay {
     enum Phase: Equatable {
@@ -50,8 +52,8 @@ final class SpatialPersonaSharePlay {
     private(set) var phase: Phase = .none
     /// A FaceTime call can take a SharePlay activity now.
     private(set) var isEligible = false
-    /// Counts sessions joined. Each is a request to be in the Immersive Space.
-    private(set) var immersiveRequests = 0
+    /// A session was joined and nothing has opened the Immersive Space for it yet.
+    private(set) var wantsImmersive = false
     /// How the last session was configured before it was joined, for UI tests.
     private(set) var report = "none"
 
@@ -82,6 +84,14 @@ final class SpatialPersonaSharePlay {
         if let standIn = SharePlayStandIn.fromEnvironment {
             isEligible = standIn.isEligible
             activateSession = { [weak self] in self?.received(standIn.makeSession()) }
+            // A session already waiting as Tuner launches, as when Join is accepted in FaceTime
+            // with Tuner not running. It is joined here, before any window is there: the run loop
+            // turns until then, which no real session waits for.
+            if standIn.isIncoming {
+                received(standIn.makeSession())
+                let end = Date().addingTimeInterval(5)
+                while phase != .joined, Date() < end { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+            }
             return
         }
         #endif
@@ -97,6 +107,12 @@ final class SpatialPersonaSharePlay {
                 self?.received(GroupSessionHandle(session))
             }
         }
+    }
+
+    /// Takes the request to be in the Immersive Space, once. True when there was one.
+    func takeImmersiveRequest() -> Bool {
+        defer { wantsImmersive = false }
+        return wantsImmersive
     }
 
     /// Starts SharePlay in the FaceTime call. The session comes back through the listener.
@@ -120,11 +136,12 @@ final class SpatialPersonaSharePlay {
             session.join()
             report += "joined"
             phase = .joined
-            immersiveRequests += 1
+            wantsImmersive = true
             await session.waitUntilInvalidated()
             guard current === session else { return }
             current = nil
             phase = .none
+            wantsImmersive = false
             report = "none"
         }
     }
@@ -154,14 +171,17 @@ private final class GroupSessionHandle: SpatialPersonaSession {
 
 #if DEBUG
 /// With `TUNER_UITEST_SHAREPLAY` set, a stand-in for FaceTime: `eligible` says a call can take
-/// SharePlay, and starting it gives a session at once. A UI test ends that session by pressing
+/// SharePlay, and starting it gives a session at once; `incoming` also gives one as Tuner launches. A UI test ends that session by pressing
 /// "End SharePlay Session" (`UITestControls`), as when the call ends or the person leaves.
 @MainActor
 private struct SharePlayStandIn {
     let isEligible: Bool
+    let isIncoming: Bool
 
     static var fromEnvironment: SharePlayStandIn? {
-        ProcessInfo.processInfo.environment["TUNER_UITEST_SHAREPLAY"].map { SharePlayStandIn(isEligible: $0 == "eligible") }
+        ProcessInfo.processInfo.environment["TUNER_UITEST_SHAREPLAY"].map {
+            SharePlayStandIn(isEligible: $0 == "eligible" || $0 == "incoming", isIncoming: $0 == "incoming")
+        }
     }
 
     func makeSession() -> any SpatialPersonaSession { StandInSession() }
