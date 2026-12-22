@@ -972,7 +972,7 @@ final class VisionSpatialTests: XCTestCase {
         // A whole indicator, and the slide it makes while fading, stays inside the view with room
         // to spare toward its edge, however far up or down its side it is stacked.
         let slide: Float = 6 * .pi / 180, area = ViewSafeArea.standard
-        XCTAssertLessThan(area.sides + half.x + slide, view.x - 2 * .pi / 180)
+        XCTAssertLessThan(area.right + half.x + slide, view.x - 2 * .pi / 180)
         XCTAssertLessThan(max(area.top, area.bottom) + half.y + slide, view.y - 2 * .pi / 180)
     }
 
@@ -980,7 +980,7 @@ final class VisionSpatialTests: XCTestCase {
     /// the direction of its window.
     func testIndicatorsStandAtTheEdgeOfViewTowardTheirWindow() {
         let degree = Float.pi / 180
-        let edge = SIMD2(ViewSafeArea.standard.sides, ViewSafeArea.standard.top)
+        let edge = SIMD2(ViewSafeArea.standard.right, ViewSafeArea.standard.top)
         func place(_ azimuth: Float, _ elevation: Float) -> PeripheralIndicatorTarget? {
             PeripheralIndicatorLayout.layout(
                 windows: [window("a", at: azimuth, elevation: elevation)], agentList: nil, headTransform: head
@@ -1009,12 +1009,13 @@ final class VisionSpatialTests: XCTestCase {
         }
     }
 
-    /// From the smallest to the largest, with top and bottom alike or not, and the first four those the
-    /// slower tests go through.
+    /// From the smallest to the largest, with top and bottom, or left and right, alike or not, and the
+    /// first four those the slower tests go through.
     private static let safeAreas = [ViewSafeArea.standard, .init(top: 8, bottom: 8, sides: 15), .init(top: 30, bottom: 30, sides: 45), .init(top: 8, bottom: 30, sides: 45)]
         + [Float(8), 13, 30].flatMap { top in
             [Float(8), 20, 30].flatMap { bottom in [Float(15), 24, 45].map { ViewSafeArea(top: top, bottom: bottom, sides: $0) } }
         }
+        + [ViewSafeArea(top: 18, bottom: 18, left: 15, right: 45), ViewSafeArea(top: 8, bottom: 30, left: 40, right: 20)]
 
     /// The line round every safe area goes up to its top, bottom and sides and bends nowhere sharply,
     /// and an indicator with the line to itself stands on it right in its window's direction.
@@ -1028,8 +1029,8 @@ final class VisionSpatialTests: XCTestCase {
                 XCTAssertLessThan(simd_distance(simd_normalize(angles), direction), 1e-3, "\(area), \(step)")
             }
             let step = line.length / 720, points = (0..<722).map { line.angles(at: Float($0) * step) }
-            XCTAssertEqual(points.map(\.x).max()!, area.sides, accuracy: 1e-3, "\(area)")
-            XCTAssertEqual(points.map(\.x).min()!, -area.sides, accuracy: 1e-3, "\(area)")
+            XCTAssertEqual(points.map(\.x).max()!, area.right, accuracy: 1e-3, "\(area)")
+            XCTAssertEqual(points.map(\.x).min()!, -area.left, accuracy: 1e-3, "\(area)")
             XCTAssertEqual(points.map(\.y).max()!, area.top, accuracy: 1e-3, "\(area)")
             XCTAssertEqual(points.map(\.y).min()!, -area.bottom, accuracy: 1e-3, "\(area)")
             for index in 1...720 {
@@ -1127,7 +1128,7 @@ final class VisionSpatialTests: XCTestCase {
     }
 
     func testIndicatorsDrawOverWindowsBehindThem() {
-        let edge = ViewSafeArea.standard.sides * 180 / .pi
+        let edge = ViewSafeArea.standard.right * 180 / .pi
         // In-view windows farther away than the indicators, right where the left and right
         // indicators go.
         let behindLeft = window("behind-left", at: -edge, distance: 1.55)
@@ -1140,14 +1141,14 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertEqual(Set(targets.map(\.agentID)), ["off-left", "off-right"])
         let byID = Dictionary(uniqueKeysWithValues: targets.map { ($0.agentID, $0) })
         // They stay exactly where they would be with nothing there, on top of those windows.
-        XCTAssertLessThan(simd_distance(byID["off-left"]?.angles ?? .zero, SIMD2(-ViewSafeArea.standard.sides, 0)), 1e-4)
-        XCTAssertLessThan(simd_distance(byID["off-right"]?.angles ?? .zero, SIMD2(ViewSafeArea.standard.sides, 0)), 1e-4)
+        XCTAssertLessThan(simd_distance(byID["off-left"]?.angles ?? .zero, SIMD2(-ViewSafeArea.standard.right, 0)), 1e-4)
+        XCTAssertLessThan(simd_distance(byID["off-right"]?.angles ?? .zero, SIMD2(ViewSafeArea.standard.right, 0)), 1e-4)
         let behindRect = AngularRect(panel: behindLeft.panel, headTransform: head)
         XCTAssertGreaterThan(behindRect.map { indicatorRect(byID["off-left"]!).overlapArea(with: $0) } ?? 0, 0)
     }
 
     func testIndicatorsMoveAsideForWindowsInFrontOfThem() {
-        let edge = ViewSafeArea.standard.sides * 180 / .pi
+        let edge = ViewSafeArea.standard.right * 180 / .pi
         // A window pulled in nearer than the indicators, right where the left indicator goes.
         let front = window("front", at: -edge, distance: 0.9)
         let targets = PeripheralIndicatorLayout.layout(
@@ -1166,7 +1167,7 @@ final class VisionSpatialTests: XCTestCase {
     }
 
     func testIndicatorsStayApartWhenAWindowInFrontCoversTheirWholeSide() {
-        let edge = ViewSafeArea.standard.sides * 180 / .pi
+        let edge = ViewSafeArea.standard.right * 180 / .pi
         let windows = [window("front", at: edge, distance: 0.85)]
             + (0..<4).map { window("r\($0)", at: 80 + Float($0) * 25) }
         let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: nil, headTransform: head)
@@ -1213,7 +1214,7 @@ final class VisionSpatialTests: XCTestCase {
         let list = agentList(atAzimuth: -19)
         let targets = PeripheralIndicatorLayout.layout(windows: windows, agentList: list, headTransform: head)
         XCTAssertEqual(targets.count, 10)
-        let edge = ViewSafeArea.standard.sides
+        let edge = ViewSafeArea.standard.right
         for target in targets {
             XCTAssertEqual(target.angles.x, target.side == .left ? -edge : edge, accuracy: PeripheralIndicatorLayout.cornerRadius)
             XCTAssertLessThanOrEqual(abs(target.angles.y), ViewSafeArea.standard.top + 1e-4)
@@ -1241,7 +1242,7 @@ final class VisionSpatialTests: XCTestCase {
     // MARK: - Fisting
 
     private func naturalTarget(_ id: String, _ side: PeripheralEdgeSide, elevation degrees: Float, opacity: Float = 1) -> PeripheralIndicatorTarget {
-        let x = ViewSafeArea.standard.sides * (side == .left ? -1 : 1)
+        let x = ViewSafeArea.standard.right * (side == .left ? -1 : 1)
         return PeripheralIndicatorTarget(agentID: id, side: side, angles: SIMD2(x, degrees * .pi / 180), opacity: opacity)
     }
 
@@ -1894,8 +1895,8 @@ final class VisionSpatialTests: XCTestCase {
             let positions = [
                 SpatialTurntableController.defaultSpotlightHUDOffset,
                 SIMD3<Float>(0.32, 0.12, -0.95),
-                HeadSpace.point(at: SIMD2(-ViewSafeArea.standard.sides, 0.2), distance: 1),
-                HeadSpace.point(at: SIMD2(ViewSafeArea.standard.sides, -0.3), distance: 1),
+                HeadSpace.point(at: SIMD2(-ViewSafeArea.standard.right, 0.2), distance: 1),
+                HeadSpace.point(at: SIMD2(ViewSafeArea.standard.right, -0.3), distance: 1),
                 HeadSpace.point(at: SIMD2(0.1, -0.4), distance: 0.45)
             ]
             for frame in [leveled, head] {

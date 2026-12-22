@@ -53,6 +53,9 @@ final class UITestGatherDrag {
         var handAfterBegin: Hands.Hand?
         var trackedSide: String?
         var replayPreviousRelease: Bool?
+        /// Where the hand is instead of `moved` on every frame after the one the pinch began on, so a
+        /// hand can move within a frame of pinching.
+        var movedAfterBegin: [Float]?
     }
 
     struct Report: Codable {
@@ -86,6 +89,17 @@ final class UITestGatherDrag {
             /// besides the flags, in meters.
             var distance: Float
             var nextDistance: Float?
+            /// The edge of the Safe Area it stands on, while it is in the layout.
+            var edge: String?
+            /// Where it is drawn, as azimuth and elevation in degrees in the head it rides on.
+            var angles: [Float]?
+        }
+
+        struct Guide: Codable {
+            var edge: String
+            /// Its ends, in the space and as azimuth and elevation in degrees in the indicators' head.
+            var ends: [[Float]]
+            var angles: [[Float]]
         }
 
         var eye: [Float]
@@ -108,6 +122,12 @@ final class UITestGatherDrag {
         /// The farthest the spot the pinch took was drawn from the hand in any frame since the last
         /// report, in meters.
         var offHand: Float
+        /// The Safe Area as laid out and as saved, in degrees: top, bottom, left and right.
+        var safeArea: [Float]
+        var savedSafeArea: [Float]
+        /// The edge an indicator is dragging, and the line drawn along it.
+        var edgeDrag: String?
+        var guide: Guide?
     }
 
     enum PinchEvent {
@@ -227,7 +247,8 @@ final class UITestGatherDrag {
             start: target.entity.position(relativeTo: nil), source: source
         )
         if case .hand(nil) = pinch.source, case .hand(let side?) = source { pinch.source = .hand(side) }
-        let hand = target.entity.convert(position: pinch.start + SIMD3(carry.moved[0], carry.moved[1], carry.moved[2]), from: nil)
+        let moved = (began ? nil : carry.movedAfterBegin) ?? carry.moved
+        let hand = target.entity.convert(position: pinch.start + SIMD3(moved[0], moved[1], moved[2]), from: nil)
         let location = SIMD3(hand.x, -hand.y, hand.z) * IndicatorCarryMath.pointsPerMeter
         let size = target.model.viewSize
         if carry.phase == .tapped || carry.phase == .aborted {
@@ -271,7 +292,8 @@ final class UITestGatherDrag {
 
     func report(
         deltaTime: Float, head: simd_float4x4, isGathering: Bool, areHandsHidden: Bool,
-        turntable: SpatialTurntableController, windows: [String: Entity], indicators: [String: Entity]
+        turntable: SpatialTurntableController, windows: [String: Entity], indicators: [String: Entity],
+        safeArea: ViewSafeArea = ViewSafeArea(), edgeDrag: ViewSafeArea.Edge? = nil, guide: SafeAreaGuideEntity? = nil
     ) {
         guard let address = Self.address else { return }
         if let landed {
@@ -306,6 +328,18 @@ final class UITestGatherDrag {
             return WindowOcclusion.visibleArea(of: panel, past: occluders, from: eye)
                 / WindowOcclusion.peekArea(of: panel, from: eye)
         }
+        func degrees(_ area: ViewSafeArea) -> [Float] {
+            ViewSafeArea.Edge.allCases.map { area[$0] * 180 / .pi }
+        }
+        let layout = turntable.indicators
+        let guideReport = guide?.drawn.flatMap { drawn in
+            guide?.worldEnds().map { ends in
+                Report.Guide(
+                    edge: drawn.edge.rawValue, ends: [array(ends.0), array(ends.1)],
+                    angles: [drawn.ends.0, drawn.ends.1].map { [$0.x * 180 / .pi, $0.y * 180 / .pi] }
+                )
+            }
+        }
         let report = Report(
             eye: array(eye), headForward: array(-SIMD3(head.columns.2.x, head.columns.2.y, head.columns.2.z)),
             isGathering: isGathering, areHandsHidden: areHandsHidden,
@@ -332,11 +366,15 @@ final class UITestGatherDrag {
                 let position = entity.position(relativeTo: nil)
                 return Report.Flag(
                     name: name, position: array(position), distance: simd_distance(eye, position),
-                    nextDistance: Self.targets(from: eye, through: position, in: entity.scene).first?.distance
+                    nextDistance: Self.targets(from: eye, through: position, in: entity.scene).first?.distance,
+                    edge: layout.targets[name].map { PeripheralIndicatorLayout.edge(of: $0, safeArea: safeArea).rawValue },
+                    angles: layout.items[name].map { [$0.drawnAngles.x * 180 / .pi, $0.drawnAngles.y * 180 / .pi] }
                 )
             },
             pinched: landed?.entity.name, pinchedIsActive: landed?.entity.isActive, aimed: aimed,
-            pinchDown: isPinching, pinchTravel: landed.map { _ in array(moved) }, offHand: offHand
+            pinchDown: isPinching, pinchTravel: landed.map { _ in array(moved) }, offHand: offHand,
+            safeArea: degrees(safeArea), savedSafeArea: degrees(ViewSafeArea()),
+            edgeDrag: edgeDrag?.rawValue, guide: guideReport
         )
         nearest = [:]
         offHand = 0

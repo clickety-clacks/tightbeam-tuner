@@ -39,8 +39,8 @@ private struct IndicatorAppearanceSlider: View {
     }
 }
 
-/// Settings for how far toward the edge of view the off-screen window indicators sit, up, down and to
-/// the sides (`ViewSafeArea`).
+/// Settings for how far toward the edge of view the off-screen window indicators sit, up, down, left
+/// and right (`ViewSafeArea`).
 struct SafeAreaSettingsSection: View {
     var body: some View {
         Section {
@@ -59,7 +59,8 @@ private struct SafeAreaSlider: View {
 
     init(edge: ViewSafeArea.Edge) {
         self.edge = edge
-        _angle = AppStorage(wrappedValue: edge.defaultAngle, edge.defaultsKey)
+        // A side with no value of its own shows the one saved for both sides until it is moved.
+        _angle = AppStorage(wrappedValue: edge.angle(in: .standard), edge.defaultsKey)
     }
 
     private var degrees: String { String(format: "%.0f°", angle) }

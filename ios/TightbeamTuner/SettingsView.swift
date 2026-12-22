@@ -292,7 +292,7 @@ private enum VisionSettingsExport {
                 lines = IndicatorAppearanceAxis.allCases.map { axis in
                     "\(axis.title): \(axis.angle(in: defaults))°"
                 } + ViewSafeArea.Edge.allCases.map { edge in
-                    "\(edge.title): \(value(edge.defaultsKey, fallback: edge.defaultAngle))°"
+                    "\(edge.title): \(edge.angle(in: defaults))°"
                 }
             case .following:
                 lines = ImmersiveFollowSpring.followingSettings.map(follow)

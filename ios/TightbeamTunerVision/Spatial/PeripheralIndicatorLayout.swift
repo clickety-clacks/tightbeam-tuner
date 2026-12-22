@@ -182,8 +182,11 @@ struct PeripheralEdgeLine: Sendable {
 
     /// Round the edge of `area`, or `out` farther out all round.
     init(_ area: ViewSafeArea, out: Float = 0) {
-        box = RoundedBox(half: SIMD2(area.sides, (area.top + area.bottom) / 2) + out, radius: PeripheralIndicatorLayout.cornerRadius + out)
-        middle = SIMD2(0, (area.top - area.bottom) / 2)
+        box = RoundedBox(
+            half: SIMD2((area.left + area.right) / 2, (area.top + area.bottom) / 2) + out,
+            radius: PeripheralIndicatorLayout.cornerRadius + out
+        )
+        middle = SIMD2((area.right - area.left) / 2, (area.top - area.bottom) / 2)
     }
 
     /// From the middle of a side to the middle of the top or bottom.
@@ -225,6 +228,21 @@ struct PeripheralEdgeLine: Sendable {
         return middle + point * SIMD2(index == 1 || index == 2 ? -1 : 1, index < 2 ? 1 : -1)
     }
 
+    /// Which edge of the safe area a place is on. A place on a rounded corner belongs to the nearer
+    /// edge: the side for the half of the corner next to the side, the top or bottom for the other half.
+    func edge(at place: Float) -> ViewSafeArea.Edge {
+        let round = place - length * (place / length).rounded(.down)
+        let index = min(Int(round / quarter), 3), past = round - Float(index) * quarter
+        let along = index.isMultiple(of: 2) ? past : quarter - past
+        let isOnSide = along <= corner.y + box.radius * .pi / 4
+        switch index {
+        case 0: return isOnSide ? .right : .top
+        case 1: return isOnSide ? .left : .top
+        case 2: return isOnSide ? .left : .bottom
+        default: return isOnSide ? .right : .bottom
+        }
+    }
+
     /// The shorter way round from `start` to `end`, positive counterclockwise.
     func way(from start: Float, to end: Float) -> Float {
         remainder(end - start, length)
@@ -256,6 +274,14 @@ enum PeripheralIndicatorLayout {
     /// How far along the edge a window's direction must move to change when its indicator is placed, so
     /// two side by side do not swap places with every small movement of the head.
     static let turnMargin: Float = 2 * .pi / 180
+
+    /// The edge of `safeArea` an indicator placed at `target` stands on, whichever line round it the
+    /// indicator is on.
+    static func edge(of target: PeripheralIndicatorTarget, safeArea: ViewSafeArea) -> ViewSafeArea.Edge {
+        let line = PeripheralEdgeLine(safeArea, out: Float(target.line) * 2 * indicatorHalfAngles.y)
+        let direction = simd_length(target.angles) > 1e-6 ? simd_normalize(target.angles) : SIMD2<Float>(1, 0)
+        return line.edge(at: line.place(toward: direction))
+    }
 
     /// `isGathered` is whether they are round a fist, where they come in front of every window. None moves
     /// aside for one then, so the ring, which has them in the order of these places, keeps that order as

@@ -241,3 +241,71 @@ struct GatherBadgeFades: Sendable {
         return value * value * (3 - 2 * value)
     }
 }
+
+/// The thin white line drawn along the edge of the Safe Area while an indicator on it drags it: across
+/// the whole width for the top or bottom, the whole height for a side. It rides in the head the
+/// indicators ride on, as far away as they are, and is drawn only during the drag.
+@MainActor
+final class SafeAreaGuideEntity {
+    /// Width of the line, as an angle seen from the head.
+    nonisolated static let strokeAngle: Float = GatherRingEntity.strokeAngle
+    nonisolated static let opacity: Float = 0.6
+    nonisolated static let pieceCount = 48
+
+    let entity = Entity()
+    private let pieces: [ModelEntity]
+    /// The edge drawn, and its ends as (azimuth, elevation) in radians. Nil while nothing is drawn.
+    private(set) var drawn: (edge: ViewSafeArea.Edge, ends: (SIMD2<Float>, SIMD2<Float>))?
+
+    init() {
+        var material = UnlitMaterial(color: .white)
+        material.blending = .transparent(opacity: .init(scale: 1))
+        pieces = (0..<Self.pieceCount).map { _ in
+            let piece = ModelEntity(mesh: .generateBox(size: 1), materials: [material])
+            piece.components.set(OpacityComponent(opacity: Self.opacity))
+            return piece
+        }
+        entity.name = "safe-area-guide"
+        entity.isEnabled = false
+        pieces.forEach { entity.addChild($0) }
+    }
+
+    /// Draws the line along `edge` of `area`, or hides it for nil.
+    func update(_ edge: ViewSafeArea.Edge?, of area: ViewSafeArea) {
+        guard let edge else {
+            entity.isEnabled = false
+            drawn = nil
+            return
+        }
+        let ends = area.guide(along: edge)
+        let distance = PeripheralIndicatorLayout.distance, stroke = distance * Self.strokeAngle
+        func point(_ step: Int) -> SIMD3<Float> {
+            let fraction = Float(step) / Float(Self.pieceCount)
+            return HeadSpace.point(at: ends.0 + (ends.1 - ends.0) * fraction, distance: distance)
+        }
+        for (index, piece) in pieces.enumerated() {
+            let start = point(index), end = point(index + 1), middle = (start + end) / 2
+            let along = simd_normalize(end - start)
+            // Flat side to the head.
+            let facing = simd_normalize(-middle - simd_dot(-middle, along) * along)
+            piece.transform = Transform(
+                scale: SIMD3(simd_length(end - start) + stroke, stroke, stroke),
+                rotation: simd_quatf(simd_float3x3(along, simd_cross(facing, along), facing)),
+                translation: middle
+            )
+        }
+        drawn = (edge, ends)
+        entity.isEnabled = true
+    }
+
+    /// The ends of the line as drawn, in world space. Nil while it is not drawn.
+    func worldEnds() -> (SIMD3<Float>, SIMD3<Float>)? {
+        guard entity.isEnabled, let ends = drawn?.ends else { return nil }
+        let toWorld = entity.transformMatrix(relativeTo: nil)
+        func world(_ angles: SIMD2<Float>) -> SIMD3<Float> {
+            let point = toWorld * SIMD4(HeadSpace.point(at: angles, distance: PeripheralIndicatorLayout.distance), 1)
+            return SIMD3(point.x, point.y, point.z)
+        }
+        return (world(ends.0), world(ends.1))
+    }
+}

@@ -1501,7 +1501,8 @@ final class VisionLayoutUITests: XCTestCase {
     }
 
     /// With nine windows out of view and the safe area set to its default, smallest, largest and
-    /// lopsided while the space is open, the indicators go to its edge at once, each clear of the others
+    /// lopsided while the space is open, up and down or left and right, and with both sides saved
+    /// together as earlier builds saved them, the indicators go to its edge at once, each clear of the others
     /// and the agent bar and pointing at its window, and the agent bar stays where it is.
     func testIndicatorsFollowTheSafeAreaAsItIsSet() throws {
         launchTileRow(chats: [Left(azimuth: 0, elevation: 0, distance: 1.5)], around: [0, 1.4, 0, 0])
@@ -1512,16 +1513,20 @@ final class VisionLayoutUITests: XCTestCase {
         let bar = try XCTUnwrap(places.all.last).bar
         for (name, area) in [
             ("the default safe area", []), ("the smallest safe area", [8, 8, 15]), ("the largest safe area", [30, 30, 45]),
-            ("a low safe area", [8, 30, 30]), ("a high safe area", [30, 8, 20]), ("the default safe area again", []),
+            ("a low safe area", [8, 30, 30]), ("a high safe area", [30, 8, 20]),
+            ("a safe area wide to the right", [18, 18, 15, 45]), ("a safe area wide to the left", [12, 24, 40, 20]),
+            ("the default safe area again", []),
         ] as [(String, [Double])] {
             buttons.setSafeArea(area)
             XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, name)
             places.reset()
             try checkIndicators(name, count: 9, areInPlace: false)
-            let place = try XCTUnwrap(places.all.last), limits = area.isEmpty ? [18, 18, 30] : area
+            // Top, bottom, left and right; three saved angles are the top, bottom and both sides.
+            let saved = area.isEmpty ? [18, 18, 30] : area
+            let place = try XCTUnwrap(places.all.last), limits = saved.count == 3 ? saved + [saved[2]] : saved
             for (key, shown) in place.indicators {
                 let center = SIMD2(shown[15], shown[16])
-                let past = [center.y - limits[0], -center.y - limits[1], abs(center.x) - limits[2]].max()!
+                let past = [center.y - limits[0], -center.y - limits[1], -center.x - limits[2], center.x - limits[3]].max()!
                 // Nine do not all fit round the smallest, so there one may stand a line farther out.
                 XCTAssertLessThan(past, area == [8, 8, 15] ? 4.2 : 0.2, "\(name): \(key) is outside it")
                 // At the edge, or in a corner, which is rounded.

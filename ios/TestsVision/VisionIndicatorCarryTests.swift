@@ -67,6 +67,88 @@ final class VisionIndicatorCarryTests: XCTestCase {
         XCTAssertEqual(identified.update(at: 11.5), .carryBegan)
     }
 
+    // MARK: - Dragging an edge of the Safe Area
+
+    func testAPinchThatMovesBeforeTheHoldDragsTheEdgeAndNeitherTapsNorCarries() {
+        var hold = IndicatorPinchHold(id: UUID(), since: 10)
+        XCTAssertTrue(hold.beginEdgeDrag(at: 10.2))
+        XCTAssertEqual(hold.update(at: 10.6), .none, "A drag never turns into a carry")
+        XCTAssertEqual(hold.phase, .draggingEdge)
+        XCTAssertEqual(hold.release(), .setEdge)
+
+        var cancelled = IndicatorPinchHold(id: UUID(), since: 10)
+        XCTAssertTrue(cancelled.beginEdgeDrag(at: 10.1))
+        XCTAssertEqual(cancelled.cancel(), .cancelEdge)
+    }
+
+    func testOnlyAPressStillShortOfTheHoldCanStartAnEdgeDrag() {
+        var late = IndicatorPinchHold(id: UUID(), since: 10)
+        XCTAssertFalse(late.beginEdgeDrag(at: 10.5))
+        var carrying = IndicatorPinchHold(id: UUID(), since: 10)
+        XCTAssertEqual(carrying.update(at: 10.5), .carryBegan)
+        XCTAssertFalse(carrying.beginEdgeDrag(at: 10.6))
+        var waiting = IndicatorPinchHold(id: UUID(), since: 10, source: .hand(nil))
+        waiting.awaitHand()
+        XCTAssertFalse(waiting.beginEdgeDrag(at: 10.1))
+    }
+
+    /// Up and down move the top and bottom, left and right the sides, outward from the middle of the
+    /// view, within each edge's range, measured in the head as it was when the drag began.
+    func testAnEdgeDragFollowsTheHandOutwardWithinItsRange() {
+        let head = matrix_identity_float4x4
+        func hand(_ azimuth: Float, _ elevation: Float) -> SIMD3<Float> {
+            HeadSpace.point(at: SIMD2(azimuth, elevation) * (.pi / 180), distance: 1)
+        }
+        for (edge, start, moved, expected) in [
+            (ViewSafeArea.Edge.top, hand(0, 18), hand(3, 22), 22.0), (.bottom, hand(0, -18), hand(0, -15), 15),
+            (.left, hand(-30, 0), hand(-40, 2), 40), (.right, hand(30, 0), hand(26, 0), 26),
+            (.right, hand(30, 0), hand(80, 0), 45), (.top, hand(0, 18), hand(0, -10), 8),
+        ] as [(ViewSafeArea.Edge, SIMD3<Float>, SIMD3<Float>, Double)] {
+            var drag = SafeAreaEdgeDrag(agentID: "a", edge: edge, head: head, hand: start, degrees: edge == .top || edge == .bottom ? 18 : 30)
+            drag.move(to: moved)
+            XCTAssertEqual(drag.degrees, expected, accuracy: 0.01, "\(edge)")
+            let area = drag.applied(to: .standard)
+            for other in ViewSafeArea.Edge.allCases where other != edge {
+                XCTAssertEqual(area[other], ViewSafeArea.standard[other], "\(edge) moved \(other)")
+            }
+        }
+    }
+
+    /// Each indicator drags the edge it stands on, and one on a rounded corner the nearer edge.
+    func testAnIndicatorDragsTheEdgeItStandsOn() {
+        let area = ViewSafeArea(top: 12, bottom: 24, left: 20, right: 40)
+        func edge(_ azimuth: Float, _ elevation: Float, line: Int = 0) -> ViewSafeArea.Edge {
+            let target = PeripheralIndicatorTarget(
+                agentID: "a", side: .right, angles: SIMD2(azimuth, elevation) * (.pi / 180), opacity: 1, line: line
+            )
+            return PeripheralIndicatorLayout.edge(of: target, safeArea: area)
+        }
+        XCTAssertEqual(edge(40, 0), .right)
+        XCTAssertEqual(edge(-20, -5), .left)
+        XCTAssertEqual(edge(5, 12), .top)
+        XCTAssertEqual(edge(-10, -24), .bottom)
+        XCTAssertEqual(edge(44, 0, line: 1), .right)
+        // Round the top right corner, just after it leaves the side and just before it reaches the top.
+        let corner = SIMD2<Float>(40 - 8, 12 - 8)
+        XCTAssertEqual(edge(corner.x + 8 * cos(0.3), corner.y + 8 * sin(0.3)), .right)
+        XCTAssertEqual(edge(corner.x + 8 * cos(1.2), corner.y + 8 * sin(1.2)), .top)
+    }
+
+    /// A side with no value of its own reads the one earlier builds saved for both sides, and setting
+    /// one side leaves the other on that.
+    func testEachSideReadsBothSidesSavedTogetherUntilItIsSet() throws {
+        let suite = "safe-area-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(ViewSafeArea(in: defaults), .standard)
+        defaults.set(25.0, forKey: ViewSafeArea.Edge.legacySidesKey)
+        XCTAssertEqual(ViewSafeArea(in: defaults), ViewSafeArea(top: 18, bottom: 18, sides: 25))
+        defaults.set(40.0, forKey: ViewSafeArea.Edge.right.defaultsKey)
+        XCTAssertEqual(ViewSafeArea(in: defaults), ViewSafeArea(top: 18, bottom: 18, left: 25, right: 40))
+        XCTAssertEqual(ViewSafeArea.Edge.left.angle(in: defaults), 25)
+        XCTAssertEqual(ViewSafeArea.Edge.top.angle(in: defaults), 18)
+    }
+
     // MARK: - The morph
 
     func testMorphStartsExactlyAsTheFlagAndEndsExactlyAsTheWindow() {
