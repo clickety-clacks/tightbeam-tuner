@@ -72,6 +72,33 @@ function skin(mesh, count) {
 const jointPoses = mesh => mesh.skeleton.bones.map(bone =>
   new THREE.Matrix4().multiplyMatrices(mesh.bindMatrixInverse, bone?.matrixWorld ?? new THREE.Matrix4()).toArray())
 
+function sameValues(a, b) {
+  if (a === b) return true
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (!sameValues(a[i], b[i])) return false
+  return true
+}
+
+// A move can change anything. Only shorten a flat drawing when the same parts
+// in the same slots still have identical appearance. Send handles in full so
+// collision shapes and gesture state follow the usual path.
+function transformChanges(before, parts) {
+  if (before.length !== parts.length) return
+  const transforms = Object.create(null)
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i], old = before[i]
+    if (part.id !== old.id || part.kind !== old.kind || part.handle !== old.handle ||
+        part.kind === 'billboard' || part.kind === 'manipulation' || part.triangles) return
+    if (part.handle) continue
+    for (const key in part) {
+      if (key !== 'matrix' && !sameValues(part[key], old[key])) return
+    }
+    for (const key in old) if (!(key in part)) return
+    if (!sameValues(part.matrix, old.matrix)) transforms[part.id] = part.matrix
+  }
+  return transforms
+}
+
 export async function openScene(source, moves, honorReset = false) {
   const runtime = await load(source)
   const { scene, flush } = runtime
@@ -142,7 +169,10 @@ export async function openScene(source, moves, honorReset = false) {
     return null
   }
 
-  function snapshot() {
+  // Swift serializes inputs through application. A refresh, load or replay
+  // breaks the chain and always returns a complete drawing.
+  let previous
+  function snapshot(gesture) {
     const positions = Object.create(null)
     const parts = []
     const bounds = new Map()
@@ -236,7 +266,12 @@ export async function openScene(source, moves, honorReset = false) {
     }
     visit(scene, '', undefined, undefined)
     for (const [handle, box] of bounds) positions[handle] = box.getCenter(new THREE.Vector3()).toArray()
-    return { parts, positions, hasFrames: runtime.hasFrames, resetsMoves, draggable: runtime.declaration.draggable, subscribe: runtime.declaration.subscribe }
+    const transforms = gesture === 'move' && previous ? transformChanges(previous, parts) : undefined
+    previous = gesture === 'begin' || gesture === 'move' ? parts : undefined
+    return {
+      parts: transforms ? parts.filter(part => part.handle) : parts, transforms, positions,
+      hasFrames: runtime.hasFrames, resetsMoves, draggable: runtime.declaration.draggable, subscribe: runtime.declaration.subscribe,
+    }
   }
 
   if (!resetsMoves) replay(moves)

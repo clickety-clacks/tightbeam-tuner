@@ -96,7 +96,7 @@ final class SceneScript: @unchecked Sendable {
         let billboard: String?
         let manipulation: String?
         let name: String?
-        let matrix: [Float]
+        var matrix: [Float]
         let color: [Float]?
         let points: [[Float]]?
         let triangles: Triangles?
@@ -121,6 +121,8 @@ final class SceneScript: @unchecked Sendable {
 
     struct Frame: Decodable, Sendable {
         let parts: [Part]
+        /// When present, parts contains all handles and these matrices update the other drawings in place.
+        let transforms: [String: [Float]]?
         let positions: [String: [Double]]
         let hasFrames: Bool
         let resetsMoves: Bool
@@ -209,7 +211,7 @@ final class SceneScript: @unchecked Sendable {
             } else {
                 move = nil
             }
-            deliver(reply, snapshot().map { ($0, move) })
+            deliver(reply, snapshot(gesture: input.kind.rawValue).map { ($0, move) })
         }
     }
 
@@ -234,9 +236,9 @@ final class SceneScript: @unchecked Sendable {
         }
     }
 
-    private func snapshot() -> Result<Frame, Failure> {
+    private func snapshot(gesture: String = "") -> Result<Frame, Failure> {
         if let error { return .failure(error) }
-        return decodeFrame(session?.invokeMethod("snapshot", withArguments: []))
+        return decodeFrame(session?.invokeMethod("snapshot", withArguments: [gesture]))
     }
 
     private func decodeFrame(_ value: JSValue?) -> Result<Frame, Failure> {
