@@ -91,6 +91,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             "/orrery.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/telemetry.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/triangles.jsx": { _ in PageServer.Response(body: chat.file()) },
+            "/wings.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/heard": { chat.hear($0.query["command"] ?? ""); return PageServer.Response(body: "") },
         ])
         app = XCUIApplication()
@@ -146,7 +147,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "bezier", withExtension: "jsx"))
         let source = try String(contentsOf: fixture, encoding: .utf8)
         launchIntoImmersive()
-        try press("Menu")
+        try openAgentBarMenu()
         wait("the menu") { $0.buttons.contains("Exit Immersive") }
         let menu = try XCTUnwrap(controls.report)
         XCTAssertTrue(menu.scenes.isEmpty)
@@ -248,10 +249,10 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
 
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
 
-        try press("Menu")
+        try openAgentBarMenu()
         try press("Bezier")
         wait("scene hidden") { $0.scenes["Bezier"] == nil }
-        try press("Menu")
+        try openAgentBarMenu()
         try press("Bezier")
         wait("scene shown again") { $0.scenes["Bezier"]?.contains("0.22") == true }
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
@@ -265,7 +266,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let movedPair = try places()
         XCTAssertEqual(movedPair["tangent 2 in"], [-0.03, 0.09, 0.05])
         XCTAssertEqual(movedPair["tangent 2 out"], [0.09, -0.01, -0.03])
-        try press("Menu")
+        try openAgentBarMenu()
         try press("Remove Bezier")
         wait("scene removed") { $0.scenes["Bezier"] == nil }
         wait("scene menu entry removed") { $0.buttons.contains("Exit Immersive") && !$0.buttons.contains("Bezier") }
@@ -335,7 +336,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         }
         chat.linkTo("tuner://scene/remove?\(encoded)")
         wait("the scene removed") { $0.scenes[name] == nil }
-        try press("Menu")
+        try openAgentBarMenu()
         wait("no menu row remains for the removed scene") {
             $0.buttons.contains("Other") && !$0.buttons.contains(name)
         }
@@ -416,7 +417,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             import { DragControls } from '@react-three/drei'
             import { Matrix4, Vector3 } from 'three'
             export const subscribe = ['windows', 'rows', 'turntable', 'indicators', 'head', 'hands']
-            const names = ['window room', 'window local', 'sample', 'tracking', 'finger']
+            const names = ['window room', 'window local', 'sample', 'tracking', 'finger', 'activity']
             export default function Scene({ getTunerFrame }) {
                 const markers = useRef({})
                 useFrame(() => {
@@ -435,6 +436,8 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
                     mark('tracking', [head == null ? -1 : Number(head.tracked),
                         Number(hands.left !== null), Number(Array.isArray(indicators))])
                     mark('finger', hands.left?.jointsM.indexTip ?? [0, 0, 0])
+                    mark('activity', [Number(panel.activity?.kind === 'chat'),
+                        Number(panel.activity?.mode === 'idle'), Number(panel.activity?.unread)])
                 })
                 return names.map(name => <DragControls key={name} name={name}>
                     <mesh ref={value => { markers.current[name] = value }}>
@@ -456,7 +459,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         wait("the first shared sample with a window, row, head and hand") {
             guard let markers = positions($0) else { return false }
             return markers["tracking"] == [1, 1, 1] && markers["sample"]?[1] == 1
-                && markers["finger"] == [-0.2, 1, -0.5]
+                && markers["finger"] == [-0.2, 1, -0.5] && markers["activity"] == [1, 1, 0]
         }
         let before = try places(name)
         let key = try XCTUnwrap(controls.report?.windowsOpen.keys.first)
@@ -586,6 +589,72 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
                 && restored.indices == mesh.indices && abs(restored.position[1] - 0.12) < 0.001
                 && report.sceneRoomHandles.contains(name) && drawsLivePrimitive(report)
         }
+    }
+
+    func testSkinnedWingsFlexAsOneSurfaceOverAStaticNativeMesh() throws {
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "skinned-wings", withExtension: "jsx"))
+        let full = try String(contentsOf: fixture, encoding: .utf8)
+        // A coarser grid keeps every deformed vertex within one controls report.
+        let columns = 6, width = 2 * columns + 1
+        let coarse = full.replacingOccurrences(of: "const COLUMNS = 24", with: "const COLUMNS = \(columns)")
+        XCTAssertNotEqual(coarse, full)
+        let name = "Wings"
+        launchIntoImmersive()
+        chat.offer(server.url("/wings.jsx"), source: coarse, name: name)
+        wait("seven skinned bands") { report in
+            report.sceneTriangles[name]?.filter { $0.skin != nil }.count == 7
+        }
+        // Order the bands from the leading edge by where each crosses the body.
+        func bands(_ report: Controls.Report?) -> [Controls.SceneTriangles] {
+            (report?.sceneTriangles[name] ?? []).filter { $0.skin != nil }.sorted { $0.vertices[columns][2] < $1.vertices[columns][2] }
+        }
+        let first = bands(controls.report)
+        for band in first {
+            let skin = try XCTUnwrap(band.skin)
+            XCTAssertEqual(skin.joints, 7)
+            XCTAssertEqual(skin.influencesPerVertex, 4)
+            XCTAssertEqual(skin.jointTransforms.count, 7)
+            XCTAssertEqual(skin.deformed.count, band.vertices.count)
+            XCTAssertNil(band.normals)
+        }
+        func angle(_ a: [Float], _ b: [Float]) -> Float { atan2(b[1] - a[1], b[0] - a[0]) }
+        var tipHeights: [Float] = [], bends: [Float] = [], sampled: [Double] = []
+        let start = Date()
+        while sampled.count < 12, Date().timeIntervalSince(start) < 30 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.55))
+            let now = bands(controls.report)
+            guard now.count == 7 else { continue }
+            sampled.append(Date().timeIntervalSince(start))
+            for (band, rest) in zip(now, first) {
+                XCTAssertEqual(band.resource, rest.resource, "the native mesh is reused while the bones move")
+                XCTAssertEqual(band.vertices, rest.vertices, "the bind-pose vertex buffer stays static")
+                XCTAssertEqual(band.indices, rest.indices)
+            }
+            // Neighbouring bands share their boundary vertices; a seam or tear would separate them.
+            for (outer, inner) in zip(now, now.dropFirst()) {
+                let edge = outer.skin!.deformed.suffix(width), next = inner.skin!.deformed.prefix(width)
+                for (a, b) in zip(edge, next) {
+                    XCTAssertLessThan(simd_distance(SIMD3(a[0], a[1], a[2]), SIMD3(b[0], b[1], b[2])), 1e-5)
+                }
+            }
+            let row = now[3].skin!.deformed
+            tipHeights.append(row[width - 1][1] - row[columns][1])
+            // Root-to-middle and middle-to-tip directions of the right wing differ while it flexes.
+            bends.append(abs(angle(row[columns], row[columns + 3]) - angle(row[columns + 3], row[width - 1])))
+        }
+        XCTAssertGreaterThanOrEqual(sampled.count, 8)
+        XCTAssertGreaterThan((tipHeights.max() ?? 0) - (tipHeights.min() ?? 0), 0.06, "the wing tips sweep through the stroke")
+        XCTAssertGreaterThan(bends.max() ?? 0, 0.15, "the membrane bends rather than hinging rigidly")
+        print("Skinned wings: tip heights \(tipHeights), bends \(bends), seconds \(sampled)")
+
+        // Hold the full-resolution demo in view. The simulator's own screenshots stay blank in
+        // Immersive, so a capture of the device display is taken from outside the test.
+        chat.edit(full)
+        chat.linkTo("tuner://scene/move?name=\(name)&position=front&distance=0.55")
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        print("Skinned wings capture window begins \(Date().timeIntervalSince1970)")
+        RunLoop.current.run(until: Date().addingTimeInterval(8))
+        print("Skinned wings capture window ends \(Date().timeIntervalSince1970)")
     }
 
     func testOrreryHasRoomHandle() throws {

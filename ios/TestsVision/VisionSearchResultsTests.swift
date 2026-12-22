@@ -54,7 +54,8 @@ final class VisionSearchResultsTests: XCTestCase {
                 model: model, trackingCoordinator: SpatialTrackingCoordinator(),
                 onOpenAgent: { _ in }, onExitImmersive: {}, onOpenSettings: {}, onTileRow: {}, onRotateTurntableStep: { _ in },
                 onItemMotion: { [weak self] in self?.motions.append(($0, Date())) },
-                onListReach: { [weak self] in self?.reach = $0 }
+                onListReach: { [weak self] in self?.reach = $0 },
+                visibility: AgentBarVisibility()
             ))
             window.makeKeyAndVisible()
         }

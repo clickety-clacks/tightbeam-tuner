@@ -32,30 +32,35 @@ private struct IndicatorPinchModifier<Outline: Shape>: ViewModifier {
 
     private func updatePinch(_ event: SpatialEventCollection.Event) {
         let location = fromCenter(event.location3D)
-        if event.phase == .active {
-            if let pinch = pinches[event.id] {
-                onPinch(IndicatorPinchEvent(
-                    id: pinch.id, source: pinch.source, phase: .changed(location: location, flagSize: viewSize)
-                ))
+        if var pinch = pinches[event.id] {
+            // Handedness can be absent. Keep the first side supplied for this native event ID.
+            if case .hand(nil) = pinch.source, let side = handSide(of: event) { pinch.source = .hand(side) }
+            let phase: IndicatorPinchEvent.Phase
+            if event.phase == .active {
+                pinches[event.id] = pinch
+                phase = .changed(location: location, flagSize: viewSize)
             } else {
-                let source: IndicatorPinchEvent.Source
-                switch event.kind {
-                case .directPinch, .indirectPinch:
-                    switch event.chirality {
-                    case .left: source = .hand(.left)
-                    case .right: source = .hand(.right)
-                    default: source = .hand(nil)
-                    }
-                default:
-                    source = .other
-                }
-                let id = UUID()
-                pinches[event.id] = (id, source)
-                onPinch(IndicatorPinchEvent(id: id, source: source, phase: .began(location: location, flagSize: viewSize)))
+                pinches[event.id] = nil
+                phase = event.phase == .ended ? .ended(location: location) : .cancelled
             }
-        } else if let pinch = pinches.removeValue(forKey: event.id) {
-            let phase: IndicatorPinchEvent.Phase = event.phase == .ended ? .ended(location: location) : .cancelled
             onPinch(IndicatorPinchEvent(id: pinch.id, source: pinch.source, phase: phase))
+        } else if event.phase == .active {
+            let source: IndicatorPinchEvent.Source
+            switch event.kind {
+            case .directPinch, .indirectPinch: source = .hand(handSide(of: event))
+            default: source = .other
+            }
+            let id = UUID()
+            pinches[event.id] = (id, source)
+            onPinch(IndicatorPinchEvent(id: id, source: source, phase: .began(location: location, flagSize: viewSize)))
+        }
+    }
+
+    private func handSide(of event: SpatialEventCollection.Event) -> HandSide? {
+        switch event.chirality {
+        case .left: return .left
+        case .right: return .right
+        default: return nil
         }
     }
 

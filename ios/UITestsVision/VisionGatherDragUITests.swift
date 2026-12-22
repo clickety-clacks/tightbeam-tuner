@@ -142,6 +142,96 @@ final class VisionGatherDragUITests: XCTestCase {
         XCTAssertFalse(hands.reports.contains { $0.window(key)?.isCoasting == true })
     }
 
+    func testGatherAndIndicatorTapsCenterTheVisibleRowWithDepth() throws {
+        let key = "s_uitest", neighbor = "s_uitest2"
+        let depth: Float = 0.4
+        for (entry, angles) in [("gather", [15.0, 36.0]), ("indicator", [-60.0, -81.0])] {
+            app.terminate()
+            hands.set { $0.left = .none; $0.pinch = nil; $0.carry = nil }
+            hands.clearReports()
+            let places = zip([key, neighbor], angles).map { id, degrees in
+                let angle = degrees * .pi / 180
+                let values: [Double] = [1.55 * sin(angle), 1.45, -1.55 * cos(angle), 680, 760]
+                return "<key>\(id)</key><array>" + values.map { "<real>\($0)</real>" }.joined() + "</array>"
+            }.joined()
+            app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+            app.launchArguments = UITestChat.seededDefaults(extraAgentNames: ["Neighbor"]) + [
+                "-immersiveChatLayout.v1", "<plist version=\"1.0\"><dict>\(places)</dict></plist>",
+                "-immersiveEdgeScaling.depthDistance", String(depth),
+            ]
+            app.launch()
+            enterImmersive()
+            wait("the \(entry) row in its seed position", for: 15) {
+                $0.windows.count == 2 && $0.window(key).map { abs($0.anchor[0]) > 0.3 } == true
+            }
+            hands.set { $0.left = .fist }
+            wait("the one-fist gather", for: 10) { $0.isGathering }
+            if entry == "gather" {
+                try tapGatherSurface(of: key)
+            } else {
+                wait("the target peripheral indicator", for: 10) { $0.flags.contains { $0.name == key } }
+                hands.set { $0.carry = .init(indicator: key, moved: [0, 0, 0], phase: .tapped, hand: "right") }
+                wait("the indicator tap to focus", for: 5) { $0.isFocusing }
+            }
+
+            wait("the \(entry) tap to center and pull the drawn window", for: 12) {
+                guard !$0.isFocusing, let panel = $0.window(key), !panel.isCarried else { return false }
+                let eye = self.point($0.eye), drawn = self.point(panel.position) - eye
+                let travel = simd_length(self.point(panel.anchor) - eye) - simd_length(drawn)
+                return drawn.z < 0 && abs(drawn.x) < 0.005 && abs(travel - depth) < 0.005
+            }
+            let report = try XCTUnwrap(hands.report)
+            print("DEPTH_CENTER UI \(entry): drawn center from eye \(try position(of: key) - point(report.eye))")
+        }
+    }
+
+    func testGatherAndIndicatorFocusKeepGeneralForwardDuringAGlance() throws {
+        let key = "s_uitest"
+        for (entry, degrees) in [("gather", 22.0), ("indicator", -66.0)] {
+            app.terminate()
+            hands.set { $0.left = .none; $0.pinch = nil; $0.carry = nil }
+            hands.clearReports()
+            let azimuth = degrees * .pi / 180
+            let values: [Double] = [1.55 * sin(azimuth), 1.4, -1.55 * cos(azimuth), 680, 760]
+            let placement = values.map { "<real>\($0)</real>" }.joined()
+            app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+            app.launchEnvironment["TUNER_UITEST_HEAD_LOOK"] = "720"
+            app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+            app.launchArguments = UITestChat.seededDefaults() + [
+                "-immersiveChatLayout.v1", "<plist version=\"1.0\"><dict><key>\(key)</key><array>\(placement)</array></dict></plist>",
+                "-immersiveEdgeScaling.depthDistance", "0",
+            ]
+            app.launch()
+            enterImmersive()
+            wait("the saved window", for: 15) { $0.window(key) != nil }
+            let facing = try XCTUnwrap(hands.report).headForward
+            let heading = simd_normalize(SIMD2(facing[0], facing[2]))
+            hands.set { $0.left = .fist }
+            wait("the one-fist gather", for: 10) { $0.isGathering }
+            if entry == "indicator" {
+                wait("the peripheral flag", for: 10) { $0.flags.contains { $0.name == key } }
+            }
+            hands.look(-44)
+            wait("the brief glance before \(entry)", for: 4) {
+                simd_dot(simd_normalize(SIMD2($0.headForward[0], $0.headForward[2])), heading) < 0.79
+            }
+            if entry == "gather" {
+                try tapGatherSurface(of: key)
+            } else {
+                hands.set { $0.carry = .init(indicator: key, moved: [0, 0, 0], phase: .tapped, hand: "right") }
+                wait("the indicator tap to focus", for: 5) { $0.isFocusing }
+            }
+            hands.look(0)
+            wait("the \(entry) window to center on the original heading", for: 12) {
+                guard !$0.isFocusing, let window = $0.window(key), !window.isCarried else { return false }
+                let offset = self.point(window.anchor) - self.point($0.eye)
+                return simd_dot(simd_normalize(SIMD2(offset.x, offset.z)), heading) > 0.999
+            }
+            let final = try XCTUnwrap(hands.report)
+            print("FORWARD FOCUS \(entry) heading=\(heading) anchor=\(try XCTUnwrap(final.window(key)).anchor) eye=\(final.eye)")
+        }
+    }
+
     func testATapSwitchesToAHigherRow() throws {
         try checkTapSwitchesRow("s_uitest3", above: true)
     }
@@ -604,13 +694,107 @@ final class VisionGatherDragUITests: XCTestCase {
         }
     }
 
-    private func gatherAnIndicator() throws -> String {
+    func testAnonymousIndicatorPinchCannotTapOrCarryAcrossGatherAndReopening() throws {
+        let flag = try gatherAnIndicator()
+        let before = try XCTUnwrap(hands.report)
+        hands.clearReports()
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .tapped, hand: "unknown") }
+        wait("a same-frame anonymous begin and release", for: 5) { $0.indicatorPhase == "tapped" }
+        assertNoWindowChange(since: before)
+
+        hands.set { $0.carry?.phase = .held }
+        wait("an anonymous hold during gather", for: 5) { $0.indicatorPhase == "held" }
+        assertNoWindowChange(since: before)
+        hands.set { $0.left = .none }
+        wait("the ring to drop with the continuing hold", for: 5) { !$0.isGathering }
+        assertNoWindowChange(since: before)
+        hands.set { $0.left = .fist }
+        wait("the ring to reacquire", for: 5) { $0.isGathering }
+        hands.set { $0.left = .open }
+        wait("the fist to open while the same event is held", for: 5) { !$0.isGathering }
+        hands.set { $0.carry?.phase = .opened }
+        wait("the same anonymous event to release", for: 5) { $0.indicatorPhase == "opened" }
+        assertNoWindowChange(since: before)
+    }
+
+    func testAnonymousIndicatorPressBeforeFistFormationDoesNotPromote() throws {
+        let flag = try gatherAnIndicator(left: .open)
+        let before = try XCTUnwrap(hands.report)
+        hands.clearReports()
+        hands.set {
+            $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held,
+                             hand: "unknown", handAfterBegin: .fist, trackedSide: "left")
+        }
+        wait("a pinch to begin and be followed by gathering", for: 5) {
+            $0.indicatorPhase == "held" && $0.isGathering
+        }
+        assertNoWindowChange(since: before)
+        hands.set { $0.carry?.phase = .opened }
+        wait("release after fist formation", for: 5) { $0.indicatorPhase == "opened" }
+        assertNoWindowChange(since: before)
+    }
+
+    func testLateHandIdentityEnablesADeliberateQuickTapDuringGather() throws {
+        let flag = try gatherAnIndicator()
+        let before = try XCTUnwrap(hands.report)
+        hands.clearReports()
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held, hand: "unknown") }
+        wait("the unresolved hold", for: 5) { $0.indicatorPhase == "held" }
+        assertNoWindowChange(since: before)
+        hands.set {
+            $0.carry?.hand = "right"
+            $0.carry?.phase = .opened
+        }
+        wait("the identified free hand's release to focus", for: 5) { $0.isFocusing }
+        wait("the focus spring to complete", for: 5) { !$0.isFocusing && self.isAhead(flag, in: $0) }
+        XCTAssertFalse(hands.reports.contains { $0.window(flag)?.isCarried == true })
+    }
+
+    func testCancelledIndicatorIDsDoNotAffectANewCarry() throws {
+        let flag = try gatherAnIndicator()
+        let before = try XCTUnwrap(hands.report)
+        hands.clearReports()
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .aborted, hand: "right") }
+        wait("begin, cancellation and stale release of one ID", for: 5) { $0.indicatorPhase == "aborted" }
+        assertNoWindowChange(since: before)
+        hands.set {
+            $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held, hand: "right", replayPreviousRelease: true)
+        }
+        wait("a new ID to carry despite the other ID's stale release", for: 5) { $0.window(flag)?.isCarried == true }
+        hands.set { $0.carry?.phase = .opened }
+        wait("the new carry to place", for: 5) { $0.indicatorPhase == "opened" && $0.window(flag)?.isCarried == false }
+        XCTAssertFalse(hands.reports.contains(where: \.isFocusing))
+    }
+
+    func testAnonymousIndicatorTapStillWorksWithoutHandTracking() throws {
+        let flag = try gatherAnIndicator(left: .none, right: .none)
+        hands.clearReports()
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .tapped, hand: "unknown") }
+        wait("the native-input fallback to focus", for: 5) { $0.isFocusing }
+        wait("the focus spring to complete", for: 5) { !$0.isFocusing && self.isAhead(flag, in: $0) }
+    }
+
+    func testTwoFistTakeoverReturnsAnActiveIndicatorCarry() throws {
+        let flag = try gatherAnIndicator()
+        let before = try XCTUnwrap(hands.report?.window(flag)?.restingPosition)
+        hands.set { $0.carry = .init(indicator: flag, moved: [0, 0, 0], phase: .held, hand: "right") }
+        wait("the indicator to be carried by the free hand", for: 5) { $0.window(flag)?.isCarried == true }
+        hands.set { $0.right = .fist }
+        wait("the grab to take over and return the window", for: 8) {
+            $0.isTurntableGrabbed && $0.window(flag)?.isCarried == false
+        }
+        XCTAssertLessThan(simd_distance(point(try XCTUnwrap(hands.report?.window(flag)?.restingPosition)), point(before)), 0.01)
+    }
+
+    private func gatherAnIndicator(
+        left: Hands.Held.Hand = .fist, right: Hands.Held.Hand = .open
+    ) throws -> String {
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: (2...7).map { "Drag Agent \($0)" })
         app.launch()
         enterImmersive()
-        hands.set { ($0.left, $0.right) = (.fist, .open) }
-        wait("the gather", for: 10) { $0.isGathering && $0.flags.count >= 2 }
+        hands.set { ($0.left, $0.right) = (left, right) }
+        wait("the indicators", for: 10) { (left != .fist || $0.isGathering) && $0.flags.count >= 2 }
         return try XCTUnwrap(hands.report?.flags.max { $0.position[1] < $1.position[1] }?.name)
     }
 
@@ -619,10 +803,8 @@ final class VisionGatherDragUITests: XCTestCase {
         XCTAssertFalse(hands.reports.contains { $0.isFocusing || $0.window(flag)?.isCarried == true })
     }
 
-    /// A long pinch on a gathered indicator brings its window out where the indicator is. With the hand
-    /// still, the window grows there, and shrinks back there if the pinch is cancelled, and never comes
-    /// at the user's face.
-    func testAWindowCarriedOutOfTheRingStaysWhereTheHandIs() throws {
+    /// The window grows from a gathered indicator to row distance. Cancellation returns it to its old home.
+    func testAWindowCarriedOutOfTheRingReachesRowDistance() throws {
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: (2...7).map { "Drag Agent \($0)" })
         app.launch()
@@ -632,6 +814,11 @@ final class VisionGatherDragUITests: XCTestCase {
         // The ring needs a moment to come to rest.
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         let flag = try XCTUnwrap(hands.report?.flags.max { $0.position[1] < $1.position[1] })
+        let home = try XCTUnwrap(hands.report?.window(flag.name)).restingPosition
+        let eye = try XCTUnwrap(hands.report?.eye)
+        func radius(_ position: [Float]) -> Float {
+            hypot(position[0] - eye[0], position[2] - eye[2])
+        }
         for end in [Hands.Held.Carry.Phase.cancelled, .opened] {
             hands.clearReports()
             hands.set { $0.carry = .init(indicator: flag.name, moved: [0, 0, 0], phase: .held, hand: "right") }
@@ -639,10 +826,20 @@ final class VisionGatherDragUITests: XCTestCase {
             // For it to grow to its full size.
             RunLoop.current.run(until: Date().addingTimeInterval(2))
             let growing = hands.reports.compactMap { $0.window(flag.name) }.filter(\.isCarried)
+            let full = try XCTUnwrap(growing.last)
+            XCTAssertGreaterThan(radius(full.position), radius(flag.position) + 0.1)
             hands.clearReports()
             hands.set { $0.carry?.phase = end }
             wait("the window to be \(end)", for: 5) { $0.window(flag.name)?.isCarried == false }
             let ending = hands.reports.compactMap { $0.window(flag.name) }
+            let placed = try XCTUnwrap(ending.last)
+            if end == .cancelled {
+                XCTAssertEqual(placed.restingPosition, home)
+            } else {
+                let saved = try XCTUnwrap(placed.saved)
+                XCTAssertEqual(radius(saved), radius(full.position), accuracy: 0.03)
+                print("Indicator radius \(radius(flag.position)) m, full window \(radius(full.position)) m, saved \(radius(saved)) m")
+            }
             hands.set { $0.carry = nil }
             for (name, seen) in [("picked up", growing), ("\(end)", ending)] {
                 let nearest = try XCTUnwrap(seen.map(\.nearest).min())
@@ -725,9 +922,8 @@ final class VisionGatherDragUITests: XCTestCase {
         }
 
         gather("leaving Immersive")
-        hands.press("Menu")
-        XCTAssertTrue(waitUntil(10) { hands.buttons.contains("Exit Immersive") }, "The menu did not open")
-        hands.press("Exit Immersive")
+        // The system can exit while a fist is held. The Agent Bar is suppressed during the grab.
+        hands.press("End the Immersive visit")
         XCTAssertTrue(app.buttons["Immersive"].waitForExistence(timeout: 30), "Exit Immersive did not leave")
         hands.set { ($0.left, $0.right) = (.open, .open) }
         // The window is back a little before the space has closed, and the space reports until it has.
@@ -896,6 +1092,7 @@ private final class Hands: @unchecked Sendable {
     private struct ControlStep: Encodable {
         var number: Int
         var press: String?
+        var look: [Float]?
     }
 
     struct Held: Encodable {
@@ -913,13 +1110,15 @@ private final class Hands: @unchecked Sendable {
         enum Hand: String, Encodable { case none, open, fist }
 
         struct Carry: Encodable {
-            enum Phase: String, Encodable { case held, opened, cancelled, tapped }
+            enum Phase: String, Encodable { case held, opened, cancelled, tapped, aborted }
 
             var indicator: String
             var moved: [Float]
             var phase: Phase
             var hand: String? = nil
             var handAfterBegin: Hand? = nil
+            var trackedSide: String? = nil
+            var replayPreviousRelease: Bool? = nil
         }
 
         var left = Hand.none
@@ -943,6 +1142,7 @@ private final class Hands: @unchecked Sendable {
     func set(_ change: (inout Held) -> Void) { lock.withLock { change(&held) } }
     /// Runs the action of one of the space's own buttons (`UITestControls`).
     func press(_ button: String) { lock.withLock { step = ControlStep(number: step.number + 1, press: button) } }
+    func look(_ degrees: Float) { lock.withLock { step = ControlStep(number: step.number + 1, look: [degrees]) } }
     /// The buttons there are to press.
     var buttons: [String] { lock.withLock { named } }
     func pageSaw(_ event: String) { lock.withLock { seen.append(event) } }

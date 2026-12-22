@@ -65,6 +65,8 @@ final class VisionAppModel {
     let browserHistory: BrowserHistory
     /// The scenes agents send in their chats, shown in the Immersive Space.
     let playground: ScenePlayground
+    /// SharePlay in a FaceTime call, for spatial Personas in the Immersive Space.
+    let sharePlay = SpatialPersonaSharePlay()
     /// The chats floating in the Immersive Space. They stay open between visits: the window outside
     /// shows one chat or page at a time and has no set of its own.
     var openChatIDs: [String] = []
@@ -123,6 +125,13 @@ final class VisionAppModel {
     @ObservationIgnored private var selectedIDBeforeImmersive: String?
     /// Each open web page, kept here so the page, its history and anything typed in it carry over
     /// when it moves between the window outside and the Immersive Space.
+    private struct SceneChat {
+        weak var bridge: ChatHostBridge?
+    }
+
+    private var sceneChats: [String: SceneChat] = [:]
+    @ObservationIgnored private var sceneActivityDirty = true
+    @ObservationIgnored private var sceneActivities = SceneWindowActivities()
     @ObservationIgnored private var browserPages: [UUID: BrowserPage] = [:]
     /// The pages open at the last quit as they were then, until each is shown again.
     @ObservationIgnored private var restoredPages: [UUID: SavedEnvironment.Page] = [:]
@@ -325,6 +334,51 @@ final class VisionAppModel {
         return planUsage.remaining(for: agent)
     }
 
+    func bindSceneChat(_ bridge: ChatHostBridge, window: String) {
+        sceneChats[window] = SceneChat(bridge: bridge)
+    }
+
+    func unbindSceneChat(_ bridge: ChatHostBridge, window: String) {
+        if sceneChats[window]?.bridge === bridge { sceneChats[window] = nil }
+    }
+
+    func sceneWindowActivitySnapshot() -> SceneWindowActivities {
+        guard sceneActivityDirty else { return sceneActivities }
+        let values = withObservationTracking {
+            let waiting = repliedFeed.state.pendingPromptSessionKeys()
+            var values: [String: SceneWindowActivity] = [:]
+            for id in openChatIDs {
+                let unread = repliedFeed.state.hasUnreadReply(id)
+                let bridge = sceneChats[id]?.bridge
+                let replyMode = waiting.contains(id) ? "awaitingReply" : unread ? "unread" : bridge == nil ? "unknown" : "idle"
+                values[id] = SceneWindowActivity(
+                    kind: "chat", mode: bridge?.windowActivityMode(for: id) ?? replyMode, unread: unread,
+                    submissionSequence: repliedFeed.nativeSubmissionSequences[id],
+                    promptSequence: repliedFeed.latestPromptSequences[id],
+                    replySequence: repliedFeed.state.latestAssistantSequence(for: id)
+                )
+            }
+            _ = browserPagesMade
+            for request in openBrowsers {
+                guard let page = browserPages[request.id] else { continue }
+                let phase = page.navigationPhase
+                let progress: Double? = phase == .loading ? page.loadProgress : nil
+                values[request.windowKey] = SceneWindowActivity(
+                    kind: "browser", mode: phase.rawValue, progress: progress.flatMap { $0.isFinite ? $0 : nil }
+                )
+            }
+            return values
+        } onChange: { [weak self] in
+            // The model, feed and WebKit observations all change on the main actor.
+            MainActor.assumeIsolated { self?.sceneActivityDirty = true }
+        }
+        sceneActivityDirty = false
+        if values != sceneActivities.values {
+            sceneActivities = SceneWindowActivities(revision: sceneActivities.revision + 1, values: values)
+        }
+        return sceneActivities
+    }
+
     func flameState(for agentID: String) -> ChatFlameState {
         if repliedFeed.state.isWaitingForReply(agentID) {
             return .working
@@ -396,6 +450,7 @@ final class VisionAppModel {
     }
 
     func closeChatWindow(for agentID: String) {
+        sceneChats[agentID] = nil
         openChatIDs.removeAll { $0 == agentID }
         if pendingFocusAgentID == agentID {
             pendingFocusAgentID = nil

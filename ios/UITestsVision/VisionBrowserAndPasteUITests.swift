@@ -152,15 +152,22 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
 
     func testCopySettingsPastesAllTabsWithSavedConnectionAndEffectiveValues() throws {
         app.launchArguments += [
+            "-indicatorAppearance.horizontal", "52.5",
+            "-indicatorAppearance.vertical", "24.75",
             "-settingsTab", "general",
             "-safeArea.top", "21.25",
+            "-immersiveHeadStability.deadZone", "2.5",
+            "-immersiveHeadStability.smoothRamp", "5.5",
+            "-immersiveForwardHysteresis", "12.5",
             "-immersiveEdgeScaling.sidewaysZone", "12",
             "-immersiveEdgeScaling.sidewaysRamp", "14",
+            "-immersiveEdgeScaling.sidewaysShape", "72",
             "-immersiveEdgeScaling.sidewaysEndpoint", "63",
             "-immersiveEdgeScaling.upDownZone", "19",
             "-immersiveEdgeScaling.upDownRamp", "24",
+            "-immersiveEdgeScaling.upDownShape", "31",
             "-immersiveEdgeScaling.upDownEndpoint", "81",
-            "-immersiveEdgeScaling.depthDistance", "0.125",
+            "-immersiveEdgeScaling.depthDistance", "1.0",
         ]
         let field = try openChat()
 
@@ -176,7 +183,10 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         XCTAssertTrue(draft.contains("-draft"))
 
         let copy = app.buttons["Copy Settings"]
-        if !copy.isHittable { app.swipeDown() }
+        // Back up the form to the top of General, where Copy Settings is, by scrolling the form itself.
+        let form = app.collectionViews.matching(NSPredicate(format: "identifier != 'Sidebar' AND label != 'Sidebar'"))
+            .allElementsBoundByIndex.last
+        for _ in 0..<8 where !(copy.exists && copy.isHittable) { form?.swipeDown(velocity: .slow) }
         XCTAssertTrue(copy.isHittable)
         copy.tap()
         XCTAssertTrue(app.staticTexts["Settings copied to clipboard"].waitForExistence(timeout: 5))
@@ -185,12 +195,14 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         app.buttons["Cancel"].tap()
 
         paste(into: field)
-        XCTAssertTrue(waitFor { (field.value as? String)?.hasSuffix("Depth: 12.5 cm") == true })
+        XCTAssertTrue(waitFor { (field.value as? String)?.hasSuffix("Depth: 100 cm") == true })
         let pasted = try XCTUnwrap(field.value as? String)
         let sections = pasted.components(separatedBy: "\n\n").map { $0.components(separatedBy: "\n") }
         XCTAssertEqual(sections.compactMap(\.first), [
-            "General", "Sounds", "Flames", "Gestures", "Safe Area", "Following", "Window Scaling",
+            "General", "Sounds", "Flames", "Gestures", "Indicators", "Following", "Window Scaling",
         ])
+        let following = try XCTUnwrap(sections.first { $0.first == "Following" })
+        XCTAssertTrue(following.contains("Forward hysteresis: 12.5 s"))
         let names = sections.flatMap { section in
             section.dropFirst().map { line in
                 String(line.prefix(while: { $0 != ":" })).trimmingCharacters(in: .whitespaces)
@@ -201,9 +213,11 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Master", "Flame", "Tap", "Gather", "Release", "List row in", "List row out",
             "Distance", "Speed", "Size", "Flicker", "Brightness",
             "Turntable, following the fists", "Row height", "Force to switch rows", "Hold to make room",
-            "Top", "Bottom", "Sides", "Search field", "Off-screen window indicators", "Arm list",
-            "Sideways keep full size for", "Sideways ease into shrinking over", "Sideways size at a 90° turn",
-            "Up and down keep full size for", "Up and down ease into shrinking over", "Up and down size at a 90° turn", "Depth",
+            "Horizontal threshold", "Vertical threshold",
+            "Top", "Bottom", "Sides", "Off-screen window indicators", "Arm list",
+            "Head stability dead zone", "Head stability smooth ramp", "Forward hysteresis",
+            "Sideways keep full size for", "Sideways ease into shrinking over", "Sideways shrink sooner or later", "Sideways size at a 90° turn",
+            "Up and down keep full size for", "Up and down ease into shrinking over", "Up and down shrink sooner or later", "Up and down size at a 90° turn", "Depth",
         ])
         let lines = sections.flatMap { $0 }
         for expected in [
@@ -211,13 +225,17 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "  Gateway URL: http://127.0.0.1:9", "  Tightbeam user: tester",
             "Master: 1.0×", "Distance: 114.0 pt",
             "Hold to make room: 4.0 s", "Top: 21.25°", "Bottom: 18.0°",
-            "Search field: 6.0 rad/s",
-            "Sideways keep full size for: 12°", "Sideways ease into shrinking over: 14°", "Sideways size at a 90° turn: 63%",
-            "Up and down keep full size for: 19°", "Up and down ease into shrinking over: 24°", "Up and down size at a 90° turn: 81%",
-            "Depth: 12.5 cm",
+            "Off-screen window indicators: 6.0 rad/s",
+            "Head stability dead zone: 2.5°", "Head stability smooth ramp: 5.5°",
+            "Sideways keep full size for: 12°", "Sideways ease into shrinking over: 14°", "Sideways shrink sooner or later: 72", "Sideways size at a 90° turn: 63%",
+            "Up and down keep full size for: 19°", "Up and down ease into shrinking over: 24°", "Up and down shrink sooner or later: 31", "Up and down size at a 90° turn: 81%",
+            "Depth: 100 cm",
         ] {
             XCTAssertTrue(lines.contains(expected), "Missing \(expected)")
         }
+
+        let indicators = try XCTUnwrap(sections.first { $0.first == "Indicators" })
+        XCTAssertEqual(Array(indicators.dropFirst().prefix(2)), ["Horizontal threshold: 52.5°", "Vertical threshold: 24.75°"])
 
         app.buttons["Settings"].tap()
         XCTAssertTrue(user.waitForExistence(timeout: 5))

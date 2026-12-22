@@ -15,6 +15,7 @@ import simd
 @MainActor
 struct UITestArmList {
     private static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_ARM_LIST"]
+    private static let startingQuery = ProcessInfo.processInfo.environment["TUNER_UITEST_ARM_LIST_START_QUERY"]
 
     private enum Pose {
         case open
@@ -56,6 +57,8 @@ struct UITestArmList {
         var windows: [Float]
         var searchField: Float
         var searchInput: Float
+        var grabBar: Float
+        var grabBarHasCollider: Bool
         var isTurntableGrabbed: Bool
         var indicators: Float
         var list: Float
@@ -75,6 +78,7 @@ struct UITestArmList {
     private var time: Float = 0
     private var untilReport: Float = 0
     private var reportedStep: String?
+    private var reportedFadeSample = false
     private var targetPosition: SIMD3<Float>?
     private var bones: [ModelEntity] = []
 
@@ -90,7 +94,10 @@ struct UITestArmList {
     /// Holds the hands where they are this frame, and draws them on `parent`, which is in the room.
     mutating func step(deltaTime: Float, tracking: SpatialTrackingCoordinator, on parent: Entity) {
         guard Self.address != nil else { return }
-        time += deltaTime
+        if time > 0 || Self.startingQuery == nil ||
+            (KeyboardHolder.currentField as? UITextField)?.text == Self.startingQuery {
+            time += deltaTime
+        }
         let (step, held) = current
         let head = HeadSpace.leveled(tracking.headTransform)
         func hand(_ side: HandSide, _ pose: Pose?) -> HandJointSample? {
@@ -166,22 +173,28 @@ struct UITestArmList {
 
     mutating func report(
         deltaTime: Float, windows: [Entity], searchField: Entity, indicators: [Entity], list: Entity, attachment: Entity,
-        isListShown: Bool, fadeRemaining: Float?, inputOpacity: Float, isTurntableGrabbed: Bool,
+        isListShown: Bool, fadeRemaining: Float?, inputOpacity: Float, grabBar: Entity?, isTurntableGrabbed: Bool,
         isGathering: Bool, isRingDrawn: Bool, badges: Int
     ) {
         guard let address = Self.address else { return }
         untilReport -= deltaTime
         let (step, held) = current
         let isFirstFrameOfStep = reportedStep != step.name
-        guard untilReport <= 0 || isFirstFrameOfStep else { return }
+        if isFirstFrameOfStep { reportedFadeSample = false }
+        let isFading = inputOpacity > 0 && inputOpacity < 1
+        guard untilReport <= 0 || isFirstFrameOfStep || (isFading && !reportedFadeSample) else { return }
         reportedStep = step.name
+        if isFading { reportedFadeSample = true }
         untilReport = 0.1
         func opacity(_ entity: Entity) -> Float { entity.components[OpacityComponent.self]?.opacity ?? 1 }
         let drawn = windows.map(opacity)
         let report = Report(
             step: step.name, held: held, isFirstFrameOfStep: isFirstFrameOfStep,
             windows: [drawn.min() ?? 1, drawn.max() ?? 1], searchField: opacity(searchField),
-            searchInput: opacity(searchField) * inputOpacity, isTurntableGrabbed: isTurntableGrabbed,
+            searchInput: opacity(searchField) * inputOpacity,
+            grabBar: opacity(searchField) * (grabBar.map(opacity) ?? 1),
+            grabBarHasCollider: grabBar?.components.has(CollisionComponent.self) == true,
+            isTurntableGrabbed: isTurntableGrabbed,
             indicators: indicators.map(opacity).max() ?? 0, list: opacity(list),
             isListShown: isListShown, isListEnabled: list.isEnabled && attachment.isEnabledInHierarchy,
             attachmentID: attachment.components[ViewAttachmentComponent.self].map { String(describing: $0.id) },

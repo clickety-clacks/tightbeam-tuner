@@ -33,6 +33,58 @@ struct RowCircle: Equatable, Sendable {
 
     /// The least room between neighbors, seen from the middle.
     static let gap = Double(SpatialTurntableController.tileRowSmallestGap)
+    static let gapMarkerMargin: Float = 3 * .pi / 180
+    /// An open sector is both substantial in angle and clearly separated from the next gap.
+    private static let openSectorMinimum: Float = .pi / 4
+
+    struct Gap: Equatable {
+        let start: Float
+        let end: Float
+        var width: Float { end - start }
+    }
+
+    /// One gap per window, from its clockwise edge to the next window's leading edge.
+    /// Edge offsets are relative to each window's displayed center.
+    func gaps(edges: [(left: Float, right: Float)]) -> [Gap] {
+        windows.indices.map { left in
+            let right = (left + 1) % windows.count
+            let start = Float(azimuths[left])
+            return Gap(start: start + edges[left].right, end: start + Float(round(left, to: right)) + edges[right].left)
+        }
+    }
+
+    struct GapPlan: Equatable {
+        let index: Int
+        let openSector: Int?
+        let reference: Float
+        let share: Float
+        var target: Float { reference + share }
+    }
+
+    static func openSector(in gaps: [Gap]) -> Int? {
+        let positive = gaps.indices.filter { gaps[$0].width > 0 }.sorted { gaps[$0].width < gaps[$1].width }
+        guard let largest = positive.last, positive.count >= 2 else { return nil }
+        let second = gaps[positive[positive.count - 2]].width
+        return gaps[largest].width > max(openSectorMinimum, 2 * second) ? largest : nil
+    }
+
+    /// Leave out a single dominant open sector and use the mean of the other ordinary
+    /// gaps as the reference. On a full circle the selected gap gets its share too.
+    static func gapPlans(_ gaps: [Gap]) -> [GapPlan] {
+        let positive = gaps.indices.filter { gaps[$0].width > 0 }.sorted { gaps[$0].width < gaps[$1].width }
+        guard positive.count >= 2 else { return [] }
+        let openSector = openSector(in: gaps)
+        let ordinary = positive.filter { $0 != openSector }
+        guard ordinary.count >= 2 else { return [] }
+        let total = ordinary.reduce(Float(0)) { $0 + gaps[$1].width }
+        return ordinary.compactMap { index in
+            let width = gaps[index].width
+            let reference = (total - width) / Float(ordinary.count - 1)
+            guard width > reference + gapMarkerMargin else { return nil }
+            let share = openSector == nil ? (width - reference) / Float(gaps.count) : 0
+            return GapPlan(index: index, openSector: openSector, reference: reference, share: share)
+        }
+    }
 
     /// Round to the right from straight behind.
     let windows: [Window]
@@ -63,18 +115,30 @@ struct RowCircle: Equatable, Sendable {
         return (atan2(half.x + leadingWidth, near), atan2(half.x, near))
     }
 
-    /// Where a window at `offset` is with the row `multiplier` times as far away: no nearer than `nearest`.
-    static func place(_ offset: SIMD3<Float>, times multiplier: Float, nearest: Float) -> SIMD3<Float> {
-        let place = multiplier == 1 ? offset : offset * multiplier, distance = simd_length(place)
-        guard distance < nearest else { return place }
-        return distance > 1e-4 ? place * (nearest / distance) : SIMD3(0, 0, -nearest)
+    /// Where a window at `offset` is with the row `multiplier` times as far round the user, at its own
+    /// height, and no nearer across than `nearestAcross` lets it come.
+    func place(_ offset: SIMD3<Float>, times multiplier: Float, nearest: Float) -> SIMD3<Float> {
+        let across = SIMD2(offset.x, offset.z) * multiplier, distance = simd_length(across)
+        let least = nearestAcross(height: offset.y, nearest: nearest)
+        guard distance < least else { return SIMD3(across.x, offset.y, across.y) }
+        let near = distance > 1e-4 ? across * (least / distance) : SIMD2(0, -least)
+        return SIMD3(near.x, offset.y, near.y)
+    }
+
+    /// How near round the user, across, a window `height` above the middle of the level may come: as near
+    /// as keeps it `nearest` from the eyes, as a window put by hand keeps. The higher or lower it is than
+    /// the eyes, the nearer across it may come, and one `nearest` or more above or below them may come
+    /// right over or under them, as it may be put there by hand.
+    func nearestAcross(height: Float, nearest: Float) -> Float {
+        let rise = height - eyeHeight
+        return max(nearest * nearest - rise * rise, 0).squareRoot()
     }
 
     /// How far each window reaches to either side with the row `multiplier` times as far away, drawn at
     /// the given size and forward travel in meters.
     func reaches(times multiplier: Float, nearest: Float, effects: [SIMD2<Float>]) -> [(left: Double, right: Double)] {
         zip(windows, effects).map { window, view in
-            let place = Self.place(window.offset, times: window.isFixed ? 1 : multiplier, nearest: nearest)
+            let place = self.place(window.offset, times: window.isFixed ? 1 : multiplier, nearest: nearest)
             let distance = hypot(place.x, place.z), rise = place.y - eyeHeight
             let radius = hypot(distance, rise)
             let travel = min(max(view.y, 0), max(radius - SpatialTurntableController.headClearance, 0))

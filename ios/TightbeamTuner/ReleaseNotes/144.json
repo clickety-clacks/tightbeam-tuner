@@ -1,0 +1,47 @@
+{
+  "version": "1.0",
+  "build": 144,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "arrow.left.and.right",
+      "title": "Close gaps between windows",
+      "detail": "Pinch a curved marker in a wide gap to bring the windows on that row together. An open sector absorbs the freed space. A full circle shares it evenly around the row.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "scope",
+      "title": "Choose when window indicators appear",
+      "detail": "Use the horizontal and vertical sliders in Indicators settings to choose how far off-center windows get before their indicators fade in.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "circle",
+      "title": "The search bar gets out of the way",
+      "detail": "An idle search bar shrinks into a circle and expands when you look at it. Tap to type. Focusing a chat composer clears search focus while keeping your query. Set the idle delay in Following settings.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "arrow.forward",
+      "title": "Bring windows up to 100 cm closer",
+      "detail": "The Depth slider in Window Scaling now reaches 100 cm. It still keeps the existing minimum distance from your head.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Close a wide gap in one row and check the other row stays put. Set different horizontal and vertical indicator thresholds. Watch the idle search bar shrink, look at it again, and switch from search to a chat composer. Set Depth to 100 cm, then relaunch and check your settings were saved.",
+      "platforms": ["vision"]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

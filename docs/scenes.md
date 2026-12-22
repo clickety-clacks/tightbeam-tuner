@@ -115,6 +115,50 @@ export default function Scene() {
 }
 ```
 
+## Skinned meshes
+
+Use a Three.js `SkinnedMesh` to bend one continuous surface, such as a wing, with bones. Give its `BufferGeometry` positions and optional normals as for a static mesh, plus a `skinIndex` and `skinWeight` attribute with four components per vertex. Build `Bone` objects into a hierarchy, make a `Skeleton` from them and bind it with `mesh.bind(skeleton)` in the pose the geometry was built in. The bones must be in the scene, usually as children of the mesh. Several meshes can bind the same skeleton; pass the first mesh's `bindMatrix` to the others.
+
+Move, rotate or scale the bones from `useFrame`. Tuner follows Three.js linear blend skinning, including `bindMatrix`, `bindMatrixInverse` and the attached or detached bind mode. RealityKit reuses the bind-pose mesh and deforms its positions and normals on the GPU as the joint poses change. The runtime still includes the geometry and skin attributes in its scene frame data. Use weights that sum to one per vertex, or call `mesh.normalizeSkinWeights()`. Influences with zero weight are ignored.
+
+```jsx
+import { useMemo } from 'react'
+import { useFrame } from '@react-three/fiber'
+import { Bone, BufferGeometry, Float32BufferAttribute, MeshBasicMaterial,
+  Skeleton, SkinnedMesh, Uint16BufferAttribute } from 'three'
+
+// A strip 0.2 m long whose outer half hangs on a second bone.
+function makeStrip() {
+  const positions = [], skinIndex = [], skinWeight = [], index = []
+  for (let i = 0; i <= 10; i++) {
+    const x = i * 0.02, outer = Math.min(1, Math.max(0, (x - 0.05) / 0.1))
+    positions.push(x, 0, -0.02, x, 0, 0.02)
+    for (let k = 0; k < 2; k++) { skinIndex.push(0, 1, 0, 0); skinWeight.push(1 - outer, outer, 0, 0) }
+    if (i < 10) index.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2)
+  }
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('skinIndex', new Uint16BufferAttribute(skinIndex, 4))
+  geometry.setAttribute('skinWeight', new Float32BufferAttribute(skinWeight, 4))
+  geometry.setIndex(index)
+  const root = new Bone(), tip = new Bone()
+  tip.position.x = 0.1
+  root.add(tip)
+  const mesh = new SkinnedMesh(geometry, new MeshBasicMaterial({ color: 'cyan' }))
+  mesh.add(root)
+  mesh.bind(new Skeleton([root, tip]))
+  return { mesh, tip }
+}
+
+export default function Scene() {
+  const { mesh, tip } = useMemo(makeStrip, [])
+  useFrame(({ clock }) => { tip.rotation.z = 0.6 * Math.sin(2 * clock.elapsedTime) })
+  return <primitive object={mesh} />
+}
+```
+
+A JSX `<skinnedMesh geometry={geometry}>` with its root bone as a `<primitive object={root} />` child works the same way; bind it in `useLayoutEffect`. The [skinned wings demo](../tools/playground/skinned-wings.jsx) bends two wings and the body between them as one surface, with each bone trailing its parent. Bones need translation, rotation and scale relative to the mesh that RealityKit can represent, so avoid shear from nonuniform scale on a rotated parent. Morph targets and imported animation clips are not available.
+
 ## Labels and animation
 
 Import these helpers from `@react-three/drei`:
@@ -158,7 +202,7 @@ export default function Scene({ getTunerFrame }) {
 
 | Source | Value |
 | --- | --- |
-| `windows` | Open immersive chat, browser and settings panels as `{ id, centerM, rotation, sizeM: [width, height] }`. Size is the rendered panel outline, including scale and its shape during carry. |
+| `windows` | Open immersive chat, browser and settings panels as `{ id, centerM, rotation, sizeM: [width, height] }`. Size is the rendered panel outline, including scale and its shape during carry. Chat and browser panels can also have `activity`. |
 | `rows` | Reckoned resting rows as `{ windowIDs, heightM }`, lowest first. Window IDs follow azimuth order starting at the rear seam, with IDs breaking ties. A held window can be drawn while it belongs to no row. |
 | `turntable` | `{ originM, moving }`. Motion includes a grab, coast, row turn, page or focus swing. Rotation is reflected in the individual window poses. |
 | `indicators` | Displayed peripheral indicators as `{ windowID, positionM }`. The window and indicator can both appear under the same key. |
@@ -170,6 +214,17 @@ export default function Scene({ getTunerFrame }) {
 Source positions and dimensions are room meters, with +Y up and forward along −Z at identity. Rotations are quaternions in `[x, y, z, w]` order. Rotate `[0, 0, -1]` by the head quaternion for head-forward. `sceneFromRoom` is the inverse transform of the native drawing root, in Three.js column-major order. It accounts for scene placement, rotation and scale. To draw a room-aligned outline, put the room pose and dimensions under a Three group with this matrix and `matrixAutoUpdate={false}`. If you nest that group under an authored transform, compensate for that parent as well.
 
 Tuner samples the sources requested by shown scenes once per native workspace tick, nominally 90 Hz on Vision Pro. It copies only each scene's selected sources into its script. Each scene runs one refresh at a time and uses the newest sample available when ready, so a busy scene may skip intermediate updates. Cost depends on the requested sources, number of scenes, and the work they do per refresh. Updating Three objects through refs avoids a React render per sample.
+
+
+### Window activity
+
+Read `window.activity` from the existing `windows` source. Pose fields are the same for scenes that ignore activity. Settings panels omit it. The existing workspace samples carry activity alongside pose, with no separate subscription.
+
+A chat window has `{ kind: 'chat', mode, unread, submissionSequence?, promptSequence?, replySequence? }`. `mode` is `sending` while a native prompt is in flight, `awaitingReply` while an accepted prompt is awaiting an assistant message, or `unread` for a chat with a reply to read. Chat can also report `idle`, `connecting`, `reconnecting`, `disconnected`, `error`, or `unknown` before a page is attached. The transport or send state takes precedence. `unread` can remain true while another prompt is in flight. The bridge cannot distinguish active assistant execution, token streaming, or a reply that explicitly needs user input.
+
+`submissionSequence` counts native Send attempts, including retries, within the current app connection. `promptSequence` and `replySequence` are the highest user and assistant message sequences known from the existing feed, including background chat. They can skip numbers and can be absent before Tuner observes an event. A native submission and its later prompt sequence can describe the same prompt. Compare the sequence fields with the previous sample for the same window ID. An increase stays visible even if the corresponding mode occurred between samples. Treat the first sample after a scene starts or a connection changes as a baseline. These fields carry no message content.
+
+A browser window has `{ kind: 'browser', mode, progress? }`. The main WebKit navigation reports `idle`, `loading`, `loaded`, or `failed`. While loading, `progress` is WebKit’s existing estimated progress from 0 to 1. A cancelled navigation returns to the last settled mode. A web server’s error page can still count as `loaded` if WebKit successfully loads that document.
 
 These subscriptions read internal Tuner state. Scene JavaScript has no `fetch`, `WebSocket` or `XMLHttpRequest`.
 

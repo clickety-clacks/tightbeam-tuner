@@ -1,4 +1,5 @@
 import simd
+import RealityKit
 import XCTest
 @testable import TightbeamTunerVision
 
@@ -1115,7 +1116,9 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(controller.rowLookedAt(from: looking)?.agentIDs, ["far"])
     }
 
-    func testTheSameWindowsTurnAndCoastAfterTheirRowSplits() {
+    /// Pushed out, the row keeps its windows, since every height stays as it was: the fists turn that
+    /// row, and it coasts on together once they let go.
+    func testTheSameWindowsTurnAndCoastWithTheirRowPushedOut() {
         let head = head(), ids = ["first", "second", "other"]
         let controller = workspace(ids, head: head), eye = controller.localEyePoint(from: head)
         let level = controller.levelPoint(around: eye)
@@ -1136,7 +1139,7 @@ final class VisionLayoutModelTests: XCTestCase {
         controller.beginTwoHandGrab(headTransform: head)
         controller.updateTwoHandGrab(rotation: 0, separationScale: 3, headTransform: head)
         settle(controller, seconds: 1, head: head)
-        XCTAssertEqual(controller.rows().map(\.agentIDs), [["first"], ["second"], ["other"]])
+        XCTAssertEqual(controller.rows().map(\.agentIDs), [["first", "second"], ["other"]])
         for frame in 1...45 {
             controller.updateTwoHandGrab(rotation: Float(frame) / 45, separationScale: 3, headTransform: head)
             controller.step(deltaTime: 1.0 / 90, headTransform: head)
@@ -1374,9 +1377,9 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(rows([("a", 0.9, 760)]), ["a"])
         let two: [(String, Float, CGFloat)] = [("a", 0, 760), ("x", 0.7, 760), ("b", 0.15, 760), ("y", 0.6, 760), ("c", -0.1, 780)]
         XCTAssertEqual(rows(two), ["abc", "xy"])
-        // Pushed out and pulled in, the same rows.
-        for scale: Float in [0.5, 1.4] {
-            XCTAssertEqual(rows(two.map { ($0.0, $0.1 * scale, $0.2) }, distance: 1.55 * scale), ["abc", "xy"], "\(scale)")
+        // Pushed out and pulled in, which leaves every height as it is, the same rows.
+        for scale: Float in [0.5, 1.4, 3] {
+            XCTAssertEqual(rows(two, distance: 1.55 * scale), ["abc", "xy"], "\(scale)")
         }
         // Stacked edge to edge far away.
         XCTAssertEqual(rows([("a", 0, 760), ("b", 0.6, 760), ("c", 1.2, 760)], distance: 6), ["a", "b", "c"])
@@ -1387,6 +1390,52 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(rows(tall + [("t", 0.45, 1500)]), ["abt", "xy"])
         XCTAssertEqual(rows(tall + [("t", 0.55, 1500)]), ["ab", "txy"])
         XCTAssertEqual(rows(tall + [("t", 2.4, 1500)]), ["ab", "xy", "t"])
+    }
+
+    func testShortRowsStaySeparateWithTallWindowsElsewhereAndFocusPicksTheUpperRow() throws {
+        let head = head(SIMD3(0, 1.35, 0))
+        let turn = Float.pi / 180
+        func scene(count: Int, upperHeight: Float) -> SpatialTurntableController {
+            let controller = SpatialTurntableController()
+            let ids = (0..<count).map(String.init)
+            controller.arrangeAroundHead(agentIDs: ids, headTransform: head)
+            for (index, id) in ids.enumerated() {
+                controller.setSize(CGSize(width: 680, height: index < 2 ? 420 : 760), for: id)
+                controller.moveWindow(
+                    agentID: id, toLocalPosition: SpatialTurntableController.arcPosition(
+                        azimuth: index < 2 ? 15 * turn : Float(index) * 0.9, radius: 1.55,
+                        height: index == 0 ? 1.20 : index == 1 ? upperHeight : 2.30
+                    ), headTransform: head
+                )
+            }
+            controller.restoreOverlaps([:])
+            settle(controller, seconds: 3, head: head)
+            return controller
+        }
+
+        XCTAssertEqual(scene(count: 2, upperHeight: 1.56).rows().map(\.agentIDs), [Set(["0"]), Set(["1"])])
+        XCTAssertEqual(scene(count: 5, upperHeight: 1.48).rows().map(\.agentIDs), [Set(["0", "1"]), Set(["2", "3", "4"])])
+
+        let controller = scene(count: 5, upperHeight: 1.56)
+        XCTAssertEqual(controller.rows().map(\.agentIDs), [Set(["0"]), Set(["1"]), Set(["2", "3", "4"])])
+        let eye = controller.localEyePoint(from: head)
+        XCTAssertEqual(controller.currentRow(eye: eye)?.agentIDs, Set(["0"]))
+        XCTAssertEqual(try XCTUnwrap(controller.focusWindow(agentID: "1", headTransform: head)), 15 * turn, accuracy: 0.001)
+        settle(controller, seconds: 6, head: head)
+
+        XCTAssertEqual(controller.currentRow(eye: controller.localEyePoint(from: head))?.agentIDs, Set(["1"]))
+        let upper = try XCTUnwrap(controller.window(for: "1"))
+        XCTAssertEqual(upper.localPosition.y, 1.20, accuracy: 0.002)
+        XCTAssertEqual(controller.drawnWindow(upper).localPosition.y, 1.20, accuracy: 0.002)
+        XCTAssertEqual(controller.rows().map(\.agentIDs), [Set(["0"]), Set(["1"]), Set(["2", "3", "4"])])
+    }
+
+    func testAnOverlappingPanelBridgesTheSpaceBetweenShortNeighbours() {
+        XCTAssertEqual(rows([
+            ("A", 1.30, 760), ("B", 1.31, 420), ("C", 1.63, 420), ("D", 2.50, 760), ("E", 2.50, 760),
+        ]), ["ABC", "DE"])
+        // Edge to edge, two rows however far away.
+        XCTAssertEqual(rows([("a", 0, 680), ("b", 0.5, 680)], distance: 2.5), ["a", "b"])
     }
 
     // MARK: - Tile Row
@@ -1525,6 +1574,208 @@ final class VisionLayoutModelTests: XCTestCase {
 
     /// The gap in rows of like windows: full, squeezed as far as brings two more in front, full where no
     /// squeezing would, and what the full circle leaves.
+    func testEdgeMarkersUseTheDominantSectorAndTileOnlyTheAddressedRow() throws {
+        func sectors(_ degrees: [Float]) -> [RowCircle.Gap] {
+            degrees.map { .init(start: 0, end: $0 * (.pi / 180)) }
+        }
+        let exactThreshold = [Float.pi / 9, .pi / 4].map { RowCircle.Gap(start: 0, end: $0) }
+        XCTAssertNil(RowCircle.openSector(in: exactThreshold))
+        XCTAssertNil(RowCircle.openSector(in: sectors([30, 60])))
+        XCTAssertEqual(RowCircle.openSector(in: sectors([30, 61])), 1)
+        XCTAssertNil(RowCircle.openSector(in: sectors([38, 41, 43, 44, 46, 47])))
+
+        let head = self.head()
+        let ids = ["current", "left", "middle", "right"]
+        let controller = workspace(ids, head: head, scaling: false)
+        place(controller, "current", azimuth: 0, distance: 1.55, head: head)
+        for (id, angle) in zip(ids.dropFirst(), [-55, -27, 25] as [Float]) {
+            place(controller, id, azimuth: angle, elevation: 23, distance: 1.7, head: head)
+        }
+        settle(controller, head: head)
+        let eye = self.eye(controller, head)
+        XCTAssertEqual(controller.currentRow(eye: eye)?.agentIDs, ["current"])
+        let edges = controller.rowMarkers().filter { if case .edge = $0 { return true }; return false }
+        XCTAssertEqual(Set(edges.map(\.id)), [.edge("left"), .edge("right")])
+        let edge = try XCTUnwrap(edges.first { $0.id == .edge("right") })
+        let surface = edge.surface
+        func ray(_ angle: Float) -> SIMD3<Float> {
+            surface.center + SpatialTurntableController.arcPosition(azimuth: angle, radius: surface.radius, height: 0) - eye
+        }
+        XCTAssertNotNil(surface.hitDistance(from: eye, along: ray((surface.border.start + surface.border.end) / 2)))
+        let justOutside = surface.border.end + 0.04 / surface.radius
+        XCTAssertNil(surface.hitDistance(from: eye, along: ray(justOutside)))
+        XCTAssertNotNil(surface.hitDistance(from: eye, along: ray(justOutside), padding: 0.08))
+        let untouched = try home(controller, "current").localPosition
+        let previous = try home(controller, "right").localPosition
+        controller.tileRow(headTransform: head, windowInRow: edge.id.rowWindow)
+        XCTAssertEqual(try home(controller, "current").localPosition, untouched)
+        XCTAssertNotEqual(try home(controller, "right").localPosition, previous)
+    }
+
+    func testRowMarkerPressCannotCloseAfterGrowthOrConsumeAnotherRow() {
+        let pair = WindowPair("a", "b"), marker = SpatialTurntableController.RowMarker.ID.gap(pair)
+        var press = RowMarkerPress(marker: marker, began: 0)
+        XCTAssertEqual(press.release(at: 0.10, matching: marker), .close(pair))
+
+        press = RowMarkerPress(marker: marker, began: 0)
+        XCTAssertNotNil(press.growth(at: 0.30))
+        XCTAssertNil(press.release(at: 0.35, matching: marker))
+        XCTAssertNil(press.advance(at: 0.6, matching: marker))
+
+        press = RowMarkerPress(marker: marker, began: 0)
+        XCTAssertEqual(press.advance(at: 0.50, matching: marker), .tile(marker))
+        XCTAssertNil(press.advance(at: 0.6, matching: marker))
+        XCTAssertNil(press.release(at: 0.7, matching: marker))
+
+        press = RowMarkerPress(marker: marker, began: 0)
+        XCTAssertNil(press.advance(at: 0.21, matching: .edge("other")))
+        XCTAssertNil(press.release(at: 0.22, matching: marker))
+        let edge = SpatialTurntableController.RowMarker.ID.edge("b")
+        press = RowMarkerPress(marker: edge, began: 0)
+        XCTAssertEqual(press.release(at: 0.1, matching: edge), .tile(edge))
+    }
+
+    func testGapPlansSettleSmallFullCirclesInOneTap() throws {
+        func gaps(_ degrees: [Float]) -> [RowCircle.Gap] {
+            degrees.map { RowCircle.Gap(start: 0, end: $0 * .pi / 180) }
+        }
+        for (before, expected) in [([170 as Float, 190], 180 as Float), ([100, 100, 160], 120)] {
+            let original = gaps(before)
+            let plans = RowCircle.gapPlans(original)
+            XCTAssertEqual(plans.count, 1)
+            let plan = try XCTUnwrap(plans.first)
+            XCTAssertNil(plan.openSector)
+            let after = original.indices.map { index in
+                index == plan.index ? plan.target : original[index].width + plan.share
+            }
+            for width in after {
+                XCTAssertEqual(width * 180 / .pi, expected, accuracy: 0.001)
+            }
+            XCTAssertTrue(RowCircle.gapPlans(after.map { RowCircle.Gap(start: 0, end: $0) }).isEmpty)
+        }
+    }
+
+    func testGapHeadRayRequiresExactEntryBeforeRetention() {
+        let gap = RowCircle.Gap(start: -0.24, end: 0.26)
+        let marker = SpatialTurntableController.GapCloser(
+            pair: WindowPair("left", "right"), gap: gap, border: RowCircle.Gap(start: -0.19, end: 0.21),
+            center: .zero, radius: 1.5, halfHeight: 0.22,
+            plan: RowCircle.GapPlan(index: 0, openSector: nil, reference: 0.2, share: 0.1),
+            moving: [], closingGap: nil
+        )
+        func look(_ angle: Float, height: Float = 0, retaining: WindowPair? = nil) -> WindowPair? {
+            let ray = SpatialTurntableController.arcPosition(azimuth: angle, radius: marker.radius, height: height)
+            return SpatialTurntableController.headDirectedGap(
+                in: [marker], from: .zero, along: ray, retaining: retaining
+            )?.pair
+        }
+        XCTAssertEqual(look(0), marker.pair)
+        XCTAssertNil(look(0.20, height: 0.21), "The rounded corner is outside the marker")
+        XCTAssertNil(look(0.23), "The space reserved beside a handle does not reveal the marker")
+        XCTAssertEqual(look(0.23, retaining: marker.pair), marker.pair)
+        XCTAssertNil(look(0.28, retaining: marker.pair))
+    }
+
+    func testGapBorderStaysOnSavedRowAndYieldsToADrawnPeek() throws {
+        let head = self.head()
+        let ids = ["a", "b", "c"]
+        let controller = workspace(ids, head: head, scaling: false)
+        controller.depthDistance = 0
+        for (id, angle) in zip(ids, [-46.0, -20.0, 20.0] as [Float]) {
+            place(controller, id, CGSize(width: 680, height: 420), azimuth: angle, distance: 1.55, head: head)
+        }
+        settle(controller, head: head)
+        let marker = try XCTUnwrap(controller.headDirectedGap(retaining: nil))
+        XCTAssertEqual(marker.pair, WindowPair("b", "c"))
+        XCTAssertEqual(marker.radius, 1.55, accuracy: 0.001)
+        let clearance = 2 * ChatWindowControlLayout.controlGap + ChatWindowControlLayout.strokeWidth
+        XCTAssertEqual((marker.border.start - marker.gap.start) * marker.radius, clearance, accuracy: 0.001)
+        XCTAssertEqual((marker.gap.end - marker.border.end) * marker.radius, clearance, accuracy: 0.001)
+
+        // Put the drawn neighbour beyond the marker on the ray, with independent Depth travel.
+        // No saved position or size is changed by this injected presentation.
+        let position = eye(controller, head) + SIMD3(0, 0, -1.9)
+        controller.drawn["b"]?.position = position
+        controller.drawn["b"]?.angles = .zero
+        controller.drawn["b"]?.viewEffects = SIMD2(1, 0.15)
+        controller.temporaryPlaces["b"] = TemporaryPlace(peek: WindowPeek(way: .right, angle: .pi / 9), position: position)
+        let peeking = try XCTUnwrap(controller.gapMarkerPeeks().first)
+        let ray = controller.headRay
+        let peekDistance = try XCTUnwrap(peeking.hitDistance(from: ray.eye, along: ray.direction))
+        XCTAssertGreaterThan(peekDistance, try XCTUnwrap(marker.hitDistance(from: ray.eye, along: ray.direction)))
+        XCTAssertEqual(controller.gapClosers().first, marker)
+        XCTAssertNil(controller.headDirectedGap(retaining: marker.pair), "A visible peek wins even with Depth disabled")
+    }
+
+    func testGapLabelFitsTheBorderAndKeepsItsExistingTapTargetsBehindPeeks() throws {
+        func gap(_ halfWidth: Float, halfHeight: Float = 0.28) -> SpatialTurntableController.GapCloser {
+            let arc = RowCircle.Gap(start: -halfWidth / 1.55, end: halfWidth / 1.55)
+            return SpatialTurntableController.GapCloser(
+                pair: WindowPair("a", "b"), gap: arc, border: arc, center: .zero, radius: 1.55, halfHeight: halfHeight,
+                plan: RowCircle.GapPlan(index: 0, openSector: nil, reference: 0.2, share: 0.1),
+                moving: [], closingGap: nil
+            )
+        }
+        let entities = GapCloserEntities()
+        let wide = gap(0.45)
+        entities.apply([wide])
+        let label = try XCTUnwrap(entities.root.findEntity(named: "gap-closer-label"))
+        let bounds = label.visualBounds(relativeTo: entities.root)
+        XCTAssertEqual(bounds.center.x, 0, accuracy: 0.001)
+        XCTAssertEqual(bounds.center.y, 0, accuracy: 0.001)
+        XCTAssertGreaterThan(bounds.extents.y, 0.10)
+        XCTAssertLessThan(bounds.extents.x, 0.9)
+        XCTAssertFalse(label.components.has(InputTargetComponent.self))
+        XCTAssertFalse(label.components.has(CollisionComponent.self))
+        let targets = try XCTUnwrap(entities.root.children.first).children.filter {
+            $0.components.has(GapCloserTarget.self)
+        }
+        XCTAssertFalse(targets.isEmpty)
+
+        // Off-axis so the gap can stay selected even though the peek overlaps the text.
+        let peek = WindowQuad(center: SIMD3(0.3, 0, -2), right: SIMD3(1, 0, 0), up: SIMD3(0, 1, 0),
+                              halfWidth: 0.12, halfHeight: 0.10)
+        entities.apply([wide], peeks: [peek])
+        XCTAssertFalse(label.isEnabled)
+        XCTAssertEqual(entities.visiblePair, wide.pair)
+        XCTAssertTrue(targets.allSatisfy(\.isEnabled))
+        entities.apply([wide])
+        XCTAssertTrue(label.isEnabled)
+
+        entities.apply([gap(0.21)])
+        let medium = try XCTUnwrap(entities.root.findEntity(named: "gap-closer-label"))
+        XCTAssertLessThan(medium.visualBounds(relativeTo: entities.root).extents.y, bounds.extents.y)
+        for small in [gap(0.07), gap(0.45, halfHeight: 0.05)] {
+            entities.apply([small])
+            XCTAssertNil(entities.root.findEntity(named: "gap-closer-label"))
+            XCTAssertEqual(entities.visiblePair, small.pair)
+        }
+    }
+
+    func testGapUsesTheSharedHeadStabilityRayWithDepthOff() {
+        let controller = SpatialTurntableController()
+        controller.depthDistance = 0
+        controller.headStabilityZone = 0.10
+        controller.headStabilityRamp = 0.08
+        controller.step(deltaTime: 1 / 90, headTransform: head())
+        let marker = SpatialTurntableController.GapCloser(
+            pair: WindowPair("left", "right"), gap: RowCircle.Gap(start: -0.08, end: 0.08),
+            border: RowCircle.Gap(start: -0.05, end: 0.05), center: controller.headRay.eye, radius: 1.5, halfHeight: 0.25,
+            plan: RowCircle.GapPlan(index: 0, openSector: nil, reference: 0.06, share: 0.01),
+            moving: [], closingGap: nil
+        )
+        let jitter = head(yaw: 0.08)
+        controller.step(deltaTime: 1 / 90, headTransform: jitter)
+        func hit() -> WindowPair? {
+            let (eye, direction) = controller.headRay
+            return SpatialTurntableController.headDirectedGap(in: [marker], from: eye, along: direction, retaining: nil)?.pair
+        }
+        XCTAssertEqual(hit(), marker.pair)
+        controller.headStabilityZone = 0
+        controller.step(deltaTime: 1 / 90, headTransform: jitter)
+        XCTAssertNil(hit())
+    }
+
     func testTileRowSqueezesOnlyToKeepMoreWindowsInFront() {
         func gap(_ count: Int, _ width: Float) -> Float {
             SpatialTurntableController.tileRowGap(between: Array(repeating: width / 2 * .pi / 180, count: count)) * 180 / .pi

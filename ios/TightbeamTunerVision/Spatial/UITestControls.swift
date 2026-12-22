@@ -35,10 +35,21 @@ final class UITestControls {
         var tap: String?
         /// The ways the head turns, one after another (`UITestHeadTurn`).
         var look: [Float]?
+        var lookPitch: Float?
+        var lookOffset: [Float]?
         /// The thing in a chat's scene to drag.
         var drag: Drag?
         /// The safe area in degrees: top, bottom, and sides. Empty for one never set.
         var safeArea: [Double]?
+        /// Appearance thresholds in degrees: horizontal and vertical.
+        var indicatorAppearance: [Double]?
+        var headStability: [Double]?
+        /// Forward hysteresis in seconds, as Settings stores it; zero or less clears it.
+        var forwardHysteresis: Double?
+        /// Carries the Agent Bar by this much, in meters in the space the head is tracked in.
+        var dragBar: [Float]?
+        /// Preferences to forget, so a test leaves none of its own behind.
+        var removeDefaults: [String]?
         var resize: Resize?
         var sceneTracking: Bool?
         var manipulation: Manipulation?
@@ -92,10 +103,14 @@ final class UITestControls {
         var sceneRoomPoses: [String: [Float]] = [:]
         var sceneScales: [String: [Float]] = [:]
         var sceneTriangles: [String: [SceneDrawing.TriangleReport]] = [:]
+        /// The SharePlay session, as `SpatialPersonaSharePlay.report` gives it.
+        var sharePlay = ""
     }
 
     /// The app's scenes, set when its model starts.
     static weak var playground: ScenePlayground?
+    /// The app's SharePlay, set as it starts listening.
+    static weak var sharePlay: SpatialPersonaSharePlay?
 
     /// What each control in sight does, by name.
     static var actions: [String: () -> Void] = [:]
@@ -107,7 +122,8 @@ final class UITestControls {
 
     /// `windows` gives each open window's center as the head sees it, and which way it faces.
     func step(deltaTime: Float, windows: () -> [String: [Float]], tracking: SpatialTrackingCoordinator,
-              resize: @escaping (Resize) -> Bool, place: @escaping (Placement) -> Bool) {
+              resize: @escaping (Resize) -> Bool, place: @escaping (Placement) -> Bool,
+              dragBar: @escaping ([Float]) -> Bool) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
         guard untilNext <= 0, !isAsking else { return }
@@ -116,6 +132,7 @@ final class UITestControls {
         report.windowsOpen = windows()
         report.buttons = Self.actions.keys.sorted()
         report.keyboard = KeyboardHolder.currentField.map(Self.name(of:))
+        report.sharePlay = Self.sharePlay?.report ?? ""
         report.fields = Dictionary(views.compactMap { view in Self.text(of: view).map { (Self.name(of: view), $0) } }, uniquingKeysWith: { $1 })
         report.list = views.last { $0 is UICollectionView }.map(Self.labels(in:)) ?? []
         report.scenes = Dictionary(
@@ -170,6 +187,14 @@ final class UITestControls {
                 UITestHeadTurn.looks = look
                 report.found = true
             }
+            if let pitch = step.lookPitch {
+                UITestHeadTurn.lookPitch = pitch
+                report.found = true
+            }
+            if let offset = step.lookOffset, offset.count == 3 {
+                UITestHeadTurn.lookOffset = SIMD3(offset[0], offset[1], offset[2])
+                report.found = true
+            }
             if let window = step.tap {
                 let tap = UITestZoomKeys.indicatorTaps[window]
                 tap?()
@@ -212,6 +237,33 @@ final class UITestControls {
             if let angles = step.safeArea {
                 for (index, edge) in ViewSafeArea.Edge.allCases.enumerated() {
                     UserDefaults.standard.set(angles.isEmpty ? nil : angles[index], forKey: edge.defaultsKey)
+                }
+                report.found = true
+            }
+            if let angles = step.indicatorAppearance {
+                for (axis, angle) in zip(IndicatorAppearanceAxis.allCases, angles) {
+                    UserDefaults.standard.set(angle, forKey: axis.defaultsKey)
+                }
+                report.found = true
+            }
+            if let angles = step.headStability {
+                for (setting, angle) in zip(HeadStabilitySetting.allCases, angles) {
+                    UserDefaults.standard.set(angle, forKey: setting.defaultsKey)
+                }
+                report.found = true
+            }
+            if let keys = step.removeDefaults {
+                for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+                report.found = true
+            }
+            if let delta = step.dragBar {
+                report.found = dragBar(delta)
+            }
+            if let seconds = step.forwardHysteresis {
+                if seconds > 0 {
+                    UserDefaults.standard.set(seconds, forKey: ForwardHysteresisSetting.defaultsKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: ForwardHysteresisSetting.defaultsKey)
                 }
                 report.found = true
             }

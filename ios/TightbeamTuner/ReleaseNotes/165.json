@@ -1,0 +1,41 @@
+{
+  "version": "1.0",
+  "build": 165,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "location.north.line",
+      "title": "The Agent Bar shows Forward",
+      "detail": "In Immersive, the Agent Bar shows General Forward in place of the floor ring. Brief glances leave it in place. When you face a new direction for long enough, the bar moves around you at its saved distance and height. Drag the bar to set Forward immediately.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "slider.horizontal.3",
+      "title": "Forward Hysteresis",
+      "detail": "In Settings → Following, set how long you need to face a new direction before Forward follows. The default is 8 seconds, and Copy Settings includes your selection.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Glance aside, then hold a new direction and watch the Agent Bar move. Drag the bar to a new distance and height, then confirm that Tile Row follows the new heading.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

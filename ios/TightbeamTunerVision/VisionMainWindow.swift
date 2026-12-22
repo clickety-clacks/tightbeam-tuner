@@ -53,6 +53,11 @@ struct VisionMainWindow: View {
             }
             .navigationTitle("Agents")
             .toolbar {
+                if model.sharePlay.canOffer {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("SharePlay", systemImage: "shareplay") { model.sharePlay.activate() }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Settings", systemImage: "gearshape") { model.openSettings() }
                 }

@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 151,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "viewfinder",
+      "title": "Keep Immersive effects steady",
+      "detail": "Head Stability in Following settings steadies Window Scaling, Depth, peripheral indicators, and Gap Closer during small head movements. A larger turn eases the effects toward the new direction. Set Dead Zone to zero to turn it off.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Set a small Dead Zone and Smooth Ramp in Following. Look at a window and try a small bob, then a deliberate turn. Check that nearby effects stay steady for the bob and ease into the turn.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

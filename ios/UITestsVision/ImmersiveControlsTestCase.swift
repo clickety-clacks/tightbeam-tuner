@@ -64,6 +64,14 @@ class ImmersiveControlsTestCase: XCTestCase {
             let vertices: [[Float]]
             let normals: [[Float]]?
             let indices: [UInt32]?
+            let skin: SceneSkin?
+        }
+
+        struct SceneSkin: Codable {
+            let joints: Int
+            let influencesPerVertex: Int
+            let jointTransforms: [[Float]]
+            let deformed: [[Float]]
         }
 
         struct Report: Codable {
@@ -80,6 +88,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var sceneRoomPoses: [String: [Float]]
             var sceneScales: [String: [Float]]
             var sceneTriangles: [String: [SceneTriangles]]
+            var sharePlay: String?
         }
 
         private let lock = NSLock()
@@ -142,6 +151,12 @@ class ImmersiveControlsTestCase: XCTestCase {
         }
         wait("\(field) to have the keyboard") { $0.keyboard == field }
         type(text)
+    }
+
+    func openAgentBarMenu() throws {
+        try press("Open Agent Search")
+        wait("Search to activate the Agent Bar") { $0.keyboard == "Search agents or URL" }
+        try press("Menu")
     }
 
     func press(_ label: String) throws {

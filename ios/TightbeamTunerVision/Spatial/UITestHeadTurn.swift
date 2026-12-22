@@ -18,6 +18,9 @@ struct UITestHeadTurn {
     private static let turnsWhenAsked = ProcessInfo.processInfo.environment["TUNER_UITEST_HEAD_LOOK"] != nil
     /// The ways still to look, in degrees to the left of where the real head faces.
     @MainActor static var looks: [Float] = []
+    /// An explicitly requested test pitch, in degrees.
+    @MainActor static var lookPitch: Float = 0
+    @MainActor static var lookOffset: SIMD3<Float> = .zero
     @MainActor private static let room = Entity()
 
     private var time: Float = 0
@@ -42,7 +45,10 @@ struct UITestHeadTurn {
         guard Self.speed != 0 else { return head }
         var eye = matrix_identity_float4x4
         eye.columns.3 = head.columns.3
-        let turn = eye * simd_float4x4(simd_quatf(angle: degrees * .pi / 180, axis: SIMD3(0, 1, 0))) * eye.inverse
+        let yaw = simd_quatf(angle: degrees * .pi / 180, axis: SIMD3(0, 1, 0))
+        let pitch = simd_quatf(angle: Self.lookPitch * .pi / 180, axis: SIMD3(1, 0, 0))
+        var turn = eye * simd_float4x4(yaw * pitch) * eye.inverse
+        turn.columns.3 += SIMD4(Self.lookOffset, 0)
         Self.room.transform = Transform(matrix: turn.inverse)
         return turn * head
     }

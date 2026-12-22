@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 167,
+  "date": "December 21, 2026",
+  "items": [
+    {
+      "symbol": "shareplay",
+      "title": "FaceTime Spatial Personas",
+      "detail": "Use SharePlay in the Tuner window or Agent Bar menu during a FaceTime call to see each other's Spatial Personas in Immersive. Each person keeps their own chats, windows, and layout.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "On two Vision Pros in the same FaceTime call, start SharePlay in Tuner. On the second headset, accept with Tuner closed. Confirm that Immersive opens and that the Digital Crown lets you leave Immersive and choose when to return.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

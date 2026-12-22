@@ -22,7 +22,7 @@ enum VisionSettingsTab: String, CaseIterable, Identifiable {
         case .sounds: "Sounds"
         case .flames: "Flames"
         case .gestures: "Gestures"
-        case .safeArea: "Safe Area"
+        case .safeArea: "Indicators"
         case .following: "Following"
         case .windowScaling: "Window Scaling"
         }
