@@ -760,13 +760,13 @@ extension SpatialTurntableController {
 
     /// The least multiple of every window's distance round the user at which any row could still come
     /// nearer: at one, the turntable is pulled in as far as it goes. A row comes no nearer once it is full
-    /// round the user, or its last window to get there is as near across as `RowCircle.nearestAcross`
-    /// lets it come. Every window keeps its height, so only the distance across counts.
+    /// round the user, or its last window to get there is the head clearance across, whatever its height,
+    /// so every pull has an end. Every window keeps its height, so only the distance across counts; where
+    /// each is drawn keeps it clear of the eyes (`RowCircle.nearestAcross`).
     func nearestPull() -> Float {
         circles(windows.filter { $0.activity == .resting }).map { circle in
             let stops = circle.windows.map { window -> Float in
-                let across = hypot(window.offset.x, window.offset.z)
-                return circle.nearestAcross(height: window.offset.y, nearest: Self.headClearance) / max(across, 1e-3)
+                Self.headClearance / max(hypot(window.offset.x, window.offset.z), 1e-3)
             }
             return max(leastMultiplier(circle, from: 0), stops.min() ?? 0)
         }.min() ?? 0

@@ -829,7 +829,7 @@ final class VisionLayoutModelTests: XCTestCase {
         let controller = workspace(["a"], head: head)
         flick(controller, pull: -6, head: head)
         settle(controller, head: head)
-        XCTAssertEqual(simd_distance(try home(controller, "a").localPosition, eye(controller, head)),
+        XCTAssertEqual(simd_distance(try home(controller, "a").localPosition, level(controller, head)),
                        SpatialTurntableController.headClearance, accuracy: 1e-3)
     }
 

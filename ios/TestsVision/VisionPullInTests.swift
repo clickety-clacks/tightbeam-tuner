@@ -261,8 +261,41 @@ final class VisionPullInTests: XCTestCase {
         }
     }
 
-    /// A hard pull runs into the end, gives a little, and comes back to rest there: a window of the level row,
-    /// which runs into the eyes' clearance.
+    /// A row of one window over the head and another below the eyes, each too high or low to come near
+    /// them, still leave the pull an end: the last window to get there stops the head clearance across, the
+    /// pull gives a little past it and comes back, and no window comes nearer the eyes than the clearance.
+    func testLoneWindowsAboveAndBelowTheEyesLeaveThePullAnEnd() {
+        let clearance = SpatialTurntableController.headClearance
+        let middle = eye + SIMD3(0, ImmersiveRowSetting.height.defaultValue, 0)
+        let controller = workspace([
+            "near": middle + SpatialTurntableController.arcPosition(azimuth: -40 * degree, radius: 1.3, height: 0),
+            "far": middle + SpatialTurntableController.arcPosition(azimuth: 40 * degree, radius: 1.8, height: 0),
+            "over": eye + SpatialTurntableController.arcPosition(azimuth: 0, radius: 1.4, height: 0.4),
+            "under": eye + SpatialTurntableController.arcPosition(azimuth: 180 * degree, radius: 1.2, height: -0.7),
+        ])
+        XCTAssertEqual(controller.rows().count, 3)
+        let before = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, across($0.localPosition)) })
+        XCTAssertEqual(controller.nearestPull(), clearance / before["far"]!, accuracy: 1e-3, "The farthest window does not stop the pull")
+
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.05, seconds: 1)
+        settle(controller, seconds: 1)
+        let held = across(home(controller, "far"))
+        controller.endTwoHandGrab()
+        settle(controller)
+        XCTAssertFalse(controller.isTurntableManipulated)
+        XCTAssertEqual(controller.nearestPull(), 1, accuracy: 1e-3, "It did not end at the stop")
+        let rest = across(home(controller, "far"))
+        print("LONEROWS held at \(held) m, rests at \(rest) m across; under rests \(across(home(controller, "under"))) m across")
+        XCTAssertEqual(rest, clearance, accuracy: 2e-3)
+        XCTAssertLessThan(held, rest, "It did not give")
+        for (id, was) in before {
+            XCTAssertEqual(across(home(controller, id)) / was, rest / before["far"]!, accuracy: 1e-3, "\(id) did not keep its proportion")
+            XCTAssertGreaterThan(simd_distance(drawn(controller, id), eye), clearance - 1e-3, "\(id) came nearer the eyes than the clearance")
+        }
+    }
+
+    /// A hard pull runs into the end, gives a little, and comes back to rest there.
     func testACoastGivesAtTheEndAndSpringsBack() {
         let controller = workspace(six)
         controller.beginTwoHandGrab(headTransform: head())
@@ -271,11 +304,11 @@ final class VisionPullInTests: XCTestCase {
         var nearest = Float.infinity
         for _ in 0..<450 {
             controller.step(deltaTime: 1.0 / 90, headTransform: head())
-            nearest = min(nearest, away(controller, "a0"))
+            nearest = min(nearest, away(controller, "b0"))
         }
         XCTAssertFalse(controller.isTurntableManipulated)
         XCTAssertEqual(controller.nearestPull(), 1, accuracy: 1e-3)
-        let rest = away(controller, "a0")
+        let rest = away(controller, "b0")
         print("It came to \(nearest) m and rests at \(rest) m")
         XCTAssertGreaterThan(rest, nearest * 1.005, "It did not give")
         XCTAssertLessThan(rest, nearest * 1.2, "It gave too much")
