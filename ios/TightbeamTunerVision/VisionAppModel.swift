@@ -65,6 +65,8 @@ final class VisionAppModel {
     let browserHistory: BrowserHistory
     /// The scenes agents send in their chats, shown in the Immersive Space.
     let playground: ScenePlayground
+    /// SharePlay in a FaceTime call, for spatial Personas in the Immersive Space.
+    let sharePlay = SpatialPersonaSharePlay()
     /// The chats floating in the Immersive Space. They stay open between visits: the window outside
     /// shows one chat or page at a time and has no set of its own.
     var openChatIDs: [String] = []

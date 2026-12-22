@@ -2,14 +2,19 @@ import SwiftUI
 
 @main
 struct TightbeamTunerVisionApp: App {
-    @State private var model = VisionAppModel()
+    @State private var model: VisionAppModel
     @State private var immersionStyle: ImmersionStyle = .mixed
     @AppStorage("appearance") private var appearance = "system"
     #if DEBUG
     @State private var testAgentBarVisibility = AgentBarVisibility()
     #endif
 
-    init() { KeyboardHolder.letGoInEndingScenes() }
+    init() {
+        KeyboardHolder.letGoInEndingScenes()
+        let model = VisionAppModel()
+        _model = State(initialValue: model)
+        model.sharePlay.startListening()
+    }
 
     var body: some Scene {
         // Outside the Immersive Space, one standard window like the iPad app's.
@@ -103,6 +108,10 @@ private struct VisionMainSceneView: View {
             }
         }
         .onChange(of: model.store.linkedAgent?.id, initial: true) { model.openLinkedAgentIfReady() }
+        // A SharePlay session joined: its spatial Personas are in the Immersive Space.
+        .onChange(of: model.sharePlay.immersiveRequests) {
+            if !UIApplication.shared.isImmersiveSpaceOpen { enterImmersive() }
+        }
         .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { windowAppeared() }

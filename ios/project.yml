@@ -107,6 +107,11 @@ targets:
           UIApplicationSupportsMultipleScenes: true
           UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
         NSHandsTrackingUsageDescription: Show your agent list beside your hand when you turn an open palm toward you, and detect a two-hand grab gesture to rotate your chat space like a turntable.
+    # SharePlay, for spatial Personas in the Immersive Space during a FaceTime call.
+    entitlements:
+      path: TightbeamTunerVision/TightbeamTunerVision.entitlements
+      properties:
+        com.apple.developer.group-session: true
     settings:
       base:
         XROS_DEPLOYMENT_TARGET: '26.0'
