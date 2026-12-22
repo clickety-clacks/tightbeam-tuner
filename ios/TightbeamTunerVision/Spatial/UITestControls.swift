@@ -103,10 +103,14 @@ final class UITestControls {
         var sceneRoomPoses: [String: [Float]] = [:]
         var sceneScales: [String: [Float]] = [:]
         var sceneTriangles: [String: [SceneDrawing.TriangleReport]] = [:]
+        /// The SharePlay session, as `SpatialPersonaSharePlay.report` gives it.
+        var sharePlay = ""
     }
 
     /// The app's scenes, set when its model starts.
     static weak var playground: ScenePlayground?
+    /// The app's SharePlay, set as it starts listening.
+    static weak var sharePlay: SpatialPersonaSharePlay?
 
     /// What each control in sight does, by name.
     static var actions: [String: () -> Void] = [:]
@@ -128,6 +132,7 @@ final class UITestControls {
         report.windowsOpen = windows()
         report.buttons = Self.actions.keys.sorted()
         report.keyboard = KeyboardHolder.currentField.map(Self.name(of:))
+        report.sharePlay = Self.sharePlay?.report ?? ""
         report.fields = Dictionary(views.compactMap { view in Self.text(of: view).map { (Self.name(of: view), $0) } }, uniquingKeysWith: { $1 })
         report.list = views.last { $0 is UICollectionView }.map(Self.labels(in:)) ?? []
         report.scenes = Dictionary(

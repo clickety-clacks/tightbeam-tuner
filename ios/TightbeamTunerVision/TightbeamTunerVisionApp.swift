@@ -2,14 +2,19 @@ import SwiftUI
 
 @main
 struct TightbeamTunerVisionApp: App {
-    @State private var model = VisionAppModel()
+    @State private var model: VisionAppModel
     @State private var immersionStyle: ImmersionStyle = .mixed
     @AppStorage("appearance") private var appearance = "system"
     #if DEBUG
     @State private var testAgentBarVisibility = AgentBarVisibility()
     #endif
 
-    init() { KeyboardHolder.letGoInEndingScenes() }
+    init() {
+        KeyboardHolder.letGoInEndingScenes()
+        let model = VisionAppModel()
+        _model = State(initialValue: model)
+        model.sharePlay.startListening()
+    }
 
     var body: some Scene {
         // Outside the Immersive Space, one standard window like the iPad app's.
@@ -103,6 +108,11 @@ private struct VisionMainSceneView: View {
             }
         }
         .onChange(of: model.store.linkedAgent?.id, initial: true) { model.openLinkedAgentIfReady() }
+        // A SharePlay session joined, maybe before this window was there: its spatial Personas are
+        // in the Immersive Space. Taken once, so a window that comes back later does not go in again.
+        .onChange(of: model.sharePlay.wantsImmersive, initial: true) {
+            if model.sharePlay.takeImmersiveRequest(), !UIApplication.shared.isImmersiveSpaceOpen { enterImmersive() }
+        }
         .closesDuringImmersive(model) { dismissWindow(id: VisionWindowID.main) }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active { windowAppeared() }
@@ -233,6 +243,8 @@ private struct VisionImmersiveSceneView: View {
             }
             // Settings can be open here too, where the window outside is not there to see it change.
             .onChange(of: model.store.connection) { old, new in model.connectionChanged(from: old, to: new) }
+            // A session joined while the space is open is already where it wants to be.
+            .onChange(of: model.sharePlay.wantsImmersive, initial: true) { _ = model.sharePlay.takeImmersiveRequest() }
     }
 
     @MainActor

@@ -394,7 +394,8 @@ struct ImmersiveSpotlightHUD: View {
             .init(title: showsCrosshair ? "Crosshair On" : "Crosshair Off",
                   systemImage: showsCrosshair ? "checkmark" : "plus", action: { showsCrosshair.toggle() }, key: "Crosshair"),
             .init(title: "Tile Row", systemImage: "rectangle.split.3x1", action: onTileRow),
-        ] + model.playground.menuItems)
+        ] + (model.sharePlay.canOffer ? [.init(title: "SharePlay", systemImage: "shareplay", action: model.sharePlay.activate)] : [])
+            + model.playground.menuItems)
     }
 
     private var canReleaseSearchFocus: Bool {
