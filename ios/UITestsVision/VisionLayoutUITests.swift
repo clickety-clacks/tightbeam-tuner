@@ -731,7 +731,10 @@ final class VisionLayoutUITests: XCTestCase {
         // The first report at the dropped direction, not the one the wait happened to see.
         let dropped = try first(after: before.time) { distance($0.forward[0], aim) < angle(1) }
         XCTAssertLessThan(dropped.time - before.time, 2, "Dragging sets Forward without a dwell")
-        let moved = bar(dropped)
+        // Forward can reach the aim before the 0.6 s carry ends, so read the landed bar after it.
+        _ = try sample("bar landed", timeout: 3) { $0.time > dropped.time + 0.7 }
+        let landed = try first(after: dropped.time + 0.7) { _ in true }
+        let moved = bar(landed)
         XCTAssertEqual(moved.radius, radius, accuracy: 0.02)
         XCTAssertEqual(moved.height, height, accuracy: 0.02)
         XCTAssertGreaterThan(distance(dropped.forward[0], dropped.eye[3]), angle(20))
@@ -740,7 +743,7 @@ final class VisionLayoutUITests: XCTestCase {
         let followed = try sample("follows after the drag") { distance($0.forward[0], $0.eye[3]) < angle(3) }
         let left = try first(after: dropped.time) { distance($0.forward[0], aim) > angle(2) }
         XCTAssertGreaterThan(left.time - dropped.time, 3, "Forward left the dragged bar before the dwell")
-        checkOnForward("after the drag", from: dropped, to: followed, radius: moved.radius, height: moved.height)
+        checkOnForward("after the drag", from: landed, to: followed, radius: moved.radius, height: moved.height)
 
         buttons.look(192)
         _ = try sample("look across wrap") { distance($0.eye[3], front - angle(192)) < angle(2) }
