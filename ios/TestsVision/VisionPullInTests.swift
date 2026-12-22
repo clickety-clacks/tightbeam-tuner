@@ -180,6 +180,87 @@ final class VisionPullInTests: XCTestCase {
         XCTAssertLessThan(b, 16)
     }
 
+    /// The eyes, with the middle of the level `level` above them, and three windows in its row: two at the
+    /// level, one nearer than the other, and one `raised` above it.
+    private func nearTheEyes(level: Float, raised: Float) -> SpatialTurntableController {
+        let controller = SpatialTurntableController()
+        controller.rowLevel = level
+        let middle = eye + SIMD3(0, level, 0)
+        let places: [String: SIMD3<Float>] = [
+            "near": middle + SpatialTurntableController.arcPosition(azimuth: -30 * degree, radius: 1.3, height: 0),
+            "far": middle + SpatialTurntableController.arcPosition(azimuth: 0, radius: 1.8, height: 0),
+            "raised": middle + SpatialTurntableController.arcPosition(azimuth: 30 * degree, radius: 1.6, height: raised),
+        ]
+        controller.arrangeAroundHead(agentIDs: places.keys.sorted(), headTransform: head())
+        for (id, place) in places { controller.moveWindow(agentID: id, toLocalPosition: place, headTransform: head()) }
+        settle(controller)
+        return controller
+    }
+
+    /// A window raised or lowered in the row near the eyes, at the lowest, usual and highest row level: pulled in
+    /// as far as it goes and past it, every window stays clear of the eyes, and how far the turntable comes in and
+    /// where each window is drawn change smoothly as the window's height goes through the eyes' clearance.
+    func testAWindowRaisedOrLoweredNearTheEyesStaysClearOfThemAndTheStopChangesSmoothly() {
+        let clearance = SpatialTurntableController.headClearance, range = ImmersiveRowSetting.height.range
+        var nearest = Float.infinity, nearestGiving = Float.infinity, largestStop: Float = 1, largestJump: Float = 0
+        for level in [range.lowerBound, ImmersiveRowSetting.height.defaultValue, range.upperBound] {
+            var last: (limit: Float, drawn: [String: SIMD3<Float>])?
+            for step in -38...38 {
+                let raised = Float(step) / 100, what = "row level \(level), raised \(raised)"
+                let controller = nearTheEyes(level: level, raised: raised)
+                XCTAssertEqual(controller.rows().count, 1, "\(what): not one row")
+                let heights = controller.windows.map(\.localPosition.y), limit = controller.nearestPull()
+                // Held past the end, everything gives a little nearer, and comes back once let go.
+                func clear(_ when: String, giving: Bool) {
+                    let least = clearance * (giving ? exp(-SpatialTurntableController.longestOverpull * SpatialTurntableController.overpullGive) : 1)
+                    for window in controller.windows {
+                        let away = simd_distance(drawn(controller, window.agentID), eye)
+                        if !giving { nearest = min(nearest, away) } else { nearestGiving = min(nearestGiving, away) }
+                        XCTAssertGreaterThan(away, least - 1e-3, "\(what), \(when): \(window.agentID) is \(away) m from the eyes")
+                    }
+                }
+                controller.beginTwoHandGrab(headTransform: head())
+                pull(controller, to: 0.05, seconds: 1)
+                settle(controller, seconds: 1)
+                clear("pulled past the end", giving: true)
+                controller.endTwoHandGrab()
+                settle(controller)
+                clear("back at the end", giving: false)
+                XCTAssertEqual(controller.windows.map(\.localPosition.y), heights, "\(what): a height changed")
+                let shown = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, drawn(controller, $0.agentID)) })
+                if let last {
+                    let stop = max(limit / last.limit, last.limit / limit)
+                    let jump = shown.map { simd_distance($0.value, last.drawn[$0.key]!) }.max()!
+                    largestStop = max(largestStop, stop)
+                    largestJump = max(largestJump, jump)
+                    XCTAssertLessThan(stop, 1.25, "\(what): the stop went from \(last.limit) to \(limit)")
+                    XCTAssertLessThan(jump, 0.1, "\(what): a window jumped \(jump) m")
+                }
+                last = (limit, shown)
+            }
+        }
+        print("NEAREYES nearest \(nearest) m from the eyes at the end, \(nearestGiving) m giving past it, stop changed up to \(largestStop)x and a window up to \(largestJump) m a centimetre")
+    }
+
+    /// A window put by hand over the head, just clear of the eyes, stays over it as the row beneath is pulled
+    /// in as far as it goes and past: it is never pushed out to the side.
+    func testAWindowPutOverTheHeadByHandStaysOverItAsTheRowIsPulledIn() {
+        let controller = workspace(["a": place(-20), "b": place(20), "over": eye + SIMD3(0, 0.36, -0.12)])
+        let put = home(controller, "over")
+        XCTAssertEqual(drawn(controller, "over"), put, "It moved by itself")
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.05, seconds: 1)
+        settle(controller, seconds: 1)
+        for when in ["pulled past the end", "back at the end"] {
+            let shown = drawn(controller, "over")
+            XCTAssertLessThanOrEqual(across(shown), across(put) + 1e-4, "\(when): pushed out to the side")
+            XCTAssertEqual(shown.y, put.y, accuracy: 1e-5, when)
+            XCTAssertGreaterThan(simd_distance(shown, eye), SpatialTurntableController.headClearance - 1e-3, when)
+            controller.endTwoHandGrab()
+            settle(controller)
+        }
+    }
+
     /// A hard pull runs into the end, gives a little, and comes back to rest there.
     func testACoastGivesAtTheEndAndSpringsBack() {
         let controller = workspace(six)
