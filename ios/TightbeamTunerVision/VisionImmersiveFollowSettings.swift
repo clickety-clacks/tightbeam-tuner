@@ -1,28 +1,12 @@
 import SwiftUI
 
-/// Settings for how tightly the search field, the off-screen window indicators and the arm list
-/// follow in the Immersive Space, each on its own slider from loose to tight.
+/// Settings for how tightly the off-screen window indicators and the arm list follow in the
+/// Immersive Space, each on its own slider from loose to tight, and for Head Stability and Forward.
+/// The Agent Bar has no follow settings: it sits on General Forward.
 struct VisionFollowSettingsSection: View {
-    @AppStorage(AgentBarIdleDelay.key) private var idleDelay = AgentBarIdleDelay.defaultValue
-
     var body: some View {
         Section {
-            Stepper {
-                LabeledContent("Agent bar idle delay", value: "\(idleDelay.formatted()) s")
-                    .accessibilityValue(Text("\(idleDelay.formatted()) seconds"))
-            } onIncrement: {
-                idleDelay += 1
-            } onDecrement: {
-                idleDelay = max(0, idleDelay - 1)
-            }
-        } header: {
-            Text("Agent bar")
-        } footer: {
-            Text("How long the bar stays open after you look away when there are no results.")
-        }
-
-        Section {
-            ForEach(ImmersiveFollowSpring.allCases.filter { $0 != .turntable }) { spring in
+            ForEach(ImmersiveFollowSpring.followingSettings) { spring in
                 FollowSpringSlider(spring: spring)
             }
         } header: {
@@ -39,6 +23,29 @@ struct VisionFollowSettingsSection: View {
             Text("Head Stability")
         } footer: {
             Text("Keeps window scaling, Depth, peripheral indicators, and gap targeting steady during small head turns. A dead zone of 0° uses raw head direction.")
+        }
+
+        Section {
+            ForwardHysteresisSlider()
+        } header: {
+            Text("Forward")
+        } footer: {
+            Text("How long you keep facing a new direction before Forward, and the Agent Bar with it, turn to follow. Brief glances shorter than this leave Forward where it is.")
+        }
+    }
+}
+
+private struct ForwardHysteresisSlider: View {
+    @AppStorage(ForwardHysteresisSetting.defaultsKey) private var seconds = ForwardHysteresisSetting.defaultValue
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent("Forward Hysteresis", value: "\(seconds.formatted()) s")
+            Slider(value: $seconds, in: ForwardHysteresisSetting.range, step: 0.5) {
+                Text(ForwardHysteresisSetting.title)
+            }
+            .accessibilityValue("\(seconds.formatted()) seconds")
+            .accessibilityIdentifier(ForwardHysteresisSetting.defaultsKey)
         }
     }
 }
@@ -118,7 +125,7 @@ private struct FollowSpringSlider: View {
     }
 }
 
+/// How long the Agent Bar stays open after the user looks away when there are no results.
 enum AgentBarIdleDelay {
-    static let key = "agentBarIdleDelay"
     static let defaultValue: Double = 3
 }

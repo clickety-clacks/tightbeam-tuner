@@ -125,6 +125,10 @@ enum ImmersiveFollowSpring: String, CaseIterable, Identifiable, Sendable {
     /// headset's frame rate.
     static let stiffnessRange: ClosedRange<Float> = 2...30
 
+    /// The springs set in Settings → Following. The Agent Bar sits on General Forward instead, and
+    /// `hud` remains only as the fixed spring its field comes down on while its matches need room.
+    static let followingSettings: [ImmersiveFollowSpring] = [.indicators, .palmPanel]
+
     func stiffness(in defaults: UserDefaults = .standard) -> Float {
         guard defaults.object(forKey: defaultsKey) != nil else { return defaultStiffness }
         return Float(defaults.double(forKey: defaultsKey))

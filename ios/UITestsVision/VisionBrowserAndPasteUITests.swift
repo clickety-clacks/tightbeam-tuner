@@ -156,9 +156,9 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "-indicatorAppearance.vertical", "24.75",
             "-settingsTab", "general",
             "-safeArea.top", "21.25",
-            "-agentBarIdleDelay", "7.0",
             "-immersiveHeadStability.deadZone", "2.5",
             "-immersiveHeadStability.smoothRamp", "5.5",
+            "-immersiveForwardHysteresis", "12.5",
             "-immersiveEdgeScaling.sidewaysZone", "12",
             "-immersiveEdgeScaling.sidewaysRamp", "14",
             "-immersiveEdgeScaling.sidewaysShape", "72",
@@ -199,7 +199,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "General", "Sounds", "Flames", "Gestures", "Indicators", "Following", "Window Scaling",
         ])
         let following = try XCTUnwrap(sections.first { $0.first == "Following" })
-        XCTAssertTrue(following.contains("Agent bar idle delay: 7.0 s"))
+        XCTAssertTrue(following.contains("Forward hysteresis: 12.5 s"))
         let names = sections.flatMap { section in
             section.dropFirst().map { line in
                 String(line.prefix(while: { $0 != ":" })).trimmingCharacters(in: .whitespaces)
@@ -211,8 +211,8 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Distance", "Speed", "Size", "Flicker", "Brightness",
             "Turntable, following the fists", "Row height", "Force to switch rows", "Hold to make room",
             "Horizontal threshold", "Vertical threshold",
-            "Top", "Bottom", "Sides", "Agent bar idle delay", "Search field", "Off-screen window indicators", "Arm list",
-            "Head stability dead zone", "Head stability smooth ramp",
+            "Top", "Bottom", "Sides", "Off-screen window indicators", "Arm list",
+            "Head stability dead zone", "Head stability smooth ramp", "Forward hysteresis",
             "Sideways keep full size for", "Sideways ease into shrinking over", "Sideways shrink sooner or later", "Sideways size at a 90° turn",
             "Up and down keep full size for", "Up and down ease into shrinking over", "Up and down shrink sooner or later", "Up and down size at a 90° turn", "Depth",
         ])
@@ -222,7 +222,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "  Gateway URL: http://127.0.0.1:9", "  Tightbeam user: tester",
             "Master: 1.0×", "Distance: 114.0 pt",
             "Hold to make room: 4.0 s", "Top: 21.25°", "Bottom: 18.0°",
-            "Search field: 6.0 rad/s",
+            "Off-screen window indicators: 6.0 rad/s",
             "Head stability dead zone: 2.5°", "Head stability smooth ramp: 5.5°",
             "Sideways keep full size for: 12°", "Sideways ease into shrinking over: 14°", "Sideways shrink sooner or later: 72", "Sideways size at a 90° turn: 63%",
             "Up and down keep full size for: 19°", "Up and down ease into shrinking over: 24°", "Up and down shrink sooner or later: 31", "Up and down size at a 90° turn: 81%",
