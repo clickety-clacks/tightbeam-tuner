@@ -8,7 +8,8 @@ private enum ActiveSpatialDrag {
     /// Where the hand has the window, and how large, is the layout model's (`HandHold`).
     case chatWindow(agentID: String)
     case chatResize(agentID: String)
-    case spotlightHUD(startOffset: SIMD3<Float>, startGesturePoint: SIMD3<Float>)
+    /// The bar's field and the hand where the drag began, in the space the head is tracked in.
+    case spotlightHUD(startBar: SIMD3<Float>, startGesturePoint: SIMD3<Float>)
 }
 
 /// A pinch that began on a gather surface, before the hand opens or the system cancels it.
@@ -254,8 +255,8 @@ private final class ImmersiveSceneRig {
         composerPopoverOutsideSurface.remove()
     }
 
+    /// The Agent Bar's frame: at the tracked head, turned to General Forward and level.
     let hudHead = Entity()
-    var hudFollower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.hud.defaultStiffness)
     /// Brings the search field down while the matches above it would leave the top of the view.
     var searchListDrop = SearchListDrop()
     /// Follows the head on its own spring; the off-screen indicators ride on it.
@@ -273,7 +274,6 @@ private final class ImmersiveSceneRig {
     /// The turntable root and a container for each chat and browser window on it.
     let windowEntities = TurntableWindowEntities()
     @ObservationIgnored var generalForward = GeneralForward()
-    let forwardFloorRing = ForwardFloorRing()
     let gapClosers = GapCloserEntities()
     var rowMarkerPress: RowMarkerPress?
     var rowMarkerPinch: SpatialEventCollection.Event.ID?
@@ -294,6 +294,8 @@ private final class ImmersiveSceneRig {
     var uiTestReport = UITestWindowReport()
     var uiTestArmList = UITestArmList()
     let uiTestControls = UITestControls()
+    /// A hand the test carries the Agent Bar with: where it took hold, how far it goes, and how long so far.
+    var uiTestBarDrag: (grip: SIMD3<Float>, delta: SIMD3<Float>, elapsed: Float)?
     #endif
     /// Kept after a window closes, so a chat reopened in the same visit keeps its size.
     var chatPanelStates: [String: ImmersiveChatPanelState] = [:]
@@ -360,8 +362,6 @@ private final class ImmersiveSceneRig {
         palmList = Entity()
         windowEntities.removeAll()
         generalForward = GeneralForward()
-        forwardFloorRing.entity.isEnabled = false
-        forwardFloorRing.entity.removeFromParent()
         gapClosers.clear()
         rowMarkerPress = nil
         rowMarkerPinch = nil
@@ -384,7 +384,6 @@ private final class ImmersiveSceneRig {
         pinchHolds = [:]
         pinchLocations = [:]
         indicatorOpacityOverride = [:]
-        hudFollower.reset()
         searchListDrop = SearchListDrop()
         armList.shown = false
         palmHideRemaining = nil
@@ -465,7 +464,6 @@ struct ImmersiveWorkspaceView: View {
     var body: some View {
         RealityView { content in
             setupScene(in: content)
-            await rig.forwardFloorRing.prepare()
         }
         .upperLimbVisibility(hidesHands ? .hidden : .automatic)
         .gesture(spatialDragGesture)
@@ -481,29 +479,6 @@ struct ImmersiveWorkspaceView: View {
                 rig.dismissComposerPopover()
             }
         )
-        .simultaneousGesture(
-            SpatialTapGesture().targetedToEntity(where: .has(ForwardFloorRingTarget.self)).onEnded { _ in
-                resetGeneralForward()
-            }
-        )
-        .pressedInUITests(as: "Preview floor ring hover") {
-            #if DEBUG
-            if !rig.forwardFloorRing.previewHover(true) {
-                UITestControls.actions["Floor ring hover preview failed"] = {}
-            }
-            #endif
-        }
-        .pressedInUITests(as: "Tap back of floor ring") {
-            #if DEBUG
-            let eye = SpatialTurntableController.eyePoint(from: trackingCoordinator.headTransform)
-            if let failure = rig.forwardFloorRing.testHitFailure(from: eye, relativeAzimuth: 14 * .pi / 15) {
-                UITestControls.actions["Floor ring reset failed: \(failure)"] = {}
-            } else {
-                resetGeneralForward()
-                UITestControls.actions["Floor ring reset hit"] = {}
-            }
-            #endif
-        }
         .pressedInUITests(as: "Tap outside composer popover") {
             #if DEBUG
             if let owner = rig.composerPopoverOwner, let state = rig.chatPanelStates[owner],
@@ -615,7 +590,6 @@ struct ImmersiveWorkspaceView: View {
         let content = UITestHeadTurn.Room(content: content)
         #endif
         content.add(rig.turntableRoot)
-        content.add(rig.forwardFloorRing.entity)
 
         // Hidden until the head is found, so nothing shows at the floor first.
         for (entity, name) in [(rig.hudHead, "hud-head"), (rig.indicatorHead, "indicator-head")] {
@@ -720,12 +694,20 @@ struct ImmersiveWorkspaceView: View {
             rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
             rig.uiTestReport.step(
                 deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
-                bar: shownSpotlightHUDOffset, indicators: rig.indicatorEntities.mapValues(\.model),
+                bar: rig.hudHead.isEnabled ? agentBarWorldPosition : nil, indicators: rig.indicatorEntities.mapValues(\.model),
                 settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], visibleMarker: rig.gapClosers.visibleID,
                 scalingHeadPreview: rig.scalingHeadPreview, crosshair: rig.crosshair.testReport,
-                forwardRing: rig.forwardFloorRing.entity, generalForward: generalForwardYaw
+                generalForward: generalForwardYaw
             ) {
                 rig.chatPanelStates[$0]?.size ?? .zero
+            }
+            if var drag = rig.uiTestBarDrag {
+                // The same carry a real hand makes, over several frames.
+                let carry: Float = 0.6
+                drag.elapsed = min(drag.elapsed + deltaTime, carry)
+                moveAgentBar(hand: drag.grip + drag.delta * (drag.elapsed / carry), grip: drag.grip)
+                rig.uiTestBarDrag = drag.elapsed < carry ? drag : nil
+                if drag.elapsed >= carry { finishSpatialDrag() }
             }
             rig.uiTestControls.step(deltaTime: deltaTime, windows: {
                 let head = HeadSpace.leveled(trackingCoordinator.headTransform).inverse
@@ -741,6 +723,14 @@ struct ImmersiveWorkspaceView: View {
                 turntableController.moveWindow(agentID: placement.window,
                                                toLocalPosition: SIMD3(local.x, local.y, local.z), headTransform: head)
                 return true
+            }, dragBar: { delta in
+                guard delta.count == 3, rig.uiTestBarDrag == nil, rig.activeDrag == nil,
+                      rig.agentBarVisibility.controlsAreInteractive else { return false }
+                let grip = agentBarWorldPosition
+                // The hand takes hold where the bar is drawn, then carries it over the next frames.
+                moveAgentBar(hand: grip, grip: grip)
+                rig.uiTestBarDrag = (grip, SIMD3(delta[0], delta[1], delta[2]), 0)
+                return true
             })
         }
         #endif
@@ -750,7 +740,11 @@ struct ImmersiveWorkspaceView: View {
         trackingCoordinator.isDraggingIndividualWindow = turntableController.isHoldingWindowByHand || RoomGrab.shared.isHolding
             || model.playground.isHoldingContent
         trackingCoordinator.pollFrame(atTimestamp: CACurrentMediaTime())
-        rig.generalForward.step(rawYaw: rawTrackedYaw, seconds: deltaTime)
+        rig.generalForward.requiredDwell = Float(ForwardHysteresisSetting.seconds())
+        // While a hand holds the Agent Bar, its direction is Forward; nothing else may move it.
+        if case .spotlightHUD = rig.activeDrag {} else {
+            rig.generalForward.step(rawYaw: rawTrackedYaw, seconds: deltaTime)
+        }
 
         if !rig.hasArrangedWindows {
             // Wait for the head, so the windows open around where the user is and is looking.
@@ -776,7 +770,6 @@ struct ImmersiveWorkspaceView: View {
         resizeToHand()
         finishCarries()
         applySceneTransforms(deltaTime: deltaTime)
-        updateForwardFloorRing()
         updateComposerPopoverOutsideSurface()
         updatePeripheralIndicators(deltaTime: deltaTime)
         updateIndicatorPinches()
@@ -803,24 +796,21 @@ struct ImmersiveWorkspaceView: View {
         )
     }
 
-    private func resetGeneralForward() {
-        guard let rawTrackedYaw else { return }
-        rig.generalForward.reset(to: rawTrackedYaw)
-        rig.forwardFloorRing.turn(to: rawTrackedYaw)
+    /// The Agent Bar's frame, in the space the head is tracked in: at the latest tracked head
+    /// position, turned to General Forward's displayed yaw and level, so the bar keeps its saved
+    /// distance and height on Forward as the user moves, and turns only as Forward does.
+    private var agentBarFrame: simd_float4x4 {
+        let head = trackingCoordinator.headTransform
+        let fallback = atan2(-head.columns.2.x, head.columns.2.z)
+        var frame = simd_float4x4(simd_quatf(angle: -(generalForwardYaw ?? fallback), axis: SIMD3(0, 1, 0)))
+        frame.columns.3 = head.columns.3
+        return frame
     }
 
-    private func updateForwardFloorRing() {
-        guard let generalForwardYaw else { return }
-        let head = trackingCoordinator.headTransform.columns.3
-        let room = rig.turntableRoot.parent
-        let windows = rig.chatPanelEntities.values
-        let sum = windows.reduce(Float.zero) { sum, window in
-            let center = window.position(relativeTo: room)
-            return sum + hypot(center.x - head.x, center.z - head.z)
-        }
-        // With no open windows, keep the ring where a default row would be drawn.
-        let radius = windows.isEmpty ? SpatialTurntableController.defaultArcRadius : sum / Float(windows.count)
-        rig.forwardFloorRing.place(feet: SIMD3(head.x, 0, head.z), yaw: generalForwardYaw, radius: radius)
+    /// Where the bar's field is drawn, in the space the head is tracked in.
+    private var agentBarWorldPosition: SIMD3<Float> {
+        let point = rig.hudHead.transform.matrix * SIMD4(shownSpotlightHUDOffset, 1)
+        return SIMD3(point.x, point.y, point.z)
     }
 
     private func updateComposerPopoverOutsideSurface() {
@@ -949,13 +939,10 @@ struct ImmersiveWorkspaceView: View {
         }
     }
 
-    /// Springs the HUD's and the indicators' heads toward the tracked head, each as tight as set.
-    /// They follow the head's turn and tilt but not its roll, so the HUD and indicators stay level.
+    /// Puts the Agent Bar's frame on General Forward at the tracked head, with no lag of its own.
     private func followHead(deltaTime: Float) {
         guard trackingCoordinator.hasHeadPose else { return }
-        let head = HeadSpace.leveled(trackingCoordinator.headTransform)
-        rig.hudFollower.stiffness = ImmersiveFollowSpring.hud.stiffness()
-        rig.hudHead.transform = Transform(matrix: rig.hudFollower.step(toward: head, deltaTime: deltaTime))
+        rig.hudHead.transform = Transform(matrix: agentBarFrame)
         rig.hudHead.isEnabled = true
         rig.indicatorHead.isEnabled = true
         stepSearchListDrop(deltaTime: deltaTime)
@@ -975,7 +962,7 @@ struct ImmersiveWorkspaceView: View {
         if case .spotlightHUD = rig.activeDrag { return }
         rig.searchListDrop.step(
             from: turntableController.spotlightHUDOffset,
-            stiffness: ImmersiveFollowSpring.hud.stiffness(),
+            stiffness: ImmersiveFollowSpring.hud.defaultStiffness,
             deltaTime: deltaTime
         )
     }
@@ -1134,7 +1121,7 @@ struct ImmersiveWorkspaceView: View {
     /// Laid out from the spring-following head they ride on, so they swing after the head too.
     private func updatePeripheralIndicators(deltaTime: Float) {
         let leveledHead = HeadSpace.leveled(trackingCoordinator.headTransform)
-        let hudHead = rig.hudFollower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
+        let hudHead = rig.hudHead.isEnabled ? rig.hudHead.transform.matrix : agentBarFrame
         let offset = shownSpotlightHUDOffset
         let agentList = SpatialPanel(
             transform: hudHead * Transform(rotation: HeadSpace.levelOrientationFacingHead(from: offset, in: hudHead), translation: offset).matrix,
@@ -2413,24 +2400,36 @@ struct ImmersiveWorkspaceView: View {
 
     private func handleSpotlightHUDDrag(value: EntityTargetValue<DragGesture.Value>) {
         guard rig.agentBarVisibility.controlsAreInteractive else { return }
-        // Measured in the HUD's spring-following head space, where the offset applies. If the head moves during the
-        // drag, the HUD stays with the hand.
-        func headPoint(_ point: Point3D) -> SIMD3<Float> {
-            value.convert(point, from: .local, to: rig.hudHead)
+        // Measured in the space the head is tracked in, where the bar's frame sits, so the bar stays
+        // with the hand however the head or Forward moves during the drag.
+        func trackedPoint(_ point: Point3D) -> SIMD3<Float> {
+            let local = value.convert(point, from: .local, to: rig.hudHead)
+            let tracked = rig.hudHead.transform.matrix * SIMD4(local, 1)
+            return SIMD3(tracked.x, tracked.y, tracked.z)
         }
+        moveAgentBar(hand: trackedPoint(value.location3D), grip: trackedPoint(value.startLocation3D))
+    }
+
+    /// Carries the Agent Bar with a hand now at `hand` that took hold at `grip`, both in the space
+    /// the head is tracked in.
+    private func moveAgentBar(hand: SIMD3<Float>, grip: SIMD3<Float>) {
         if case .spotlightHUD = rig.activeDrag {} else {
             // Picked up where it is drawn, it moves with the hand from there.
-            let shown = shownSpotlightHUDOffset
-            let hand = headPoint(value.location3D)
-            let moved = simd_distance(hand, headPoint(value.startLocation3D))
-            guard rig.searchListDrop.pickUp(handMoved: moved) else { return }
-            rig.activeDrag = .spotlightHUD(startOffset: shown, startGesturePoint: hand)
+            guard rig.searchListDrop.pickUp(handMoved: simd_distance(hand, grip)) else { return }
+            rig.activeDrag = .spotlightHUD(startBar: agentBarWorldPosition, startGesturePoint: hand)
             rig.agentBarVisibility.isDragging = true
         }
-        guard case .spotlightHUD(let startOffset, let startGesturePoint) = rig.activeDrag else { return }
-        turntableController.setSpotlightHUDOffset(
-            startOffset + headPoint(value.location3D) - startGesturePoint
-        )
+        guard case .spotlightHUD(let startBar, let startGesturePoint) = rig.activeDrag else { return }
+        let target = startBar + hand - startGesturePoint
+        let head = trackingCoordinator.headTransform.columns.3
+        let away = target - SIMD3(head.x, head.y, head.z)
+        let radius = hypot(away.x, away.z)
+        guard radius > 1e-3 else { return }
+        // The bar's direction from the head is Forward at once, with a fresh history and no dwell;
+        // its distance and height are kept for Forward to carry it round later.
+        rig.generalForward.reset(to: atan2(away.x, -away.z))
+        turntableController.setSpotlightHUDOffset(SIMD3(0, away.y, -radius))
+        rig.hudHead.transform = Transform(matrix: agentBarFrame)
         applySceneTransforms()
     }
 

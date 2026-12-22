@@ -1844,11 +1844,14 @@ final class VisionSpatialTests: XCTestCase {
         visit.saveSpotlightHUDOffset(in: defaults)
 
         // The next visit, or the next launch (a new controller reading the same stored settings),
-        // puts it back where it was dragged, relative to the head.
+        // keeps its distance and height and puts it straight ahead along Forward.
         let nextVisit = SpatialTurntableController()
         XCTAssertEqual(nextVisit.spotlightHUDOffset, SpatialTurntableController.defaultSpotlightHUDOffset)
         nextVisit.restoreSpotlightHUDOffset(from: defaults)
-        XCTAssertLessThan(simd_distance(nextVisit.spotlightHUDOffset, dragged), 1e-6)
+        let restored = nextVisit.spotlightHUDOffset
+        XCTAssertEqual(restored.x, 0, accuracy: 1e-6, "aligned with Forward")
+        XCTAssertEqual(restored.y, dragged.y, accuracy: 1e-6, "height")
+        XCTAssertEqual(-restored.z, hypot(dragged.x, dragged.z), accuracy: 1e-6, "horizontal distance")
     }
 
     // MARK: - Level With The Floor

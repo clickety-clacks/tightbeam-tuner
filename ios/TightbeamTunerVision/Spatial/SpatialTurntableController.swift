@@ -147,7 +147,8 @@ final class SpatialTurntableController {
     var turntableOrigin: SIMD3<Float> = .zero
     /// Open spatial chat windows owned by `turntableRoot`.
     var windows: [SpatialChatWindow] = []
-    /// Head-local position of the draggable Spotlight HUD (does not rotate with the turntable).
+    /// Where the draggable Agent Bar sits in its frame on General Forward: straight ahead at its saved
+    /// horizontal distance, at its saved height relative to the head (does not rotate with the turntable).
     var spotlightHUDOffset: SIMD3<Float> = SpatialTurntableController.defaultSpotlightHUDOffset
     /// The window the user is moving by hand, if any: dragging, resizing or carrying it.
     var draggingWindowAgentID: String? {
@@ -1308,9 +1309,12 @@ final class SpatialTurntableController {
     }
 
     /// Puts the HUD where it was last dragged to, or leaves it at its default if it never was.
+    /// The bar sits on General Forward, so only its distance and height are kept: a placement saved
+    /// off to one side by an earlier build keeps its horizontal distance and height, straight ahead.
     func restoreSpotlightHUDOffset(from defaults: UserDefaults = .standard) {
         guard let stored = defaults.array(forKey: Self.spotlightHUDOffsetKey) as? [Double], stored.count == 3 else { return }
-        setSpotlightHUDOffset(SIMD3(Float(stored[0]), Float(stored[1]), Float(stored[2])))
+        let radius = Float(hypot(stored[0], stored[2]))
+        setSpotlightHUDOffset(SIMD3(0, Float(stored[1]), -radius))
     }
 
     // MARK: - World-Space Transforms

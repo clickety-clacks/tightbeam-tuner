@@ -23,10 +23,10 @@ struct UITestWindowReport {
     @MainActor
     mutating func step(
         deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4,
-        bar: SIMD3<Float>, indicators: [String: PeripheralIndicatorModel], settings: Entity?,
+        bar: SIMD3<Float>?, indicators: [String: PeripheralIndicatorModel], settings: Entity?,
         visibleMarker: SpatialTurntableController.RowMarker.ID?,
         scalingHeadPreview: WindowScalingHeadPreview, crosshair: [String: [Double]],
-        forwardRing: Entity, generalForward: Float?, size: (String) -> CGSize
+        generalForward: Float?, size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
@@ -41,7 +41,6 @@ struct UITestWindowReport {
         }
         let eye = SpatialTurntableController.eyePoint(from: head)
         let facing = SpatialTurntableController.headForwardAzimuth(from: head)
-        let field = HeadSpace.leveled(head) * SIMD4(bar, 1)
         var indicatorPlaces: [String: [Double]] = [:]
         for (key, item) in turntable.indicators.items where item.opacity > 0.5 {
             guard let model = indicators[key], model.viewSize.width > 0, let pose = turntable.indicators.worldPose(of: key) else { continue }
@@ -87,14 +86,15 @@ struct UITestWindowReport {
             "scales": Dictionary(uniqueKeysWithValues: turntable.windows.map { ($0.agentID, [Double(turntable.drawnScale($0.agentID))]) }),
             "indicators": indicatorPlaces,
             "indicatorOpacity": turntable.indicators.items.mapValues { [Double($0.opacity)] },
-            "bar": ["bar": [Double(field.x), Double(field.y), Double(field.z)]],
             "eye": ["eye": [Double(eye.x), Double(eye.y), Double(eye.z), Double(facing)]],
             "effectEye": ["eye": [Double(effectEye.x), Double(effectEye.y), Double(effectEye.z)]],
         ]
         if let generalForward {
-            let p = forwardRing.position
-            values["forward"] = ["ring": [Double(generalForward), Double(forwardRing.scale.x), Double(p.x), Double(p.y), Double(p.z),
-                                          forwardRing.isEnabled ? 1 : 0]]
+            values["forward"] = ["forward": [Double(generalForward)]]
+        }
+        // Only once the bar's frame is placed at the tracked head.
+        if let field = bar {
+            values["bar"] = ["bar": [Double(field.x), Double(field.y), Double(field.z)]]
         }
         var items = values.compactMapValues { try? JSONEncoder().encode($0) }.map {
             URLQueryItem(name: $0.key, value: String(decoding: $0.value, as: UTF8.self))
