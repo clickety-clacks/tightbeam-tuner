@@ -285,6 +285,9 @@ final class SpatialTurntableController {
         /// during the grab: the middle of the level rows rest at.
         let center: SIMD3<Float>
         var windowPositions: [String: SIMD3<Float>]
+        /// The level rows rest at as the fists closed: moved while they hold everything, the rows page to
+        /// it once they let go.
+        let rowLevel: Float
         /// The windows in the row the user looked at as the fists closed.
         var turning: Set<String>?
         /// How far each window has turned since, with its row, in radians about +Y.
@@ -813,11 +816,13 @@ final class SpatialTurntableController {
         }
     }
 
-    /// `point` pushed out, or pulled in, `scale` times as far from `center`, the middle of the level rows
-    /// rest at. The layout sets the drawn clearance so the real places keep their proportions.
+    /// `point` pushed out, or pulled in, `scale` times as far round from the vertical line through
+    /// `center`, the middle of the level rows rest at: the turntable zooms as a cylinder, so every window
+    /// keeps its height and rows keep the gaps between them. The layout sets the drawn clearance so the
+    /// real places keep their proportions.
     nonisolated static func pushed(_ point: SIMD3<Float>, by scale: Float, about center: SIMD3<Float>) -> SIMD3<Float> {
         let offset = point - center
-        return center + offset * scale
+        return center + SIMD3(offset.x * scale, offset.y, offset.z * scale)
     }
 
     nonisolated static func turned(
@@ -879,6 +884,7 @@ final class SpatialTurntableController {
             head: SIMD3(head.x, head.y, head.z),
             center: levelMiddle,
             windowPositions: Dictionary(uniqueKeysWithValues: windows.map { ($0.agentID, $0.localPosition) }),
+            rowLevel: rowLevel,
             turning: rowLookedAt(from: headTransform)?.agentIDs
         )
     }
@@ -911,7 +917,7 @@ final class SpatialTurntableController {
         let limit = nearestPull()
         guard limit > 1 + 1e-5 else { return }
         let middle = levelMiddle
-        moveContents(carryingRowFits: false) { middle + ($0.localPosition - middle) * limit }
+        moveContents(carryingRowFits: false) { Self.pushed($0.localPosition, by: limit, about: middle) }
     }
 
     /// The row the fists turn, the same one until they let go. If everything was still being put down
@@ -925,11 +931,13 @@ final class SpatialTurntableController {
     }
 
     /// Lets go of the turntable. The row the fists turned keeps turning, and everything pushing, at the speed the
-    /// spring was moving, coasting and slowing to a stop, and the rows go on by at the speed they were
-    /// until one rests at the level, so it all carries on from where it was without a jump.
+    /// spring was moving, coasting and slowing to a stop, and rows the fists raised or lowered, or whose level
+    /// moved meanwhile, go on by at the speed they were until one rests at the level, so it all carries on
+    /// from where it was without a jump.
     func endTwoHandGrab() {
         guard isTurntableGrabbed else { return }
         let turning = windowsTurnedByFists()
+        let levelMoved = grabStart.map { $0.rowLevel != rowLevel } ?? false
         isTurntableGrabbed = false
         grabStart = nil
         let eye = localEyePoint(from: latestHeadTransform), level = levelPoint(around: eye), speed = grabSpring.velocity
@@ -937,16 +945,11 @@ final class SpatialTurntableController {
         if !turning.isEmpty, Self.stillMoving(speed.x) != 0 {
             rowTurns.append(RowTurn(agentIDs: turning, velocity: speed.x))
         }
-        // The rows as they will be once the push has coasted out, so that it is one of those that ends
-        // at the level: pushed far enough out, a loose row parts into two.
-        let pushed = max(exp(pushCoast / Self.coastDecelerationPerSecond), nearestPull())
-        let ending = rows(of: windows.filter { $0.activity == .resting }.map { window in
-            var window = window
-            window.localPosition = Self.pushed(window.localPosition, by: pushed, about: level)
-            return window
-        })
-        paging = RowPaging(rows: ending.map { ($0.height - level.y) / pushed },
-                           velocity: speed.z, pull: rowPull, followsGrab: true)
+        // A push coasting on leaves every height, so every row, as it is, and a zoom or a turn alone pages
+        // none of them: only a lift, or the level moving while the fists held everything, does, and then
+        // one of these ends at the level.
+        guard grabSpring.motion.z != 0 || speed.z != 0 || levelMoved else { return }
+        paging = RowPaging(rows: rows().map { $0.height - level.y }, velocity: speed.z, pull: rowPull, followsGrab: true)
     }
 
     /// `velocity`, or zero once it has come to rest.
@@ -1039,8 +1042,8 @@ final class SpatialTurntableController {
         guard var start = grabStart else { return }
         for agentID in agentIDs {
             guard let window = window(for: agentID) else { continue }
-            let offset = window.localPosition - SIMD3(0, grabSpring.motion.z, 0) - start.center
-            start.windowPositions[agentID] = start.center + offset / exp(grabSpring.motion.y)
+            let place = window.localPosition - SIMD3(0, grabSpring.motion.z, 0)
+            start.windowPositions[agentID] = Self.pushed(place, by: 1 / exp(grabSpring.motion.y), about: start.center)
             start.turned[agentID] = 0
         }
         grabStart = start
@@ -1270,9 +1273,8 @@ final class SpatialTurntableController {
             pulled = pushCoast * (1 - decay) / k
             pushCoast = Self.stillMoving(pushCoast * decay)
         }
-        paging?.scale(by: exp(pulled))
         let middle = levelMiddle
-        moveContents(carryingRowFits: false) { middle + ($0.localPosition - middle) * exp(pulled) }
+        moveContents(carryingRowFits: false) { Self.pushed($0.localPosition, by: exp(pulled), about: middle) }
         if pushCoast < 0, pullGive == 0, measurePullGive() > 1 { pushCoast *= Self.overpullGive }
     }
 

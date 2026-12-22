@@ -1116,7 +1116,9 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(controller.rowLookedAt(from: looking)?.agentIDs, ["far"])
     }
 
-    func testTheSameWindowsTurnAndCoastAfterTheirRowSplits() {
+    /// Pushed out, the row keeps its windows, since every height stays as it was: the fists turn that
+    /// row, and it coasts on together once they let go.
+    func testTheSameWindowsTurnAndCoastWithTheirRowPushedOut() {
         let head = head(), ids = ["first", "second", "other"]
         let controller = workspace(ids, head: head), eye = controller.localEyePoint(from: head)
         let level = controller.levelPoint(around: eye)
@@ -1137,7 +1139,7 @@ final class VisionLayoutModelTests: XCTestCase {
         controller.beginTwoHandGrab(headTransform: head)
         controller.updateTwoHandGrab(rotation: 0, separationScale: 3, headTransform: head)
         settle(controller, seconds: 1, head: head)
-        XCTAssertEqual(controller.rows().map(\.agentIDs), [["first"], ["second"], ["other"]])
+        XCTAssertEqual(controller.rows().map(\.agentIDs), [["first", "second"], ["other"]])
         for frame in 1...45 {
             controller.updateTwoHandGrab(rotation: Float(frame) / 45, separationScale: 3, headTransform: head)
             controller.step(deltaTime: 1.0 / 90, headTransform: head)
@@ -1375,9 +1377,9 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(rows([("a", 0.9, 760)]), ["a"])
         let two: [(String, Float, CGFloat)] = [("a", 0, 760), ("x", 0.7, 760), ("b", 0.15, 760), ("y", 0.6, 760), ("c", -0.1, 780)]
         XCTAssertEqual(rows(two), ["abc", "xy"])
-        // Pushed out and pulled in, the same rows.
-        for scale: Float in [0.5, 1.4] {
-            XCTAssertEqual(rows(two.map { ($0.0, $0.1 * scale, $0.2) }, distance: 1.55 * scale), ["abc", "xy"], "\(scale)")
+        // Pushed out and pulled in, which leaves every height as it is, the same rows.
+        for scale: Float in [0.5, 1.4, 3] {
+            XCTAssertEqual(rows(two, distance: 1.55 * scale), ["abc", "xy"], "\(scale)")
         }
         // Stacked edge to edge far away.
         XCTAssertEqual(rows([("a", 0, 760), ("b", 0.6, 760), ("c", 1.2, 760)], distance: 6), ["a", "b", "c"])
@@ -1432,7 +1434,8 @@ final class VisionLayoutModelTests: XCTestCase {
         XCTAssertEqual(rows([
             ("A", 1.30, 760), ("B", 1.31, 420), ("C", 1.63, 420), ("D", 2.50, 760), ("E", 2.50, 760),
         ]), ["ABC", "DE"])
-        XCTAssertEqual(rows([("a", 0, 680), ("b", 0.5, 680)], distance: 2.5), ["ab"])
+        // Edge to edge, two rows however far away.
+        XCTAssertEqual(rows([("a", 0, 680), ("b", 0.5, 680)], distance: 2.5), ["a", "b"])
     }
 
     // MARK: - Tile Row
