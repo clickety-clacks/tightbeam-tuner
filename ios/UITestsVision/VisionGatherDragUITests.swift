@@ -105,6 +105,8 @@ final class VisionGatherDragUITests: XCTestCase {
         hands.clearEvents()
         press("Reload Chat")
         wait("Reload Chat to reload the page", for: 10) { _ in self.hands.events.contains("loaded") }
+        // The Menu is shown while the Agent Bar is activated.
+        press("Open Agent Search")
         press("Menu")
         XCTAssertTrue(waitUntil(10) { hands.buttons.contains("Exit Immersive") }, "The right-hand Menu did not open")
         press("Close Chat")
