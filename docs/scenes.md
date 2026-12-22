@@ -90,7 +90,7 @@ Tuner checks a visible scene's file about once a second. It runs each edited ver
 
 ## Static triangle meshes
 
-Pass a Three.js `BufferGeometry` to `<mesh geometry={geometry}>`. Supply an XYZ `position` attribute and optional XYZ `normal` attribute with one normal per vertex. Use `setIndex` for shared vertices or supply three consecutive positions per triangle. Tuner draws all triangles in the buffers using the mesh's existing color and opacity material. Positions use local meters and follow the mesh's position, rotation and scale. Animate those transforms or the material and keep the geometry static.
+Pass a Three.js `BufferGeometry` to `<mesh geometry={geometry}>`. Supply an XYZ `position` attribute and optional XYZ `normal` attribute with one normal per vertex. Use `setIndex` for shared vertices or supply three consecutive positions per triangle. Tuner draws all triangles in the buffers with the mesh's material; see [Lit materials](#lit-materials) for lit shading. Positions use local meters and follow the mesh's position, rotation and scale. Animate those transforms or the material and keep the geometry static.
 
 This shallow curved strip uses four triangles with shared vertices and authored normals.
 
@@ -158,6 +158,29 @@ export default function Scene() {
 ```
 
 A JSX `<skinnedMesh geometry={geometry}>` with its root bone as a `<primitive object={root} />` child works the same way; bind it in `useLayoutEffect`. The [skinned wings demo](../tools/playground/skinned-wings.jsx) bends two wings and the body between them as one surface, with each bone trailing its parent. Bones need translation, rotation and scale relative to the mesh that RealityKit can represent, so avoid shear from nonuniform scale on a rotated parent. Morph targets and imported animation clips are not available.
+
+## Lit materials
+
+Meshes drawn with `meshBasicMaterial` are unlit: every pixel shows the material's color. Use `meshStandardMaterial` (or `MeshStandardMaterial` in code) for a mesh lit by the room. Tuner draws it with RealityKit's physically based material and the system's lighting. Three.js lights in the scene are ignored. The mesh is drawn from both sides, like an unlit mesh.
+
+Tuner reads `color`, `roughness` (default 1), `metalness` (default 0), `opacity` (blended when below 1), and `emissive` with `emissiveIntensity`. Texture and environment maps are not drawn. Other materials stay unlit, as before. Spheres, planes and circles have their own normals. Give a `BufferGeometry` per-vertex normals, for example with `geometry.computeVertexNormals()` on indexed geometry, for smooth shading. A lit `SkinnedMesh` bends its normals with its bones. Basic and Standard meshes can share a scene, and a material's values can change while the scene runs.
+
+```jsx
+export default function Scene() {
+  return <>
+    <mesh position={[-0.05, 0, 0]}>
+      <sphereGeometry args={[0.03, 32, 24]} />
+      <meshStandardMaterial color="#d8dde6" roughness={0.2} metalness={0} />
+    </mesh>
+    <mesh position={[0.05, 0, 0]}>
+      <sphereGeometry args={[0.03, 32, 24]} />
+      <meshStandardMaterial color="#e8c27a" roughness={0.25} metalness={1} />
+    </mesh>
+  </>
+}
+```
+
+The [lit materials scene](../tools/playground/lit-materials.jsx) draws one smooth indexed sheet unlit beside the same sheet lit, above spheres that vary roughness, metalness, opacity and emission. The [lit skinned wing](../tools/playground/lit-skinned-wing.jsx) flexes one lit skinned surface.
 
 ## Labels and animation
 

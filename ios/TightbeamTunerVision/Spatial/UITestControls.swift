@@ -103,6 +103,7 @@ final class UITestControls {
         var sceneRoomPoses: [String: [Float]] = [:]
         var sceneScales: [String: [Float]] = [:]
         var sceneTriangles: [String: [SceneDrawing.TriangleReport]] = [:]
+        var sceneMaterials: [String: [SceneDrawing.MaterialReport]] = [:]
         /// The SharePlay session, as `SpatialPersonaSharePlay.report` gives it.
         var sharePlay = ""
     }
@@ -156,6 +157,10 @@ final class UITestControls {
         )
         report.sceneTriangles = Dictionary(
             (Self.playground?.scenes ?? []).filter(\.isShown).map { ($0.name, $0.uiTestTriangles) },
+            uniquingKeysWith: { $1 }
+        )
+        report.sceneMaterials = Dictionary(
+            (Self.playground?.scenes ?? []).filter(\.isShown).map { ($0.name, $0.uiTestMaterials) },
             uniquingKeysWith: { $1 }
         )
         guard let state = try? JSONEncoder().encode(report) else { return }
