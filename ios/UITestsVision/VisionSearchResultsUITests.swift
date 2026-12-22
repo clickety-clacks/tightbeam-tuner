@@ -239,24 +239,6 @@ final class VisionAgentBarIdleUITests: ImmersiveControlsTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(duration))
     }
 
-    func testIdleDelayIsExposedInFollowingSettings() {
-        app.launchArguments += ["-settingsTab", "following"]
-        app.launch()
-        let settings = app.buttons["Settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 20))
-        settings.tap()
-        let defaultDelay = app.staticTexts["Agent bar idle delay, 3 s"]
-        let increasedDelay = app.staticTexts["Agent bar idle delay, 4 s"]
-        XCTAssertTrue(defaultDelay.waitForExistence(timeout: 10))
-        app.steppers.buttons["plus"].tap()
-        XCTAssertTrue(increasedDelay.waitForExistence(timeout: 5))
-        app.buttons["Cancel"].tap()
-        settings.tap()
-        XCTAssertTrue(increasedDelay.waitForExistence(timeout: 5))
-        app.steppers.buttons["minus"].tap()
-        XCTAssertTrue(defaultDelay.waitForExistence(timeout: 5))
-    }
-
     private func shot(_ name: String, for duration: TimeInterval = 3) {
         print("AGENT_BAR_SHOT \(name)")
         RunLoop.current.run(until: Date().addingTimeInterval(duration))

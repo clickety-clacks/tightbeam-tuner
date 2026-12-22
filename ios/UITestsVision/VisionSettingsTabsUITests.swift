@@ -23,7 +23,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         ("Flames", ["Distance", "Speed", "Size", "Flicker", "Brightness"]),
         ("Gestures", ["Turntable, following the fists", "Row height", "Force to switch rows"]),
         ("Indicators", ["Horizontal threshold", "Vertical threshold"]),
-        ("Following", ["Search field", "Off-screen window indicators", "Arm list"]),
+        ("Following", ["Off-screen window indicators", "Arm list", "Forward Hysteresis"]),
         ("Window Scaling", ["Window size", "Dead zone", "Smooth start", "Shrink sooner or later", "Size at the far edge", "Depth"]),
     ]
     private static let fields = ["Chat server URL", "Gateway URL", "Tightbeam user"]
@@ -104,7 +104,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
     }
 
     func testHeadStabilityControlsRememberDegreesAfterRelaunch() throws {
-        let controls = ["immersiveHeadStability.deadZone", "immersiveHeadStability.smoothRamp"]
+        let controls = ["immersiveHeadStability.deadZone", "immersiveHeadStability.smoothRamp", "immersiveForwardHysteresis"]
         func openFollowing() {
             launch()
             openSettingsOutside()
