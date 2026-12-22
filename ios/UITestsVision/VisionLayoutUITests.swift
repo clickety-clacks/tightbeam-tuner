@@ -1027,6 +1027,130 @@ final class VisionLayoutUITests: XCTestCase {
 
     /// Windows left in three rows, the middle one at eye height and a little uneven, one of them
     /// behind the user. Two fists page them and turn each on its own, and an indicator brings its row.
+    /// The fists' zoom and the Agent Bar together. Three rows the user put at different heights are pulled
+    /// in, the user steps back and spins the row in front, steps forward again and pushes the rows out by as
+    /// much, then carries the bar to a new direction, distance and height. The rows stay the same rows at the
+    /// same heights, the spin turns one whole row, everything else comes back where it was, the bar stays
+    /// centered on Forward at its own distance and height through all of it, and moving it moves no window.
+    func testWalkSpinZoomAndInverseKeepRowsWholeAndTheAgentBarOnForward() throws {
+        launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0])
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the window never came to rest")
+        let eye = try XCTUnwrap(places.resting).eye
+
+        // Heights above the eye; the level rows rest at is 0.15 m below it.
+        let names = ["Level 1", "Level 2", "Level 3", "Level 4", "Up 1", "Up 2", "Up 3", "Down 1", "Down 2"]
+        let keys = names.indices.map { $0 == 0 ? "s_uitest" : "s_uitest\($0 + 1)" }
+        let level = Set(keys[0..<4]), up = Set(keys[4..<7]), down = Set(keys[7..<9])
+        launchTileRow(chats: [
+            Left(-50, up: -0.27, away: 1.3), Left(-18, up: -0.11, away: 1.55), Left(15, up: -0.03, away: 1.8), Left(48, up: -0.19, away: 1.45),
+            Left(-32, up: 0.4, away: 1.6), Left(0, up: 0.4, away: 1.4), Left(33, up: 0.4, away: 1.7),
+            Left(-22, up: -0.7, away: 1.5), Left(24, up: -0.7, away: 1.75),
+        ], names: names, around: eye, every: 0.1, environment: ["TUNER_UITEST_HEAD_LOOK": "720"],
+           rowSettings: Self.usualRowSettings + ["-immersiveForwardHysteresis", "3.5"])
+        defaultsToForget = ["immersiveHUDOffset.v1"]
+        // Reports from before the head is placed put the eyes, and so the bar's height, elsewhere.
+        func ready(_ p: Places.Place) -> Bool {
+            !p.forward.isEmpty && p.bar.count == 3 && p.windows.count == keys.count && abs(p.eye[1] - eye[1]) < 0.01
+        }
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting.map(ready) ?? false }, "the windows never came to rest")
+        let start = try XCTUnwrap(places.resting)
+        XCTAssertEqual(start.rows, [down, level, up], "three rows to begin with")
+
+        func angle(_ degrees: Double) -> Double { degrees * .pi / 180 }
+        func distance(_ a: Double, _ b: Double) -> Double { abs(remainder(a - b, 2 * .pi)) }
+        func bar(_ p: Places.Place) -> (radius: Double, height: Double, azimuth: Double) {
+            let x = p.bar[0] - p.eye[0], z = p.bar[2] - p.eye[2]
+            return (hypot(x, z), p.bar[1] - p.eye[1], atan2(x, -z))
+        }
+        func press(_ label: String) {
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.shows(label) }, label)
+            buttons.press(label)
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, label)
+        }
+        let home = (radius: bar(start).radius, height: bar(start).height)
+        var heightDrift = 0.0, barDrift = 0.0, barAside = 0.0, regrouped: [[Set<String>]] = []
+        /// Every report: each window at its own height, the same rows, the bar on Forward where it was.
+        func watch(_ name: String, _ trace: [Places.Place], bar expected: (radius: Double, height: Double)) {
+            for p in trace where ready(p) {
+                for (key, place) in start.windows { heightDrift = max(heightDrift, abs(p.windows[key]![1] - place[1])) }
+                if p.rows != start.rows, regrouped.last != p.rows { regrouped.append(p.rows) }
+                let b = bar(p)
+                barDrift = max(barDrift, abs(b.radius - expected.radius), abs(b.height - expected.height))
+                barAside = max(barAside, distance(b.azimuth, p.forward[0]))
+            }
+            print("ZOOMBAR \(name): height drift \(heightDrift) m, bar off its distance or height by \(barDrift) m, "
+                  + "off Forward by \(barAside * 180 / .pi) degrees, other rows \(regrouped.map { $0.map { $0.sorted() } })")
+        }
+        func step(to offset: [Float], _ name: String) throws -> Places.Place {
+            places.reset()
+            buttons.look(0, offset: offset)
+            XCTAssertTrue(waitFor(timeout: 10) {
+                self.places.resting.map { ready($0) && abs($0.eye[2] - start.eye[2] - Double(offset[2])) < 0.01 } ?? false
+            }, "\(name): the head did not get there")
+            let now = try XCTUnwrap(places.resting)
+            watch(name, places.all, bar: home)
+            return now
+        }
+
+        watch("Pulling in", try move("Pulling in") { buttons.move(.init(spread: 0.5, seconds: 0.6, hold: 1.5)) }, bar: home)
+        let back = try step(to: [0, 0, 0.35], "Stepping back")
+        let spin = try move("Spinning the row in front") { buttons.move(.init(turn: 0.6, seconds: 0.6, hold: 1.5)) }
+        watch("Spinning the row in front", spin, bar: home)
+        let spun = try XCTUnwrap(spin.last)
+        let turned = Set(keys.filter { key in
+            let was = back.windows[key]!, now = spun.windows[key]!
+            return hypot(now[0] - was[0], now[2] - was[2]) > 0.005
+        })
+        _ = try step(to: [0, 0, 0], "Stepping forward")
+        let out = try move("Pushing back out") { buttons.move(.init(spread: 2, seconds: 0.6, hold: 1.5)) }
+        watch("Pushing back out", out, bar: home)
+        let end = try XCTUnwrap(out.last)
+
+        var rowChange = 0.0, otherChange = 0.0
+        for a in keys {
+            if !turned.contains(a) {
+                otherChange = max(otherChange, zip(start.windows[a]!, end.windows[a]!).map { abs($0 - $1) }.max()!)
+            }
+            for b in keys where a < b && start.rows.contains(where: { $0.contains(a) && $0.contains(b) }) {
+                func apart(_ p: Places.Place) -> Double { simd_distance(SIMD3(p.windows[a]![0...2]), SIMD3(p.windows[b]![0...2])) }
+                rowChange = max(rowChange, abs(apart(end) - apart(start)))
+            }
+        }
+        print("ZOOMBAR result: turned \(turned.sorted()), within-row change \(rowChange) m, the rest moved \(otherChange) m, "
+              + "rows at the end \(end.rows.map { $0.sorted() })")
+        XCTAssertEqual(regrouped, [], "The rows changed")
+        XCTAssertLessThan(heightDrift, 0.002, "A window went up or down")
+        XCTAssertTrue(start.rows.contains(turned), "The spin turned \(turned.sorted()), not one whole row")
+        XCTAssertLessThan(rowChange, 0.005, "A row did not come back whole")
+        XCTAssertLessThan(otherChange, 0.005, "A window the spin did not turn did not come back")
+        XCTAssertLessThan(barDrift, 0.005, "The bar left its distance or height")
+        XCTAssertLessThan(barAside, angle(0.5), "The bar left Forward")
+        XCTAssertLessThan(distance(end.forward[0], start.forward[0]), angle(1), "The turntable moved Forward")
+
+        // The bar carried by hand to a new direction, distance and height moves no window, and stays centered
+        // on Forward there as Forward comes back round to the head.
+        press("Open Agent Search")
+        let aim = end.forward[0] + angle(20), radius = 1.2, height = -0.2
+        let goal = [end.eye[0] + radius * sin(aim), end.eye[1] + height, end.eye[2] - radius * cos(aim)]
+        let before = try XCTUnwrap(places.all.last)
+        places.reset()
+        buttons.dragBar((0..<3).map { Float(goal[$0] - before.bar[$0]) })
+        XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
+        XCTAssertTrue(waitFor(timeout: 10) {
+            self.places.all.last.map { ready($0) && distance($0.forward[0], $0.eye[3]) < angle(3) && abs(bar($0).radius - radius) < 0.02 } ?? false
+        }, "Forward did not come back round with the bar")
+        let dropped = places.all.filter(ready)
+        watch("Carrying the bar", dropped.filter { abs(bar($0).radius - radius) < 0.02 }, bar: (radius, height))
+        XCTAssertLessThan(barDrift, 0.02, "The bar is not where it was put")
+        XCTAssertLessThan(barAside, angle(0.5), "The bar left Forward")
+        for p in dropped {
+            XCTAssertEqual(p.rows, end.rows, "Carrying the bar changed the rows")
+            for (key, place) in end.windows {
+                for (was, now) in zip(place, p.windows[key]!) { XCTAssertEqual(was, now, accuracy: 0.002, "Carrying the bar moved \(key)") }
+            }
+        }
+    }
+
     func testTwoFistsPageTheRowsAndTurnEachOnItsOwn() throws {
         // Where the eye is in the simulator, to leave the windows around it.
         launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0])
