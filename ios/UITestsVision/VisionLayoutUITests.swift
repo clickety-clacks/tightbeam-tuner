@@ -960,13 +960,20 @@ final class VisionLayoutUITests: XCTestCase {
         func away(_ place: [Double]) -> Double { hypot(place[0] - eye[0], place[2] - eye[2]) }
         let far = try XCTUnwrap(places.resting)
         let pulled = try move("Pulling in") { buttons.move(.init(spread: 0.75, seconds: 0.5, hold: 1.5)) }
-        let near = try XCTUnwrap(pulled.last)
-        XCTAssertEqual(near.rows, far.rows, "Pulling in: the rows changed")
+        let inward = try XCTUnwrap(pulled.last)
+        XCTAssertEqual(inward.rows, far.rows, "Pulling in: the rows changed")
         for (key, place) in far.windows {
-            XCTAssertEqual(away(near.windows[key]!), away(place) * 0.75, accuracy: 0.02, "Pulling in: \(key)")
+            XCTAssertEqual(away(inward.windows[key]!), away(place) * 0.75, accuracy: 0.02, "Pulling in: \(key)")
             let heights = pulled.compactMap { $0.windows[key]?[1] }
             let drift = heights.map { abs($0 - place[1]) }.max() ?? 0
             XCTAssertLessThan(drift, 0.002, "Pulling in: \(key) went up or down by \(drift) m")
+        }
+        // Back out by as much, everything is where it was.
+        let back = try move("Pushing back out") { buttons.move(.init(spread: 1 / 0.75, seconds: 0.5, hold: 1.5)) }
+        let near = try XCTUnwrap(back.last)
+        XCTAssertEqual(near.rows, far.rows, "Pushing back out: the rows changed")
+        for (key, place) in far.windows {
+            for (was, now) in zip(place, near.windows[key]!) { XCTAssertEqual(was, now, accuracy: 0.005, "Pushing back out: \(key) did not come back") }
         }
         let pushed = try XCTUnwrap(try move("Pushing out") { buttons.move(.init(spread: 1.3, seconds: 0.5, hold: 1.5)) }.last)
         XCTAssertEqual(pushed.rows, near.rows)
