@@ -51,8 +51,10 @@ final class VisionPullInTests: XCTestCase {
     private func drawn(_ controller: SpatialTurntableController, _ id: String) -> SIMD3<Float> {
         controller.drawnWindow(controller.window(for: id)!).localPosition
     }
-    /// How far from the middle of the level a window is drawn.
-    private func away(_ controller: SpatialTurntableController, _ id: String) -> Float { simd_distance(drawn(controller, id), place(0, distance: 0)) }
+    /// How far round the user `point` is, across from the vertical line through the middle of the level.
+    private func across(_ point: SIMD3<Float>) -> Float { hypot(point.x - eye.x, point.z - eye.z) }
+    /// How far round the user, from the middle of the level, a window is drawn.
+    private func away(_ controller: SpatialTurntableController, _ id: String) -> Float { across(drawn(controller, id)) }
     private func azimuth(_ point: SIMD3<Float>) -> Float { SpatialTurntableController.horizontalAzimuth(of: point - eye) }
 
     /// `ids` in order round to the right from behind, as they are drawn.
@@ -119,7 +121,7 @@ final class VisionPullInTests: XCTestCase {
             func watch() {
                 covered.formUnion(covering(controller, row) + covering(controller, other))
                 XCTAssertEqual(order(controller, row), row, "They changed places")
-                steps.append((simd_distance(home(controller, "a0"), place(0, distance: 0)), away(controller, "a0"), away(controller, "b0")))
+                steps.append((across(home(controller, "a0")), away(controller, "a0"), away(controller, "b0")))
                 behind = max(behind, row.map { abs(azimuth(drawn(controller, $0))) }.max()!)
                 for id in six.keys {
                     jump = max(jump, simd_distance(drawn(controller, id), last[id]!))
@@ -141,17 +143,17 @@ final class VisionPullInTests: XCTestCase {
             XCTAssertLessThan(end.other, full.other - 0.05)
 
             // Nothing can come nearer: the fists, far past that, push out at once.
-            let stopped = away(controller, "b0"), own = simd_distance(home(controller, "b0"), place(0, distance: 0))
+            let stopped = away(controller, "b0"), own = across(home(controller, "b0"))
             pull(controller, from: 0.12, to: 0.13, seconds: 0.2)
             settle(controller, seconds: 0.5)
-            XCTAssertGreaterThan(simd_distance(home(controller, "b0"), place(0, distance: 0)), own * 1.01, "Pushing out did nothing at first")
+            XCTAssertGreaterThan(across(home(controller, "b0")), own * 1.01, "Pushing out did nothing at first")
             XCTAssertGreaterThanOrEqual(away(controller, "b0"), stopped)
 
             // Let go there, it stays, and the next push takes every window back to where it was put.
             controller.endTwoHandGrab()
             settle(controller)
             XCTAssertFalse(controller.isTurntableManipulated)
-            let rest = simd_distance(home(controller, "a0"), place(0, distance: 0)) / simd_distance(before.first { $0.agentID == "a0" }!.localPosition, place(0, distance: 0))
+            let rest = across(home(controller, "a0")) / across(before.first { $0.agentID == "a0" }!.localPosition)
             controller.beginTwoHandGrab(headTransform: head())
             pull(controller, to: 1 / rest, seconds: 3, watch)
             settle(controller)
@@ -176,6 +178,121 @@ final class VisionPullInTests: XCTestCase {
         XCTAssertEqual(a, -b, accuracy: 0.3, "One made room for the other")
         XCTAssertEqual(covering(controller, ["a", "b", "c"]), [])
         XCTAssertLessThan(b, 16)
+    }
+
+    /// The eyes, with the middle of the level `level` above them, and three windows in its row: two at the
+    /// level, one nearer than the other, and one `raised` above it.
+    private func nearTheEyes(level: Float, raised: Float) -> SpatialTurntableController {
+        let controller = SpatialTurntableController()
+        controller.rowLevel = level
+        let middle = eye + SIMD3(0, level, 0)
+        let places: [String: SIMD3<Float>] = [
+            "near": middle + SpatialTurntableController.arcPosition(azimuth: -30 * degree, radius: 1.3, height: 0),
+            "far": middle + SpatialTurntableController.arcPosition(azimuth: 0, radius: 1.8, height: 0),
+            "raised": middle + SpatialTurntableController.arcPosition(azimuth: 30 * degree, radius: 1.6, height: raised),
+        ]
+        controller.arrangeAroundHead(agentIDs: places.keys.sorted(), headTransform: head())
+        for (id, place) in places { controller.moveWindow(agentID: id, toLocalPosition: place, headTransform: head()) }
+        settle(controller)
+        return controller
+    }
+
+    /// A window raised or lowered in the row near the eyes, at the lowest, usual and highest row level: pulled in
+    /// as far as it goes and past it, every window stays clear of the eyes, and how far the turntable comes in and
+    /// where each window is drawn change smoothly as the window's height goes through the eyes' clearance.
+    func testAWindowRaisedOrLoweredNearTheEyesStaysClearOfThemAndTheStopChangesSmoothly() {
+        let clearance = SpatialTurntableController.headClearance, range = ImmersiveRowSetting.height.range
+        var nearest = Float.infinity, nearestGiving = Float.infinity, largestStop: Float = 1, largestJump: Float = 0
+        for level in [range.lowerBound, ImmersiveRowSetting.height.defaultValue, range.upperBound] {
+            var last: (limit: Float, drawn: [String: SIMD3<Float>])?
+            for step in -38...38 {
+                let raised = Float(step) / 100, what = "row level \(level), raised \(raised)"
+                let controller = nearTheEyes(level: level, raised: raised)
+                XCTAssertEqual(controller.rows().count, 1, "\(what): not one row")
+                let heights = controller.windows.map(\.localPosition.y), limit = controller.nearestPull()
+                // Held past the end, everything gives a little nearer, and comes back once let go.
+                func clear(_ when: String, giving: Bool) {
+                    let least = clearance * (giving ? exp(-SpatialTurntableController.longestOverpull * SpatialTurntableController.overpullGive) : 1)
+                    for window in controller.windows {
+                        let away = simd_distance(drawn(controller, window.agentID), eye)
+                        if !giving { nearest = min(nearest, away) } else { nearestGiving = min(nearestGiving, away) }
+                        XCTAssertGreaterThan(away, least - 1e-3, "\(what), \(when): \(window.agentID) is \(away) m from the eyes")
+                    }
+                }
+                controller.beginTwoHandGrab(headTransform: head())
+                pull(controller, to: 0.05, seconds: 1)
+                settle(controller, seconds: 1)
+                clear("pulled past the end", giving: true)
+                controller.endTwoHandGrab()
+                settle(controller)
+                clear("back at the end", giving: false)
+                XCTAssertEqual(controller.windows.map(\.localPosition.y), heights, "\(what): a height changed")
+                let shown = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, drawn(controller, $0.agentID)) })
+                if let last {
+                    let stop = max(limit / last.limit, last.limit / limit)
+                    let jump = shown.map { simd_distance($0.value, last.drawn[$0.key]!) }.max()!
+                    largestStop = max(largestStop, stop)
+                    largestJump = max(largestJump, jump)
+                    XCTAssertLessThan(stop, 1.25, "\(what): the stop went from \(last.limit) to \(limit)")
+                    XCTAssertLessThan(jump, 0.1, "\(what): a window jumped \(jump) m")
+                }
+                last = (limit, shown)
+            }
+        }
+        print("NEAREYES nearest \(nearest) m from the eyes at the end, \(nearestGiving) m giving past it, stop changed up to \(largestStop)x and a window up to \(largestJump) m a centimetre")
+    }
+
+    /// A window put by hand over the head, just clear of the eyes, stays over it as the row beneath is pulled
+    /// in as far as it goes and past: it is never pushed out to the side.
+    func testAWindowPutOverTheHeadByHandStaysOverItAsTheRowIsPulledIn() {
+        let controller = workspace(["a": place(-20), "b": place(20), "over": eye + SIMD3(0, 0.36, -0.12)])
+        let put = home(controller, "over")
+        XCTAssertEqual(drawn(controller, "over"), put, "It moved by itself")
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.05, seconds: 1)
+        settle(controller, seconds: 1)
+        for when in ["pulled past the end", "back at the end"] {
+            let shown = drawn(controller, "over")
+            XCTAssertLessThanOrEqual(across(shown), across(put) + 1e-4, "\(when): pushed out to the side")
+            XCTAssertEqual(shown.y, put.y, accuracy: 1e-5, when)
+            XCTAssertGreaterThan(simd_distance(shown, eye), SpatialTurntableController.headClearance - 1e-3, when)
+            controller.endTwoHandGrab()
+            settle(controller)
+        }
+    }
+
+    /// A row of one window over the head and another below the eyes, each too high or low to come near
+    /// them, still leave the pull an end: the last window to get there stops the head clearance across, the
+    /// pull gives a little past it and comes back, and no window comes nearer the eyes than the clearance.
+    func testLoneWindowsAboveAndBelowTheEyesLeaveThePullAnEnd() {
+        let clearance = SpatialTurntableController.headClearance
+        let middle = eye + SIMD3(0, ImmersiveRowSetting.height.defaultValue, 0)
+        let controller = workspace([
+            "near": middle + SpatialTurntableController.arcPosition(azimuth: -40 * degree, radius: 1.3, height: 0),
+            "far": middle + SpatialTurntableController.arcPosition(azimuth: 40 * degree, radius: 1.8, height: 0),
+            "over": eye + SpatialTurntableController.arcPosition(azimuth: 0, radius: 1.4, height: 0.4),
+            "under": eye + SpatialTurntableController.arcPosition(azimuth: 180 * degree, radius: 1.2, height: -0.7),
+        ])
+        XCTAssertEqual(controller.rows().count, 3)
+        let before = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, across($0.localPosition)) })
+        XCTAssertEqual(controller.nearestPull(), clearance / before["far"]!, accuracy: 1e-3, "The farthest window does not stop the pull")
+
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.05, seconds: 1)
+        settle(controller, seconds: 1)
+        let held = across(home(controller, "far"))
+        controller.endTwoHandGrab()
+        settle(controller)
+        XCTAssertFalse(controller.isTurntableManipulated)
+        XCTAssertEqual(controller.nearestPull(), 1, accuracy: 1e-3, "It did not end at the stop")
+        let rest = across(home(controller, "far"))
+        print("LONEROWS held at \(held) m, rests at \(rest) m across; under rests \(across(home(controller, "under"))) m across")
+        XCTAssertEqual(rest, clearance, accuracy: 2e-3)
+        XCTAssertLessThan(held, rest, "It did not give")
+        for (id, was) in before {
+            XCTAssertEqual(across(home(controller, id)) / was, rest / before["far"]!, accuracy: 1e-3, "\(id) did not keep its proportion")
+            XCTAssertGreaterThan(simd_distance(drawn(controller, id), eye), clearance - 1e-3, "\(id) came nearer the eyes than the clearance")
+        }
     }
 
     /// A hard pull runs into the end, gives a little, and comes back to rest there.
@@ -566,7 +683,7 @@ final class VisionPullInTests: XCTestCase {
         let ends = ["a0", "a5"]
         let originalAngles = ends.map { azimuth(home(controller, $0)) }
         let level = place(0, distance: 0)
-        let initialRadius = simd_distance(home(controller, "a0"), level)
+        let initialRadius = across(home(controller, "a0"))
 
         controller.beginTwoHandGrab(headTransform: head())
         pull(controller, to: 0.12)
@@ -575,7 +692,7 @@ final class VisionPullInTests: XCTestCase {
         controller.syncOpenWindows(agentIDs: six.keys.sorted() + ["new"], headTransform: head())
         settle(controller)
 
-        let push = initialRadius / simd_distance(home(controller, "a0"), level)
+        let push = initialRadius / across(home(controller, "a0"))
         controller.beginTwoHandGrab(headTransform: head())
         pull(controller, to: push)
         settle(controller)
@@ -642,16 +759,16 @@ final class VisionPullInTests: XCTestCase {
         XCTAssertEqual(order(controller, joined), joined)
         XCTAssertEqual(away(controller, "a2") / were["a2"]!, scale, accuracy: 0.03)
         for id in row {
-            let near = simd_distance(home(controller, id), level) / simd_distance(before[id]!, level)
-            let above = simd_distance(home(controller, "b1"), level) / simd_distance(before["b1"]!, level)
+            let near = across(home(controller, id)) / across(before[id]!)
+            let above = across(home(controller, "b1")) / across(before["b1"]!)
             XCTAssertEqual(near, above, accuracy: 0.001, "\(id) saved its temporary distance")
         }
         controller.beginTwoHandGrab(headTransform: head())
         pull(controller, to: 2)
         settle(controller)
-        let upperRatio = simd_distance(home(controller, "b1"), level) / simd_distance(before["b1"]!, level)
+        let upperRatio = across(home(controller, "b1")) / across(before["b1"]!)
         for id in row {
-            let ratio = simd_distance(home(controller, id), level) / simd_distance(before[id]!, level)
+            let ratio = across(home(controller, id)) / across(before[id]!)
             XCTAssertEqual(ratio, upperRatio, accuracy: 0.002, "\(id) pushed farther out than the other row")
         }
         pull(controller, from: 2, to: 1)
@@ -669,5 +786,287 @@ final class VisionPullInTests: XCTestCase {
         controller.syncOpenWindows(agentIDs: controller.windows.map(\.agentID).filter { $0 != "a5" }, headTransform: head())
         settle(controller)
         XCTAssertLessThan(away(controller, "a2"), full - 0.03, "Closing one did not let the row come nearer")
+    }
+
+    // MARK: - Zoom as a Cylinder
+
+    /// Three rows the user put at different heights and distances: one with windows a little above and
+    /// below the level, one above it and one below.
+    private let stacked: [String: SIMD3<Float>] = {
+        let level = SIMD3<Float>(0, 1.4 + ImmersiveRowSetting.height.defaultValue, 0)
+        func place(_ right: Float, _ up: Float, _ radius: Float) -> SIMD3<Float> {
+            level + SpatialTurntableController.arcPosition(azimuth: right * .pi / 180, radius: radius, height: up)
+        }
+        return [
+            "l0": place(-50, -0.12, 1.3), "l1": place(-18, 0.04, 1.55), "l2": place(15, 0.12, 1.8), "l3": place(48, -0.04, 1.45),
+            "u0": place(-32, 0.55, 1.6), "u1": place(0, 0.55, 1.4), "u2": place(33, 0.55, 1.7),
+            "d0": place(-22, -0.55, 1.5), "d1": place(24, -0.55, 1.75),
+        ]
+    }()
+
+    /// What a zoom must leave as it was: every window's own height, where each stands in height before
+    /// any Depth, and which windows share a row.
+    @MainActor
+    private final class ZoomWatch {
+        let heights: [String: Float]
+        let rows: Set<Set<String>>
+        var savedDrift: Float = 0
+        var standingDrift: Float = 0
+        var regrouped = 0
+        var regroupings: Set<Set<Set<String>>> = []
+
+        init(_ controller: SpatialTurntableController) {
+            heights = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, $0.localPosition.y) })
+            rows = Set(controller.rows().map(\.agentIDs))
+        }
+
+        func callAsFunction(_ controller: SpatialTurntableController) {
+            let standing = controller.spread(controller.standingRows())
+            for window in controller.windows {
+                let height = heights[window.agentID]!
+                savedDrift = max(savedDrift, abs(window.localPosition.y - height))
+                standingDrift = max(standingDrift, abs((standing[window.agentID]?.localPosition.y ?? window.localPosition.y) - height))
+            }
+            let now = Set(controller.rows().map(\.agentIDs))
+            if now != rows {
+                regrouped += 1
+                regroupings.insert(now)
+            }
+        }
+
+        func check(_ stage: String, file: StaticString = #filePath, line: UInt = #line) {
+            print("Cylinder zoom, \(stage): saved height drift \(savedDrift) m, standing height drift \(standingDrift) m, "
+                  + "frames with other rows \(regrouped) \(regroupings.map { $0.map { $0.sorted() }.sorted { $0[0] < $1[0] } })")
+            XCTAssertLessThan(savedDrift, 1e-4, "\(stage): a window's own height moved", file: file, line: line)
+            XCTAssertLessThan(standingDrift, 1e-3, "\(stage): a window stood at another height", file: file, line: line)
+            XCTAssertEqual(regrouped, 0, "\(stage): the rows changed", file: file, line: line)
+        }
+    }
+
+    /// The horizontal offset of each window's own place from the middle of the level.
+    private func homesAcross(_ controller: SpatialTurntableController) -> [String: SIMD2<Float>] {
+        let level = place(0, distance: 0)
+        return Dictionary(uniqueKeysWithValues: controller.windows.map {
+            ($0.agentID, SIMD2($0.localPosition.x - level.x, $0.localPosition.z - level.z))
+        })
+    }
+
+    /// Zooming in and out, by the fists and by what coasts on after them, changes only how far round
+    /// the user each window is: every height, so every gap between rows, stays as the user put it, the
+    /// rows stay the same rows, and at the nearest the turntable goes, the proportions come back.
+    func testZoomKeepsEveryHeightAndRow() throws {
+        let controller = workspace(stacked)
+        let start = homesAcross(controller), watch = ZoomWatch(controller)
+        XCTAssertEqual(controller.rows().count, 3, "Three rows to begin with")
+
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.5) { watch(controller) }
+        controller.endTwoHandGrab()
+        for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+        watch.check("pulled in and let go")
+
+        // As near as it goes, and past that.
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 0.05, seconds: 3) { watch(controller) }
+        controller.endTwoHandGrab()
+        for _ in 0..<450 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+        watch.check("pulled in as far as it goes")
+        XCTAssertFalse(controller.isTurntableManipulated)
+        let limit = homesAcross(controller)
+        let ratios = start.map { id, offset in simd_length(limit[id]!) / simd_length(offset) }
+        print("Cylinder zoom, at the limit: horizontal ratios from \(ratios.min()!) to \(ratios.max()!)")
+        XCTAssertLessThan(ratios.max()! - ratios.min()!, 1e-3 * ratios.max()!, "Windows came in by different amounts")
+        for (id, offset) in start {
+            let turn = SpatialTurntableController.shortestAngleDelta(
+                from: atan2(offset.x, -offset.y), to: atan2(limit[id]!.x, -limit[id]!.y)
+            )
+            XCTAssertEqual(turn, 0, accuracy: 1e-3, "\(id) went round")
+        }
+
+        // Back out by as much, and everything is where it was put.
+        let ratio = ratios.reduce(0, +) / Float(ratios.count)
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 1 / ratio, seconds: 3) { watch(controller) }
+        // Held there until the turntable stops, so nothing coasts on past it.
+        for _ in 0..<90 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+        controller.endTwoHandGrab()
+        for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+        watch.check("back out")
+        for (id, offset) in homesAcross(controller) {
+            XCTAssertLessThan(simd_distance(offset, start[id]!), 2e-3, "\(id) did not come back")
+        }
+
+        // Farther out than it was, the rows stay apart.
+        controller.beginTwoHandGrab(headTransform: head())
+        pull(controller, to: 2.2, seconds: 3) { watch(controller) }
+        for _ in 0..<90 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+        controller.endTwoHandGrab()
+        for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+        watch.check("pushed out")
+        let out = homesAcross(controller)
+        for (id, offset) in start {
+            XCTAssertEqual(simd_length(out[id]!) / simd_length(offset), 2.2, accuracy: 0.01, "\(id) went out by another amount")
+        }
+    }
+
+    /// With no row at the level, a zoom alone, with the fists neither raised nor lowered, leaves every
+    /// row at its height once they let go: only a lift pages the rows.
+    func testAZoomAloneLeavesRowsOffTheLevelWhereTheyAre() {
+        let controller = workspace(stacked.mapValues { $0 + SIMD3(0, 0.2, 0) })
+        let watch = ZoomWatch(controller)
+        for to in [Float(0.7), 1.3] {
+            controller.beginTwoHandGrab(headTransform: head())
+            pull(controller, to: to) { watch(controller) }
+            controller.endTwoHandGrab()
+            for _ in 0..<270 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+            XCTAssertFalse(controller.isTurntableManipulated)
+        }
+        watch.check("zoomed with no row at the level")
+    }
+
+    /// A quick zoom let go at speed coasts on, in and out, with every height and row as it was.
+    func testAZoomThatCoastsKeepsEveryHeightAndRow() {
+        let controller = workspace(stacked)
+        let watch = ZoomWatch(controller)
+        for to in [Float(0.6), 1.8, 0.4] {
+            controller.beginTwoHandGrab(headTransform: head())
+            pull(controller, to: to, seconds: 0.25) { watch(controller) }
+            controller.endTwoHandGrab()
+            for _ in 0..<450 { controller.step(deltaTime: 1.0 / 90, headTransform: head()); watch(controller) }
+            XCTAssertFalse(controller.isTurntableManipulated)
+        }
+        watch.check("coasting")
+    }
+
+    /// Lifting with the fists as they zoom still takes every row up or down together, and the next row
+    /// comes to the level once they let go: the gaps between the rows stay as they were.
+    func testLiftingAsTheFistsZoomKeepsTheGapsBetweenRows() throws {
+        let controller = workspace(stacked)
+        let before = controller.windows.reduce(into: [String: Float]()) { $0[$1.agentID] = $1.localPosition.y }
+        let rows = Set(controller.rows().map(\.agentIDs))
+        let upper = try XCTUnwrap(controller.rows().last)
+        controller.beginTwoHandGrab(headTransform: head())
+        let frames = 135
+        for frame in 0...(frames + 45) {
+            let share = Float(min(frame, frames)) / Float(frames)
+            controller.updateTwoHandGrab(rotation: 0, separationScale: exp(share * log(0.7)), lift: -0.55 * share, headTransform: head())
+            controller.step(deltaTime: 1.0 / 90, headTransform: head())
+        }
+        controller.endTwoHandGrab()
+        settle(controller, seconds: 5)
+        XCTAssertFalse(controller.isTurntableManipulated)
+        XCTAssertEqual(Set(controller.rows().map(\.agentIDs)), rows, "The rows changed")
+        let level = place(0, distance: 0).y
+        let landed = try XCTUnwrap(controller.rows().first { $0.agentIDs == upper.agentIDs })
+        XCTAssertEqual(landed.height, level, accuracy: 0.01, "The upper row did not come to the level")
+        let rise = controller.window(for: "u1")!.localPosition.y - before["u1"]!
+        var spacing: Float = 0
+        for window in controller.windows {
+            spacing = max(spacing, abs(window.localPosition.y - before[window.agentID]! - rise))
+        }
+        print("Cylinder zoom, lifted: everything rose \(rise) m, heights apart by up to \(spacing) m more or less")
+        XCTAssertLessThan(spacing, 1e-4, "The gaps between rows changed")
+    }
+
+    /// Everything the trace reads at one moment: the turntable, the level and paging, the rows, and each
+    /// window's own place, height in the room, standing place before Depth and its row's stand-off.
+    private func zoomTrace(_ stage: String, _ controller: SpatialTurntableController, head: simd_float4x4) {
+        func list(_ v: SIMD3<Float>) -> [Double] { [Double(v.x), Double(v.y), Double(v.z)] }
+        let standing = controller.standingRows(), shown = controller.spread(standing)
+        var windows: [String: Any] = [:]
+        for window in controller.windows {
+            let row = standing.first { $0.circle.windows.contains { $0.agentID == window.agentID } }
+            windows[window.agentID] = [
+                "own": list(window.localPosition), "worldY": Double(controller.worldPosition(for: window).y),
+                "standing": list(shown[window.agentID]?.localPosition ?? window.localPosition),
+                "standOff": Double(row?.multiplier ?? 1),
+            ]
+        }
+        let record: [String: Any] = [
+            "stage": stage, "head": list(SIMD3(head.columns.3.x, head.columns.3.y, head.columns.3.z)),
+            "origin": list(controller.turntableOrigin), "levelMiddle": list(controller.levelMiddle),
+            "paging": controller.paging != nil, "rows": controller.rows().map { $0.agentIDs.sorted() },
+            "nearestPull": Double(controller.nearestPull()), "windows": windows,
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: record, options: .sortedKeys)
+        print("ZOOMTRACE " + String(decoding: data, as: UTF8.self))
+    }
+
+    /// The user pulls the rows in, steps back, spins the row in front while their head drifts aside, steps
+    /// back to where they were and pushes the rows out again by as much. Without the spin, that is a pure
+    /// zoom and its inverse about a moved head. With it, the spin turns one whole row and nothing else, and
+    /// every row comes back whole: the same windows, the same distances between them and the same heights.
+    func testWalkingSpinningAndZoomingLeaveEveryRowWhole() throws {
+        let home = head(), back = head(at: eye + SIMD3(0, -0.05, 0.35)), aside = head(at: eye + SIMD3(0.1, -0.05, 0.35))
+        for spins in [false, true] {
+            let name = spins ? "spun" : "control"
+            let controller = workspace(stacked)
+            let rows = Set(controller.rows().map(\.agentIDs))
+            let start = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, $0.localPosition) })
+            zoomTrace("\(name): start", controller, head: home)
+            func grab(_ from: simd_float4x4, to: simd_float4x4, seconds: Float, rotation: Float = 0, scale: Float = 1, hold: Bool) {
+                controller.beginTwoHandGrab(headTransform: from)
+                let frames = Int(seconds * 90)
+                for frame in 1...frames {
+                    let share = Float(frame) / Float(frames)
+                    let at = from.columns.3 + (to.columns.3 - from.columns.3) * share
+                    var now = from
+                    now.columns.3 = at
+                    controller.updateTwoHandGrab(rotation: rotation * share, separationScale: exp(log(scale) * share), headTransform: now)
+                    controller.step(deltaTime: 1.0 / 90, headTransform: now)
+                }
+                if hold { settle(controller, seconds: 1, head: to) }
+                controller.endTwoHandGrab()
+                settle(controller, seconds: 6, head: to)
+            }
+            grab(home, to: home, seconds: 2, scale: 0.5, hold: true)
+            zoomTrace("\(name): pulled in", controller, head: home)
+            settle(controller, seconds: 1, head: back)
+            zoomTrace("\(name): stepped back", controller, head: back)
+            let beforeSpin = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, $0.localPosition) })
+            if spins {
+                // Let go while still turning, so the row coasts on.
+                grab(back, to: aside, seconds: 0.5, rotation: 0.6, hold: false)
+            } else {
+                settle(controller, seconds: 1, head: aside)
+            }
+            zoomTrace("\(name): spun", controller, head: aside)
+            let turned = Set(controller.windows.filter { window in
+                let was = beforeSpin[window.agentID]!, now = window.localPosition
+                return hypot(now.x - was.x, now.z - was.z) > 1e-4
+            }.map(\.agentID))
+            settle(controller, seconds: 1, head: home)
+            zoomTrace("\(name): stepped forward", controller, head: home)
+            grab(home, to: home, seconds: 2, scale: 2, hold: true)
+            zoomTrace("\(name): pushed out", controller, head: home)
+
+            let end = Dictionary(uniqueKeysWithValues: controller.windows.map { ($0.agentID, $0.localPosition) })
+            let standing = controller.spread(controller.standingRows())
+            let standsAside = controller.windows.map { simd_distance(standing[$0.agentID]?.localPosition ?? $0.localPosition, $0.localPosition) }.max()!
+            var rowChange: Float = 0, heightChange: Float = 0, anyChange: Float = 0
+            for a in start.keys {
+                for b in start.keys where a < b {
+                    let was = start[a]! - start[b]!, now = end[a]! - end[b]!
+                    heightChange = max(heightChange, abs(now.y - was.y))
+                    anyChange = max(anyChange, simd_length(now - was))
+                    if rows.contains(where: { $0.contains(a) && $0.contains(b) }) {
+                        rowChange = max(rowChange, abs(simd_length(now) - simd_length(was)))
+                    }
+                }
+            }
+            print("ZOOMRESULT \(name): turned \(turned.sorted()), rows at the end \(controller.rows().map { $0.agentIDs.sorted() }), "
+                  + "within-row change \(rowChange) m, height difference change \(heightChange) m, any pair change \(anyChange) m, "
+                  + "drawn aside at the end \(standsAside) m")
+            XCTAssertEqual(Set(controller.rows().map(\.agentIDs)), rows, "\(name): the rows changed")
+            XCTAssertLessThan(heightChange, 1e-3, "\(name): heights moved apart or together")
+            XCTAssertLessThan(rowChange, 2e-3, "\(name): a row did not come back whole")
+            XCTAssertLessThan(standsAside, 2e-3, "\(name): a window still stands aside")
+            if spins {
+                XCTAssertTrue(rows.contains(turned), "The spin turned \(turned.sorted()), not one whole row")
+            } else {
+                XCTAssertEqual(turned, [], "Nothing was turned")
+                XCTAssertLessThan(anyChange, 2e-3, "The zoom and its inverse did not put every window back")
+            }
+        }
     }
 }

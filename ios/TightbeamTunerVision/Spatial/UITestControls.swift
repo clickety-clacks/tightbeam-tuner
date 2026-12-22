@@ -44,6 +44,12 @@ final class UITestControls {
         /// Appearance thresholds in degrees: horizontal and vertical.
         var indicatorAppearance: [Double]?
         var headStability: [Double]?
+        /// Forward hysteresis in seconds, as Settings stores it; zero or less clears it.
+        var forwardHysteresis: Double?
+        /// Carries the Agent Bar by this much, in meters in the space the head is tracked in.
+        var dragBar: [Float]?
+        /// Preferences to forget, so a test leaves none of its own behind.
+        var removeDefaults: [String]?
         var resize: Resize?
         var sceneTracking: Bool?
         var manipulation: Manipulation?
@@ -116,7 +122,8 @@ final class UITestControls {
 
     /// `windows` gives each open window's center as the head sees it, and which way it faces.
     func step(deltaTime: Float, windows: () -> [String: [Float]], tracking: SpatialTrackingCoordinator,
-              resize: @escaping (Resize) -> Bool, place: @escaping (Placement) -> Bool) {
+              resize: @escaping (Resize) -> Bool, place: @escaping (Placement) -> Bool,
+              dragBar: @escaping ([Float]) -> Bool) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
         guard untilNext <= 0, !isAsking else { return }
@@ -242,6 +249,21 @@ final class UITestControls {
             if let angles = step.headStability {
                 for (setting, angle) in zip(HeadStabilitySetting.allCases, angles) {
                     UserDefaults.standard.set(angle, forKey: setting.defaultsKey)
+                }
+                report.found = true
+            }
+            if let keys = step.removeDefaults {
+                for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+                report.found = true
+            }
+            if let delta = step.dragBar {
+                report.found = dragBar(delta)
+            }
+            if let seconds = step.forwardHysteresis {
+                if seconds > 0 {
+                    UserDefaults.standard.set(seconds, forKey: ForwardHysteresisSetting.defaultsKey)
+                } else {
+                    UserDefaults.standard.removeObject(forKey: ForwardHysteresisSetting.defaultsKey)
                 }
                 report.found = true
             }

@@ -76,7 +76,7 @@ final class VisionLayoutUITests: XCTestCase {
                     visibleEdge: query["visibleEdge"],
                     crosshair: read("crosshair") ?? [:],
                     indicatorOpacity: (read("indicatorOpacity") ?? [:]).compactMapValues(\.first),
-                    forward: read("forward")?["ring"] ?? []
+                    forward: read("forward")?["forward"] ?? []
                 ))
                 places.sort { $0.time < $1.time }
             }
@@ -107,6 +107,9 @@ final class VisionLayoutUITests: XCTestCase {
             var indicatorAppearance: [Double]?
             var lookPitch: Float?
             var place: Placement?
+            var forwardHysteresis: Double?
+            var dragBar: [Float]?
+            var removeDefaults: [String]?
         }
 
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
@@ -142,6 +145,13 @@ final class VisionLayoutUITests: XCTestCase {
         }
         func pitch(_ degrees: Float) { lock.withLock { step = Step(number: step.number + 1, lookPitch: degrees) } }
         func place(_ placement: Placement) { lock.withLock { step = Step(number: step.number + 1, place: placement) } }
+        /// Stores Forward hysteresis in seconds as Settings does, live; zero clears it.
+        func setForwardHysteresis(_ seconds: Double) {
+            lock.withLock { step = Step(number: step.number + 1, forwardHysteresis: seconds) }
+        }
+        /// Carries the Agent Bar by `delta` meters, as a hand holding it would.
+        func dragBar(_ delta: [Float]) { lock.withLock { step = Step(number: step.number + 1, dragBar: delta) } }
+        func removeDefaults(_ keys: [String]) { lock.withLock { step = Step(number: step.number + 1, removeDefaults: keys) } }
         /// Sets how far out the indicators stand, as Settings does: top, bottom and sides in degrees.
         func setSafeArea(_ angles: [Double]) { lock.withLock { step = Step(number: step.number + 1, safeArea: angles) } }
         func setIndicatorAppearance(horizontal: Double, vertical: Double) {
@@ -183,7 +193,17 @@ final class VisionLayoutUITests: XCTestCase {
         )
     }
 
+    /// Preferences a test stored in the app, forgotten when it ends, even after a failure, so they
+    /// cannot reach the tests after it.
+    private var defaultsToForget: [String] = []
+
     override func tearDown() async throws {
+        if !defaultsToForget.isEmpty, app?.state == .runningForeground {
+            buttons.removeDefaults(defaultsToForget)
+            let deadline = Date().addingTimeInterval(5)
+            while !buttons.isPressed && Date() < deadline { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        defaultsToForget = []
         app?.terminate()
         server?.stop()
     }
@@ -505,7 +525,8 @@ final class VisionLayoutUITests: XCTestCase {
         let eye = try XCTUnwrap(places.resting).eye
         let layout = [-68, -43, -18, 18, 43, 68].map { Left($0, up: 0) } + [Left(48, up: 0.85)]
         let fixed = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100",
-                     "-immersiveEdgeScaling.depthDistance", "0", "-immersiveHeadStability.deadZone", "0"]
+                     "-immersiveEdgeScaling.depthDistance", "0", "-immersiveHeadStability.deadZone", "0",
+                     "-immersiveForwardHysteresis", "8"]
         let gap = "s_uitest3 s_uitest4"
         func press(_ step: String) {
             buttons.press(step)
@@ -516,7 +537,7 @@ final class VisionLayoutUITests: XCTestCase {
             launchTileRow(chats: layout, around: eye, every: 0.12,
                           environment: ["TUNER_UITEST_HEAD_LOOK": "65"], scalingSettings: fixed)
             XCTAssertTrue(waitFor(timeout: 30) {
-                self.places.resting.map { $0.visibleGap == gap && $0.forward.count == 6 } == true
+                self.places.resting.map { $0.visibleGap == gap && !$0.forward.isEmpty } == true
             })
             if operation == "hold" {
                 buttons.look(-44)
@@ -612,21 +633,32 @@ final class VisionLayoutUITests: XCTestCase {
         return (advance - edges[1].reach - edges[0].reach) * 180 / .pi
     }
 
-    func testGeneralForwardFloorRingAndMenuTileRow() throws {
-        launchTileRow(
-            chats: [Left(azimuth: 12, elevation: 0, distance: 1.7), Left(azimuth: -20, elevation: 28, distance: 2)],
-            around: [0, 1.4, 0, 0], every: 0.12,
-            environment: ["TUNER_UITEST_HEAD_LOOK": "720"]
-        )
+    func testAgentBarFollowsGeneralForwardAndMenuTileRow() throws {
+        func launch() {
+            launchTileRow(
+                chats: [Left(azimuth: 12, elevation: 0, distance: 1.7), Left(azimuth: -20, elevation: 28, distance: 2)],
+                around: [0, 1.4, 0, 0], every: 0.12,
+                environment: ["TUNER_UITEST_HEAD_LOOK": "720"],
+                // The glance, migration and wrap timings here are measured at a 3.5 s dwell.
+                rowSettings: Self.usualRowSettings + ["-immersiveForwardHysteresis", "3.5"]
+            )
+        }
+        launch()
+        defaultsToForget = ["immersiveHUDOffset.v1"]
 
         func angle(_ degrees: Double) -> Double { degrees * .pi / 180 }
         func distance(_ a: Double, _ b: Double) -> Double { abs(remainder(a - b, 2 * .pi)) }
+        /// The bar's horizontal distance, height and direction from the eye.
+        func bar(_ p: Places.Place) -> (radius: Double, height: Double, azimuth: Double) {
+            let x = p.bar[0] - p.eye[0], z = p.bar[2] - p.eye[2]
+            return (hypot(x, z), p.bar[1] - p.eye[1], atan2(x, -z))
+        }
         func sample(_ label: String, timeout: Double = 10, _ predicate: (Places.Place) -> Bool) throws -> Places.Place {
             XCTAssertTrue(waitFor(timeout: timeout) {
-                self.places.all.last.map { $0.forward.count == 6 && predicate($0) } ?? false
+                self.places.all.last.map { !$0.forward.isEmpty && $0.bar.count == 3 && predicate($0) } ?? false
             }, label)
-            let p = try XCTUnwrap(places.all.last)
-            print("FORWARD \(label) t=\(p.time) eye=\(p.eye) ring=\(p.forward) drawn=\(p.drawn)")
+            let p = try XCTUnwrap(places.all.last), b = bar(p)
+            print("FORWARD \(label) t=\(p.time) eye=\(p.eye) forward=\(p.forward[0]) bar=\(p.bar) radius=\(b.radius) height=\(b.height) azimuth=\(b.azimuth)")
             return p
         }
         func press(_ label: String) {
@@ -634,22 +666,27 @@ final class VisionLayoutUITests: XCTestCase {
             buttons.press(label)
             XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, label)
         }
-        func checkRadius(_ p: Places.Place) {
-            let distances = p.drawn.values.map { hypot($0[0] - p.eye[0], $0[2] - p.eye[2]) }
-            XCTAssertEqual(p.forward[1], distances.reduce(0, +) / Double(distances.count), accuracy: 0.005)
-            XCTAssertEqual(p.forward[2], p.eye[0], accuracy: 0.005)
-            XCTAssertEqual(p.forward[3], 0.004, accuracy: 0.001)
-            XCTAssertEqual(p.forward[4], p.eye[2], accuracy: 0.005)
+        /// On Forward, at `radius` and `height`, in every sample from `start` to `end`.
+        func checkOnForward(_ label: String, from start: Places.Place, to end: Places.Place, radius: Double, height: Double) {
+            let samples = places.all.filter { start.time <= $0.time && $0.time <= end.time && !$0.forward.isEmpty && $0.bar.count == 3 }
+            XCTAssertFalse(samples.isEmpty, label)
+            for p in samples {
+                let b = bar(p)
+                XCTAssertEqual(b.radius, radius, accuracy: 0.005, "\(label): radius at \(p.time)")
+                XCTAssertEqual(b.height, height, accuracy: 0.005, "\(label): height at \(p.time)")
+                XCTAssertLessThan(distance(b.azimuth, p.forward[0]), angle(0.5), "\(label): bar off Forward at \(p.time)")
+            }
         }
-        let start = try sample("initial", timeout: 25) { $0.forward[5] == 1 && $0.drawn.count == 2 }
-        let front = start.forward[0]
-        checkRadius(start)
-        buttons.place(.init(window: "s_uitest", x: 0.3, y: 0, z: -2.5))
-        let moved = try sample("moved") { $0.forward[1] > start.forward[1] + 0.15 }
-        checkRadius(moved)
-        buttons.move(.init(spread: 1.45, seconds: 0.9, hold: 0.7))
-        let scaled = try sample("scaled") { !$0.isMoving && abs($0.forward[1] - moved.forward[1]) > 0.12 }
-        checkRadius(scaled)
+
+        /// The first report after `time` that meets `predicate`.
+        func first(after time: Double, _ predicate: (Places.Place) -> Bool) throws -> Places.Place {
+            try XCTUnwrap(places.all.first { $0.time > time && !$0.forward.isEmpty && $0.bar.count == 3 && predicate($0) })
+        }
+
+        // Once the head has been tracked for a moment, so the bar is placed from a real pose.
+        let start = try sample("initial", timeout: 25) { $0.drawn.count == 2 && $0.time > 1 }
+        let front = start.forward[0], home = bar(start)
+        XCTAssertLessThan(distance(home.azimuth, front), angle(0.5))
 
         // Focusing the agent bar exposes its otherwise collapsed Menu.
         press("Open Agent Search")
@@ -657,13 +694,13 @@ final class VisionLayoutUITests: XCTestCase {
         buttons.look(58)
         let glance = try sample("brief glance") { distance($0.eye[3], front - angle(58)) < angle(3) }
         XCTAssertEqual(distance(glance.forward[0], front), 0, accuracy: angle(1))
+        for (was, now) in zip(start.bar, glance.bar) { XCTAssertEqual(was, now, accuracy: 0.002, "A glance moved the bar") }
         press("Tile Row")
         let tiled = try sample("menu tile while glancing") {
             guard let w = $0.windows["s_uitest"] else { return false }
             return distance(atan2(w[0] - $0.eye[0], $0.eye[2] - w[2]), front) < angle(3)
         }
         XCTAssertGreaterThan(distance(tiled.eye[3], tiled.forward[0]), angle(35))
-        XCTAssertEqual(tiled.windows["s_uitest2"] ?? [], scaled.windows["s_uitest2"] ?? [])
 
         let easing = try sample("sustained turn easing") {
             let moved = distance($0.forward[0], front)
@@ -671,34 +708,132 @@ final class VisionLayoutUITests: XCTestCase {
         }
         let settled = try sample("sustained turn settled") { distance($0.forward[0], $0.eye[3]) < angle(3) }
         XCTAssertGreaterThan(settled.time, easing.time)
+        checkOnForward("migration", from: start, to: settled, radius: home.radius, height: home.height)
 
+        // Stepping aside carries the bar along on Forward at the same distance and height.
+        buttons.look(58, offset: [0.4, 0, -0.3])
+        let stepped = try sample("translated head") {
+            abs($0.eye[0] - settled.eye[0] - 0.4) < 0.01 && abs($0.eye[2] - settled.eye[2] + 0.3) < 0.01
+        }
+        XCTAssertLessThan(distance(stepped.forward[0], settled.forward[0]), angle(1))
+        checkOnForward("translation", from: settled, to: stepped, radius: home.radius, height: home.height)
+
+        // Turn nearly round, then carry the bar to a new direction, distance and height by hand.
         buttons.look(170)
-        let beforeReset = try sample("look toward wrap") { distance($0.eye[3], front - angle(170)) < angle(3) }
-        press("Tap back of floor ring")
-        XCTAssertTrue(buttons.shows("Floor ring reset hit"), buttons.floorResetFailure ?? "No rear-band hit")
-        let reset = try sample("back ring reset", timeout: 2) { distance($0.forward[0], $0.eye[3]) < angle(0.1) }
-        XCTAssertLessThan(reset.time - beforeReset.time, 2, "Reset must arrive before a sustained turn could move Forward")
-        XCTAssertGreaterThan(distance(reset.forward[0], settled.forward[0]), angle(100))
+        let turned = try sample("look toward wrap") { distance($0.eye[3], front - angle(170)) < angle(3) }
+        press("Open Agent Search")
+        let aim = turned.eye[3] + angle(25), radius = 1.35, height = -0.25
+        let goal = [turned.eye[0] + radius * sin(aim), turned.eye[1] + height, turned.eye[2] - radius * cos(aim)]
+        let before = try XCTUnwrap(places.all.last)
+        buttons.dragBar((0..<3).map { Float(goal[$0] - before.bar[$0]) })
+        XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
+        _ = try sample("bar dropped", timeout: 3) { distance($0.forward[0], aim) < angle(1) }
+        // The first report at the dropped direction, not the one the wait happened to see.
+        let dropped = try first(after: before.time) { distance($0.forward[0], aim) < angle(1) }
+        XCTAssertLessThan(dropped.time - before.time, 2, "Dragging sets Forward without a dwell")
+        // Forward can reach the aim before the 0.6 s carry ends, so read the landed bar after it.
+        _ = try sample("bar landed", timeout: 3) { $0.time > dropped.time + 0.7 }
+        let landed = try first(after: dropped.time + 0.7) { _ in true }
+        let moved = bar(landed)
+        XCTAssertEqual(moved.radius, radius, accuracy: 0.02)
+        XCTAssertEqual(moved.height, height, accuracy: 0.02)
+        XCTAssertGreaterThan(distance(dropped.forward[0], dropped.eye[3]), angle(20))
+
+        // Facing away from the dropped bar long enough brings it round at its new distance and height.
+        let followed = try sample("follows after the drag") { distance($0.forward[0], $0.eye[3]) < angle(3) }
+        let left = try first(after: dropped.time) { distance($0.forward[0], aim) > angle(2) }
+        XCTAssertGreaterThan(left.time - dropped.time, 3, "Forward left the dragged bar before the dwell")
+        checkOnForward("after the drag", from: landed, to: followed, radius: moved.radius, height: moved.height)
 
         buttons.look(192)
         _ = try sample("look across wrap") { distance($0.eye[3], front - angle(192)) < angle(2) }
         let wrapped = try sample("wrap follows shortest path") {
-            distance($0.forward[0], reset.forward[0]) > angle(10) && distance($0.forward[0], $0.eye[3]) < angle(9)
+            distance($0.forward[0], followed.forward[0]) > angle(10) && distance($0.forward[0], $0.eye[3]) < angle(9)
         }
-        for p in places.all where reset.time <= p.time && p.time <= wrapped.time {
-            XCTAssertLessThan(distance(p.forward[0], reset.forward[0]), angle(24))
+        for p in places.all where followed.time <= p.time && p.time <= wrapped.time {
+            XCTAssertLessThan(distance(p.forward[0], followed.forward[0]), angle(24))
+        }
+        checkOnForward("across the wrap", from: followed, to: wrapped, radius: moved.radius, height: moved.height)
+
+        // The dropped distance and height come back after a relaunch, straight ahead.
+        launch()
+        let reopened = try sample("relaunched", timeout: 25) { $0.drawn.count == 2 && $0.time > 1 }
+        let kept = bar(reopened)
+        XCTAssertEqual(kept.radius, moved.radius, accuracy: 0.005)
+        XCTAssertEqual(kept.height, moved.height, accuracy: 0.005)
+        XCTAssertLessThan(distance(kept.azimuth, reopened.forward[0]), angle(0.5))
+    }
+
+    func testForwardHysteresisDwellFollowsTheLiveSetting() throws {
+        launchTileRow(
+            chats: [Left(azimuth: 12, elevation: 0, distance: 1.7)],
+            around: [0, 1.4, 0, 0], every: 0.12,
+            environment: ["TUNER_UITEST_HEAD_LOOK": "720"]
+        )
+        func angle(_ degrees: Double) -> Double { degrees * .pi / 180 }
+        func distance(_ a: Double, _ b: Double) -> Double { abs(remainder(a - b, 2 * .pi)) }
+        func sample(_ label: String, timeout: Double = 10, _ predicate: (Places.Place) -> Bool) throws -> Places.Place {
+            XCTAssertTrue(waitFor(timeout: timeout) {
+                self.places.all.last.map { !$0.forward.isEmpty && predicate($0) } ?? false
+            }, label)
+            let p = try XCTUnwrap(places.all.last)
+            print("FORWARD \(label) t=\(p.time) eye=\(p.eye[3]) forward=\(p.forward[0])")
+            return p
+        }
+        func setHysteresis(_ seconds: Double) throws -> Places.Place {
+            buttons.setForwardHysteresis(seconds)
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "set \(seconds) s")
+            return try XCTUnwrap(places.all.last)
+        }
+        func first(after time: Double, _ predicate: (Places.Place) -> Bool) throws -> Places.Place {
+            try XCTUnwrap(places.all.first { $0.time > time && !$0.forward.isEmpty && predicate($0) })
+        }
+        defaultsToForget = ["immersiveForwardHysteresis"]
+        let start = try sample("initial", timeout: 25) { _ in true }
+        let front = start.forward[0]
+
+        /// Looks `degrees` left of the start and measures how long Forward holds before following.
+        func dwell(_ label: String, look degrees: Double, longest: Double) throws -> (arrived: Places.Place, moved: Places.Place) {
+            let asked = try XCTUnwrap(places.all.last), held = asked.forward[0]
+            buttons.look(Float(degrees))
+            func arrivedAt(_ p: Places.Place) -> Bool { distance(p.eye[3], front - angle(degrees)) < angle(2) }
+            func left(_ p: Places.Place) -> Bool { distance(p.forward[0], held) > angle(2) }
+            _ = try sample("\(label) look", arrivedAt)
+            // The app's clock can run behind the wall clock on a loaded simulator host.
+            _ = try sample("\(label) follows", timeout: longest * 1.5 + 10, left)
+            // The first reports that met each, not the ones the waits happened to see.
+            let arrived = try first(after: asked.time, arrivedAt), moved = try first(after: arrived.time, left)
+            for p in places.all where arrived.time <= p.time && p.time < moved.time {
+                XCTAssertLessThan(distance(p.forward[0], held), angle(2), "\(label) moved early")
+            }
+            _ = try sample("\(label) settled") { distance($0.forward[0], $0.eye[3]) < angle(2) }
+            print("FORWARD DWELL \(label) waited=\(moved.time - arrived.time)")
+            return (arrived, moved)
+        }
+        func check(_ result: (arrived: Places.Place, moved: Places.Place), seconds: Double, _ label: String) {
+            XCTAssertEqual(result.moved.time - result.arrived.time, seconds, accuracy: 0.6, label)
         }
 
-        // Pitch at the ring for a simulator camera capture of rest, then preview intensity one
-        // through the same material used by the system's native hover.
-        buttons.pitch(-17)
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        print("FORWARD CAPTURE REST")
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        press("Preview floor ring hover")
-        XCTAssertFalse(buttons.shows("Floor ring hover preview failed"))
-        print("FORWARD CAPTURE HOVER")
-        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        // The default, then shorter and longer values set live while the space stays open.
+        check(try dwell("default", look: 58, longest: 8), seconds: 8, "default 8 s")
+        _ = try setHysteresis(2)
+        check(try dwell("short", look: 0, longest: 2), seconds: 2, "short 2 s")
+        _ = try setHysteresis(30)
+        check(try dwell("long", look: 58, longest: 30), seconds: 30, "long 30 s")
+
+        // Shortening it during a long dwell lets the already sustained heading take Forward at once.
+        let held = try XCTUnwrap(places.all.last).forward[0]
+        buttons.look(0)
+        _ = try sample("live change look") { distance($0.eye[3], front) < angle(2) }
+        RunLoop.current.run(until: Date().addingTimeInterval(4))
+        XCTAssertLessThan(distance(try XCTUnwrap(places.all.last).forward[0], held), angle(2), "30 s held after 4 s")
+        // From the last report before the change is sent; the app takes it on its next control poll.
+        let changed = try XCTUnwrap(places.all.last)
+        _ = try setHysteresis(2)
+        _ = try sample("live change follows", timeout: 3) { distance($0.forward[0], held) > angle(2) }
+        let followed = try first(after: changed.time) { distance($0.forward[0], held) > angle(2) }
+        print("FORWARD DWELL live change followed=\(followed.time - changed.time)")
+        XCTAssertLessThan(followed.time - changed.time, 1.5)
     }
 
     func testTileRowPutsTheWindowsAtEyeLevelNextToEachOtherInFront() throws {
@@ -892,6 +1027,130 @@ final class VisionLayoutUITests: XCTestCase {
 
     /// Windows left in three rows, the middle one at eye height and a little uneven, one of them
     /// behind the user. Two fists page them and turn each on its own, and an indicator brings its row.
+    /// The fists' zoom and the Agent Bar together. Three rows the user put at different heights are pulled
+    /// in, the user steps back and spins the row in front, steps forward again and pushes the rows out by as
+    /// much, then carries the bar to a new direction, distance and height. The rows stay the same rows at the
+    /// same heights, the spin turns one whole row, everything else comes back where it was, the bar stays
+    /// centered on Forward at its own distance and height through all of it, and moving it moves no window.
+    func testWalkSpinZoomAndInverseKeepRowsWholeAndTheAgentBarOnForward() throws {
+        launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0])
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the window never came to rest")
+        let eye = try XCTUnwrap(places.resting).eye
+
+        // Heights above the eye; the level rows rest at is 0.15 m below it.
+        let names = ["Level 1", "Level 2", "Level 3", "Level 4", "Up 1", "Up 2", "Up 3", "Down 1", "Down 2"]
+        let keys = names.indices.map { $0 == 0 ? "s_uitest" : "s_uitest\($0 + 1)" }
+        let level = Set(keys[0..<4]), up = Set(keys[4..<7]), down = Set(keys[7..<9])
+        launchTileRow(chats: [
+            Left(-50, up: -0.27, away: 1.3), Left(-18, up: -0.11, away: 1.55), Left(15, up: -0.03, away: 1.8), Left(48, up: -0.19, away: 1.45),
+            Left(-32, up: 0.4, away: 1.6), Left(0, up: 0.4, away: 1.4), Left(33, up: 0.4, away: 1.7),
+            Left(-22, up: -0.7, away: 1.5), Left(24, up: -0.7, away: 1.75),
+        ], names: names, around: eye, every: 0.1, environment: ["TUNER_UITEST_HEAD_LOOK": "720"],
+           rowSettings: Self.usualRowSettings + ["-immersiveForwardHysteresis", "3.5"])
+        defaultsToForget = ["immersiveHUDOffset.v1"]
+        // Reports from before the head is placed put the eyes, and so the bar's height, elsewhere.
+        func ready(_ p: Places.Place) -> Bool {
+            !p.forward.isEmpty && p.bar.count == 3 && p.windows.count == keys.count && abs(p.eye[1] - eye[1]) < 0.01
+        }
+        XCTAssertTrue(waitFor(timeout: 60) { self.places.resting.map(ready) ?? false }, "the windows never came to rest")
+        let start = try XCTUnwrap(places.resting)
+        XCTAssertEqual(start.rows, [down, level, up], "three rows to begin with")
+
+        func angle(_ degrees: Double) -> Double { degrees * .pi / 180 }
+        func distance(_ a: Double, _ b: Double) -> Double { abs(remainder(a - b, 2 * .pi)) }
+        func bar(_ p: Places.Place) -> (radius: Double, height: Double, azimuth: Double) {
+            let x = p.bar[0] - p.eye[0], z = p.bar[2] - p.eye[2]
+            return (hypot(x, z), p.bar[1] - p.eye[1], atan2(x, -z))
+        }
+        func press(_ label: String) {
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.shows(label) }, label)
+            buttons.press(label)
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, label)
+        }
+        let home = (radius: bar(start).radius, height: bar(start).height)
+        var heightDrift = 0.0, barDrift = 0.0, barAside = 0.0, regrouped: [[Set<String>]] = []
+        /// Every report: each window at its own height, the same rows, the bar on Forward where it was.
+        func watch(_ name: String, _ trace: [Places.Place], bar expected: (radius: Double, height: Double)) {
+            for p in trace where ready(p) {
+                for (key, place) in start.windows { heightDrift = max(heightDrift, abs(p.windows[key]![1] - place[1])) }
+                if p.rows != start.rows, regrouped.last != p.rows { regrouped.append(p.rows) }
+                let b = bar(p)
+                barDrift = max(barDrift, abs(b.radius - expected.radius), abs(b.height - expected.height))
+                barAside = max(barAside, distance(b.azimuth, p.forward[0]))
+            }
+            print("ZOOMBAR \(name): height drift \(heightDrift) m, bar off its distance or height by \(barDrift) m, "
+                  + "off Forward by \(barAside * 180 / .pi) degrees, other rows \(regrouped.map { $0.map { $0.sorted() } })")
+        }
+        func step(to offset: [Float], _ name: String) throws -> Places.Place {
+            places.reset()
+            buttons.look(0, offset: offset)
+            XCTAssertTrue(waitFor(timeout: 10) {
+                self.places.resting.map { ready($0) && abs($0.eye[2] - start.eye[2] - Double(offset[2])) < 0.01 } ?? false
+            }, "\(name): the head did not get there")
+            let now = try XCTUnwrap(places.resting)
+            watch(name, places.all, bar: home)
+            return now
+        }
+
+        watch("Pulling in", try move("Pulling in") { buttons.move(.init(spread: 0.5, seconds: 0.6, hold: 1.5)) }, bar: home)
+        let back = try step(to: [0, 0, 0.35], "Stepping back")
+        let spin = try move("Spinning the row in front") { buttons.move(.init(turn: 0.6, seconds: 0.6, hold: 1.5)) }
+        watch("Spinning the row in front", spin, bar: home)
+        let spun = try XCTUnwrap(spin.last)
+        let turned = Set(keys.filter { key in
+            let was = back.windows[key]!, now = spun.windows[key]!
+            return hypot(now[0] - was[0], now[2] - was[2]) > 0.005
+        })
+        _ = try step(to: [0, 0, 0], "Stepping forward")
+        let out = try move("Pushing back out") { buttons.move(.init(spread: 2, seconds: 0.6, hold: 1.5)) }
+        watch("Pushing back out", out, bar: home)
+        let end = try XCTUnwrap(out.last)
+
+        var rowChange = 0.0, otherChange = 0.0
+        for a in keys {
+            if !turned.contains(a) {
+                otherChange = max(otherChange, zip(start.windows[a]!, end.windows[a]!).map { abs($0 - $1) }.max()!)
+            }
+            for b in keys where a < b && start.rows.contains(where: { $0.contains(a) && $0.contains(b) }) {
+                func apart(_ p: Places.Place) -> Double { simd_distance(SIMD3(p.windows[a]![0...2]), SIMD3(p.windows[b]![0...2])) }
+                rowChange = max(rowChange, abs(apart(end) - apart(start)))
+            }
+        }
+        print("ZOOMBAR result: turned \(turned.sorted()), within-row change \(rowChange) m, the rest moved \(otherChange) m, "
+              + "rows at the end \(end.rows.map { $0.sorted() })")
+        XCTAssertEqual(regrouped, [], "The rows changed")
+        XCTAssertLessThan(heightDrift, 0.002, "A window went up or down")
+        XCTAssertTrue(start.rows.contains(turned), "The spin turned \(turned.sorted()), not one whole row")
+        XCTAssertLessThan(rowChange, 0.005, "A row did not come back whole")
+        XCTAssertLessThan(otherChange, 0.005, "A window the spin did not turn did not come back")
+        XCTAssertLessThan(barDrift, 0.005, "The bar left its distance or height")
+        XCTAssertLessThan(barAside, angle(0.5), "The bar left Forward")
+        XCTAssertLessThan(distance(end.forward[0], start.forward[0]), angle(1), "The turntable moved Forward")
+
+        // The bar carried by hand to a new direction, distance and height moves no window, and stays centered
+        // on Forward there as Forward comes back round to the head.
+        press("Open Agent Search")
+        let aim = end.forward[0] + angle(20), radius = 1.2, height = -0.2
+        let goal = [end.eye[0] + radius * sin(aim), end.eye[1] + height, end.eye[2] - radius * cos(aim)]
+        let before = try XCTUnwrap(places.all.last)
+        places.reset()
+        buttons.dragBar((0..<3).map { Float(goal[$0] - before.bar[$0]) })
+        XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
+        XCTAssertTrue(waitFor(timeout: 10) {
+            self.places.all.last.map { ready($0) && distance($0.forward[0], $0.eye[3]) < angle(3) && abs(bar($0).radius - radius) < 0.02 } ?? false
+        }, "Forward did not come back round with the bar")
+        let dropped = places.all.filter(ready)
+        watch("Carrying the bar", dropped.filter { abs(bar($0).radius - radius) < 0.02 }, bar: (radius, height))
+        XCTAssertLessThan(barDrift, 0.02, "The bar is not where it was put")
+        XCTAssertLessThan(barAside, angle(0.5), "The bar left Forward")
+        for p in dropped {
+            XCTAssertEqual(p.rows, end.rows, "Carrying the bar changed the rows")
+            for (key, place) in end.windows {
+                for (was, now) in zip(place, p.windows[key]!) { XCTAssertEqual(was, now, accuracy: 0.002, "Carrying the bar moved \(key)") }
+            }
+        }
+    }
+
     func testTwoFistsPageTheRowsAndTurnEachOnItsOwn() throws {
         // Where the eye is in the simulator, to leave the windows around it.
         launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0])
@@ -955,13 +1214,31 @@ final class VisionLayoutUITests: XCTestCase {
         try page("Down to the middle row", .init(lift: 0.125, seconds: 0.25), to: middle)
         XCTAssertLessThan(try turn("Flicking the middle row round", .init(turn: -0.5, seconds: 0.3), middle), -0.7, "T3: it did not coast on")
 
-        // Pushed out: every row, and all the rows as they were.
-        let near = try XCTUnwrap(places.resting)
+        // Pulled in and pushed out: every row comes nearer or goes farther, each window at its own height,
+        // and all the rows as they were.
+        func away(_ place: [Double]) -> Double { hypot(place[0] - eye[0], place[2] - eye[2]) }
+        let far = try XCTUnwrap(places.resting)
+        let pulled = try move("Pulling in") { buttons.move(.init(spread: 0.75, seconds: 0.5, hold: 1.5)) }
+        let inward = try XCTUnwrap(pulled.last)
+        XCTAssertEqual(inward.rows, far.rows, "Pulling in: the rows changed")
+        for (key, place) in far.windows {
+            XCTAssertEqual(away(inward.windows[key]!), away(place) * 0.75, accuracy: 0.02, "Pulling in: \(key)")
+            let heights = pulled.compactMap { $0.windows[key]?[1] }
+            let drift = heights.map { abs($0 - place[1]) }.max() ?? 0
+            XCTAssertLessThan(drift, 0.002, "Pulling in: \(key) went up or down by \(drift) m")
+        }
+        // Back out by as much, everything is where it was.
+        let back = try move("Pushing back out") { buttons.move(.init(spread: 1 / 0.75, seconds: 0.5, hold: 1.5)) }
+        let near = try XCTUnwrap(back.last)
+        XCTAssertEqual(near.rows, far.rows, "Pushing back out: the rows changed")
+        for (key, place) in far.windows {
+            for (was, now) in zip(place, near.windows[key]!) { XCTAssertEqual(was, now, accuracy: 0.005, "Pushing back out: \(key) did not come back") }
+        }
         let pushed = try XCTUnwrap(try move("Pushing out") { buttons.move(.init(spread: 1.3, seconds: 0.5, hold: 1.5)) }.last)
         XCTAssertEqual(pushed.rows, near.rows)
         for (key, place) in near.windows {
-            func away(_ place: [Double]) -> Double { hypot(place[0] - eye[0], place[2] - eye[2]) }
             XCTAssertEqual(away(pushed.windows[key]!), away(place) * 1.3, accuracy: 0.02, "T2: \(key)")
+            XCTAssertEqual(pushed.windows[key]![1], place[1], accuracy: 0.002, "Pushing out: \(key) went up or down")
         }
 
         // Quitting, and leaving and coming back, leave everything where it is. Quitting first: the places

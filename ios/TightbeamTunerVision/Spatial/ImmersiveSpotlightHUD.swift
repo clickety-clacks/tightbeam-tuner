@@ -75,7 +75,7 @@ struct ImmersiveSpotlightHUD: View {
     @State private var isLinkDropTargeted = false
     @State private var isMenuShown = false
     @AppStorage(HeadRayCrosshair.preference) private var showsCrosshair = false
-    @AppStorage(AgentBarIdleDelay.key) private var idleDelay = AgentBarIdleDelay.defaultValue
+    private let idleDelay = AgentBarIdleDelay.defaultValue
     @Namespace private var searchHover
     @State private var searchHeading: SIMD3<Float>?
     @State private var lastSearchEdit = ContinuousClock.now

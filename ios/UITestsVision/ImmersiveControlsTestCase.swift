@@ -64,6 +64,14 @@ class ImmersiveControlsTestCase: XCTestCase {
             let vertices: [[Float]]
             let normals: [[Float]]?
             let indices: [UInt32]?
+            let skin: SceneSkin?
+        }
+
+        struct SceneSkin: Codable {
+            let joints: Int
+            let influencesPerVertex: Int
+            let jointTransforms: [[Float]]
+            let deformed: [[Float]]
         }
 
         struct Report: Codable {

@@ -79,6 +79,14 @@ final class SceneScript: @unchecked Sendable {
         let positions: [[Float]]
         let normals: [[Float]]?
         let indices: [UInt32]?
+        let skin: Skin?
+    }
+
+    /// A Three.js SkinnedMesh binding: four influences per vertex and each joint's inverse bind pose.
+    struct Skin: Decodable, Equatable, Sendable {
+        let joints: [[Int]]
+        let weights: [[Float]]
+        let inverseBindPoses: [[Float]]
     }
 
     struct Part: Decodable, Equatable, Sendable {
@@ -92,6 +100,8 @@ final class SceneScript: @unchecked Sendable {
         let color: [Float]?
         let points: [[Float]]?
         let triangles: Triangles?
+        /// Each skin joint's current pose relative to the mesh, column-major.
+        let joints: [[Float]]?
         let width: Float?
         let worldUnits: Bool?
         let radius: Float?

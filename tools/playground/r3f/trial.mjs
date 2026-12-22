@@ -253,3 +253,110 @@ await assert.rejects(() => load(strip.replace('2, 5, 4]', '2, 5]')), /complete t
 await assert.rejects(() => load(strip.replace("geometry.setIndex", "geometry.getAttribute('normal').count = 4; geometry.setIndex")),
   /one normal per position/)
 console.log('Static BufferGeometry trial passed')
+
+// Rebuild a skinned vertex the way RealityKit does: Σ weight · joint · inverse bind pose, then the entity.
+const THREE = await import('three')
+function skinned(part, i) {
+  const { positions, skin } = part.triangles
+  const local = new THREE.Vector3()
+  skin.joints[i].forEach((joint, c) => {
+    const weight = skin.weights[i][c]
+    if (weight === 0) return
+    const matrix = new THREE.Matrix4().fromArray(part.joints[joint])
+      .multiply(new THREE.Matrix4().fromArray(skin.inverseBindPoses[joint]))
+    local.addScaledVector(new THREE.Vector3(...positions[i]).applyMatrix4(matrix), weight)
+  })
+  return local.applyMatrix4(new THREE.Matrix4().fromArray(part.matrix)).toArray()
+}
+const near = (actual, expected, tolerance = 1e-6) => actual.forEach((value, i) =>
+  assert.ok(Math.abs(value - expected[i]) < tolerance, `${actual} ≠ ${expected}`))
+
+const hinge = `
+  import { useLayoutEffect, useMemo, useRef } from 'react'
+  import { useFrame } from '@react-three/fiber'
+  import { DragControls } from '@react-three/drei'
+  import { Bone, BufferGeometry, Float32BufferAttribute, Skeleton, Uint16BufferAttribute, Vector3 } from 'three'
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new Float32BufferAttribute([0, 0, 0, 0.1, 0, 0, 0.2, 0, 0, 0, 0.05, 0, 0.1, 0.05, 0, 0.2, 0.05, 0], 3))
+  geometry.setAttribute('normal', new Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3))
+  geometry.setAttribute('skinIndex', new Uint16BufferAttribute([0, 0, 0, 0, 0, 1, 0, 0, 1, 7, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0], 4))
+  geometry.setAttribute('skinWeight', new Float32BufferAttribute([1, 0, 0, 0, 0.5, 0.5, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0.5, 0.5, 0, 0, 1, 0, 0, 0], 4))
+  geometry.setIndex([0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+  export default function Scene() {
+    const mesh = useRef(null), probe = useRef(null)
+    const [root, tip, skeleton] = useMemo(() => {
+      const root = new Bone(), tip = new Bone()
+      tip.position.x = 0.1
+      root.add(tip)
+      return [root, tip, new Skeleton([root, tip])]
+    }, [])
+    useLayoutEffect(() => { mesh.current.bind(skeleton) }, [])
+    useFrame(({ clock }) => {
+      tip.rotation.set(0, 0.3 * clock.elapsedTime, clock.elapsedTime)
+      root.position.y = 0.01 * clock.elapsedTime
+      mesh.current.updateMatrixWorld(true)
+      probe.current.position.copy(mesh.current.localToWorld(mesh.current.getVertexPosition(5, new Vector3())))
+    })
+    return <>
+      <group position={[1, 2, 3]} rotation={[0, 0.4, 0]} scale={2}>
+        <skinnedMesh ref={mesh} geometry={geometry} position={[0.1, 0, 0]}>
+          <meshBasicMaterial color="orange" />
+          <primitive object={root} />
+        </skinnedMesh>
+      </group>
+      <DragControls name="probe"><mesh ref={probe}><sphereGeometry args={[0.001]} /><meshBasicMaterial /></mesh></DragControls>
+    </>
+  }`
+const hinged = await load(hinge)
+const bindFrame = frame(hinged)
+const hingePart = bindFrame.parts.find(part => part.triangles?.skin)
+assert.equal(hingePart.kind, 'BufferGeometry')
+assert.deepEqual(hingePart.triangles.indices, [0, 1, 3, 1, 4, 3, 1, 2, 4, 2, 5, 4])
+assert.equal(hingePart.triangles.normals.length, 6)
+assert.deepEqual(hingePart.triangles.skin.joints[2], [1, 0, 0, 0], 'a zero weight keeps a safe index')
+assert.equal(hingePart.joints.length, 2)
+// In the bind pose every vertex is where the static mesh would put it.
+near(skinned(hingePart, 5), new THREE.Vector3(...hingePart.triangles.positions[5])
+  .applyMatrix4(new THREE.Matrix4().fromArray(hingePart.matrix)).toArray())
+for (const t of [0.5, 1.25, 2]) {
+  hinged.advance(t)
+  const now = frame(hinged)
+  const part = now.parts.find(part => part.triangles?.skin)
+  assert.deepEqual(part.triangles, hingePart.triangles, 'skinned geometry stays static')
+  near(skinned(part, 5), now.positions.probe)
+  assert.notDeepEqual(part.joints, hingePart.joints)
+}
+await assert.rejects(() => load(hinge.replace('0, 1, 0, 0, 1, 0, 0, 0], 4)', '0, 1, 0, 0, 2, 0, 0, 0], 4)')), /skinIndex outside its skeleton/)
+await assert.rejects(() => load(hinge.replace(/  geometry.setAttribute\('skinWeight'.*\n/, '')), /four skinIndex and skinWeight/)
+await assert.rejects(() => load(hinge.replace("useLayoutEffect(() => { mesh.current.bind(skeleton) }, [])", '')), /Skeleton with bones/)
+
+const wings = await readFile(new URL('../skinned-wings.jsx', import.meta.url), 'utf8')
+const moth = await load(wings)
+const bands = () => frame(moth).parts.filter(part => part.triangles?.skin)
+const rest = bands()
+assert.equal(rest.length, 7)
+for (const part of rest) {
+  assert.equal(part.joints.length, 7)
+  assert.deepEqual(part.triangles.skin.inverseBindPoses, rest[0].triangles.skin.inverseBindPoses)
+}
+const width = 2 * 24 + 1
+const lastRow = part => part.triangles.positions.length - width
+const tipHeights = [], shoulderHeights = []
+for (let step = 1; step <= 32; step++) {
+  const t = step * 1.6 / 32
+  moth.advance(t)
+  const now = bands()
+  now.forEach((part, b) => assert.deepEqual(part.triangles, rest[b].triangles))
+  // Neighbouring bands share their boundary vertices, so any seam would show here.
+  for (let b = 0; b + 1 < now.length; b++) {
+    for (let c = 0; c < width; c++) near(skinned(now[b], lastRow(now[b]) + c), skinned(now[b + 1], c), 1e-6)
+  }
+  // Heights above the body centre, so the body's bob does not move the peaks.
+  const centre = skinned(now[3], 24)[1]
+  tipHeights.push(skinned(now[3], width - 1)[1] - centre)
+  shoulderHeights.push(skinned(now[3], 24 + 8)[1] - centre)
+}
+const peak = values => values.indexOf(Math.max(...values))
+assert.ok(peak(tipHeights) > peak(shoulderHeights), `tip peak ${peak(tipHeights)} should trail ${peak(shoulderHeights)}`)
+console.log(`Wing peaks: shoulder step ${peak(shoulderHeights)}, tip step ${peak(tipHeights)} of 32`)
+console.log('Skinned mesh trial passed')
