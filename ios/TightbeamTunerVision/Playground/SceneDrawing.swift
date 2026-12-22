@@ -347,6 +347,51 @@ final class SceneDrawing {
         let skin: SkinReport?
     }
 
+    /// The material RealityKit draws a mesh with, read back from its model.
+    struct MaterialReport: Codable {
+        let id: String
+        let kind: String
+        let color: [Float]
+        let faceCulling: String
+        let opacity: Float?
+        let roughness: Float?
+        let metallic: Float?
+        let emissive: [Float]?
+        let emissiveIntensity: Float?
+        let hasNormals: Bool
+    }
+
+    var uiTestMaterials: [MaterialReport] {
+        func linear(_ color: UIColor) -> [Float] {
+            let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+            let components = color.cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components ?? []
+            return components.prefix(3).map { Float($0) }
+        }
+        func culling(_ value: MaterialParameterTypes.FaceCulling) -> String {
+            switch value { case .none: "none"; case .front: "front"; case .back: "back"; @unknown default: "other" }
+        }
+        return drawings.compactMap { id, drawing in
+            guard let model = (drawing.entity as? ModelEntity)?.model, let first = model.materials.first else { return nil }
+            let hasNormals = model.mesh.contents.models.first?.parts.first?.normals != nil
+            if let lit = first as? PhysicallyBasedMaterial {
+                var opacity: Float?
+                if case .transparent(let value) = lit.blending { opacity = value.scale }
+                return MaterialReport(id: id, kind: "pbr", color: linear(lit.baseColor.tint), faceCulling: culling(lit.faceCulling),
+                                      opacity: opacity, roughness: lit.roughness.scale, metallic: lit.metallic.scale,
+                                      emissive: linear(lit.emissiveColor.color), emissiveIntensity: lit.emissiveIntensity,
+                                      hasNormals: hasNormals)
+            }
+            if let unlit = first as? UnlitMaterial {
+                var opacity: Float?
+                if case .transparent(let value) = unlit.blending { opacity = value.scale }
+                return MaterialReport(id: id, kind: "unlit", color: linear(unlit.color.tint), faceCulling: culling(unlit.faceCulling),
+                                      opacity: opacity, roughness: nil, metallic: nil, emissive: nil, emissiveIntensity: nil,
+                                      hasNormals: hasNormals)
+            }
+            return nil
+        }
+    }
+
     /// What RealityKit holds for a skinned mesh, and the vertices it deforms to in scene space.
     struct SkinReport: Codable {
         let joints: Int
@@ -452,7 +497,11 @@ final class SceneDrawing {
             if old.triangles != part.triangles || old.radius != part.radius || old.width != part.width || old.height != part.height {
                 model.model?.mesh = native ?? mesh(part)
             }
-            if old.color != part.color || old.opacity != part.opacity { model.model?.materials = [material(part)] }
+            if old.color != part.color || old.opacity != part.opacity || old.material != part.material
+                || old.roughness != part.roughness || old.metalness != part.metalness
+                || old.emissive != part.emissive || old.emissiveIntensity != part.emissiveIntensity {
+                model.model?.materials = [material(part)]
+            }
         }
     }
 
@@ -477,6 +526,8 @@ final class SceneDrawing {
             return SIMD3(cos(angle) * radius, sin(angle) * radius, 0)
         }
         descriptor.positions = MeshBuffers.Positions([.zero] + perimeter)
+        // Lit circles face +Z like the plane; unlit drawing ignores normals.
+        descriptor.normals = MeshBuffers.Normals(Array(repeating: SIMD3(0, 0, 1), count: perimeter.count + 1))
         var indices: [UInt32] = []
         for index in 0..<64 {
             indices.append(contentsOf: [0, UInt32(index + 1), UInt32((index + 1) % 64 + 1)])
@@ -486,13 +537,38 @@ final class SceneDrawing {
     }
 
     private func color(_ part: SceneScript.Part) -> UIColor {
-        let color = Self.point(part.color ?? [1, 1, 1])
+        Self.linearColor(part.color ?? [1, 1, 1])
+    }
+
+    private static func linearColor(_ values: [Float]) -> UIColor {
+        let color = point(values)
         let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
         let cgColor = CGColor(colorSpace: space, components: [CGFloat(color.x), CGFloat(color.y), CGFloat(color.z), 1])!
         return UIColor(cgColor: cgColor)
     }
 
-    private func material(_ part: SceneScript.Part) -> UnlitMaterial {
+    private func material(_ part: SceneScript.Part) -> any RealityKit.Material {
+        part.material == "standard" ? litMaterial(part) : unlitMaterial(part)
+    }
+
+    /// Three.js MeshStandardMaterial as RealityKit's physically based material, lit by the room.
+    private func litMaterial(_ part: SceneScript.Part) -> PhysicallyBasedMaterial {
+        var material = PhysicallyBasedMaterial()
+        material.baseColor = .init(tint: color(part))
+        material.roughness = .init(floatLiteral: part.roughness ?? 1)
+        material.metallic = .init(floatLiteral: part.metalness ?? 0)
+        material.faceCulling = .none
+        if let opacity = part.opacity, opacity < 1 {
+            material.blending = .transparent(opacity: .init(floatLiteral: opacity))
+        }
+        if let emissive = part.emissive {
+            material.emissiveColor = .init(color: Self.linearColor(emissive))
+            material.emissiveIntensity = part.emissiveIntensity ?? 1
+        }
+        return material
+    }
+
+    private func unlitMaterial(_ part: SceneScript.Part) -> UnlitMaterial {
         var material = UnlitMaterial(color: color(part))
         material.faceCulling = .none
         if let opacity = part.opacity, opacity < 1 {

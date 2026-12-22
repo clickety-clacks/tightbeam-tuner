@@ -153,6 +153,10 @@ targets:
         buildPhase: resources
       - path: ../tools/playground/skinned-wings.jsx
         buildPhase: resources
+      - path: ../tools/playground/lit-materials.jsx
+        buildPhase: resources
+      - path: ../tools/playground/lit-skinned-wing.jsx
+        buildPhase: resources
     dependencies:
       - target: TightbeamTunerVision
     settings:
