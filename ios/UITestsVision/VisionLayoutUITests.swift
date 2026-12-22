@@ -824,7 +824,9 @@ final class VisionLayoutUITests: XCTestCase {
         _ = try sample("live change look") { distance($0.eye[3], front) < angle(2) }
         RunLoop.current.run(until: Date().addingTimeInterval(4))
         XCTAssertLessThan(distance(try XCTUnwrap(places.all.last).forward[0], held), angle(2), "30 s held after 4 s")
-        let changed = try setHysteresis(2)
+        // From the last report before the change is sent; the app takes it on its next control poll.
+        let changed = try XCTUnwrap(places.all.last)
+        _ = try setHysteresis(2)
         _ = try sample("live change follows", timeout: 3) { distance($0.forward[0], held) > angle(2) }
         let followed = try first(after: changed.time) { distance($0.forward[0], held) > angle(2) }
         print("FORWARD DWELL live change followed=\(followed.time - changed.time)")
