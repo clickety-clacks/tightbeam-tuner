@@ -4,7 +4,7 @@ import RealityKit
 import UIKit
 import simd
 
-/// Applies one complete script frame in a single main-actor turn.
+/// Applies one script frame in a single main-actor turn.
 @MainActor
 final class SceneDrawing {
     struct Frame {
@@ -103,9 +103,19 @@ final class SceneDrawing {
             groups[part.id] = (group.moved, matrix)
         }
 
-        let ids = Set(frame.parts.lazy.filter { $0.kind != "manipulation" }.map(\.id))
-        for id in drawings.keys where !ids.contains(id) {
-            drawings.removeValue(forKey: id)?.entity.removeFromParent()
+        if let changes = frame.transforms {
+            // The script only sends patches for flat drawings with unchanged membership.
+            for (id, values) in changes {
+                guard let drawing = drawings[id], drawing.part.matrix != values else { continue }
+                let local = Transform(matrix: Self.matrix(values))
+                if drawing.entity.transform != local { drawing.entity.transform = local }
+                drawings[id]?.part.matrix = values
+            }
+        } else {
+            let ids = Set(frame.parts.lazy.filter { $0.kind != "manipulation" }.map(\.id))
+            for id in drawings.keys where !ids.contains(id) {
+                drawings.removeValue(forKey: id)?.entity.removeFromParent()
+            }
         }
         let billboardMatrices = Dictionary(uniqueKeysWithValues: frame.parts.filter { $0.kind == "billboard" }.map {
             ($0.id, Self.matrix($0.matrix))

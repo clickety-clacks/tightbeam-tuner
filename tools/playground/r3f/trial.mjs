@@ -47,6 +47,31 @@ const group = (props, child, controlled = false) => `
   }
 `
 const dot = '<mesh><sphereGeometry args={[0.01]} /><meshBasicMaterial /></mesh>'
+// Exercise the wire format Swift requests during a drag. Compare every
+// reconstructed drawing with a second runtime returning complete snapshots.
+const changing = group('', dot, true).replace('</DragControls>', `</DragControls>
+  <group position={pos}>
+    <mesh><sphereGeometry args={[0.01]} /><meshBasicMaterial color={pos[0] > 2 ? 'blue' : 'red'} /></mesh>
+    {pos[0] > 3 && ${dot}}
+  </group>`)
+const compact = await load(changing), complete = await load(changing)
+const readMove = scene => JSON.parse(JSON.stringify(scene.snapshot('move')))
+for (const scene of [compact, complete]) scene.input({ kind: 'begin', name: 'point' })
+let drawing = compact.snapshot('begin').parts
+for (const [x, count] of [[0, 0], [1, 1], [1, 0], [3, null], [4, null], [3, null], [2, null], [1, 1]]) {
+  for (const scene of [compact, complete]) scene.input({ kind: 'move', name: 'point', delta: [x, 0, 0] })
+  const { parts, transforms, ...state } = readMove(compact)
+  assert.equal(transforms ? Object.keys(transforms).length : null, count)
+  drawing = transforms ? drawing.map(part => part.handle
+    ? parts.find(p => p.id === part.id) : { ...part, matrix: transforms[part.id] ?? part.matrix }) : parts
+  assert.deepEqual(JSON.parse(JSON.stringify({ ...state, parts: drawing })), frame(complete))
+}
+compact.advance(1)
+assert.equal(readMove(compact).transforms, undefined)
+assert.equal((await load(changing)).snapshot('move').transforms, undefined)
+assert.equal(compact.snapshot('end').transforms, undefined)
+console.log('Gesture drawing trial passed')
+
 for (const [props, mesh, controlled] of [
   ['rotation={[0, 0, Math.PI / 2]}', dot, true],
   ['scale={2}', dot, true],
