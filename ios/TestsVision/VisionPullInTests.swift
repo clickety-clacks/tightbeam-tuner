@@ -261,7 +261,8 @@ final class VisionPullInTests: XCTestCase {
         }
     }
 
-    /// A hard pull runs into the end, gives a little, and comes back to rest there.
+    /// A hard pull runs into the end, gives a little, and comes back to rest there: a window of the level row,
+    /// which runs into the eyes' clearance.
     func testACoastGivesAtTheEndAndSpringsBack() {
         let controller = workspace(six)
         controller.beginTwoHandGrab(headTransform: head())
@@ -270,11 +271,11 @@ final class VisionPullInTests: XCTestCase {
         var nearest = Float.infinity
         for _ in 0..<450 {
             controller.step(deltaTime: 1.0 / 90, headTransform: head())
-            nearest = min(nearest, away(controller, "b0"))
+            nearest = min(nearest, away(controller, "a0"))
         }
         XCTAssertFalse(controller.isTurntableManipulated)
         XCTAssertEqual(controller.nearestPull(), 1, accuracy: 1e-3)
-        let rest = away(controller, "b0")
+        let rest = away(controller, "a0")
         print("It came to \(nearest) m and rests at \(rest) m")
         XCTAssertGreaterThan(rest, nearest * 1.005, "It did not give")
         XCTAssertLessThan(rest, nearest * 1.2, "It gave too much")

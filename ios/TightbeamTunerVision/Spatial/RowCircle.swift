@@ -117,29 +117,28 @@ struct RowCircle: Equatable, Sendable {
 
     /// Where a window at `offset` is with the row `multiplier` times as far round the user, at its own
     /// height, and no nearer across than `nearestAcross` lets it come.
-    static func place(_ offset: SIMD3<Float>, times multiplier: Float, nearest: Float) -> SIMD3<Float> {
-        let own = SIMD2(offset.x, offset.z), across = own * multiplier, distance = simd_length(across)
-        let least = nearestAcross(own: simd_length(own), height: offset.y, nearest: nearest)
+    func place(_ offset: SIMD3<Float>, times multiplier: Float, nearest: Float) -> SIMD3<Float> {
+        let across = SIMD2(offset.x, offset.z) * multiplier, distance = simd_length(across)
+        let least = nearestAcross(height: offset.y, nearest: nearest)
         guard distance < least else { return SIMD3(across.x, offset.y, across.y) }
         let near = distance > 1e-4 ? across * (least / distance) : SIMD2(0, -least)
         return SIMD3(near.x, offset.y, near.y)
     }
 
     /// How near round the user, across, a window `height` above the middle of the level may come: as near
-    /// as keeps it `nearest` from that middle. One higher or lower than `nearest` cannot come that near
-    /// the head, and comes no nearer across than `nearest`. Only pulling past the end brings one nearer
-    /// than that, and then by less than `longestOverpull` lets it: one whose own place is nearer still is
-    /// overhead or underfoot by the user's hand, and stays there.
-    static func nearestAcross(own: Float, height: Float, nearest: Float) -> Float {
-        if abs(height) < nearest { return (nearest * nearest - height * height).squareRoot() }
-        return own < nearest * exp(-SpatialTurntableController.longestOverpull) ? own : nearest
+    /// as keeps it `nearest` from the eyes, as a window put by hand keeps. The higher or lower it is than
+    /// the eyes, the nearer across it may come, and one `nearest` or more above or below them may come
+    /// right over or under them, as it may be put there by hand.
+    func nearestAcross(height: Float, nearest: Float) -> Float {
+        let rise = height - eyeHeight
+        return max(nearest * nearest - rise * rise, 0).squareRoot()
     }
 
     /// How far each window reaches to either side with the row `multiplier` times as far away, drawn at
     /// the given size and forward travel in meters.
     func reaches(times multiplier: Float, nearest: Float, effects: [SIMD2<Float>]) -> [(left: Double, right: Double)] {
         zip(windows, effects).map { window, view in
-            let place = Self.place(window.offset, times: window.isFixed ? 1 : multiplier, nearest: nearest)
+            let place = self.place(window.offset, times: window.isFixed ? 1 : multiplier, nearest: nearest)
             let distance = hypot(place.x, place.z), rise = place.y - eyeHeight
             let radius = hypot(distance, rise)
             let travel = min(max(view.y, 0), max(radius - SpatialTurntableController.headClearance, 0))

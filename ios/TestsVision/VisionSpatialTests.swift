@@ -294,27 +294,34 @@ final class VisionSpatialTests: XCTestCase {
             XCTAssertEqual(simd_distance(controller.worldPosition(for: window), try XCTUnwrap(before[window.agentID])), 0, accuracy: 1e-4)
         }
 
-        // Pulling in hard stops each window at the head clearance, giving a little while the fists hold
-        // it there, and spreading again from there restores the proportions from the grab at once.
+        // Pulling in hard stops each window the head clearance from the eyes, at its own height, giving a
+        // little while the fists hold it there, and spreading again from there restores the proportions
+        // from the grab at once.
+        let eye = SIMD3<Float>(0.3, 1.4, -0.2)
+        func stop(_ point: SIMD3<Float>) -> Float {
+            let rise = point.y - eye.y, clearance = SpatialTurntableController.headClearance
+            return max(clearance * clearance - rise * rise, 0).squareRoot()
+        }
         controller.updateTwoHandGrab(rotation: 0, separationScale: 0.05, headTransform: head)
         settle(controller)
-        let given = controller.windows.map { across(controller.worldPosition(for: $0), level) }
-        XCTAssertGreaterThan(given.min()!, 0.95 * SpatialTurntableController.headClearance)
+        let given = try controller.windows.map { across(controller.worldPosition(for: $0), level) / stop(try XCTUnwrap(before[$0.agentID])) }
+        XCTAssertGreaterThan(given.min()!, 0.95)
         controller.updateTwoHandGrab(rotation: 0, separationScale: 0.05 * exp(SpatialTurntableController.longestOverpull), headTransform: head)
         settle(controller)
         for window in controller.windows {
             XCTAssertEqual(
                 across(controller.worldPosition(for: window), level),
-                SpatialTurntableController.headClearance,
+                stop(try XCTUnwrap(before[window.agentID])),
                 accuracy: 1e-4
             )
+            XCTAssertEqual(simd_distance(controller.worldPosition(for: window), eye), SpatialTurntableController.headClearance, accuracy: 1e-4)
             XCTAssertEqual(controller.worldPosition(for: window).y, try XCTUnwrap(before[window.agentID]).y, accuracy: 1e-4)
         }
         controller.updateTwoHandGrab(rotation: 0, separationScale: 0.05 * exp(SpatialTurntableController.longestOverpull) * 2, headTransform: head)
         settle(controller)
         for window in controller.windows {
             let start = try XCTUnwrap(before[window.agentID])
-            let out = 2 * SpatialTurntableController.headClearance / across(start, level)
+            let out = 2 * stop(start) / across(start, level)
             let expected = SpatialTurntableController.pushed(start, by: out, about: level)
             XCTAssertEqual(simd_distance(controller.worldPosition(for: window), expected), 0, accuracy: 1e-4)
         }

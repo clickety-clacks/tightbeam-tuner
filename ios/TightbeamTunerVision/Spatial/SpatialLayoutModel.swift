@@ -425,7 +425,7 @@ extension SpatialTurntableController {
 
         /// Where a window of the row stands, from the middle of the level, before it makes room for others.
         func place(of window: RowCircle.Window) -> SIMD3<Float> {
-            RowCircle.place(window.offset, times: multiplier, nearest: nearest)
+            circle.place(window.offset, times: multiplier, nearest: nearest)
         }
     }
 
@@ -766,7 +766,7 @@ extension SpatialTurntableController {
         circles(windows.filter { $0.activity == .resting }).map { circle in
             let stops = circle.windows.map { window -> Float in
                 let across = hypot(window.offset.x, window.offset.z)
-                return RowCircle.nearestAcross(own: across, height: window.offset.y, nearest: Self.headClearance) / max(across, 1e-3)
+                return circle.nearestAcross(height: window.offset.y, nearest: Self.headClearance) / max(across, 1e-3)
             }
             return max(leastMultiplier(circle, from: 0), stops.min() ?? 0)
         }.min() ?? 0
