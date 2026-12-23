@@ -11,6 +11,71 @@ extension SpatialTurntableController {
     }
 }
 
+/// What a quick move of the hand toward or away from the eye did to a window taken while Depth had
+/// it, against the same window held still: measured each frame along the raw eye's ray to the grip.
+struct RadialDrag {
+    /// The hand's own move and how much farther the drawn grip went than the still one's, in meters.
+    var moves: [(hand: Float, drawn: Float)] = []
+    var pickupError: Float = 0
+    /// How far the drawn grip moved on the frame the hand let go.
+    var releaseJump: Float = 0
+    /// Depth progress at release, and the most it rose on any frame while held.
+    var progressAtRelease: Float = 0
+    var progressRise: Float = 0
+    var targetWhileHeld = false
+
+    var worstError: Float { moves.map { abs($0.drawn - $0.hand) }.max() ?? 0 }
+}
+
+extension SpatialTurntableController {
+    /// The grip `spot` of `id`, in its own space at full size, where it is drawn.
+    func drawnSpot(_ spot: SIMD3<Float>, of id: String) throws -> SIMD3<Float> {
+        let window = try XCTUnwrap(self.window(for: id))
+        return drawnWindow(window).localPosition + drawnOrientation(window).act(spot * drawnScale(id))
+    }
+
+    /// Takes `id` at `spot`, moves the hand `radial` meters along the raw eye's ray through the grip,
+    /// out for positive, over `seconds`, and lets go still after `releaseAfter` seconds, while `still`
+    /// (the same setup) is held without moving. Both step at 90 Hz under `head`.
+    static func radialDrag(
+        _ make: () throws -> SpatialTurntableController, id: String, spot: SIMD3<Float>, radial: Float,
+        seconds: Float, releaseAfter: Float, head: simd_float4x4
+    ) throws -> (moved: SpatialTurntableController, result: RadialDrag) {
+        let moved = try make(), still = try make()
+        var result = RadialDrag()
+        var rays: [SIMD3<Float>] = [], grips: [SIMD3<Float>] = []
+        for controller in [moved, still] {
+            let grip = try controller.drawnSpot(spot, of: id)
+            XCTAssertTrue(controller.beginDrag(agentID: id, at: grip))
+            controller.moveHand(to: grip)
+            result.pickupError = max(result.pickupError, simd_distance(try controller.drawnSpot(spot, of: id), grip))
+            rays.append(simd_normalize(grip - controller.localEyePoint(from: controller.latestHeadTransform)))
+            grips.append(grip)
+        }
+        let frames = Int((releaseAfter * 90).rounded()), moving = max(seconds * 90, 1)
+        var progress = moved.drawn[id]?.viewEffects?.y ?? 0
+        for frame in 1...frames {
+            let hand = radial * min(Float(frame) / moving, 1)
+            moved.moveHand(to: grips[0] + rays[0] * hand)
+            still.moveHand(to: grips[1])
+            for controller in [moved, still] { controller.step(deltaTime: 1 / 90, headTransform: head) }
+            func radius(_ controller: SpatialTurntableController) throws -> Float {
+                simd_distance(try controller.drawnSpot(spot, of: id), controller.localEyePoint(from: controller.latestHeadTransform))
+            }
+            result.moves.append((hand, try radius(moved) - radius(still)))
+            let now = moved.drawn[id]?.viewEffects?.y ?? 0
+            result.progressRise = max(result.progressRise, now - progress)
+            progress = now
+            if moved.depthTargetID != nil { result.targetWhileHeld = true }
+        }
+        result.progressAtRelease = progress
+        let before = try moved.drawnSpot(spot, of: id)
+        moved.endHandMoves(release: .init(agentID: id, velocity: .zero))
+        result.releaseJump = simd_distance(try moved.drawnSpot(spot, of: id), before)
+        return (moved, result)
+    }
+}
+
 /// Windows drawn smaller the further they are from where the head points (V6): how much, that it is
 /// only how they are drawn, and that what a hand holds of a window stays under the hand.
 @MainActor
@@ -812,6 +877,65 @@ final class VisionEdgeScalingTests: XCTestCase {
         settle(controller, head: head())
         XCTAssertLessThan(simd_distance(try drawn(grip, of: "held", in: controller), shownGrip), 1e-3,
                           "The released window stays where it was let go")
+    }
+
+    /// A quick push or pull right after taking a window that Depth had brought in moves it as far as
+    /// the hand, as without Depth, while that Depth eases out. Letting go part way through the ease
+    /// leaves it where it is drawn, and looking at it brings it on to the Depth distance.
+    func testAQuickPushOrPullWhileDepthEasesOutMovesTheWindowWithTheHand() throws {
+        let barHeight = 760 / 2 / WindowOcclusion.pointsPerMeter + ChatWindowControlLayout.controlGap
+        let spots: [(String, SIMD3<Float>)] = [
+            ("bar", SIMD3(0, -barHeight, ChatWindowControlLayout.frontOffset)),
+            ("surface", SIMD3(0.05, 0.12, 0.008)),
+        ]
+        for (name, spot) in spots {
+            for (move, radial, seconds) in [("pull 20 cm in 0.2 s", Float(-0.2), Float(0.2)), ("push 30 cm in 0.15 s", 0.3, 0.15)] {
+                let label = "\(name), \(move)"
+                let (controller, drag) = try SpatialTurntableController.radialDrag({
+                    let controller = workspace(["held": place(0, -8)], head: head())
+                    (controller.edgeScaling.sideways.endpointPercent, controller.edgeScaling.upDown.endpointPercent) = (100, 100)
+                    controller.setSize(CGSize(width: 680, height: 760), for: "held")
+                    controller.setDepth(1.15)
+                    settle(controller, head: head())
+                    XCTAssertEqual(controller.depthTargetID, "held")
+                    return controller
+                }, id: "held", spot: spot, radial: radial, seconds: seconds, releaseAfter: 0.2, head: head())
+                print(String(format: "DEPTH_RADIAL %@: pickup %.5f m, worst radial error %.4f m of %.2f m, release at progress %.2f jumped %.5f m",
+                             label, drag.pickupError, drag.worstError, abs(radial), drag.progressAtRelease, drag.releaseJump))
+                XCTAssertLessThan(drag.pickupError, 1e-4, label)
+                for (frame, step) in drag.moves.enumerated() {
+                    XCTAssertEqual(step.drawn, step.hand, accuracy: 0.03 * abs(step.hand) + 0.001, "\(label): frame \(frame + 1)")
+                }
+                XCTAssertFalse(drag.targetWhileHeld, "\(label): Depth came back while held")
+                XCTAssertLessThanOrEqual(drag.progressRise, 0, "\(label): Depth pulled in while held")
+                XCTAssertGreaterThan(drag.progressAtRelease, 0.3, "\(label): let go part way through the ease")
+                XCTAssertLessThan(drag.releaseJump, 1e-4, "\(label): the release frame cannot jump")
+
+                func elevation() throws -> Float {
+                    let shown = controller.drawnWindow(try XCTUnwrap(controller.window(for: "held"))).localPosition - controller.effectEye
+                    return atan2(shown.y, hypot(shown.x, shown.z)) / degree
+                }
+                let held = try elevation()
+                // Look at the window where it was let go, so Depth may take it again.
+                let look = head(toward: seen(try XCTUnwrap(controller.window(for: "held")), in: controller).center)
+                var rise: Float = 0, fall: Float = 0
+                for _ in 0..<360 {
+                    controller.step(deltaTime: 1 / 90, headTransform: look)
+                    let change = try elevation() - held
+                    (rise, fall) = (max(rise, change), min(fall, change))
+                }
+                XCTAssertLessThan(rise, 0.05, "\(label): popped up after release")
+                XCTAssertGreaterThan(fall, -0.05, "\(label): dropped after release")
+                let put = try XCTUnwrap(controller.window(for: "held"))
+                XCTAssertEqual(controller.depthTargetID, "held")
+                XCTAssertNil(controller.drawn["held"]?.depthReach)
+                XCTAssertEqual(simd_distance(seen(put, in: controller).center, controller.effectEye), 1.15, accuracy: 1e-4,
+                               "\(label): back at the Depth distance")
+                print(String(format: "DEPTH_RADIAL %@ after release: rose %.3f deg, fell %.3f deg, settled %.4f m from the eye, standing %.4f m",
+                             label, rise, fall, simd_distance(seen(put, in: controller).center, controller.effectEye),
+                             simd_distance(put.localPosition, controller.effectEye)))
+            }
+        }
     }
 
     func testPickingUpAndResizingUseTheDrawnDepthWithoutSavingIt() throws {

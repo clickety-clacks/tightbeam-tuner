@@ -143,7 +143,9 @@ struct RowCircle: Equatable, Sendable {
             let place = self.place(window.offset, times: window.isFixed ? 1 : multiplier, nearest: nearest)
             let distance = hypot(place.x, place.z), rise = place.y - eyeHeight
             let radius = hypot(distance, rise)
-            let travel = SpatialTurntableController.depthTravel(progress: view.y, radius: radius, target: depthTarget)
+            let travel = SpatialTurntableController.depthTravel(
+                progress: view.y, reach: max(radius - depthTarget, 0), radius: radius
+            )
             let factor = radius > 0 ? 1 - travel / radius : 1
             let reach = Self.reach(window.half * view.x, leadingWidth: window.leadingWidth * view.x,
                                    distance: distance * factor, rise: rise * factor)

@@ -51,6 +51,10 @@ struct DrawnWindow: Equatable, Sendable {
     /// 0 where it stands to 1 at the Depth distance from the head. Nil until the first frame.
     var viewEffects: SIMD2<Float>?
     var viewEffectsVelocity: SIMD2<Float> = .zero
+    /// While Depth eases out of a window that a hand, the fists or a coast is moving, the travel it
+    /// had then per unit of progress. Its Depth then shrinks only as the progress does, so the window
+    /// follows the motion one to one. Nil once that Depth is gone or handed back to the target.
+    var depthReach: Float?
 
     init(_ window: SpatialChatWindow, poppingIn: Bool = false) {
         position = window.localPosition
@@ -237,7 +241,8 @@ extension SpatialTurntableController {
     private func depthTravel(of window: SpatialChatWindow, from eye: SIMD3<Float>) -> Float {
         let offset = window.localPosition - eye, radius = simd_length(offset)
         let progress = viewEffects(window.agentID).y * (window.activity.carry?.morph.progress ?? 1)
-        let travel = Self.depthTravel(progress: progress, radius: radius, target: depthTargetDistance)
+        let reach = drawn[window.agentID]?.depthReach ?? max(radius - depthTargetDistance, 0)
+        let travel = Self.depthTravel(progress: progress, reach: reach, radius: radius)
         guard travel > 0, stabilizedHeadTransform != nil else { return travel }
         let rawEye = localEyePoint(from: latestHeadTransform)
         guard eye != rawEye else { return travel }
@@ -252,11 +257,24 @@ extension SpatialTurntableController {
         return min(travel, outside / (towardEye + intersection.squareRoot()))
     }
 
-    /// How far toward the eye a window `radius` from it is drawn, `progress` of the way to `target`
-    /// from the eye. One already as near as that stays, and none comes nearer than the head clearance.
-    nonisolated static func depthTravel(progress: Float, radius: Float, target: Float) -> Float {
-        let requested = max(progress, 0) * max(radius - target, 0)
-        return min(requested, max(radius - headClearance, 0))
+    /// How far toward the eye a window `radius` from it is drawn, `progress` of the way along `reach`.
+    /// The reach to the Depth distance is `radius - target`, or none for a window already that near;
+    /// none comes nearer than the head clearance.
+    nonisolated static func depthTravel(progress: Float, reach: Float, radius: Float) -> Float {
+        min(max(progress, 0) * reach, max(radius - headClearance, 0))
+    }
+
+    /// How far from the eye the window stands without Depth, where its Depth travel is worked out.
+    private func unpulledRadius(of window: SpatialChatWindow) -> Float {
+        let place = window.activity == .resting ? drawn[window.agentID]?.position ?? window.localPosition : window.localPosition
+        return simd_distance(place, effectEye)
+    }
+
+    /// Fixes the Depth a window has now as it starts to ease out under motion: see `depthReach`.
+    private func holdDepthReach(of window: SpatialChatWindow) {
+        guard var state = drawn[window.agentID], state.depthReach == nil, (state.viewEffects?.y ?? 0) > 0 else { return }
+        state.depthReach = max(unpulledRadius(of: window) - depthTargetDistance, 0)
+        drawn[window.agentID] = state
     }
 
     private static func pulling(_ position: SIMD3<Float>, by meters: Float, toward eye: SIMD3<Float>) -> SIMD3<Float> {
@@ -307,10 +325,23 @@ extension SpatialTurntableController {
         let targetID = allowsDepth ? depthTarget(from: eye, along: direction) : nil
         depthTargetID = targetID
         for window in windows {
+            if !allowsDepth { holdDepthReach(of: window) }
             var state = drawn[window.agentID] ?? DrawnWindow(window)
             let scale = edgeScaling.scale(ofWindowAt: window.localPosition, from: eye, head: effectHead)
-            let target = SIMD2(scale, window.agentID == targetID ? 1 : 0)
+            var target = SIMD2(scale, window.agentID == targetID ? 1 : 0)
             var value = state.viewEffects ?? SIMD2(scale, 0)
+            if let reach = state.depthReach, target.y == 1 {
+                // Looked at again with Depth from before the motion left: carry on from the same
+                // travel toward the Depth distance, or ease it out where the window is now that near.
+                let toTarget = max(unpulledRadius(of: window) - depthTargetDistance, 0)
+                if toTarget > 0 {
+                    value.y *= reach / toTarget
+                    state.viewEffectsVelocity.y *= reach / toTarget
+                    state.depthReach = nil
+                } else {
+                    target.y = 0
+                }
+            }
             // Stop any inward momentum at pickup without changing the displayed position.
             if !allowsDepth { state.viewEffectsVelocity.y = min(state.viewEffectsVelocity.y, 0) }
             LayoutSpring.step(&value, &state.viewEffectsVelocity, toward: target, omega: EdgeScaling.stiffness, deltaTime: deltaTime)
@@ -318,6 +349,7 @@ extension SpatialTurntableController {
                 value[axis] = target[axis]
                 state.viewEffectsVelocity[axis] = 0
             }
+            if allowsDepth, value.y <= 0 { state.depthReach = nil }
             state.viewEffects = value
             drawn[window.agentID] = state
         }
@@ -1764,6 +1796,7 @@ extension SpatialTurntableController {
 
     private func hold(_ agentID: String, at hand: SIMD3<Float>, corner: ChatResizeCorner? = nil) {
         guard let window = window(for: agentID) else { return }
+        holdDepthReach(of: window)
         let resizing = corner.map {
             HandHold.Resizing(corner: $0, startSize: window.size,
                               depthOffset: drawnWindow(window).localPosition - window.localPosition)

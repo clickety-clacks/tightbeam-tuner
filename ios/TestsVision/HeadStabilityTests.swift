@@ -258,15 +258,32 @@ final class HeadStabilityTests: XCTestCase {
         let held = try XCTUnwrap(controller.window(for: "held"))
         let drawnGrip = controller.drawnWindow(held).localPosition
             + controller.drawnOrientation(held).act(bar * controller.drawnScale("held"))
-        // Depth is measured from where the window now stands, which the hand changed, so the grip
-        // stays on the raw eye's sight ray to the hand rather than at the hand's own depth.
-        let rawEye = controller.localEyePoint(from: controller.latestHeadTransform)
-        let error = acos(min(simd_dot(simd_normalize(drawnGrip - rawEye), simd_normalize(next - rawEye)), 1))
-        print("WINDOW_BOB held grip off the raw sight ray by \(error) rad, \(simd_distance(drawnGrip, next)) m from the hand")
+        let error = simd_distance(drawnGrip, next)
+        print("WINDOW_BOB held grip error \(error) m")
         XCTAssertLessThan(error, 1e-4)
         XCTAssertEqual(controller.effectEye, eye)
         controller.endHandMoves()
         XCTAssertTrue(controller.windowCoasts.isEmpty)
+
+        // A quick pull toward the eye while Depth eases out, from the bobbed head, and letting go
+        // part way through: the grip moves as far as the hand, and the release cannot jump.
+        let (released, drag) = try SpatialTurntableController.radialDrag({
+            let controller = SpatialTurntableController()
+            controller.headStabilityZone = 3 * radians
+            controller.headStabilityRamp = 4 * radians
+            controller.setDepth(1.1)
+            controller.arrangeAroundHead(agentIDs: ["held"], headTransform: rest)
+            controller.moveWindow(agentID: "held", toLocalPosition: eye + [0, 0, -1.5], headTransform: rest)
+            for _ in 0..<540 { controller.step(deltaTime: 1 / 90, headTransform: rest) }
+            controller.step(deltaTime: 1 / 90, headTransform: bob)
+            return controller
+        }, id: "held", spot: bar, radial: -0.2, seconds: 0.2, releaseAfter: 0.2, head: bob)
+        print("WINDOW_BOB quick pull: pickup \(drag.pickupError) m, worst radial error \(drag.worstError) m, release jump \(drag.releaseJump) m")
+        XCTAssertLessThan(drag.pickupError, 1e-4)
+        XCTAssertLessThan(drag.worstError, 0.008)
+        XCTAssertGreaterThan(drag.progressAtRelease, 0.3)
+        XCTAssertLessThan(drag.releaseJump, 1e-4)
+        XCTAssertEqual(released.effectEye, eye)
     }
 
     func testATurnJustBeyondTheZoneStillFinishesAndEstablishesItsNewRest() throws {
