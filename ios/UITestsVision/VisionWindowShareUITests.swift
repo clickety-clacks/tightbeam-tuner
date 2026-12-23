@@ -80,32 +80,62 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
     }
 
-    /// The SharePlay stand-in, with the transport's two peers in the app.
-    private static let transportEnvironment = ["TUNER_UITEST_SHAREPLAY": "eligible", "TUNER_DEV_SHARE_LOOPBACK": "1"]
+    /// The SharePlay stand-in, with the transport's two peers in the app. It joins its session as
+    /// Tuner launches, which opens the Immersive Space.
+    private static let transportEnvironment = ["TUNER_UITEST_SHAREPLAY": "streaming"]
+    private static var joinsAtLaunch: Bool { transportEnvironment["TUNER_UITEST_SHAREPLAY"] == "streaming" }
 
     override func tearDown() async throws {
         app?.terminate()
         server?.stop()
     }
 
-    func testSharedChatAndPageStreamLiveAndGoAwayOnStopCloseAndLeave() throws {
+    /// Into the Immersive Space with the chat and the page, in a joined session. Gives the page's key.
+    private func enterSharedSpace() throws -> String {
         app.launch()
         let immersive = app.buttons["Immersive"]
-        XCTAssertTrue(immersive.waitForExistence(timeout: 30))
-        immersive.tap()
-        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
-        wait("the chat and the page") { $0.windowsOpen.count == 2 && $0.windowsOpen[Self.chat] != nil }
+        if Self.joinsAtLaunch {
+            wait("the session waiting at launch to open Immersive", timeout: 40) { $0.sharePlay?.hasSuffix("joined") == true }
+        } else {
+            XCTAssertTrue(immersive.waitForExistence(timeout: 30))
+            immersive.tap()
+            XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
+        }
+        wait("the chat and the page", timeout: 30) { $0.windowsOpen.count == 2 && $0.windowsOpen[Self.chat] != nil }
         let page = try XCTUnwrap(controls.report?.windowsOpen.keys.first { $0.hasPrefix("browser:") })
-        // Not offered before a session.
-        XCTAssertFalse(try XCTUnwrap(controls.report).buttons.contains { $0.hasPrefix("Share Window") }, "Share offered with no session")
-
-        try openAgentBarMenu()
-        try press("SharePlay")
-        wait("the session to be joined") { $0.sharePlay?.hasSuffix("joined") == true }
+        if !Self.joinsAtLaunch {
+            // Not offered before a session.
+            XCTAssertFalse(try XCTUnwrap(controls.report).buttons.contains { $0.hasPrefix("Share Window") }, "Share offered with no session")
+            try openAgentBarMenu()
+            try press("SharePlay")
+            wait("the session to be joined") { $0.sharePlay?.hasSuffix("joined") == true }
+        }
         wait("Share on both windows", timeout: 30) {
             $0.sharedWindows?.canShare == true && $0.buttons.contains("Share Window \(Self.chat)")
                 && $0.buttons.contains("Share Window \(page)")
         }
+        return page
+    }
+
+    /// The other participant leaves: what this device shared with them stops, and Share goes.
+    func testThePeerLeavingStopsSharing() throws {
+        let page = try enterSharedSpace()
+        try press("Share Window \(page)")
+        try assertShown(page, kind: "browser", what: "the shared page")
+        let id = try XCTUnwrap(shared(page)?.id)
+        try press("Simulated Peer Leaves")
+        wait("sharing to stop with no one to see it") { report in
+            Self.viewer(id, in: report) == nil && report.sharedWindows?.shared.isEmpty == true
+                && report.sharedWindows?.canShare == false
+                && !report.buttons.contains { $0.hasPrefix("Share Window") || $0.hasPrefix("Stop Sharing Window") }
+        }
+        shot("peer-left")
+        assertStaysGone([id])
+        XCTAssertNotNil(controls.report?.windowsOpen[page], "The page closed when the peer left")
+    }
+
+    func testSharedChatAndPageStreamLiveAndGoAwayOnStopCloseAndLeave() throws {
+        let page = try enterSharedSpace()
 
         // The chat: its live pixels, where it is and how big.
         try press("Share Window \(Self.chat)")
@@ -163,7 +193,6 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         }
         shot("left")
         assertStaysGone([again])
-        print("SHARE transport: \(controls.report?.windowShareTransport ?? "none")")
     }
 
     // MARK: - Checks

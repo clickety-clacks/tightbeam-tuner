@@ -90,8 +90,6 @@ class ImmersiveControlsTestCase: XCTestCase {
             var sceneTriangles: [String: [SceneTriangles]]
             var sharePlay: String?
             var sharedWindows: SharedWindows?
-            /// The window-sharing transport: peers, connection state and negotiated codec.
-            var windowShareTransport: String?
         }
 
         /// Windows shared from the app, and the ones it shows from others (`WindowSharing`).

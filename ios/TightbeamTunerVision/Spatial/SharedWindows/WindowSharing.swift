@@ -1,3 +1,4 @@
+import CoreMedia
 import Observation
 import RealityKit
 import SwiftUI
@@ -19,13 +20,11 @@ final class WindowSharing {
     /// which can set it aside from the windows it mirrors (`TUNER_UITEST_SHARED_VIEWER_OFFSET`).
     let viewerRoot = Entity()
     private(set) var sharedKeys: Set<String> = []
-    /// Where this person's windows are shared, and where windows others share come from: the same
-    /// transport, but for UI tests on one device, which view through a second peer.
-    @ObservationIgnored private weak var sharingTransport: WindowStreamTransport?
-    @ObservationIgnored private weak var viewingTransport: WindowStreamTransport?
+    /// The session's window streaming transport, while a session is joined.
+    @ObservationIgnored private weak var transport: (any WindowShareTransport)?
     private var isSessionActive = false
     @ObservationIgnored private var producers: [String: SharedWindowProducer] = [:]
-    @ObservationIgnored private var viewers: [SharedWindowID: SharedWindowViewer] = [:]
+    @ObservationIgnored private var viewers: [UUID: (viewer: SharedWindowViewer, remote: any RemoteSharedWindow)] = [:]
     /// The widest a frame is, in pixels; narrower windows go at one pixel a point.
     static let maximumFrameWidth: CGFloat = 1280
     static let framesPerSecond: Double = 12
@@ -49,14 +48,14 @@ final class WindowSharing {
     func isShared(_ key: String) -> Bool { sharedKeys.contains(key) }
 
     /// Follows SharePlay's window streaming transport for as long as the app runs.
+    /// Windows others share are kept from when the transport lists them until it no longer does,
+    /// also while this person is outside the Immersive Space.
     func follow(_ sharePlay: SpatialPersonaSharePlay) {
         withObservationTracking {
-            #if DEBUG
-            // On one device in UI tests, what a second peer receives is what is shown.
-            attach(sharing: sharePlay.streams, viewing: sharePlay.uiTestPeerStreams ?? sharePlay.streams)
-            #else
-            attach(sharing: sharePlay.streams, viewing: sharePlay.streams)
-            #endif
+            let transport = sharePlay.streams
+            attach(transport)
+            syncViewers(with: transport?.remoteWindows ?? [])
+            for remote in transport?.remoteWindows ?? [] { _ = remote.placement }
         } onChange: { [weak self, weak sharePlay] in
             Task { @MainActor in
                 guard let self, let sharePlay else { return }
@@ -66,24 +65,22 @@ final class WindowSharing {
     }
 
     /// Follows the session's transport: a new one, or none, ends what the last one carried.
-    func attach(sharing: WindowStreamTransport?, viewing: WindowStreamTransport?) {
-        if sharing !== sharingTransport {
+    private func attach(_ next: (any WindowShareTransport)?) {
+        if next !== transport {
             stopAll()
-            sharingTransport = sharing
+            syncViewers(with: [])
+            transport = next
         }
-        isSessionActive = sharing != nil
-        guard viewing !== viewingTransport else { return }
-        viewingTransport?.onEvent = nil
-        for id in Array(viewers.keys) { removeViewer(id) }
-        viewingTransport = viewing
-        viewing?.onEvent = { [weak self] event in self?.handle(event) }
+        let canShare = next?.canShare == true
+        if isSessionActive != canShare { isSessionActive = canShare }
+        if !canShare { stopAll() }
     }
 
     /// Starts or stops sharing a window. `source` gives its pixels.
     func toggle(_ key: String, kind: SharedWindowKind, source: @autoclosure () -> any SharedWindowCaptureSource) {
         if producers[key] != nil {
             stop(key)
-        } else if let transport = sharingTransport {
+        } else if let transport, transport.canShare {
             producers[key] = SharedWindowProducer(kind: kind, source: source(), transport: transport)
             sharedKeys.insert(key)
         }
@@ -117,23 +114,22 @@ final class WindowSharing {
         spaceRoot.removeFromParent()
     }
 
-    private func handle(_ event: RemoteWindowEvent) {
-        switch event {
-        case .shared(let id, let placement):
-            removeViewer(id)
-            guard let transport = viewingTransport else { return }
-            let viewer = SharedWindowViewer(id: id, placement: placement, transport: transport)
-            viewers[id] = viewer
-            viewerRoot.addChild(viewer.entity)
-        case .moved(let id, let placement):
-            viewers[id]?.apply(placement)
-        case .ended(let id, _):
-            removeViewer(id)
+    /// Shows each window the transport lists where its sharer has it, and takes away the rest.
+    private func syncViewers(with remotes: [any RemoteSharedWindow]) {
+        let listed = Set(remotes.map(\.id))
+        for (id, shown) in viewers where !listed.contains(id) {
+            shown.viewer.detach(from: shown.remote)
+            viewers[id] = nil
         }
-    }
-
-    private func removeViewer(_ id: SharedWindowID) {
-        viewers.removeValue(forKey: id)?.detach(from: viewingTransport)
+        for remote in remotes {
+            if let shown = viewers[remote.id] {
+                shown.viewer.apply(remote.placement)
+            } else {
+                let viewer = SharedWindowViewer(remote: remote)
+                viewers[remote.id] = (viewer, remote)
+                viewerRoot.addChild(viewer.entity)
+            }
+        }
     }
 
     #if DEBUG
@@ -141,9 +137,10 @@ final class WindowSharing {
         SharedWindowsTestReport(
             canShare: canShare,
             shared: producers.mapValues { $0.testReport },
-            viewers: viewers.values.map { viewer in
-                SharedWindowsTestReport.Viewer(
-                    id: viewer.id.window, owner: viewer.id.owner.uuidString,
+            viewers: viewers.values.map { shown in
+                let viewer = shown.viewer
+                return SharedWindowsTestReport.Viewer(
+                    id: viewer.id.uuidString, owner: shown.remote.ownerParticipantID.uuidString,
                     frames: viewer.presentedFrames, frameSize: [viewer.lastFrameSize.width, viewer.lastFrameSize.height],
                     placement: viewer.shownPlacement, isInSpace: viewer.entity.scene != nil,
                     showsTexture: viewer.showsTexture, signature: viewer.shownSignature()
@@ -154,20 +151,17 @@ final class WindowSharing {
     #endif
 }
 
-/// Which kind of window is shared, for this device's own reports; it is not sent.
-enum SharedWindowKind: String, Sendable { case chat, browser }
-
 /// One window being shared: its frames, about twelve a second with one at a time on its way, and
 /// its place in the shared space whenever that changes. It is shared once its first frame is drawn,
 /// so the others never see it without its size.
 @MainActor
 private final class SharedWindowProducer {
-    /// Random, and all the transport knows of the window.
-    let window = UUID().uuidString
+    /// Random, and with its kind all the transport knows of the window.
+    let id = UUID()
     let kind: SharedWindowKind
-    private weak var transport: WindowStreamTransport?
+    private weak var transport: (any WindowShareTransport)?
     private let source: any SharedWindowCaptureSource
-    private var publisher: (any WindowStreamPublisher)?
+    private var sink: (any SharedWindowFrameSink)?
     private let pool = SharedWindowPixelPool()
     private let sender = FrameSender()
     private var task: Task<Void, Never>?
@@ -178,7 +172,7 @@ private final class SharedWindowProducer {
     private var mainActorSeconds: [Double] = []
     private var isStopped = false
 
-    init(kind: SharedWindowKind, source: any SharedWindowCaptureSource, transport: WindowStreamTransport) {
+    init(kind: SharedWindowKind, source: any SharedWindowCaptureSource, transport: any WindowShareTransport) {
         self.kind = kind
         self.source = source
         self.transport = transport
@@ -190,8 +184,8 @@ private final class SharedWindowProducer {
         task?.cancel()
         task = nil
         sender.stop()
-        publisher?.stop()
-        publisher = nil
+        if sink != nil { transport?.stopSharing(id: id) }
+        sink = nil
     }
 
     private func run() async {
@@ -204,11 +198,11 @@ private final class SharedWindowProducer {
                 content = (frame.contentRect, frame.windowSize)
                 mainActorSeconds.append(frame.mainActorSeconds)
                 if mainActorSeconds.count > 30 { mainActorSeconds.removeFirst() }
-                if publisher == nil, let placement = currentPlacement(), let transport {
+                if sink == nil, let placement = currentPlacement(), let transport {
                     self.placement = placement
-                    publisher = transport.share(window: window, placement: placement)
+                    sink = transport.startSharing(id: id, kind: kind, placement: placement)
                 }
-                if let publisher { sender.send(frame.pixelBuffer, to: publisher) }
+                if let sink { sender.send(frame.pixelBuffer, to: sink) }
             }
             let rest = interval - (CACurrentMediaTime() - started)
             try? await Task.sleep(for: .seconds(max(0.005, rest)))
@@ -219,10 +213,10 @@ private final class SharedWindowProducer {
     func updatePlacement(face: Entity, in spaceRoot: Entity) {
         self.face = face
         self.spaceRoot = spaceRoot
-        guard let publisher, let next = currentPlacement(),
+        guard sink != nil, let next = currentPlacement(),
               placement.map({ !$0.isClose(to: next) }) ?? true else { return }
         placement = next
-        publisher.move(to: next)
+        transport?.updatePlacement(id: id, next)
     }
 
     private func currentPlacement() -> SharedWindowPlacement? {
@@ -237,7 +231,7 @@ private final class SharedWindowProducer {
         let center = matrix * offset
         let rotation = simd_quatf(simd_float3x3(axes[0] / scale, axes[1] / scale, axes[2] / scale)).normalized
         return SharedWindowPlacement(
-            position: SIMD3(center.x, center.y, center.z), orientation: rotation.vector,
+            position: SIMD3(center.x, center.y, center.z), orientation: rotation,
             size: SIMD2(Float(content.rect.width), Float(content.rect.height)) / ppm * scale
         )
     }
@@ -245,7 +239,7 @@ private final class SharedWindowProducer {
     #if DEBUG
     var testReport: SharedWindowsTestReport.Shared {
         SharedWindowsTestReport.Shared(
-            id: window, kind: kind.rawValue, isPublished: publisher != nil, frames: sender.sentFrames,
+            id: id.uuidString, kind: kind.rawValue, isPublished: sink != nil, frames: sender.sentFrames,
             placement: placement.map(\.testArray) ?? [],
             mainActorMilliseconds: mainActorSeconds.isEmpty ? 0 : mainActorSeconds.reduce(0, +) / Double(mainActorSeconds.count) * 1000,
             signature: sender.lastSignature
@@ -269,7 +263,7 @@ private final class FrameSender: @unchecked Sendable {
 
     func stop() { lock.withLock { isStopped = true } }
 
-    func send(_ buffer: CVPixelBuffer, to publisher: any WindowStreamPublisher) {
+    func send(_ buffer: CVPixelBuffer, to sink: any SharedWindowFrameSink) {
         let proceed = lock.withLock {
             guard !isSending, !isStopped else { return false }
             isSending = true
@@ -280,7 +274,7 @@ private final class FrameSender: @unchecked Sendable {
         queue.async { [self] in
             let stopped = lock.withLock { isStopped }
             if !stopped {
-                publisher.send(buffer, timestampNs: Int64(CACurrentMediaTime() * 1_000_000_000))
+                sink.send(buffer, at: CMClockGetTime(CMClockGetHostTimeClock()))
             }
             #if DEBUG
             let made = stopped ? nil : SharedWindowSignature.of(buffer)
@@ -301,13 +295,14 @@ private final class FrameSender: @unchecked Sendable {
 extension SharedWindowPlacement {
     func isClose(to other: SharedWindowPlacement) -> Bool {
         simd_distance(position, other.position) < 0.0005
-            && abs(simd_dot(orientation, other.orientation)) > 0.99999
+            && abs(simd_dot(orientation.vector, other.orientation.vector)) > 0.99999
             && simd_distance(size, other.size) < 0.0005
     }
 
     /// Position, orientation (x, y, z, w) and size in meters.
     var testArray: [Float] {
-        [position.x, position.y, position.z, orientation.x, orientation.y, orientation.z, orientation.w, size.x, size.y]
+        let rotation = orientation.vector
+        return [position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w, size.x, size.y]
     }
 }
 

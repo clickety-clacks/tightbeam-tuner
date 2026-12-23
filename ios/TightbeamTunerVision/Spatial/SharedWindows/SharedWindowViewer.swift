@@ -11,7 +11,7 @@ import UIKit
 @MainActor
 final class SharedWindowViewer {
     let entity = Entity()
-    let id: SharedWindowID
+    let id: UUID
     private let screen: SharedWindowScreen
     private let plane = ModelEntity()
     private var texture: LowLevelTexture?
@@ -25,27 +25,27 @@ final class SharedWindowViewer {
         CIContext(mtlDevice: $0, options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull(), .cacheIntermediates: false])
     }
 
-    init(id: SharedWindowID, placement: SharedWindowPlacement, transport: WindowStreamTransport) {
-        self.id = id
-        entity.name = "shared-window-\(id.window)"
+    init(remote: any RemoteSharedWindow) {
+        id = remote.id
+        entity.name = "shared-window-\(remote.id.uuidString)"
         plane.name = "shared-window-picture"
         entity.addChild(plane)
         let screen = SharedWindowScreen()
         self.screen = screen
         screen.viewer = self
-        apply(placement)
-        transport.setFrameHandler({ frame in screen.render(frame.pixelBuffer) }, for: id)
+        apply(remote.placement)
+        remote.setRenderer(screen)
     }
 
     /// Stops taking frames: none that is still on its way is shown.
-    func detach(from transport: WindowStreamTransport?) {
-        transport?.setFrameHandler(nil, for: id)
+    func detach(from remote: any RemoteSharedWindow) {
+        remote.setRenderer(nil)
         screen.viewer = nil
         entity.removeFromParent()
     }
 
     func apply(_ placement: SharedWindowPlacement) {
-        entity.transform = Transform(scale: .one, rotation: simd_quatf(vector: placement.orientation), translation: placement.position)
+        entity.transform = Transform(scale: .one, rotation: placement.orientation, translation: placement.position)
         guard placement.size != shownSize, placement.size.x > 0, placement.size.y > 0 else { return }
         shownSize = placement.size
         let material = plane.model?.materials.first ?? UnlitMaterial(color: .black)
@@ -122,13 +122,14 @@ final class SharedWindowViewer {
 }
 
 /// Takes decoded frames on the transport's thread and gives the newest to the viewer on the main actor.
-private final class SharedWindowScreen: @unchecked Sendable {
+private final class SharedWindowScreen: SharedWindowFrameRenderer, @unchecked Sendable {
     private let lock = NSLock()
     private var pending: CVPixelBuffer?
     private var isScheduled = false
     @MainActor weak var viewer: SharedWindowViewer?
 
-    func render(_ pixelBuffer: CVPixelBuffer) {
+    /// Frames come unrotated from this app's capture, so `rotation` is always zero here.
+    func render(_ pixelBuffer: CVPixelBuffer, rotation: Int) {
         lock.lock()
         pending = pixelBuffer
         let schedule = !isScheduled
