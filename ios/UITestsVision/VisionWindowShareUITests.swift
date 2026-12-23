@@ -392,7 +392,7 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
     }
 
     /// The chat's unsent draft is in what the others see, in the window's input bar, as it is typed
-    /// and edited, and the placeholder comes back when the composer is emptied.
+    /// and edited, and the placeholder comes back when the composer empties as the draft is sent.
     private func assertDraftShown() throws {
         let id = try XCTUnwrap(shared(Self.chat)?.id)
         let empty = try XCTUnwrap(viewer(id)?.signature)
@@ -408,23 +408,10 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         wait("the draft edited") { $0.fields["Message"]?.lowercased() == draft + more }
         let edited = try assertBar(Self.chat, "the edited draft in the shown input bar", changedFrom: typed, magenta: false)
         shot("draft-edited")
-        // Keys stop reaching the field a while after the test last put the keyboard there, so it is
-        // put there again first. Deleting empties the composer; failing that, sending does.
-        for attempt in 0..<4 where !(controls.report?.fields["Message"] ?? "").isEmpty {
-            let number = controls.next(type: "Message")
-            wait("the keyboard back in Message") { $0.done == number && $0.keyboard == "Message" }
-            RunLoop.current.run(until: Date().addingTimeInterval(1))
-            if attempt < 2 {
-                type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: controls.report?.fields["Message"]?.count ?? 0))
-            } else {
-                app.typeKey(.return, modifierFlags: [])
-            }
-            let end = Date().addingTimeInterval(5)
-            while Date() < end, !(controls.report?.fields["Message"] ?? "").isEmpty { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
-            print("SHARE emptying the composer, attempt \(attempt) by \(attempt < 2 ? "delete" : "send"): "
-                  + "\((controls.report?.fields["Message"] ?? "").isEmpty ? "empty" : "not empty")")
-        }
-        wait("the composer empty") { ($0.fields["Message"] ?? "").isEmpty }
+        // Sending empties the composer. Delete and Command keys do not reach it from the test in
+        // Immersive, nor Return alone after a pause; typed with more words, as Scene tests send, it does.
+        type(" again\n")
+        wait("the draft sent, the composer empty") { ($0.fields["Message"] ?? "").isEmpty }
         let frames = try XCTUnwrap(viewer(id)?.frames)
         wait("the placeholder back in the shown input bar, no text", timeout: 20) { report in
             guard let sent = Self.shared(Self.chat, in: report), let shown = Self.viewer(sent.id, in: report),
@@ -435,7 +422,7 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         print("SHARE draft text: empty \(empty.bottomLight ?? []) typed \(typed.bottomLight ?? []) "
               + "edited \(edited.bottomLight ?? []) cleared \(cleared.bottomLight ?? [])")
         XCTAssertNotNil(shared(Self.chat), "Typing in the composer stopped sharing")
-        shot("draft-cleared")
+        shot("draft-sent-cleared")
     }
 
     /// The shared window's input bar, as the other peer shows it, changes from `earlier` and matches
