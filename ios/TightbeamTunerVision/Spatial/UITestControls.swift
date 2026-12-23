@@ -108,6 +108,8 @@ final class UITestControls {
         var sharePlay = ""
         /// Windows shared from here and the ones shown from others (`WindowSharing`).
         var sharedWindows = SharedWindowsTestReport()
+        /// Window streaming's connections, as `SpatialPersonaSharePlay.streamsReport` gives them.
+        var windowShare = ""
     }
 
     /// The app's scenes, set when its model starts.
@@ -139,6 +141,7 @@ final class UITestControls {
         report.keyboard = KeyboardHolder.currentField.map(Self.name(of:))
         report.sharePlay = Self.sharePlay?.report ?? ""
         report.sharedWindows = Self.windowSharing?.testReport ?? SharedWindowsTestReport()
+        report.windowShare = Self.sharePlay?.streamsReport ?? ""
         report.fields = Dictionary(views.compactMap { view in Self.text(of: view).map { (Self.name(of: view), $0) } }, uniquingKeysWith: { $1 })
         report.list = views.last { $0 is UICollectionView }.map(Self.labels(in:)) ?? []
         report.scenes = Dictionary(

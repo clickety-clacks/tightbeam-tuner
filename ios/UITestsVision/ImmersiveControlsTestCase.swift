@@ -89,6 +89,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var sceneScales: [String: [Float]]
             var sceneTriangles: [String: [SceneTriangles]]
             var sharePlay: String?
+            var windowShare: String?
             var sharedWindows: SharedWindows?
         }
 

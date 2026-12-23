@@ -161,6 +161,7 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         try assertShown(page, kind: "browser", what: "the shared page")
         try assertFollowsChange(of: page, fixture: "page")
         shot("both-shared")
+        print("SHARE transport: \(controls.report?.windowShare ?? "none")")
         try assertShown(Self.chat, kind: "chat", what: "the chat beside the page")
 
         // Stopping the chat takes it away and leaves the page.
