@@ -57,15 +57,18 @@ final class SharedWindowViewer {
         let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
         guard width > 0, height > 0, let queue = Self.commandQueue, let context = Self.imageContext else { return }
         if texture == nil || textureSize != (width, height) {
+            // The frame's bytes are sRGB, so the texture says so and is read as such; they are
+            // written as they are through a plain view of it. Unlit and not tone mapped, the
+            // picture shows the window's own colors.
             let descriptor = LowLevelTexture.Descriptor(
-                pixelFormat: .bgra8Unorm, width: width, height: height, depth: 1, mipmapLevelCount: 1,
-                textureUsage: [.shaderRead, .shaderWrite, .renderTarget]
+                pixelFormat: .bgra8Unorm_srgb, width: width, height: height, depth: 1, mipmapLevelCount: 1,
+                textureUsage: [.shaderRead, .shaderWrite, .renderTarget, .pixelFormatView]
             )
             guard let made = try? LowLevelTexture(descriptor: descriptor),
                   let resource = try? TextureResource(from: made) else { return }
             texture = made
             textureSize = (width, height)
-            var material = UnlitMaterial()
+            var material = UnlitMaterial(applyPostProcessToneMap: false)
             material.color = .init(tint: .white, texture: .init(resource))
             if let model = plane.model {
                 plane.model = ModelComponent(mesh: model.mesh, materials: [material])
@@ -74,7 +77,8 @@ final class SharedWindowViewer {
             }
         }
         guard let texture, let commands = queue.makeCommandBuffer() else { return }
-        let target = texture.replace(using: commands)
+        let written = texture.replace(using: commands)
+        let target = written.makeTextureView(pixelFormat: .bgra8Unorm) ?? written
         // Core Image counts rows from the bottom; the texture's go from the top.
         let image = CIImage(cvPixelBuffer: buffer)
             .transformed(by: CGAffineTransform(scaleX: 1, y: -1).translatedBy(x: 0, y: -CGFloat(height)))
