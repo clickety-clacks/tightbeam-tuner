@@ -1,0 +1,231 @@
+import CoreMedia
+import CoreVideo
+import SwiftUI
+import UIKit
+import WebKit
+
+/// Where a shared window's pixels come from: its own view and nothing round it. A chat window is
+/// drawn from its attachment's own views; a browser window's page comes from `WKWebView.takeSnapshot`.
+/// Each frame says which part of the window it shows, in points from the window's top-left corner.
+@MainActor
+protocol SharedWindowCaptureSource: AnyObject {
+    /// One frame, or nil while there is nothing to draw yet.
+    func capture(into pool: SharedWindowPixelPool, scale: CGFloat) async -> SharedWindowFrame?
+}
+
+struct SharedWindowFrame: @unchecked Sendable {
+    let pixelBuffer: CVPixelBuffer
+    /// The part of the window the frame shows, in points from its top-left corner.
+    let contentRect: CGRect
+    /// The window's own size in points.
+    let windowSize: CGSize
+    /// Time spent on the main actor for this frame, in seconds.
+    let mainActorSeconds: Double
+}
+
+/// Finds the views of the attachment it is put in, so they can be drawn into a frame as they are.
+/// It is put behind a chat window's content (`sharedWindowCaptureProbe`).
+@MainActor
+final class SharedWindowViewProbe {
+    fileprivate weak var view: UIView?
+
+    /// The attachment's outermost view: the whole window and nothing else.
+    var windowView: UIView? {
+        guard var current = view else { return nil }
+        while let parent = current.superview, !(parent is UIWindow) { current = parent }
+        return current
+    }
+}
+
+extension View {
+    /// Lets `probe` find the views this view is drawn in.
+    func sharedWindowCaptureProbe(_ probe: SharedWindowViewProbe) -> some View {
+        background(SharedWindowProbeView(probe: probe).allowsHitTesting(false).accessibilityHidden(true))
+    }
+}
+
+private struct SharedWindowProbeView: UIViewRepresentable {
+    let probe: SharedWindowViewProbe
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        probe.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { probe.view = view }
+}
+
+/// A chat window, drawn from its attachment's views into the frame as they are on screen.
+@MainActor
+final class ChatAttachmentCapture: SharedWindowCaptureSource {
+    let probe: SharedWindowViewProbe
+
+    init(probe: SharedWindowViewProbe) { self.probe = probe }
+
+    func capture(into pool: SharedWindowPixelPool, scale: CGFloat) async -> SharedWindowFrame? {
+        guard let view = probe.windowView, view.window != nil else { return nil }
+        let start = CACurrentMediaTime()
+        let size = view.bounds.size
+        guard size.width >= 1, size.height >= 1,
+              let buffer = pool.makeBuffer(width: Int(size.width * scale), height: Int(size.height * scale)) else { return nil }
+        SharedWindowPixelPool.draw(into: buffer) { context, pixels in
+            context.scaleBy(x: CGFloat(pixels.width) / size.width, y: CGFloat(pixels.height) / size.height)
+            UIGraphicsPushContext(context)
+            if !view.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: false) {
+                view.layer.render(in: context)
+            }
+            UIGraphicsPopContext()
+        }
+        return SharedWindowFrame(
+            pixelBuffer: buffer, contentRect: CGRect(origin: .zero, size: size), windowSize: size,
+            mainActorSeconds: CACurrentMediaTime() - start
+        )
+    }
+}
+
+/// A browser window's page, from `WKWebView.takeSnapshot`. The toolbar above it is not shared.
+@MainActor
+final class BrowserPageCapture: SharedWindowCaptureSource {
+    private weak var page: BrowserPage?
+    private let queue = DispatchQueue(label: "Shared window page frames", qos: .userInitiated)
+
+    init(page: BrowserPage) { self.page = page }
+
+    func capture(into pool: SharedWindowPixelPool, scale: CGFloat) async -> SharedWindowFrame? {
+        guard let page else { return nil }
+        let webView = page.popup?.webView ?? page.webView
+        guard webView.window != nil, webView.bounds.width >= 1, webView.bounds.height >= 1 else { return nil }
+        let start = CACurrentMediaTime()
+        // The page's place in its window, whose outermost view is the window.
+        var outer: UIView = webView
+        while let parent = outer.superview, !(parent is UIWindow) { outer = parent }
+        let contentRect = webView.convert(webView.bounds, to: outer)
+        let windowSize = outer.bounds.size
+        let configuration = WKSnapshotConfiguration()
+        configuration.afterScreenUpdates = false
+        configuration.snapshotWidth = NSNumber(value: Double(webView.bounds.width * scale))
+        let mainSeconds = CACurrentMediaTime() - start
+        let image: UIImage? = await withCheckedContinuation { continuation in
+            webView.takeSnapshot(with: configuration) { image, _ in continuation.resume(returning: image) }
+        }
+        guard let cgImage = image?.cgImage else { return nil }
+        let width = cgImage.width, height = cgImage.height
+        nonisolated(unsafe) let picture = cgImage
+        nonisolated(unsafe) let pool = pool
+        let buffer: CVPixelBuffer? = await withCheckedContinuation { continuation in
+            queue.async {
+                guard let buffer = pool.makeBuffer(width: width, height: height) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                SharedWindowPixelPool.draw(into: buffer) { context, _ in
+                    // Core Graphics draws from the bottom; the frame's rows go from the top.
+                    context.translateBy(x: 0, y: CGFloat(height))
+                    context.scaleBy(x: 1, y: -1)
+                    context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+                }
+                nonisolated(unsafe) let result = buffer
+                continuation.resume(returning: result)
+            }
+        }
+        guard let buffer else { return nil }
+        return SharedWindowFrame(pixelBuffer: buffer, contentRect: contentRect, windowSize: windowSize, mainActorSeconds: mainSeconds)
+    }
+}
+
+/// IOSurface-backed 32BGRA buffers of one size at a time, made again when the size changes.
+final class SharedWindowPixelPool: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pool: CVPixelBufferPool?
+    private var size: (width: Int, height: Int) = (0, 0)
+    /// What shows where a window draws nothing, as behind its glass.
+    static let backdrop: (r: UInt8, g: UInt8, b: UInt8) = (30, 30, 34)
+
+    func makeBuffer(width: Int, height: Int) -> CVPixelBuffer? {
+        // Even sizes, which video encoders need.
+        let width = max(2, width & ~1), height = max(2, height & ~1)
+        lock.lock()
+        defer { lock.unlock() }
+        if pool == nil || size != (width, height) {
+            let attributes: [CFString: Any] = [
+                kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey: width,
+                kCVPixelBufferHeightKey: height,
+                kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+                kCVPixelBufferCGImageCompatibilityKey: true,
+                kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+            ]
+            var created: CVPixelBufferPool?
+            CVPixelBufferPoolCreate(nil, [kCVPixelBufferPoolMinimumBufferCountKey: 3] as CFDictionary, attributes as CFDictionary, &created)
+            pool = created
+            size = (width, height)
+        }
+        guard let pool else { return nil }
+        var buffer: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+        return buffer
+    }
+
+    /// Draws into `buffer` over the backdrop, with the context's origin at the top-left.
+    static func draw(into buffer: CVPixelBuffer, _ body: (CGContext, (width: Int, height: Int)) -> Void) {
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        guard let context = CGContext(
+            data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return }
+        context.setFillColor(red: CGFloat(backdrop.r) / 255, green: CGFloat(backdrop.g) / 255, blue: CGFloat(backdrop.b) / 255, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        // UIKit's way up: rows from the top.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 1, y: -1)
+        body(context, (width, height))
+    }
+}
+
+/// A coarse picture of a frame, for UI tests to compare what was sent with what is shown: the
+/// average color of each cell of a grid, row by row from the top, and how much of it is not the
+/// backdrop or one flat color.
+struct SharedWindowSignature: Codable, Equatable, Sendable {
+    static let cells = 6
+    /// Red, green and blue of each cell, 0–255.
+    var colors: [[Int]] = []
+    var width = 0
+    var height = 0
+
+    /// Reads a 32BGRA or 32RGBA picture from `base`.
+    static func of(base: UnsafeRawPointer, width: Int, height: Int, bytesPerRow: Int, isBGRA: Bool) -> SharedWindowSignature {
+        var sums = [[Int]](repeating: [0, 0, 0, 0], count: cells * cells)
+        let step = max(1, min(width, height) / 96)
+        for y in stride(from: 0, to: height, by: step) {
+            let row = base.advanced(by: y * bytesPerRow).assumingMemoryBound(to: UInt8.self)
+            let cellY = y * cells / height
+            for x in stride(from: 0, to: width, by: step) {
+                let pixel = row.advanced(by: x * 4)
+                let cell = cellY * cells + x * cells / width
+                let (r, b) = isBGRA ? (pixel[2], pixel[0]) : (pixel[0], pixel[2])
+                sums[cell][0] += Int(r)
+                sums[cell][1] += Int(pixel[1])
+                sums[cell][2] += Int(b)
+                sums[cell][3] += 1
+            }
+        }
+        return SharedWindowSignature(
+            colors: sums.map { $0[3] == 0 ? [0, 0, 0] : [$0[0] / $0[3], $0[1] / $0[3], $0[2] / $0[3]] },
+            width: width, height: height
+        )
+    }
+
+    static func of(_ buffer: CVPixelBuffer) -> SharedWindowSignature? {
+        guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        return of(base: base, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer),
+                  bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), isBGRA: true)
+    }
+}

@@ -1,0 +1,262 @@
+import XCTest
+
+/// Window sharing in SharePlay on Vision Pro: in the Immersive Space, a person shares one of their
+/// own chat or browser windows, and the others see its live pixels as a read-only window where the
+/// sharer has it, the sharer's size. Stopping, closing the window and leaving the session take it away.
+///
+/// The simulator has no FaceTime, so the SharePlay stand-in gives a session, and the transport runs
+/// two genuine WebRTC peers in the app, joined only by a simulated group messenger: this app's
+/// windows are captured and encoded by one peer and decoded by the other, whose received windows
+/// the app shows, set aside from the windows they mirror (`TUNER_UITEST_SHARED_VIEWER_OFFSET`).
+/// The fixture pages show four colored quadrants that swap when the test says, so what is sent and
+/// what is shown can be compared by their coarse colors (`SharedWindowSignature`), read back from
+/// the shown window's texture. A real call between two Vision Pros, hardware encoding, and
+/// networks other than this one are for devices to show.
+@MainActor
+final class VisionWindowShareUITests: ImmersiveControlsTestCase {
+    private var server: PageServer!
+    private let fixture = Fixture()
+    private static let chat = "s_uitest"
+    /// Where the windows others share are shown in this test, from where they are shared.
+    private static let viewerOffset: [Float] = [0, 0.7, 0]
+
+    /// What the fixture pages show: each swaps its quadrants' colors when its number changes.
+    final class Fixture: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values = ["chat": 0, "page": 0]
+        func value(_ name: String) -> Int { lock.withLock { values[name] ?? 0 } }
+        func advance(_ name: String) { lock.withLock { values[name, default: 0] += 1 } }
+    }
+
+    private static func quadrants(_ which: String) -> String {
+        """
+        <style>
+        .q { position: fixed; width: 50%; height: 50%; z-index: -1 } #a { left: 0; top: 0 } #b { right: 0; top: 0 }
+        #c { left: 0; bottom: 0 } #d { right: 0; bottom: 0 }
+        #n { position: fixed; left: 0; right: 0; top: 42%; text-align: center; font: bold 72px sans-serif; color: #fff }
+        </style>
+        <div class="q" id="a"></div><div class="q" id="b"></div><div class="q" id="c"></div><div class="q" id="d"></div>
+        <div id="n"></div>
+        <script>
+        (() => {
+          const palettes = [['#e02020', '#20c040', '#2050e0', '#f0d000'], ['#f0d000', '#2050e0', '#20c040', '#e02020']];
+          let shown = -1;
+          async function poll() {
+            try {
+              const value = parseInt(await (await fetch('/fixture?w=\(which)')).text());
+              if (value !== shown) {
+                shown = value;
+                ['a', 'b', 'c', 'd'].forEach((id, i) => document.getElementById(id).style.background = palettes[value % 2][i]);
+                document.getElementById('n').textContent = 'Frame ' + value;
+              }
+            } catch (e) {}
+            setTimeout(poll, 200);
+          }
+          poll();
+        })();
+        </script>
+        """
+    }
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        let controls = controls, fixture = fixture
+        let chatPage = UITestChat.page.replacingOccurrences(of: "</body>", with: Self.quadrants("chat") + "</body>")
+        let page = "<!doctype html><html><head><title>Shared Fixture</title>"
+            + "<style>html, body { margin: 0; height: 100%; overflow: hidden }</style></head><body>"
+            + Self.quadrants("page") + "</body></html>"
+        server = try await PageServer.start(pages: ["/chat": chatPage, "/page": page], routes: [
+            "/controls": { PageServer.Response(body: controls.answer($0.query["state"] ?? "")) },
+            "/fixture": { PageServer.Response(body: String(fixture.value($0.query["w"] ?? ""))) },
+        ])
+        app = XCUIApplication()
+        app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
+        app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] = server.url("/page").absoluteString
+        app.launchEnvironment["TUNER_UITEST_SHARED_VIEWER_OFFSET"] = Self.viewerOffset.map { "\($0)" }.joined(separator: ",")
+        for (name, value) in Self.transportEnvironment { app.launchEnvironment[name] = value }
+        app.launchArguments += UITestChat.seededDefaults()
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
+    }
+
+    /// The SharePlay stand-in, with the transport's two peers in the app.
+    private static let transportEnvironment = ["TUNER_UITEST_SHAREPLAY": "eligible", "TUNER_DEV_SHARE_LOOPBACK": "1"]
+
+    override func tearDown() async throws {
+        app?.terminate()
+        server?.stop()
+    }
+
+    func testSharedChatAndPageStreamLiveAndGoAwayOnStopCloseAndLeave() throws {
+        app.launch()
+        let immersive = app.buttons["Immersive"]
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30))
+        immersive.tap()
+        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
+        wait("the chat and the page") { $0.windowsOpen.count == 2 && $0.windowsOpen[Self.chat] != nil }
+        let page = try XCTUnwrap(controls.report?.windowsOpen.keys.first { $0.hasPrefix("browser:") })
+        // Not offered before a session.
+        XCTAssertFalse(try XCTUnwrap(controls.report).buttons.contains { $0.hasPrefix("Share Window") }, "Share offered with no session")
+
+        try openAgentBarMenu()
+        try press("SharePlay")
+        wait("the session to be joined") { $0.sharePlay?.hasSuffix("joined") == true }
+        wait("Share on both windows", timeout: 30) {
+            $0.sharedWindows?.canShare == true && $0.buttons.contains("Share Window \(Self.chat)")
+                && $0.buttons.contains("Share Window \(page)")
+        }
+
+        // The chat: its live pixels, where it is and how big.
+        try press("Share Window \(Self.chat)")
+        try assertShown(Self.chat, kind: "chat", what: "the shared chat")
+        shot("chat-shared")
+        try assertFollowsChange(of: Self.chat, fixture: "chat")
+        shot("chat-changed")
+
+        // Moved and resized, the window shown follows.
+        let before = try XCTUnwrap(shared(Self.chat)?.placement)
+        try perform(controls.next(resize: .init(window: Self.chat, width: 560, height: 640)), "The chat could not be resized")
+        try perform(controls.next(place: .init(window: Self.chat, x: -0.35, y: -0.05, z: -1.15)), "The chat could not be moved")
+        wait("the shared chat's new place and size", timeout: 20) { report in
+            guard let sent = Self.shared(Self.chat, in: report), let shown = Self.viewer(sent.id, in: report) else { return false }
+            return Self.distance(sent.placement, before, 0..<3) > 0.05 && abs(sent.placement[7] - before[7]) > 0.02
+                && Self.placementsMatch(sent.placement, shown.placement)
+        }
+        print("SHARE chat moved: \(String(describing: shared(Self.chat)?.placement))")
+        shot("chat-moved")
+
+        // The page as well, at once.
+        try press("Share Window \(page)")
+        try assertShown(page, kind: "browser", what: "the shared page")
+        try assertFollowsChange(of: page, fixture: "page")
+        shot("both-shared")
+        try assertShown(Self.chat, kind: "chat", what: "the chat beside the page")
+
+        // Stopping the chat takes it away and leaves the page.
+        let chatID = try XCTUnwrap(shared(Self.chat)?.id)
+        try press("Stop Sharing Window \(Self.chat)")
+        wait("the chat to go") { report in
+            Self.shared(Self.chat, in: report) == nil && Self.viewer(chatID, in: report) == nil
+                && report.buttons.contains("Share Window \(Self.chat)")
+        }
+        XCTAssertNotNil(shared(page), "Stopping the chat stopped the page")
+
+        // Closing the page takes it away.
+        let pageID = try XCTUnwrap(shared(page)?.id)
+        try press("Close Browser")
+        wait("the page to go") { report in
+            report.windowsOpen[page] == nil && Self.shared(page, in: report) == nil && Self.viewer(pageID, in: report) == nil
+        }
+        shot("stopped-and-closed")
+        assertStaysGone([chatID, pageID])
+
+        // Leaving the session takes away what is shared and shown, and Share with it.
+        try press("Share Window \(Self.chat)")
+        try assertShown(Self.chat, kind: "chat", what: "the chat shared again")
+        let again = try XCTUnwrap(shared(Self.chat)?.id)
+        try press("End SharePlay Session")
+        wait("the session to end, and everything shared with it") { report in
+            report.sharePlay == "none" && report.sharedWindows?.canShare == false
+                && report.sharedWindows?.shared.isEmpty == true && report.sharedWindows?.viewers.isEmpty == true
+                && !report.buttons.contains { $0.hasPrefix("Share Window") || $0.hasPrefix("Stop Sharing Window") }
+        }
+        shot("left")
+        assertStaysGone([again])
+        print("SHARE transport: \(controls.report?.windowShareTransport ?? "none")")
+    }
+
+    // MARK: - Checks
+
+    /// The window is being sent, and the other peer shows it: decoded frames in the shown window's
+    /// texture, not blank, the colors sent, where it is sent from and its size.
+    private func assertShown(_ key: String, kind: String, what: String) throws {
+        wait(what, timeout: 45) { report in
+            guard let sent = Self.shared(key, in: report), sent.kind == kind, sent.frames > 5,
+                  let shown = Self.viewer(sent.id, in: report), shown.frames > 5, shown.isInSpace, shown.showsTexture,
+                  let sentLook = sent.signature, let shownLook = shown.signature else { return false }
+            return Self.isNotBlank(shownLook) && Self.difference(sentLook, shownLook) < 18
+                && Self.placementsMatch(sent.placement, shown.placement)
+        }
+        let report = try XCTUnwrap(controls.report)
+        let sent = try XCTUnwrap(Self.shared(key, in: report))
+        let shown = try XCTUnwrap(Self.viewer(sent.id, in: report))
+        print("SHARE \(what): sent \(sent.frames) frames \(sent.signature.map { "\($0.width)x\($0.height)" } ?? "-"), "
+              + "main actor \(String(format: "%.2f", sent.mainActorMilliseconds)) ms; shown \(shown.frames) frames "
+              + "\(shown.frameSize), difference \(String(format: "%.1f", Self.difference(sent.signature!, shown.signature!))); "
+              + "placement \(sent.placement) shown \(shown.placement)")
+        print("SHARE \(what) sent colors: \(sent.signature!.colors)")
+        print("SHARE \(what) shown colors: \(shown.signature!.colors)")
+    }
+
+    /// The window's content changes, and what is shown changes with it.
+    private func assertFollowsChange(of key: String, fixture name: String) throws {
+        let sent = try XCTUnwrap(shared(key))
+        let earlier = try XCTUnwrap(viewer(sent.id)?.signature)
+        let frames = try XCTUnwrap(viewer(sent.id)?.frames)
+        fixture.advance(name)
+        wait("\(key) to show its new content", timeout: 30) { report in
+            guard let sent = Self.shared(key, in: report), let shown = Self.viewer(sent.id, in: report),
+                  let sentLook = sent.signature, let shownLook = shown.signature else { return false }
+            return shown.frames > frames && Self.difference(earlier, shownLook) > 40 && Self.difference(sentLook, shownLook) < 18
+        }
+        print("SHARE \(key) changed: shown colors \(viewer(sent.id)?.signature?.colors ?? [])")
+    }
+
+    /// Nothing shared or shown comes back after it has gone, from frames still on their way.
+    private func assertStaysGone(_ ids: [String]) {
+        let end = Date().addingTimeInterval(3)
+        while Date() < end {
+            if let report = controls.report {
+                for id in ids {
+                    XCTAssertNil(Self.viewer(id, in: report), "A shared window came back after it had gone")
+                    XCTAssertFalse(report.sharedWindows?.shared.values.contains { $0.id == id } ?? false, "Sharing came back")
+                }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+    }
+
+    private func shot(_ name: String) {
+        print("SHARE_SHOT \(name)")
+        sleep(2)
+    }
+
+    private func shared(_ key: String) -> Controls.SharedWindows.Shared? { controls.report.flatMap { Self.shared(key, in: $0) } }
+    private func viewer(_ id: String) -> Controls.SharedWindows.Viewer? { controls.report.flatMap { Self.viewer(id, in: $0) } }
+
+    private static func shared(_ key: String, in report: Controls.Report) -> Controls.SharedWindows.Shared? {
+        report.sharedWindows?.shared[key]
+    }
+
+    private static func viewer(_ id: String, in report: Controls.Report) -> Controls.SharedWindows.Viewer? {
+        report.sharedWindows?.viewers.first { $0.id == id }
+    }
+
+    /// Mean difference of the cells' colors, 0–255.
+    private static func difference(_ a: Controls.SharedWindows.Signature, _ b: Controls.SharedWindows.Signature) -> Double {
+        guard a.colors.count == b.colors.count, !a.colors.isEmpty else { return 255 }
+        let total = zip(a.colors, b.colors).reduce(0) { sum, pair in
+            sum + zip(pair.0, pair.1).reduce(0) { $0 + abs($1.0 - $1.1) }
+        }
+        return Double(total) / Double(a.colors.count * 3)
+    }
+
+    /// Several colors, not one flat color or the backdrop.
+    private static func isNotBlank(_ signature: Controls.SharedWindows.Signature) -> Bool {
+        let distinct = Set(signature.colors.map { $0.map { $0 / 32 } })
+        let bright = signature.colors.filter { ($0.max() ?? 0) - ($0.min() ?? 0) > 80 }
+        return distinct.count >= 3 && bright.count >= 4
+    }
+
+    /// Shown where it is sent from, under the viewers' root, and the size it is sent.
+    private static func placementsMatch(_ sent: [Float], _ shown: [Float]) -> Bool {
+        guard sent.count == 9, shown.count == 9 else { return false }
+        let rotation = abs(zip(sent[3..<7], shown[3..<7]).reduce(0) { $0 + $1.0 * $1.1 })
+        return distance(sent, shown, 0..<3) < 0.002 && rotation > 0.9999 && distance(sent, shown, 7..<9) < 0.002
+    }
+
+    private static func distance(_ a: [Float], _ b: [Float], _ range: Range<Int>) -> Float {
+        sqrt(range.reduce(0) { $0 + (a[$1] - b[$1]) * (a[$1] - b[$1]) })
+    }
+}

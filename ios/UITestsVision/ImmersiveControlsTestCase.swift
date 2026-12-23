@@ -89,6 +89,45 @@ class ImmersiveControlsTestCase: XCTestCase {
             var sceneScales: [String: [Float]]
             var sceneTriangles: [String: [SceneTriangles]]
             var sharePlay: String?
+            var sharedWindows: SharedWindows?
+            /// The window-sharing transport: peers, connection state and negotiated codec.
+            var windowShareTransport: String?
+        }
+
+        /// Windows shared from the app, and the ones it shows from others (`WindowSharing`).
+        struct SharedWindows: Codable {
+            struct Signature: Codable {
+                var colors: [[Int]]
+                var width: Int
+                var height: Int
+            }
+
+            struct Shared: Codable {
+                /// The window's random id, as the transport has it.
+                var id: String
+                var kind: String
+                var isPublished: Bool
+                var frames: Int
+                /// Position, orientation (x, y, z, w) and size in meters.
+                var placement: [Float]
+                var mainActorMilliseconds: Double
+                var signature: Signature?
+            }
+
+            struct Viewer: Codable {
+                var id: String
+                var owner: String
+                var frames: Int
+                var frameSize: [Int]
+                var placement: [Float]
+                var isInSpace: Bool
+                var showsTexture: Bool
+                var signature: Signature?
+            }
+
+            var canShare: Bool
+            var shared: [String: Shared]
+            var viewers: [Viewer]
         }
 
         private let lock = NSLock()

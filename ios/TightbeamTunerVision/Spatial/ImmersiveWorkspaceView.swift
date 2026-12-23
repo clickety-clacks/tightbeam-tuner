@@ -560,6 +560,7 @@ struct ImmersiveWorkspaceView: View {
             RoomGrab.shared.letGoOfAll()
             model.playground.releaseRoomHandles()
             model.playground.root.removeFromParent()
+            model.windowSharing.leaveSpace()
             rig.tearDown()
         }
         .onChange(of: model.openWindowKeys) { _, newIDs in
@@ -634,6 +635,7 @@ struct ImmersiveWorkspaceView: View {
         rig.palmPanel.addChild(palmList)
         content.add(rig.palmPanel)
         content.add(model.playground.root)
+        content.add(model.windowSharing.spaceRoot)
 
         // Spotlight HUD riding on the spring-following head (stays at relative dragged offset; ignores turntable rotation).
         rig.spotlightContainer.name = "spotlight-hud-container"
@@ -782,6 +784,7 @@ struct ImmersiveWorkspaceView: View {
         updateComposerPopoverOutsideSurface()
         updatePeripheralIndicators(deltaTime: deltaTime)
         updateIndicatorPinches()
+        model.windowSharing.step { key in rig.chatPanelEntities[key]?.findEntity(named: "chat-attachment-\(key)") }
         model.playground.step(head: trackingCoordinator.headTransform, sample: sampleSceneSource,
                               windowActivity: model.sceneWindowActivitySnapshot)
 
@@ -1893,6 +1896,7 @@ struct ImmersiveWorkspaceView: View {
         container.addChild(flame)
 
         let webPages = PanelWebPages()
+        let captureProbe = SharedWindowViewProbe()
         let panelAttachment = Entity()
         panelAttachment.name = "chat-attachment-\(agentID)"
         panelAttachment.components.set(PanelWebPagesComponent(pages: webPages))
@@ -1903,7 +1907,8 @@ struct ImmersiveWorkspaceView: View {
                     agentID: agentID,
                     state: state,
                     popoverHost: popoverHost,
-                    cornerRadius: Self.chatCornerRadius
+                    cornerRadius: Self.chatCornerRadius,
+                    captureProbe: captureProbe
                 )
                 .environment(\.panelWebPages, webPages)
             )
@@ -1961,10 +1966,31 @@ struct ImmersiveWorkspaceView: View {
         )
         container.addChild(reloadButton)
 
+        container.addChild(makeShareButtonEntity(key: agentID, kind: .chat) {
+            ChatAttachmentCapture(probe: captureProbe)
+        })
+
         for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
             container.addChild(makeResizeHandleEntity(agentID: agentID, corner: corner, state: state))
         }
         layOutChatWindowControls(in: container, agentID: agentID, size: state.size)
+    }
+
+    /// Share, above the window's top right corner, while a SharePlay session can take a shared window.
+    /// `source` gives the window's pixels once it is shared.
+    private func makeShareButtonEntity(
+        key: String, kind: SharedWindowKind, source: @escaping @MainActor () -> any SharedWindowCaptureSource
+    ) -> Entity {
+        let button = Entity()
+        button.name = "chat-share-\(key)"
+        // Not the whole workspace: the attachment keeps its closures for a while.
+        button.components.set(ViewAttachmentComponent(
+            rootView: WindowShareButton(sharing: model.windowSharing, key: key) { [model] in
+                model.recordWindowInteraction(for: key)
+                model.windowSharing.toggle(key, kind: kind, source: source())
+            }
+        ))
+        return button
     }
 
     /// Settings, with its tabs beside it and a chat window's controls but for reload, which it has no
@@ -2078,6 +2104,10 @@ struct ImmersiveWorkspaceView: View {
         )
         container.addChild(reloadButton)
 
+        container.addChild(makeShareButtonEntity(key: key, kind: .browser) {
+            BrowserPageCapture(page: page)
+        })
+
         for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
             container.addChild(makeResizeHandleEntity(agentID: key, corner: corner, state: state))
         }
@@ -2101,6 +2131,9 @@ struct ImmersiveWorkspaceView: View {
         container.findEntity(named: "chat-grab-handle-\(agentID)")?.position = SIMD3(0, barY, front)
         container.findEntity(named: "chat-close-\(agentID)")?.position = SIMD3(-buttonX, barY, front)
         container.findEntity(named: "chat-reload-\(agentID)")?.position = SIMD3(buttonX, barY, front)
+        container.findEntity(named: "chat-share-\(agentID)")?.position = SIMD3(
+            half.x + WindowShareButton.cornerGap, half.y + ChatWindowControlLayout.titleGap + WindowShareButton.cornerGap, front
+        )
 
         let cornerRadius = Float(Self.chatCornerRadius) / Self.pointsPerMeter
         for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
@@ -2530,6 +2563,7 @@ private struct ImmersiveChatPanelAttachment: View {
     let state: ImmersiveChatPanelState
     let popoverHost: ComposerPopoverHost
     let cornerRadius: CGFloat
+    let captureProbe: SharedWindowViewProbe
 
     var body: some View {
         // Coming out of its indicator, the window grows out of the indicator's flag.
@@ -2549,6 +2583,7 @@ private struct ImmersiveChatPanelAttachment: View {
                 reloadRequests: state.reloadRequests
             )
             .frame(width: state.size.width, height: state.size.height)
+            .sharedWindowCaptureProbe(captureProbe)
             .coordinateSpace(.named(ComposerPopoverHost.coordinateSpace))
             .environment(\.composerPopoverHost, popoverHost)
             .glassBackgroundEffect()

@@ -14,6 +14,7 @@ struct TightbeamTunerVisionApp: App {
         let model = VisionAppModel()
         _model = State(initialValue: model)
         model.sharePlay.startListening()
+        model.windowSharing.follow(model.sharePlay)
     }
 
     var body: some Scene {
