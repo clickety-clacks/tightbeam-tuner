@@ -637,6 +637,11 @@ final class VisionAppModel {
         repliedFeed.state.agents(from: store.agents)
     }
 
+    /// The unsent draft in the agent's composer.
+    func draft(for agentID: String) -> String {
+        textDrafts[agentID] ?? ""
+    }
+
     func draftBinding(for agentID: String) -> Binding<String> {
         Binding(
             get: { self.textDrafts[agentID] ?? "" },

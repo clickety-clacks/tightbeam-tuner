@@ -1967,7 +1967,8 @@ struct ImmersiveWorkspaceView: View {
         container.addChild(reloadButton)
 
         container.addChild(makeShareButtonEntity(key: agentID, kind: .chat) {
-            ChatAttachmentCapture(probe: captureProbe) { [model] in model.sceneChatBridge(for: agentID) }
+            ChatAttachmentCapture(probe: captureProbe, chat: { [model] in model.sceneChatBridge(for: agentID) },
+                                  draft: { [model] in model.draft(for: agentID) })
         })
 
         for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
@@ -2580,7 +2581,8 @@ private struct ImmersiveChatPanelAttachment: View {
             VisionAgentChatContentView(
                 model: model,
                 agentID: agentID,
-                reloadRequests: state.reloadRequests
+                reloadRequests: state.reloadRequests,
+                captureProbe: captureProbe
             )
             .frame(width: state.size.width, height: state.size.height)
             .sharedWindowCaptureProbe(captureProbe)

@@ -59,26 +59,31 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
     }
 
     /// Chat keeping its own composer, as when it declines host mode, once the test says (1): the
-    /// page then shows its own composer, magenta, with an unsent draft in it. Then (2) Chat hides it
-    /// again and hands the composer back to Tuner, as a `ready` does.
+    /// page then shows its own composer along the bottom, magenta, with an unsent draft in it. The
+    /// draft is edited (2) and cleared (3), and then (4) Chat hides its composer and hands it back
+    /// to Tuner, as a `ready` does.
     private static let declines = """
         <script>
         (() => {
           const own = document.createElement('div');
-          own.style.cssText = 'position: fixed; left: 0; right: 0; bottom: 0; height: 30%; background: #ff00ff; display: none; z-index: 5; padding: 24px; box-sizing: border-box';
-          own.innerHTML = '<input value="unsent page draft" style="font: 32px sans-serif; width: 90%">';
+          own.style.cssText = 'position: fixed; left: 0; right: 0; bottom: 0; height: 12%; background: #ff00ff; display: none; z-index: 5; align-items: center; padding: 0 16px; box-sizing: border-box';
+          own.innerHTML = '<input placeholder="Message" style="font: 28px sans-serif; width: 60%; height: 44px; border: 0; background: #fff; color: #000">';
           document.body.appendChild(own);
+          const input = own.querySelector('input');
+          const drafts = { 1: '\(pageDrafts[0])', 2: '\(pageDrafts[1])', 3: '' };
           const host = window.__TIGHTBEAM_CHAT_HOST__;
           let state = 0;
           async function poll() {
             try {
               const value = parseInt(await (await fetch('/fixture?w=declined')).text());
               if (value !== state) {
+                const from = state;
                 state = value;
-                if (value === 1) {
+                if (value in drafts) input.value = drafts[value];
+                if (value === 1 && from === 0) {
                   host?.onEvent({ event: 'declined', version: 1, lifetimeId: 'uitest' });
-                  setTimeout(() => { own.style.display = 'block'; }, 300);
-                } else if (value === 2) {
+                  setTimeout(() => { own.style.display = 'flex'; }, 300);
+                } else if (value === 4) {
                   own.style.display = 'none';
                   host?.onEvent({
                     event: 'ready', version: 1, lifetimeId: 'uitest',
@@ -94,6 +99,8 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         })();
         </script>
         """
+    /// What the page's own composer holds in turn, before it is cleared.
+    private static let pageDrafts = ["unsent page draft", "unsent page draft, edited and much longer now"]
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -127,8 +134,9 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         server?.stop()
     }
 
-    /// Into the Immersive Space with the chat and the page, in a joined session. Gives the page's key.
-    private func enterSharedSpace() throws -> String {
+    /// Into the Immersive Space with the chat and the page, in a joined session, and the `chats - 1`
+    /// other chats `useChats` seeded. Gives the page's key.
+    private func enterSharedSpace(chats: Int = 1) throws -> String {
         app.launch()
         let immersive = app.buttons["Immersive"]
         if Self.joinsAtLaunch {
@@ -138,7 +146,7 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
             immersive.tap()
             XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
         }
-        wait("the chat and the page", timeout: 30) { $0.windowsOpen.count == 2 && $0.windowsOpen[Self.chat] != nil }
+        wait("the chats and the page", timeout: 30) { $0.windowsOpen.count == chats + 1 && $0.windowsOpen[Self.chat] != nil }
         let page = try XCTUnwrap(controls.report?.windowsOpen.keys.first { $0.hasPrefix("browser:") })
         if !Self.joinsAtLaunch {
             // Not offered before a session.
@@ -204,52 +212,87 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         shot("shared-again")
     }
 
-    /// While Chat shows its own composer, an unsent draft in it, the chat sends no new frames: the
-    /// others keep the last one from before, though the conversation changes. When Chat hands the
-    /// composer back to Tuner, frames come again, with the conversation as it is now.
-    func testAChatPausesWhileChatShowsItsOwnComposer() throws {
+    /// While Chat shows its own composer in the page, the shared chat keeps streaming, Chat's composer
+    /// and its draft in it as the page draws them: the draft as it is edited and cleared, and the
+    /// conversation as it changes, with no input bar of Tuner's over it. When Chat hands the composer
+    /// back to Tuner, the frames have Tuner's bar again.
+    func testAChatKeepsStreamingWhileChatShowsItsOwnComposer() throws {
         _ = try enterSharedSpace()
         try press("Share Window \(Self.chat)")
         try assertShown(Self.chat, kind: "chat", what: "the shared chat")
         let id = try XCTUnwrap(shared(Self.chat)?.id)
-        let before = try XCTUnwrap(viewer(id)?.signature)
+        let hosted = try XCTUnwrap(viewer(id)?.signature?.bottom)
+        XCTAssertFalse(Self.showsMagenta(hosted), "Chat's own composer showed with Tuner's")
 
         fixture.advance("declined")
         wait("Chat to keep its own composer") { !$0.buttons.contains("Open composer attachments") }
-        let sent = try XCTUnwrap(shared(Self.chat)?.frames)
-        fixture.advance("chat")
-        let end = Date().addingTimeInterval(6)
-        var shotTaken = false
-        while Date() < end {
-            if let report = controls.report, let now = Self.shared(Self.chat, in: report),
-               let look = Self.viewer(id, in: report)?.signature {
-                XCTAssertLessThanOrEqual(now.frames, sent + 1, "The chat kept sending frames with Chat's own composer showing")
-                XCTAssertLessThan(Self.difference(before, look), 3, "A frame from while Chat's own composer showed was shown")
-                XCTAssertFalse(Self.showsMagenta(look), "Chat's own composer was shown")
-            }
-            if !shotTaken, Date() > end.addingTimeInterval(-3) {
-                shot("own-composer-paused")
-                shotTaken = true
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-        }
-        XCTAssertNotNil(viewer(id), "The shared chat went away while paused")
-        print("SHARE paused: sent \(sent) then \(shared(Self.chat)?.frames ?? -1) frames")
+        let drafted = try assertBar(Self.chat, "Chat's own composer with its draft", changedFrom: hosted, magenta: true)
+        shot("own-composer-draft")
+
+        try assertFollowsChange(of: Self.chat, fixture: "chat")
+        let changed = try XCTUnwrap(viewer(id)?.signature?.bottom)
+        XCTAssertTrue(Self.showsMagenta(changed), "Chat's own composer went with the conversation's change")
+        shot("own-composer-conversation-changed")
 
         fixture.advance("declined")
-        wait("frames again with Tuner's composer back, the conversation as it is now", timeout: 30) { report in
-            guard let sent = Self.shared(Self.chat, in: report), let shown = Self.viewer(sent.id, in: report),
-                  let sentLook = sent.signature, let shownLook = shown.signature else { return false }
-            return report.buttons.contains("Open composer attachments") && Self.difference(before, shownLook) > 40
-                && Self.difference(sentLook, shownLook) < 18 && !Self.showsMagenta(shownLook)
+        let edited = try assertBar(Self.chat, "the page draft edited", changedFrom: changed, magenta: true)
+        shot("own-composer-edited")
+        fixture.advance("declined")
+        let cleared = try assertBar(Self.chat, "the page draft cleared", changedFrom: edited, magenta: true)
+        shot("own-composer-cleared")
+        print("SHARE own composer: hosted \(Self.columnDifference(hosted, drafted)), "
+              + "edited \(Self.columnDifference(changed, edited)), cleared \(Self.columnDifference(edited, cleared))")
+
+        fixture.advance("declined")
+        wait("Tuner's composer back") { $0.buttons.contains("Open composer attachments") }
+        _ = try assertBar(Self.chat, "Tuner's input bar back", changedFrom: cleared, magenta: false)
+        shot("host-composer-back")
+    }
+
+    /// A draft in another chat stays in that chat: the shared chat, its own composer empty, shows only
+    /// its placeholder, and the other chat, shared too, shows its draft in its own window.
+    func testAnotherChatsDraftStaysOutOfTheSharedChat() throws {
+        let other = "s_uitest2", otherDraft = "WWMMWWMM other window draft stays in that window"
+        useChats(["Second Shared Agent"], drafts: [other: otherDraft])
+        _ = try enterSharedSpace(chats: 2)
+        wait("Share on the other chat") { $0.buttons.contains("Share Window \(other)") }
+
+        try press("Share Window \(Self.chat)")
+        try assertShown(Self.chat, kind: "chat", what: "the shared chat")
+        let mine = try XCTUnwrap(viewer(try XCTUnwrap(shared(Self.chat)?.id))?.signature?.bottom)
+        try press("Share Window \(other)")
+        try assertShown(other, kind: "chat", what: "the other chat, shared too")
+        let report = try XCTUnwrap(controls.report)
+        let theirs = try XCTUnwrap(Self.viewer(try XCTUnwrap(Self.shared(other, in: report)?.id), in: report)?.signature?.bottom)
+        let mineNow = try XCTUnwrap(Self.viewer(try XCTUnwrap(Self.shared(Self.chat, in: report)?.id), in: report)?.signature?.bottom)
+        // Past the placeholder, the empty bar is one color; the other chat's draft runs on there.
+        let empty = Self.spread(mineNow, Self.pastPlaceholder), drafted = Self.columnDifference(mineNow, theirs, Self.pastPlaceholder)
+        print("SHARE other draft: shared chat past its placeholder \(empty), other chat's bar there \(drafted)")
+        print("SHARE other draft bars: mine \(mineNow) theirs \(theirs)")
+        XCTAssertLessThan(Self.spread(mine, Self.pastPlaceholder), 6, "The shared chat's empty bar held text")
+        XCTAssertLessThan(empty, 6, "The other chat's draft showed in the shared chat")
+        XCTAssertGreaterThan(drafted, 8, "The other chat's draft is not in its own shared window")
+        shot("other-draft-own-window")
+    }
+
+    /// Seeds `names` as more chats, which float with the first, and `drafts` in their composers.
+    private func useChats(_ names: [String], drafts: [String: String]) {
+        var arguments = app.launchArguments
+        let seeded = UITestChat.seededDefaults(extraAgentNames: names)
+        for key in ["-rosterSnapshot.v1", "-composerDrafts"] {
+            guard let at = arguments.firstIndex(of: key), let from = seeded.firstIndex(of: key) else { continue }
+            arguments[at + 1] = seeded[from + 1]
         }
-        print("SHARE resumed: sent \(shared(Self.chat)?.frames ?? -1) frames, shown colors \(viewer(id)?.signature?.colors ?? [])")
-        shot("host-composer-resumed")
+        if let at = arguments.firstIndex(of: "-composerDrafts") {
+            let data = try! JSONSerialization.data(withJSONObject: drafts)
+            arguments[at + 1] = "<" + data.map { String(format: "%02x", $0) }.joined() + ">"
+        }
+        app.launchArguments = arguments
     }
 
     /// Any of the colors near the magenta of Chat's own composer in the fixture.
-    private static func showsMagenta(_ signature: Controls.SharedWindows.Signature) -> Bool {
-        signature.colors.contains { $0.count == 3 && $0[0] > 180 && $0[1] < 110 && $0[2] > 180 }
+    private static func showsMagenta(_ colors: [[Int]]) -> Bool {
+        colors.contains { $0.count == 3 && $0[0] > 180 && $0[1] < 110 && $0[2] > 180 }
     }
 
     func testSharedChatAndPageStreamLiveAndGoAwayOnStopCloseAndLeave() throws {
@@ -261,7 +304,7 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         shot("chat-shared")
         try assertFollowsChange(of: Self.chat, fixture: "chat")
         shot("chat-changed")
-        try assertDraftStaysPrivate()
+        try assertDraftShown()
 
         // Moved and resized, the window shown follows.
         let before = try XCTUnwrap(shared(Self.chat)?.placement)
@@ -352,29 +395,55 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         print("SHARE \(key) changed: shown colors \(viewer(sent.id)?.signature?.colors ?? [])")
     }
 
-    /// An unsent draft in the chat's composer is not in what the others see: with the conversation
-    /// unchanged, new frames keep its look, the composer's strip along the bottom included.
-    private func assertDraftStaysPrivate() throws {
+    /// The chat's unsent draft is in what the others see, in the window's input bar, as it is typed
+    /// and edited, and the placeholder comes back when it is cleared. Nothing is sent.
+    private func assertDraftShown() throws {
         let id = try XCTUnwrap(shared(Self.chat)?.id)
-        let before = try XCTUnwrap(viewer(id)?.signature)
-        let draft = "unsent private draft"
+        let empty = try XCTUnwrap(viewer(id)?.signature?.bottom)
+        let draft = "meet me where we went", more = " when we were home"
         try typeIn("Message", "")
         typeFirst(String(draft.prefix(1)), "Message") { controls.report?.fields["Message"]?.lowercased() == String(draft.prefix(1)) }
         type(String(draft.dropFirst()))
         wait("the draft typed, not sent") { $0.fields["Message"]?.lowercased() == draft }
+        let typed = try assertBar(Self.chat, "the draft in the shown input bar", changedFrom: empty, magenta: false)
+        shot("draft-shown")
+        type(more)
+        wait("the draft edited") { $0.fields["Message"]?.lowercased() == draft + more }
+        let edited = try assertBar(Self.chat, "the edited draft in the shown input bar", changedFrom: typed, magenta: false)
+        shot("draft-edited")
+        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: (draft + more).count))
+        wait("the draft cleared") { ($0.fields["Message"] ?? "").isEmpty }
         let frames = try XCTUnwrap(viewer(id)?.frames)
-        wait("frames with the draft in the composer", timeout: 20) { report in
-            (Self.viewer(id, in: report)?.frames ?? 0) > frames + 12
+        wait("the placeholder back in the shown input bar", timeout: 20) { report in
+            guard let sent = Self.shared(Self.chat, in: report), let shown = Self.viewer(sent.id, in: report),
+                  let sentBar = sent.signature?.bottom, let shownBar = shown.signature?.bottom else { return false }
+            return shown.frames > frames + 2 && Self.columnDifference(sentBar, shownBar) < 8 && Self.columnDifference(empty, shownBar) < 6
         }
-        let after = try XCTUnwrap(viewer(id)?.signature)
-        let strip = zip(before.colors.suffix(6), after.colors.suffix(6)).map { pair in
-            zip(pair.0, pair.1).map { abs($0 - $1) }.max() ?? 0
-        }.max() ?? 255
-        print("SHARE draft: shown difference \(String(format: "%.1f", Self.difference(before, after))), bottom strip \(strip)")
-        XCTAssertLessThan(Self.difference(before, after), 3, "What is shown changed with an unsent draft")
-        XCTAssertLessThan(strip, 8, "The composer's strip changed with an unsent draft")
-        XCTAssertEqual(controls.report?.fields["Message"]?.lowercased(), draft, "The draft was sent")
-        shot("draft-unsent")
+        let cleared = try XCTUnwrap(viewer(id)?.signature?.bottom)
+        print("SHARE draft: typed \(Self.columnDifference(empty, typed)), edited \(Self.columnDifference(typed, edited)), "
+              + "cleared against empty \(Self.columnDifference(empty, cleared))")
+        print("SHARE draft bars: empty \(empty) typed \(typed) edited \(edited) cleared \(cleared)")
+        XCTAssertNotNil(shared(Self.chat), "Typing in the composer stopped sharing")
+        shot("draft-cleared")
+    }
+
+    /// The shared window's input bar, as the other peer shows it, changes from `earlier` and matches
+    /// what was sent; with Chat's own composer (`magenta`) or Tuner's. Gives the bar as shown.
+    @discardableResult
+    private func assertBar(_ key: String, _ what: String, changedFrom earlier: [[Int]], magenta: Bool) throws -> [[Int]] {
+        let frames = try XCTUnwrap(shared(key).flatMap { viewer($0.id) }?.frames)
+        wait(what, timeout: 20) { report in
+            guard let sent = Self.shared(key, in: report), let shown = Self.viewer(sent.id, in: report),
+                  let sentBar = sent.signature?.bottom, let shownBar = shown.signature?.bottom else { return false }
+            return shown.frames > frames + 2 && Self.columnDifference(earlier, shownBar) > 8
+                && Self.columnDifference(sentBar, shownBar) < 8 && Self.showsMagenta(shownBar) == magenta
+        }
+        let report = try XCTUnwrap(controls.report)
+        let sent = try XCTUnwrap(Self.shared(key, in: report))
+        let shown = try XCTUnwrap(Self.viewer(sent.id, in: report)?.signature?.bottom)
+        print("SHARE \(what): sent \(sent.frames) frames, bar changed \(Self.columnDifference(earlier, shown)), "
+              + "sent against shown \(Self.columnDifference(sent.signature?.bottom ?? [], shown))")
+        return shown
     }
 
     /// Nothing shared or shown comes back after it has gone, from frames still on their way.
@@ -414,6 +483,28 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
             sum + zip(pair.0, pair.1).reduce(0) { $0 + abs($1.0 - $1.1) }
         }
         return Double(total) / Double(a.colors.count * 3)
+    }
+
+    /// The input bar's columns past a placeholder's end, short of its right edge.
+    private static let pastPlaceholder = 11..<21
+
+    /// The most any column of a bar differs from the other's, in any channel, 0–255.
+    private static func columnDifference(_ a: [[Int]], _ b: [[Int]], _ columns: Range<Int>? = nil) -> Int {
+        guard a.count == b.count, !a.isEmpty else { return 255 }
+        let range = columns ?? 0..<a.count
+        return range.clamped(to: 0..<a.count).map { column in
+            zip(a[column], b[column]).map { abs($0 - $1) }.max() ?? 255
+        }.max() ?? 255
+    }
+
+    /// How far apart the bar's columns in `columns` are, in any channel, 0–255.
+    private static func spread(_ bar: [[Int]], _ columns: Range<Int>) -> Int {
+        let picked = columns.clamped(to: 0..<bar.count).map { bar[$0] }
+        guard let first = picked.first else { return 255 }
+        return (0..<first.count).map { channel in
+            let values = picked.map { $0[channel] }
+            return (values.max() ?? 0) - (values.min() ?? 0)
+        }.max() ?? 255
     }
 
     /// Several colors, not one flat color or the backdrop.

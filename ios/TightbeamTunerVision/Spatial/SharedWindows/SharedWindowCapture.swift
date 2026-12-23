@@ -5,7 +5,8 @@ import UIKit
 import WebKit
 
 /// Where a shared window's pixels come from: its own view and nothing round it. A chat window's
-/// conversation and a browser window's page come from `WKWebView.takeSnapshot`.
+/// conversation and a browser window's page come from `WKWebView.takeSnapshot`; a chat window's
+/// input bar is drawn from its own draft.
 /// Each frame says which part of the window it shows, in points from the window's top-left corner.
 @MainActor
 protocol SharedWindowCaptureSource: AnyObject {
@@ -28,6 +29,8 @@ struct SharedWindowFrame: @unchecked Sendable {
 @MainActor
 final class SharedWindowViewProbe {
     fileprivate weak var view: UIView?
+    /// Where Tuner's composer is in the window, in points from its top-left corner, while it shows.
+    var composerFrame: CGRect?
 
     /// The outermost view the window's own size: the whole window and nothing round it.
     var windowView: UIView? {
@@ -64,24 +67,31 @@ private struct SharedWindowProbeView: UIViewRepresentable {
 }
 
 /// A chat window's conversation, its own web view, from `WKWebView.takeSnapshot`, where it is in the
-/// window, over the backdrop. Nothing else of the window is drawn: not the composer or its draft.
-/// Frames are taken only while Chat has handed its composer to Tuner (`hostComposerActive`); at
-/// other times Chat's own composer, with any draft, is in the page, and no new frame is made.
+/// window, over the backdrop, with the window's input bar. While Tuner's composer is the chat's, the
+/// frame draws a read-only bar where it is, showing the window's own unsent draft as it is typed, or
+/// the placeholder when there is none; the composer itself is not drawn. While Chat keeps its own
+/// composer in the page, as before it is ready or when it declines Tuner's, the page's composer is
+/// in the snapshot, its draft with it, and no bar is drawn over it.
 @MainActor
 final class ChatAttachmentCapture: SharedWindowCaptureSource {
     let probe: SharedWindowViewProbe
     private let chat: @MainActor () -> ChatHostBridge?
+    private let draft: @MainActor () -> String
     private let queue = DispatchQueue(label: "Shared chat frames", qos: .userInitiated)
 
-    /// `chat` gives the chat's bridge, whose web view is its conversation.
-    init(probe: SharedWindowViewProbe, chat: @escaping @MainActor () -> ChatHostBridge?) {
+    /// `chat` gives the chat's bridge, whose web view is its conversation; `draft`, this window's draft.
+    init(probe: SharedWindowViewProbe, chat: @escaping @MainActor () -> ChatHostBridge?, draft: @escaping @MainActor () -> String) {
         self.probe = probe
         self.chat = chat
+        self.draft = draft
     }
 
     func capture(into pool: SharedWindowPixelPool, scale: CGFloat) async -> SharedWindowFrame? {
-        guard let root = probe.windowView, let bridge = chat(), bridge.hostComposerActive, let webView = bridge.webView,
+        guard let root = probe.windowView, let bridge = chat(), let webView = bridge.webView,
               webView.isDescendant(of: root), !webView.bounds.isEmpty else { return nil }
+        let hosted = bridge.hostComposerActive
+        // With Tuner's composer, no frame until it has its place in the window.
+        guard !hosted || probe.composerFrame != nil else { return nil }
         let page = bridge.phase
         let size = root.bounds.size
         guard size.width >= 1, size.height >= 1 else { return nil }
@@ -91,14 +101,18 @@ final class ChatAttachmentCapture: SharedWindowCaptureSource {
         let configuration = WKSnapshotConfiguration()
         configuration.afterScreenUpdates = false
         configuration.snapshotWidth = NSNumber(value: Double(webView.bounds.width * scale))
-        let mainSeconds = CACurrentMediaTime() - start
+        var mainSeconds = CACurrentMediaTime() - start
         let image: UIImage? = await withCheckedContinuation { continuation in
             webView.takeSnapshot(with: configuration) { image, _ in continuation.resume(returning: image) }
         }
-        // Chat may have taken its composer back, or another page or chat taken its place, while the
-        // snapshot was made; then it is not used.
-        guard bridge.hostComposerActive, bridge.phase == page, bridge.webView === webView, chat() === bridge,
+        // The composer may have changed hands, or another page or chat taken its place, while the
+        // snapshot was made; then it is not used, so a frame never has both composers or neither.
+        guard bridge.hostComposerActive == hosted, bridge.phase == page, bridge.webView === webView, chat() === bridge,
               let cgImage = image?.cgImage else { return nil }
+        let resumed = CACurrentMediaTime()
+        let bar = hosted ? probe.composerFrame.map { SharedChatInputBar(rect: $0, draft: draft(), placeholder: bridge.composerPlaceholder) } : nil
+        guard !hosted || bar != nil else { return nil }
+        mainSeconds += CACurrentMediaTime() - resumed
         nonisolated(unsafe) let picture = cgImage
         nonisolated(unsafe) let pool = pool
         let buffer = await withCheckedContinuation { (continuation: CheckedContinuation<UncheckedPixelBuffer, Never>) in
@@ -109,10 +123,13 @@ final class ChatAttachmentCapture: SharedWindowCaptureSource {
                 }
                 SharedWindowPixelPool.draw(into: buffer) { context, made in
                     context.scaleBy(x: CGFloat(made.width) / size.width, y: CGFloat(made.height) / size.height)
+                    context.saveGState()
                     // Core Graphics draws images from the bottom; the frame's rows go from the top.
                     context.translateBy(x: rect.minX, y: rect.maxY)
                     context.scaleBy(x: 1, y: -1)
                     context.draw(picture, in: CGRect(origin: .zero, size: rect.size))
+                    context.restoreGState()
+                    bar?.draw(in: context)
                 }
                 continuation.resume(returning: UncheckedPixelBuffer(buffer: buffer))
             }
@@ -121,6 +138,69 @@ final class ChatAttachmentCapture: SharedWindowCaptureSource {
         return SharedWindowFrame(
             pixelBuffer: buffer, contentRect: CGRect(origin: .zero, size: size), windowSize: size, mainActorSeconds: mainSeconds
         )
+    }
+}
+
+/// A read-only picture of a chat window's input bar, where Tuner's composer is: a field with the
+/// window's draft in it, its last lines when it runs longer, or the placeholder when it is empty.
+/// No buttons, since those who see it cannot use them.
+struct SharedChatInputBar: Sendable {
+    /// Where the composer is, in points from the window's top-left corner.
+    let rect: CGRect
+    let draft: String
+    let placeholder: String
+
+    private static let font = UIFont.systemFont(ofSize: 17)
+    private static let field = UIColor(red: 52 / 255, green: 52 / 255, blue: 58 / 255, alpha: 1)
+    private static let edge = UIColor(white: 1, alpha: 0.22)
+    private static let text = UIColor(white: 1, alpha: 0.95)
+    private static let placeholderText = UIColor(white: 1, alpha: 0.45)
+
+    /// Draws into `context`, whose origin is the window's top-left corner, in points.
+    func draw(in context: CGContext) {
+        // The composer keeps 12 points clear at each side.
+        let field = rect.insetBy(dx: 12, dy: 0)
+        guard field.width > 40, field.height > 12 else { return }
+        UIGraphicsPushContext(context)
+        defer { UIGraphicsPopContext() }
+        let shape = UIBezierPath(roundedRect: field, cornerRadius: min(22, field.height / 2))
+        Self.field.setFill()
+        shape.fill()
+        Self.edge.setStroke()
+        shape.lineWidth = 1
+        shape.stroke()
+        let inner = field.insetBy(dx: 20, dy: 10)
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: inner)
+        let lineHeight = Self.font.lineHeight
+        if draft.isEmpty {
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byTruncatingTail
+            let line = CGRect(x: inner.minX, y: inner.midY - lineHeight / 2, width: inner.width, height: lineHeight)
+            (placeholder as NSString).draw(with: line, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                           attributes: [.font: Self.font, .foregroundColor: Self.placeholderText, .paragraphStyle: style],
+                                           context: nil)
+        } else {
+            let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: Self.text]
+            let measured = (draft as NSString).boundingRect(
+                with: CGSize(width: inner.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin],
+                attributes: attributes, context: nil
+            )
+            let height = ceil(measured.height)
+            // One line sits in the middle; a longer draft shows its end, as the field does.
+            let top = height <= inner.height ? inner.midY - height / 2 : inner.maxY - height
+            (draft as NSString).draw(with: CGRect(x: inner.minX, y: top, width: inner.width, height: height),
+                                     options: [.usesLineFragmentOrigin], attributes: attributes, context: nil)
+        }
+    }
+}
+
+extension ChatHostBridge {
+    /// What the composer shows while it is empty: the agent's name, and its model when known.
+    var composerPlaceholder: String {
+        let name = agentName.flatMap { $0.isEmpty ? nil : $0 } ?? "Message"
+        return agentModel.map { name + " • " + $0 } ?? name
     }
 }
 
@@ -232,15 +312,21 @@ final class SharedWindowPixelPool: @unchecked Sendable {
 /// backdrop or one flat color.
 struct SharedWindowSignature: Codable, Equatable, Sendable {
     static let cells = 6
+    static let bottomCells = 24
     /// Red, green and blue of each cell, 0–255.
     var colors: [[Int]] = []
+    /// Red, green and blue across the bottom tenth, where a chat's input bar is, in narrow columns
+    /// from the left, 0–255.
+    var bottom: [[Int]] = []
     var width = 0
     var height = 0
 
     /// Reads a 32BGRA or 32RGBA picture from `base`.
     static func of(base: UnsafeRawPointer, width: Int, height: Int, bytesPerRow: Int, isBGRA: Bool) -> SharedWindowSignature {
         var sums = [[Int]](repeating: [0, 0, 0, 0], count: cells * cells)
+        var bottomSums = [[Int]](repeating: [0, 0, 0, 0], count: bottomCells)
         let step = max(1, min(width, height) / 96)
+        let bottomTop = height - height / 10
         for y in stride(from: 0, to: height, by: step) {
             let row = base.advanced(by: y * bytesPerRow).assumingMemoryBound(to: UInt8.self)
             let cellY = y * cells / height
@@ -254,10 +340,21 @@ struct SharedWindowSignature: Codable, Equatable, Sendable {
                 sums[cell][3] += 1
             }
         }
-        return SharedWindowSignature(
-            colors: sums.map { $0[3] == 0 ? [0, 0, 0] : [$0[0] / $0[3], $0[1] / $0[3], $0[2] / $0[3]] },
-            width: width, height: height
-        )
+        // Every pixel of the bottom tenth, so the strokes of text count.
+        for y in bottomTop..<height {
+            let row = base.advanced(by: y * bytesPerRow).assumingMemoryBound(to: UInt8.self)
+            for x in 0..<width {
+                let pixel = row.advanced(by: x * 4)
+                let cell = x * bottomCells / width
+                let (r, b) = isBGRA ? (pixel[2], pixel[0]) : (pixel[0], pixel[2])
+                bottomSums[cell][0] += Int(r)
+                bottomSums[cell][1] += Int(pixel[1])
+                bottomSums[cell][2] += Int(b)
+                bottomSums[cell][3] += 1
+            }
+        }
+        let average: ([Int]) -> [Int] = { $0[3] == 0 ? [0, 0, 0] : [$0[0] / $0[3], $0[1] / $0[3], $0[2] / $0[3]] }
+        return SharedWindowSignature(colors: sums.map(average), bottom: bottomSums.map(average), width: width, height: height)
     }
 
     static func of(_ buffer: CVPixelBuffer) -> SharedWindowSignature? {

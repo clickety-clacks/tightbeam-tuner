@@ -97,6 +97,8 @@ class ImmersiveControlsTestCase: XCTestCase {
         struct SharedWindows: Codable {
             struct Signature: Codable {
                 var colors: [[Int]]
+                /// The bottom tenth, where a chat's input bar is, in narrow columns from the left.
+                var bottom: [[Int]]?
                 var width: Int
                 var height: Int
             }
