@@ -134,6 +134,39 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         XCTAssertNotNil(controls.report?.windowsOpen[page], "The page closed when the peer left")
     }
 
+    /// Leaving the Immersive Space with a window shared stops sharing it; the session stays, and
+    /// back in the space the window is offered to share again, and shares.
+    func testLeavingImmersiveWhileSharingStopsIt() throws {
+        _ = try enterSharedSpace()
+        try press("Share Window \(Self.chat)")
+        try assertShown(Self.chat, kind: "chat", what: "the shared chat")
+        let id = try XCTUnwrap(shared(Self.chat)?.id)
+
+        try openAgentBarMenu()
+        wait("the menu") { $0.buttons.contains("Exit Immersive") }
+        // Nothing is left in Immersive to say it was done; the window coming back does.
+        _ = controls.next(press: "Exit Immersive")
+        let immersive = app.buttons["Immersive"]
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30), "Exit Immersive did not bring the window back")
+        controls.startOver()
+        sleep(3)
+
+        immersive.tap()
+        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20), "The window did not give way to Immersive")
+        wait("the same session, with nothing shared or shown", timeout: 30) { report in
+            report.sharePlay?.hasSuffix("joined") == true && report.windowsOpen[Self.chat] != nil
+                && report.sharedWindows?.shared.isEmpty == true && report.sharedWindows?.viewers.isEmpty == true
+                && report.buttons.contains("Share Window \(Self.chat)")
+                && !report.buttons.contains { $0.hasPrefix("Stop Sharing Window") }
+        }
+        shot("back-in-immersive")
+        assertStaysGone([id])
+
+        try press("Share Window \(Self.chat)")
+        try assertShown(Self.chat, kind: "chat", what: "the chat shared again after leaving")
+        shot("shared-again")
+    }
+
     func testSharedChatAndPageStreamLiveAndGoAwayOnStopCloseAndLeave() throws {
         let page = try enterSharedSpace()
 
