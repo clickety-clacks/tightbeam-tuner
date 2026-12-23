@@ -8,7 +8,7 @@ final class GroupSessionSignaling: WindowStreamSignaling {
     let localParticipant: UUID
     private let messenger: GroupSessionMessenger
     private let activeParticipants: Published<Set<Participant>>.Publisher
-    private var known: [UUID: Participant] = [:]
+    private var recipients = SignalingRecipients<Participant>()
     private var tasks: [Task<Void, Never>] = []
     private var stopped = false
 
@@ -26,20 +26,22 @@ final class GroupSessionSignaling: WindowStreamSignaling {
         tasks.append(Task { [weak self, activeParticipants] in
             for await active in activeParticipants.values {
                 guard let self, !self.stopped else { return }
-                self.known = Dictionary(active.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-                participants(Set(self.known.keys))
+                let roster = Dictionary(active.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+                self.recipients.roster = roster
+                participants(Set(roster.keys))
             }
         })
         tasks.append(Task { [weak self] in
             for await (message, context) in messenger.messages(of: WindowStreamMessage.self) {
                 guard let self, !self.stopped else { return }
+                self.recipients.heard[context.source.id] = context.source
                 received(message, context.source.id)
             }
         })
     }
 
     func send(_ message: WindowStreamMessage, to participants: Set<UUID>) {
-        let targets = Set(participants.compactMap { known[$0] })
+        let targets = Set(recipients.handles(for: participants))
         guard !stopped, !targets.isEmpty else { return }
         messenger.send(message, to: .only(targets)) { error in
             if let error { print("WindowStream: sending failed: \(error)") }
@@ -50,5 +52,19 @@ final class GroupSessionSignaling: WindowStreamSignaling {
         stopped = true
         tasks.forEach { $0.cancel() }
         tasks = []
+    }
+}
+
+/// Whom signaling can send to: the session's participants, and anyone a message came from. A
+/// participant's message can arrive before the roster shows them, as when they join while a
+/// window is shared; a reply to it still reaches them. Who is in the session, and so who is
+/// sent shares, is still the roster's alone.
+struct SignalingRecipients<Handle> {
+    var roster: [UUID: Handle] = [:]
+    /// The sender of each message received, by participant id.
+    var heard: [UUID: Handle] = [:]
+
+    func handles(for participants: Set<UUID>) -> [Handle] {
+        participants.compactMap { roster[$0] ?? heard[$0] }
     }
 }

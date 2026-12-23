@@ -191,6 +191,33 @@ final class WindowStreamTransportTests: XCTestCase {
         XCTAssertFalse(viewer.canShare)
     }
 
+    /// A participant joins while a window is shared, and the sharer's messages reach it before its
+    /// own roster shows the sharer, as a late joiner's can in a session: its replies still reach the
+    /// sharer, so the window shows without being shared again.
+    func testALateJoinerWhoseRosterLagsStillGetsTheWindow() async throws {
+        let hub = LoopbackSignalingHub()
+        let sharer = WindowStreamTransport(signaling: hub.join())
+        startFeeding()
+        let window = UUID()
+        let placement = SharedWindowPlacement(position: [0, 1.5, -1], orientation: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), size: [0.6, 0.4])
+        feeds[window] = Feed(sink: sharer.startSharing(id: window, kind: .chat, placement: placement), color: .blue, width: 480, height: 320)
+        let lateSignaling = hub.join(seesRosterLate: true)
+        let late = WindowStreamTransport(signaling: lateSignaling)
+        try await waitUntil("the late joiner lists the window") { late.remoteWindows.first?.id == window }
+        let renderer = Renderer()
+        late.remoteWindows.first?.setRenderer(renderer)
+        try await waitUntil("its decoded frames while its roster still lags") { renderer.latest?.left.near(.blue) == true }
+        XCTAssertFalse(late.canShare, "the late joiner's roster has not shown the sharer yet")
+        print("WINDOWSTREAM roster lagging: sharer \(sharer.connectionReport); late \(late.connectionReport)")
+        hub.showRoster(to: lateSignaling)
+        try await waitUntil("the late joiner's roster catches up") { late.canShare }
+        let frames = renderer.count
+        try await waitUntil("frames keep coming") { renderer.count > frames + 5 }
+        XCTAssertEqual(late.remoteWindows.count, 1)
+        late.end()
+        sharer.end()
+    }
+
     /// The app's stand-in session: what the app shares comes back as what the simulated
     /// participant receives, and the participant leaving or the session ending clears it.
     func testTheStandInStreamsToASimulatedParticipant() async throws {
