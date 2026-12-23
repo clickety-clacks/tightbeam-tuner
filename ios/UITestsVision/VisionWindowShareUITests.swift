@@ -211,7 +211,7 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         let sent = try XCTUnwrap(Self.shared(key, in: report))
         let shown = try XCTUnwrap(Self.viewer(sent.id, in: report))
         print("SHARE \(what): sent \(sent.frames) frames \(sent.signature.map { "\($0.width)x\($0.height)" } ?? "-"), "
-              + "main actor \(String(format: "%.2f", sent.mainActorMilliseconds)) ms; shown \(shown.frames) frames "
+              + "main actor \(String(format: "%.2f", sent.mainActorMilliseconds)) ms, native views drawn \(String(describing: sent.drawsViews)); shown \(shown.frames) frames "
               + "\(shown.frameSize), difference \(String(format: "%.1f", Self.difference(sent.signature!, shown.signature!))); "
               + "placement \(sent.placement) shown \(shown.placement)")
         print("SHARE \(what) sent colors: \(sent.signature!.colors)")
