@@ -52,16 +52,25 @@ final class StandInWindowStreams: WindowShareTransport {
 
 /// Connects transports in one process without FaceTime, for checks: each member is a
 /// participant, and messages go only to the participants they are sent to, a turn later, as
-/// the messenger delivers them.
+/// the messenger delivers them. A member sends through `SignalingRecipients`, as in a session, so
+/// only to participants on its roster or that it heard from; a member can be made to see the
+/// roster late, as a participant can whose messages come before its roster shows the others.
 @MainActor
 final class LoopbackSignalingHub {
     private var members: [UUID: LoopbackSignaling] = [:]
 
-    /// A new participant, seen by everyone once it starts.
-    func join() -> LoopbackSignaling {
+    /// A new participant, seen by everyone once it starts. With `seesRosterLate`, it is not told
+    /// who is in the session until `showRoster(to:)`, though it is sent and sends messages.
+    func join(seesRosterLate: Bool = false) -> LoopbackSignaling {
         let member = LoopbackSignaling(hub: self)
+        member.seesRoster = !seesRosterLate
         members[member.localParticipant] = member
         return member
+    }
+
+    func showRoster(to member: LoopbackSignaling) {
+        member.seesRoster = true
+        changed()
     }
 
     /// Takes a participant out, as when it leaves the session.
@@ -73,7 +82,10 @@ final class LoopbackSignalingHub {
 
     fileprivate func changed() {
         let started = Set(members.values.filter(\.isStarted).map(\.localParticipant))
-        for member in members.values where member.isStarted { member.participants?(started) }
+        for member in members.values where member.isStarted && member.seesRoster {
+            member.recipients.roster = Dictionary(uniqueKeysWithValues: started.map { ($0, $0) })
+            member.participants?(started)
+        }
     }
 
     fileprivate func deliver(_ message: WindowStreamMessage, from sender: UUID, to recipients: Set<UUID>) {
@@ -94,6 +106,8 @@ final class LoopbackSignaling: WindowStreamSignaling {
     fileprivate var participants: (@MainActor (Set<UUID>) -> Void)?
     private var received: (@MainActor (WindowStreamMessage, UUID) -> Void)?
     fileprivate private(set) var isStarted = false
+    fileprivate var seesRoster = true
+    fileprivate var recipients = SignalingRecipients<UUID>()
 
     fileprivate init(hub: LoopbackSignalingHub) { self.hub = hub }
 
@@ -107,11 +121,12 @@ final class LoopbackSignaling: WindowStreamSignaling {
 
     func send(_ message: WindowStreamMessage, to participants: Set<UUID>) {
         guard isStarted else { return }
-        hub?.deliver(message, from: localParticipant, to: participants)
+        hub?.deliver(message, from: localParticipant, to: Set(recipients.handles(for: participants)))
     }
 
     fileprivate func receive(_ message: WindowStreamMessage, from sender: UUID) {
         guard isStarted else { return }
+        recipients.heard[sender] = sender
         received?(message, sender)
     }
 
