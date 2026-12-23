@@ -408,9 +408,15 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         wait("the draft edited") { $0.fields["Message"]?.lowercased() == draft + more }
         let edited = try assertBar(Self.chat, "the edited draft in the shown input bar", changedFrom: typed, magenta: false)
         shot("draft-edited")
-        // Delete goes as typed text, as other tests clear fields; the keys typed one by one lose it.
-        for _ in 0..<3 where !(controls.report?.fields["Message"] ?? "").isEmpty {
-            app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: controls.report?.fields["Message"]?.count ?? 0))
+        // Select all and cut: the delete key does not reach the composer from the test in Immersive.
+        for attempt in 0..<4 where !(controls.report?.fields["Message"] ?? "").isEmpty {
+            print("SHARE clearing the draft, attempt \(attempt)")
+            app.typeKey(XCUIKeyboardKey(rawValue: "a"), modifierFlags: .command)
+            if attempt.isMultiple(of: 2) {
+                app.typeKey(XCUIKeyboardKey(rawValue: "x"), modifierFlags: .command)
+            } else {
+                app.typeKey(.delete, modifierFlags: [])
+            }
             let end = Date().addingTimeInterval(4)
             while Date() < end, !(controls.report?.fields["Message"] ?? "").isEmpty { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
         }
