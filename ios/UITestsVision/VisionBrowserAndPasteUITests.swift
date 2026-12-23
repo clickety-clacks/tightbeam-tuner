@@ -169,7 +169,10 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "-immersiveEdgeScaling.upDownRamp", "24",
             "-immersiveEdgeScaling.upDownShape", "31",
             "-immersiveEdgeScaling.upDownEndpoint", "81",
-            "-immersiveEdgeScaling.depthDistance", "1.0",
+            // An explicit Depth choice wins over the earlier relative setting.
+            "-immersiveEdgeScaling.depthDistance", "0",
+            "-immersiveEdgeScaling.depthEnabled", "YES",
+            "-immersiveEdgeScaling.depthTarget", "62.5",
         ]
         let field = try openChat()
 
@@ -197,7 +200,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         app.buttons["Cancel"].tap()
 
         paste(into: field)
-        XCTAssertTrue(waitFor { (field.value as? String)?.hasSuffix("Depth: 100 cm") == true })
+        XCTAssertTrue(waitFor { (field.value as? String)?.hasSuffix("Depth distance from head: 62.5 cm") == true })
         let pasted = try XCTUnwrap(field.value as? String)
         let sections = pasted.components(separatedBy: "\n\n").map { $0.components(separatedBy: "\n") }
         XCTAssertEqual(sections.compactMap(\.first), [
@@ -220,6 +223,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Head stability dead zone", "Head stability smooth ramp", "Forward hysteresis",
             "Sideways keep full size for", "Sideways ease into shrinking over", "Sideways shrink sooner or later", "Sideways size at a 90° turn",
             "Up and down keep full size for", "Up and down ease into shrinking over", "Up and down shrink sooner or later", "Up and down size at a 90° turn", "Depth",
+            "Depth distance from head",
         ])
         let lines = sections.flatMap { $0 }
         for expected in [
@@ -231,7 +235,7 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "Head stability dead zone: 2.5°", "Head stability smooth ramp: 5.5°",
             "Sideways keep full size for: 12°", "Sideways ease into shrinking over: 14°", "Sideways shrink sooner or later: 72", "Sideways size at a 90° turn: 63%",
             "Up and down keep full size for: 19°", "Up and down ease into shrinking over: 24°", "Up and down shrink sooner or later: 31", "Up and down size at a 90° turn: 81%",
-            "Depth: 100 cm",
+            "Depth: On", "Depth distance from head: 62.5 cm",
         ] {
             XCTAssertTrue(lines.contains(expected), "Missing \(expected)")
         }
