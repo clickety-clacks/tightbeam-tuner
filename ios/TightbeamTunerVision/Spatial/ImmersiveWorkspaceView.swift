@@ -764,7 +764,8 @@ struct ImmersiveWorkspaceView: View {
         updatePalmPanel(deltaTime: deltaTime)
         turntableController.grabSpringStiffness = ImmersiveFollowSpring.turntable.stiffness()
         turntableController.edgeScaling = .current()
-        turntableController.depthDistance = ImmersiveEdgeSetting.depthDistance.value()
+        turntableController.depthEnabled = DepthSetting.isEnabled()
+        turntableController.depthTargetDistance = DepthSetting.targetCentimeters() / 100
         turntableController.headStabilityZone = Float(HeadStabilitySetting.deadZone.degrees()) * (.pi / 180)
         turntableController.headStabilityRamp = Float(HeadStabilitySetting.smoothRamp.degrees()) * (.pi / 180)
         for window in turntableController.windows {

@@ -330,7 +330,7 @@ final class VisionLayoutUITests: XCTestCase {
         capture("empty")
 
         let fixedFootprint = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100",
-                              "-immersiveEdgeScaling.depthDistance", "0", "-immersiveHeadStability.deadZone", "0"]
+                              "-immersiveEdgeScaling.depthEnabled", "NO", "-immersiveHeadStability.deadZone", "0"]
         launchTileRow(chats: [-155, -111, -67, -23, 31, 75, 119, 163].map { Left($0, up: 0) },
                       around: first.eye, every: 0.2, environment: headLook, scalingSettings: fixedFootprint)
         let gap = try check("gap")
@@ -359,7 +359,7 @@ final class VisionLayoutUITests: XCTestCase {
         launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0])
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil })
         let eye = try XCTUnwrap(places.resting).eye
-        let fixedFootprint = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100", "-immersiveEdgeScaling.depthDistance", "0"]
+        let fixedFootprint = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100", "-immersiveEdgeScaling.depthEnabled", "NO"]
         let degrees = 180 / Double.pi
 
         launchTileRow(chats: [-155, -111, -67, -23, 31, 75, 119, 163].map { Left($0, up: 0) },
@@ -434,10 +434,12 @@ final class VisionLayoutUITests: XCTestCase {
         let scaling = [
             "-immersiveEdgeScaling.sidewaysEndpoint", "90", "-immersiveEdgeScaling.upDownEndpoint", "75",
         ]
-        let neutral = try checkPartialRowGap(around: eye, settings: scaling + ["-immersiveEdgeScaling.depthDistance", "0"],
-                                            label: "with scaling", depth: 0)
-        let focused = try checkPartialRowGap(around: eye, settings: scaling + ["-immersiveEdgeScaling.depthDistance", "0.15"],
-                                            label: "with scaling and depth", depth: 0.15)
+        let neutral = try checkPartialRowGap(around: eye, settings: scaling + ["-immersiveEdgeScaling.depthEnabled", "NO"],
+                                            label: "with scaling", shifted: true)
+        let focused = try checkPartialRowGap(
+            around: eye, settings: scaling + ["-immersiveEdgeScaling.depthEnabled", "YES", "-immersiveEdgeScaling.depthTarget", "140"],
+            label: "with scaling and depth", shifted: true, depthTarget: 1.4
+        )
         for (id, before) in neutral {
             for (a, b) in zip(before, try XCTUnwrap(focused[id])) {
                 XCTAssertEqual(a, b, accuracy: 0.002, "\(id): temporary Depth travel changed the saved anchor")
@@ -451,7 +453,7 @@ final class VisionLayoutUITests: XCTestCase {
         let eye = try XCTUnwrap(places.resting).eye
         let layout = [-68, -43, -18, 18, 43, 68].map { Left($0, up: 0) } + [Left(48, up: 0.85)]
         let fixed = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100",
-                     "-immersiveEdgeScaling.depthDistance", "0", "-immersiveHeadStability.deadZone", "0"]
+                     "-immersiveEdgeScaling.depthEnabled", "NO", "-immersiveHeadStability.deadZone", "0"]
         let gap = "s_uitest3 s_uitest4"
         func launch() {
             launchTileRow(chats: layout, around: eye, every: 0.25,
@@ -525,7 +527,7 @@ final class VisionLayoutUITests: XCTestCase {
         let eye = try XCTUnwrap(places.resting).eye
         let layout = [-68, -43, -18, 18, 43, 68].map { Left($0, up: 0) } + [Left(48, up: 0.85)]
         let fixed = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100",
-                     "-immersiveEdgeScaling.depthDistance", "0", "-immersiveHeadStability.deadZone", "0",
+                     "-immersiveEdgeScaling.depthEnabled", "NO", "-immersiveHeadStability.deadZone", "0",
                      "-immersiveForwardHysteresis", "8"]
         let gap = "s_uitest3 s_uitest4"
         func press(_ step: String) {
@@ -577,9 +579,12 @@ final class VisionLayoutUITests: XCTestCase {
         }
     }
 
-    private func checkPartialRowGap(around eye: [Double], settings: [String], label: String, depth: Double? = nil) throws -> [String: [Double]] {
+    /// `depthTarget` is the distance from the eye the window looked at is drawn, with Depth on.
+    private func checkPartialRowGap(
+        around eye: [Double], settings: [String], label: String, shifted: Bool = false, depthTarget: Double? = nil
+    ) throws -> [String: [Double]] {
         let selected = "s_uitest3 s_uitest4", degrees = 180 / Double.pi
-        launchTileRow(chats: [-68, -43, -18, 18, 43, 68].map { Left($0 + (depth != nil ? 18 : 0), up: 0) } + [Left(48, up: 0.85)],
+        launchTileRow(chats: [-68, -43, -18, 18, 43, 68].map { Left($0 + (shifted ? 18 : 0), up: 0) } + [Left(48, up: 0.85)],
                       around: eye, scalingSettings: settings)
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting?.gaps[selected] != nil })
         if label == "fixed footprint" {
@@ -589,10 +594,10 @@ final class VisionLayoutUITests: XCTestCase {
         let before = try XCTUnwrap(places.resting)
         XCTAssertEqual(Set(before.gaps.keys), [selected], "The unused sector must have no marker")
         let marker = try XCTUnwrap(before.gaps[selected])
-        if let depth {
+        if shifted {
             let own = offset(try XCTUnwrap(before.windows["s_uitest3"]), in: before)
             let shown = offset(try XCTUnwrap(before.drawn["s_uitest3"]), in: before)
-            XCTAssertEqual(simd_length(own) - simd_length(shown), depth, accuracy: 0.01)
+            XCTAssertEqual(simd_length(shown), depthTarget ?? simd_length(own), accuracy: 0.01)
             XCTAssertLessThan(try XCTUnwrap(before.scales["s_uitest6"]), 0.99)
         }
         sleep(3)
@@ -908,7 +913,7 @@ final class VisionLayoutUITests: XCTestCase {
         "-immersiveEdgeScaling.sidewaysZone", "10", "-immersiveEdgeScaling.sidewaysRamp", "10",
         "-immersiveEdgeScaling.sidewaysEndpoint", "60", "-immersiveEdgeScaling.upDownZone", "10",
         "-immersiveEdgeScaling.upDownRamp", "10", "-immersiveEdgeScaling.upDownEndpoint", "75",
-        "-immersiveEdgeScaling.depthDistance", "0",
+        "-immersiveEdgeScaling.depthEnabled", "NO",
     ]
 
     /// Opens Immersive with windows left at these places around `eye` in an earlier visit, or, with

@@ -28,7 +28,8 @@ final class HeadStabilityTests: XCTestCase {
             let ids = ["front", "neighbor", "rear", "side"]
             controller.headStabilityZone = stable ? 3 * radians : 0
             controller.headStabilityRamp = 4 * radians
-            controller.depthDistance = 0.4
+            // The front window, 1.35 m away, is drawn 40 cm nearer.
+            controller.setDepth(0.95)
             controller.arrangeAroundHead(agentIDs: ids, headTransform: rest)
             let locations: [SIMD3<Float>] = [[0, 1.4, -1.35], [0.45, 1.4, -1.28], [0.01, 1.63, -1.98], [1.1, 1.4, -1.1]]
             for (id, position) in zip(ids, locations) { controller.moveWindow(agentID: id, toLocalPosition: position, headTransform: rest) }
@@ -76,7 +77,7 @@ final class HeadStabilityTests: XCTestCase {
         let start = head(yaw: 0, at: eye)
         controller.headStabilityZone = 3 * radians
         controller.headStabilityRamp = 4 * radians
-        controller.depthDistance = 0.4
+        controller.setDepth(1.1)
         controller.arrangeAroundHead(agentIDs: ["front", "side"], headTransform: start)
         controller.moveWindow(agentID: "front", toLocalPosition: eye + [0, 0, -1.5], headTransform: start)
         controller.moveWindow(agentID: "side", toLocalPosition: eye + [1.1, 0, -1.1], headTransform: start)
@@ -221,7 +222,7 @@ final class HeadStabilityTests: XCTestCase {
         let rest = head(yaw: 0, at: eye)
         controller.headStabilityZone = 3 * radians
         controller.headStabilityRamp = 4 * radians
-        controller.depthDistance = 0.4
+        controller.setDepth(0.35)
         controller.arrangeAroundHead(agentIDs: ["near"], headTransform: rest)
         controller.moveWindow(agentID: "near", toLocalPosition: eye + [0, 0, -0.46], headTransform: rest)
         for _ in 0..<500 { controller.step(deltaTime: 1 / 90, headTransform: rest) }
@@ -239,7 +240,7 @@ final class HeadStabilityTests: XCTestCase {
         let rest = head(yaw: 0, at: eye)
         controller.headStabilityZone = 3 * radians
         controller.headStabilityRamp = 4 * radians
-        controller.depthDistance = 0.4
+        controller.setDepth(1.1)
         controller.arrangeAroundHead(agentIDs: ["held"], headTransform: rest)
         controller.moveWindow(agentID: "held", toLocalPosition: eye + [0, 0, -1.5], headTransform: rest)
         for _ in 0..<540 { controller.step(deltaTime: 1 / 90, headTransform: rest) }
@@ -257,8 +258,11 @@ final class HeadStabilityTests: XCTestCase {
         let held = try XCTUnwrap(controller.window(for: "held"))
         let drawnGrip = controller.drawnWindow(held).localPosition
             + controller.drawnOrientation(held).act(bar * controller.drawnScale("held"))
-        let error = simd_distance(drawnGrip, next)
-        print("WINDOW_BOB held grip error \(error) m")
+        // Depth is measured from where the window now stands, which the hand changed, so the grip
+        // stays on the raw eye's sight ray to the hand rather than at the hand's own depth.
+        let rawEye = controller.localEyePoint(from: controller.latestHeadTransform)
+        let error = acos(min(simd_dot(simd_normalize(drawnGrip - rawEye), simd_normalize(next - rawEye)), 1))
+        print("WINDOW_BOB held grip off the raw sight ray by \(error) rad, \(simd_distance(drawnGrip, next)) m from the hand")
         XCTAssertLessThan(error, 1e-4)
         XCTAssertEqual(controller.effectEye, eye)
         controller.endHandMoves()

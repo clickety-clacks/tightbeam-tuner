@@ -299,11 +299,10 @@ private enum VisionSettingsExport {
                     + HeadStabilitySetting.allCases.map { "\($0.title): \($0.degrees(in: defaults).formatted())°" }
                     + ["\(ForwardHysteresisSetting.title): \(ForwardHysteresisSetting.seconds(in: defaults).formatted()) s"]
             case .windowScaling:
-                func scalingValue(_ setting: ImmersiveEdgeSetting, multiplier: Float = 1) -> String {
-                    (setting.value(in: defaults) * multiplier).formatted(
-                        .number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX"))
-                    )
+                func formatted(_ value: Float) -> String {
+                    value.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))
                 }
+                func scalingValue(_ setting: ImmersiveEdgeSetting) -> String { formatted(setting.value(in: defaults)) }
                 lines = [
                     "Sideways keep full size for: \(scalingValue(.sidewaysZone))°",
                     "Sideways ease into shrinking over: \(scalingValue(.sidewaysRamp))°",
@@ -313,7 +312,8 @@ private enum VisionSettingsExport {
                     "Up and down ease into shrinking over: \(scalingValue(.upDownRamp))°",
                     "Up and down shrink sooner or later: \(scalingValue(.upDownShape))",
                     "Up and down size at a 90° turn: \(scalingValue(.upDownEndpoint))%",
-                    "Depth: \(scalingValue(.depthDistance, multiplier: 100)) cm",
+                    "Depth: \(DepthSetting.isEnabled(in: defaults) ? "On" : "Off")",
+                    "Depth distance from head: \(formatted(DepthSetting.targetCentimeters(in: defaults))) cm",
                 ]
             }
             return ([tab.title] + lines).joined(separator: "\n")
