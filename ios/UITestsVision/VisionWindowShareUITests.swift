@@ -58,15 +58,34 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         """
     }
 
-    /// Chat taking its composer back, as when it declines host mode, once the test says.
+    /// Chat keeping its own composer, as when it declines host mode, once the test says (1): the
+    /// page then shows its own composer, magenta, with an unsent draft in it. Then (2) Chat hides it
+    /// again and hands the composer back to Tuner, as a `ready` does.
     private static let declines = """
         <script>
         (() => {
+          const own = document.createElement('div');
+          own.style.cssText = 'position: fixed; left: 0; right: 0; bottom: 0; height: 30%; background: #ff00ff; display: none; z-index: 5; padding: 24px; box-sizing: border-box';
+          own.innerHTML = '<input value="unsent page draft" style="font: 32px sans-serif; width: 90%">';
+          document.body.appendChild(own);
+          const host = window.__TIGHTBEAM_CHAT_HOST__;
+          let state = 0;
           async function poll() {
             try {
-              if (parseInt(await (await fetch('/fixture?w=declined')).text()) > 0) {
-                window.__TIGHTBEAM_CHAT_HOST__?.onEvent({ event: 'declined', version: 1, lifetimeId: 'uitest' });
-                return;
+              const value = parseInt(await (await fetch('/fixture?w=declined')).text());
+              if (value !== state) {
+                state = value;
+                if (value === 1) {
+                  host?.onEvent({ event: 'declined', version: 1, lifetimeId: 'uitest' });
+                  setTimeout(() => { own.style.display = 'block'; }, 300);
+                } else if (value === 2) {
+                  own.style.display = 'none';
+                  host?.onEvent({
+                    event: 'ready', version: 1, lifetimeId: 'uitest',
+                    sessionKey: new URLSearchParams(location.search).get('session') || 's_uitest',
+                    agentDisplayName: '\(UITestChat.agentName)', capabilities: {}
+                  });
+                }
               }
             } catch (e) {}
             setTimeout(poll, 200);
@@ -185,29 +204,52 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         shot("shared-again")
     }
 
-    /// Without Tuner's composer, Chat's own is in the page, draft and all: the chat sends no new
-    /// frames, and the others keep the last one, from before, though the conversation changes.
-    func testAChatWithoutTunersComposerSendsNoNewFrames() throws {
+    /// While Chat shows its own composer, an unsent draft in it, the chat sends no new frames: the
+    /// others keep the last one from before, though the conversation changes. When Chat hands the
+    /// composer back to Tuner, frames come again, with the conversation as it is now.
+    func testAChatPausesWhileChatShowsItsOwnComposer() throws {
         _ = try enterSharedSpace()
         try press("Share Window \(Self.chat)")
         try assertShown(Self.chat, kind: "chat", what: "the shared chat")
         let id = try XCTUnwrap(shared(Self.chat)?.id)
+        let before = try XCTUnwrap(viewer(id)?.signature)
 
         fixture.advance("declined")
-        wait("Chat to take its composer back") { !$0.buttons.contains("Open composer attachments") }
-        sleep(1)
+        wait("Chat to keep its own composer") { !$0.buttons.contains("Open composer attachments") }
         let sent = try XCTUnwrap(shared(Self.chat)?.frames)
-        let shown = try XCTUnwrap(viewer(id)?.signature)
         fixture.advance("chat")
-        sleep(5)
-        let report = try XCTUnwrap(controls.report)
-        let now = try XCTUnwrap(Self.shared(Self.chat, in: report))
-        let look = try XCTUnwrap(Self.viewer(id, in: report)?.signature)
-        print("SHARE declined: sent \(sent) then \(now.frames) frames; shown difference \(String(format: "%.1f", Self.difference(shown, look)))")
-        XCTAssertLessThanOrEqual(now.frames, sent + 1, "The chat kept sending frames without Tuner's composer")
-        XCTAssertLessThan(Self.difference(shown, look), 3, "What is shown followed the page without Tuner's composer")
-        XCTAssertNotNil(Self.viewer(id, in: report), "The shared chat went away")
-        shot("declined-no-new-frames")
+        let end = Date().addingTimeInterval(6)
+        var shotTaken = false
+        while Date() < end {
+            if let report = controls.report, let now = Self.shared(Self.chat, in: report),
+               let look = Self.viewer(id, in: report)?.signature {
+                XCTAssertLessThanOrEqual(now.frames, sent + 1, "The chat kept sending frames with Chat's own composer showing")
+                XCTAssertLessThan(Self.difference(before, look), 3, "A frame from while Chat's own composer showed was shown")
+                XCTAssertFalse(Self.showsMagenta(look), "Chat's own composer was shown")
+            }
+            if !shotTaken, Date() > end.addingTimeInterval(-3) {
+                shot("own-composer-paused")
+                shotTaken = true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        XCTAssertNotNil(viewer(id), "The shared chat went away while paused")
+        print("SHARE paused: sent \(sent) then \(shared(Self.chat)?.frames ?? -1) frames")
+
+        fixture.advance("declined")
+        wait("frames again with Tuner's composer back, the conversation as it is now", timeout: 30) { report in
+            guard let sent = Self.shared(Self.chat, in: report), let shown = Self.viewer(sent.id, in: report),
+                  let sentLook = sent.signature, let shownLook = shown.signature else { return false }
+            return report.buttons.contains("Open composer attachments") && Self.difference(before, shownLook) > 40
+                && Self.difference(sentLook, shownLook) < 18 && !Self.showsMagenta(shownLook)
+        }
+        print("SHARE resumed: sent \(shared(Self.chat)?.frames ?? -1) frames, shown colors \(viewer(id)?.signature?.colors ?? [])")
+        shot("host-composer-resumed")
+    }
+
+    /// Any of the colors near the magenta of Chat's own composer in the fixture.
+    private static func showsMagenta(_ signature: Controls.SharedWindows.Signature) -> Bool {
+        signature.colors.contains { $0.count == 3 && $0[0] > 180 && $0[1] < 110 && $0[2] > 180 }
     }
 
     func testSharedChatAndPageStreamLiveAndGoAwayOnStopCloseAndLeave() throws {

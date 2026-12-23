@@ -82,6 +82,7 @@ final class ChatAttachmentCapture: SharedWindowCaptureSource {
     func capture(into pool: SharedWindowPixelPool, scale: CGFloat) async -> SharedWindowFrame? {
         guard let root = probe.windowView, let bridge = chat(), bridge.hostComposerActive, let webView = bridge.webView,
               webView.isDescendant(of: root), !webView.bounds.isEmpty else { return nil }
+        let page = bridge.phase
         let size = root.bounds.size
         guard size.width >= 1, size.height >= 1 else { return nil }
         let start = CACurrentMediaTime()
@@ -94,8 +95,10 @@ final class ChatAttachmentCapture: SharedWindowCaptureSource {
         let image: UIImage? = await withCheckedContinuation { continuation in
             webView.takeSnapshot(with: configuration) { image, _ in continuation.resume(returning: image) }
         }
-        // Chat may have taken its composer back while the snapshot was made.
-        guard bridge.hostComposerActive, bridge.webView === webView, let cgImage = image?.cgImage else { return nil }
+        // Chat may have taken its composer back, or another page or chat taken its place, while the
+        // snapshot was made; then it is not used.
+        guard bridge.hostComposerActive, bridge.phase == page, bridge.webView === webView, chat() === bridge,
+              let cgImage = image?.cgImage else { return nil }
         nonisolated(unsafe) let picture = cgImage
         nonisolated(unsafe) let pool = pool
         let buffer = await withCheckedContinuation { (continuation: CheckedContinuation<UncheckedPixelBuffer, Never>) in
