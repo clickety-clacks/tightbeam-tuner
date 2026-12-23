@@ -9,6 +9,10 @@ struct WindowShareButton: View {
     let key: String
     let action: () -> Void
 
+    private func testName(_ isShared: Bool) -> String {
+        "\(isShared ? "Stop Sharing Window" : "Share Window") \(key)"
+    }
+
     var body: some View {
         if sharing.canShare {
             let isShared = sharing.isShared(key)
@@ -25,9 +29,17 @@ struct WindowShareButton: View {
             .contentShape(.circle)
             .hoverEffect(.lift)
             .accessibilityLabel(label)
-            .pressedInUITests(as: "\(label) \(key)", action)
-            // Share and Stop Sharing are separate controls, each with its own name in UI tests.
-            .id(isShared)
+            #if DEBUG
+            // A UI test presses Share or Stop Sharing by name, whichever the button is now.
+            .onChange(of: isShared, initial: true) { wasShared, isShared in
+                UITestControls.actions[testName(wasShared)] = nil
+                UITestControls.actions[testName(isShared)] = action
+            }
+            .onDisappear {
+                UITestControls.actions[testName(false)] = nil
+                UITestControls.actions[testName(true)] = nil
+            }
+            #endif
         }
     }
 }
