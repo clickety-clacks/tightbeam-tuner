@@ -408,11 +408,12 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         wait("the draft edited") { $0.fields["Message"]?.lowercased() == draft + more }
         let edited = try assertBar(Self.chat, "the edited draft in the shown input bar", changedFrom: typed, magenta: false)
         shot("draft-edited")
-        // As with the first key typed, the keyboard can lose the first delete after a pause.
-        let length = (draft + more).count
-        typeFirst(XCUIKeyboardKey.delete.rawValue, "Message") { (controls.report?.fields["Message"]?.count ?? length) < length }
-        let left = controls.report?.fields["Message"]?.count ?? length
-        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left))
+        // Delete goes as typed text, as other tests clear fields; the keys typed one by one lose it.
+        for _ in 0..<3 where !(controls.report?.fields["Message"] ?? "").isEmpty {
+            app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: controls.report?.fields["Message"]?.count ?? 0))
+            let end = Date().addingTimeInterval(4)
+            while Date() < end, !(controls.report?.fields["Message"] ?? "").isEmpty { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        }
         wait("the draft cleared") { ($0.fields["Message"] ?? "").isEmpty }
         let frames = try XCTUnwrap(viewer(id)?.frames)
         wait("the placeholder back in the shown input bar, no text", timeout: 20) { report in
