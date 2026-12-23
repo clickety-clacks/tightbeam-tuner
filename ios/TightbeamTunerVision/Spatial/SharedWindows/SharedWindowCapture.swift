@@ -4,8 +4,8 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// Where a shared window's pixels come from: its own view and nothing round it. A chat window is
-/// drawn from its attachment's own views; a browser window's page comes from `WKWebView.takeSnapshot`.
+/// Where a shared window's pixels come from: its own view and nothing round it. A chat window's
+/// conversation and a browser window's page come from `WKWebView.takeSnapshot`.
 /// Each frame says which part of the window it shows, in points from the window's top-left corner.
 @MainActor
 protocol SharedWindowCaptureSource: AnyObject {
@@ -63,77 +63,50 @@ private struct SharedWindowProbeView: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) { probe.view = view }
 }
 
-/// A chat window, drawn from its attachment's own views: the conversation, which is a web view,
-/// from `WKWebView.takeSnapshot`, over whatever of the window's other views UIKit can draw. Where
-/// UIKit draws none of them, as when SwiftUI's own drawing is not in reach, the frame has the
-/// conversation alone over the backdrop; that is found on the first frame and not tried again.
+/// A chat window's conversation, its own web view, from `WKWebView.takeSnapshot`, where it is in the
+/// window, over the backdrop. Nothing else of the window is drawn: not the composer or its draft.
 @MainActor
 final class ChatAttachmentCapture: SharedWindowCaptureSource {
     let probe: SharedWindowViewProbe
+    private let conversation: @MainActor () -> WKWebView?
     private let queue = DispatchQueue(label: "Shared chat frames", qos: .userInitiated)
-    /// Whether drawing the window's views gives anything, once known.
-    private(set) var drawsViews: Bool?
 
-    init(probe: SharedWindowViewProbe) { self.probe = probe }
+    /// `conversation` gives the chat's conversation web view.
+    init(probe: SharedWindowViewProbe, conversation: @escaping @MainActor () -> WKWebView?) {
+        self.probe = probe
+        self.conversation = conversation
+    }
 
     func capture(into pool: SharedWindowPixelPool, scale: CGFloat) async -> SharedWindowFrame? {
-        guard let root = probe.windowView else { return nil }
+        guard let root = probe.windowView, let webView = conversation(), webView.isDescendant(of: root),
+              !webView.bounds.isEmpty else { return nil }
         let size = root.bounds.size
         guard size.width >= 1, size.height >= 1 else { return nil }
         let start = CACurrentMediaTime()
         let pixels = (width: Int(size.width * scale), height: Int(size.height * scale))
-        // The window's own views, where UIKit can draw them.
-        var drawn: CVPixelBuffer?
-        if drawsViews != false, let buffer = pool.makeBuffer(width: pixels.width, height: pixels.height) {
-            var didDraw = false
-            SharedWindowPixelPool.draw(into: buffer) { context, made in
-                context.scaleBy(x: CGFloat(made.width) / size.width, y: CGFloat(made.height) / size.height)
-                UIGraphicsPushContext(context)
-                didDraw = root.drawHierarchy(in: CGRect(origin: .zero, size: size), afterScreenUpdates: false)
-                UIGraphicsPopContext()
-            }
-            if drawsViews == nil {
-                let signature = SharedWindowSignature.of(buffer)
-                let backdrop = SharedWindowPixelPool.backdrop
-                drawsViews = didDraw && (signature?.colors.contains { $0 != [Int(backdrop.r), Int(backdrop.g), Int(backdrop.b)] } ?? false)
-            }
-            if drawsViews == true { drawn = buffer }
+        let rect = webView.convert(webView.bounds, to: root)
+        let configuration = WKSnapshotConfiguration()
+        configuration.afterScreenUpdates = false
+        configuration.snapshotWidth = NSNumber(value: Double(webView.bounds.width * scale))
+        let mainSeconds = CACurrentMediaTime() - start
+        let image: UIImage? = await withCheckedContinuation { continuation in
+            webView.takeSnapshot(with: configuration) { image, _ in continuation.resume(returning: image) }
         }
-        var mainSeconds = CACurrentMediaTime() - start
-        // The conversation, and any other page in the window.
-        var pages: [(image: CGImage, rect: CGRect)] = []
-        for webView in Self.webViews(in: root) {
-            let rect = webView.convert(webView.bounds, to: root)
-            let configuration = WKSnapshotConfiguration()
-            configuration.afterScreenUpdates = false
-            configuration.snapshotWidth = NSNumber(value: Double(webView.bounds.width * scale))
-            let image: UIImage? = await withCheckedContinuation { continuation in
-                webView.takeSnapshot(with: configuration) { image, _ in continuation.resume(returning: image) }
-            }
-            if let cgImage = image?.cgImage { pages.append((cgImage, rect)) }
-        }
-        let started = CACurrentMediaTime()
-        guard drawn != nil || !pages.isEmpty else { return nil }
-        nonisolated(unsafe) let base = drawn
-        nonisolated(unsafe) let shots = pages
+        guard let cgImage = image?.cgImage else { return nil }
+        nonisolated(unsafe) let picture = cgImage
         nonisolated(unsafe) let pool = pool
-        mainSeconds += CACurrentMediaTime() - started
         let buffer = await withCheckedContinuation { (continuation: CheckedContinuation<UncheckedPixelBuffer, Never>) in
             queue.async {
-                guard let buffer = base ?? pool.makeBuffer(width: pixels.width, height: pixels.height) else {
+                guard let buffer = pool.makeBuffer(width: pixels.width, height: pixels.height) else {
                     continuation.resume(returning: UncheckedPixelBuffer(buffer: nil))
                     return
                 }
-                SharedWindowPixelPool.draw(into: buffer, clearing: base == nil) { context, made in
+                SharedWindowPixelPool.draw(into: buffer) { context, made in
                     context.scaleBy(x: CGFloat(made.width) / size.width, y: CGFloat(made.height) / size.height)
-                    for shot in shots {
-                        context.saveGState()
-                        // Core Graphics draws images from the bottom; the frame's rows go from the top.
-                        context.translateBy(x: shot.rect.minX, y: shot.rect.maxY)
-                        context.scaleBy(x: 1, y: -1)
-                        context.draw(shot.image, in: CGRect(origin: .zero, size: shot.rect.size))
-                        context.restoreGState()
-                    }
+                    // Core Graphics draws images from the bottom; the frame's rows go from the top.
+                    context.translateBy(x: rect.minX, y: rect.maxY)
+                    context.scaleBy(x: 1, y: -1)
+                    context.draw(picture, in: CGRect(origin: .zero, size: rect.size))
                 }
                 continuation.resume(returning: UncheckedPixelBuffer(buffer: buffer))
             }
@@ -142,15 +115,6 @@ final class ChatAttachmentCapture: SharedWindowCaptureSource {
         return SharedWindowFrame(
             pixelBuffer: buffer, contentRect: CGRect(origin: .zero, size: size), windowSize: size, mainActorSeconds: mainSeconds
         )
-    }
-
-    /// The web views shown in the window.
-    private static func webViews(in view: UIView) -> [WKWebView] {
-        if let webView = view as? WKWebView {
-            return webView.isHidden || webView.alpha < 0.01 || webView.bounds.isEmpty ? [] : [webView]
-        }
-        guard !view.isHidden else { return [] }
-        return view.subviews.flatMap(webViews(in:))
     }
 }
 

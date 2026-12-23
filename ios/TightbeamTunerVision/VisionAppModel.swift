@@ -344,6 +344,11 @@ final class VisionAppModel {
         if sceneChats[window]?.bridge === bridge { sceneChats[window] = nil }
     }
 
+    /// The bridge of the chat shown in the Immersive window `window`, whose web view is its conversation.
+    func sceneChatBridge(for window: String) -> ChatHostBridge? {
+        sceneChats[window]?.bridge
+    }
+
     func sceneWindowActivitySnapshot() -> SceneWindowActivities {
         guard sceneActivityDirty else { return sceneActivities }
         let values = withObservationTracking {

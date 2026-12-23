@@ -107,7 +107,6 @@ class ImmersiveControlsTestCase: XCTestCase {
                 var kind: String
                 var isPublished: Bool
                 var frames: Int
-                var drawsViews: Bool?
                 /// Position, orientation (x, y, z, w) and size in meters.
                 var placement: [Float]
                 var mainActorMilliseconds: Double

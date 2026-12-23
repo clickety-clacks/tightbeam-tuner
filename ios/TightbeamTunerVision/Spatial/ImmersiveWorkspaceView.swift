@@ -1967,7 +1967,7 @@ struct ImmersiveWorkspaceView: View {
         container.addChild(reloadButton)
 
         container.addChild(makeShareButtonEntity(key: agentID, kind: .chat) {
-            ChatAttachmentCapture(probe: captureProbe)
+            ChatAttachmentCapture(probe: captureProbe) { [model] in model.sceneChatBridge(for: agentID)?.webView }
         })
 
         for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {

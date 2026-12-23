@@ -176,6 +176,7 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         shot("chat-shared")
         try assertFollowsChange(of: Self.chat, fixture: "chat")
         shot("chat-changed")
+        try assertDraftStaysPrivate()
 
         // Moved and resized, the window shown follows.
         let before = try XCTUnwrap(shared(Self.chat)?.placement)
@@ -245,7 +246,7 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         let sent = try XCTUnwrap(Self.shared(key, in: report))
         let shown = try XCTUnwrap(Self.viewer(sent.id, in: report))
         print("SHARE \(what): sent \(sent.frames) frames \(sent.signature.map { "\($0.width)x\($0.height)" } ?? "-"), "
-              + "main actor \(String(format: "%.2f", sent.mainActorMilliseconds)) ms, native views drawn \(String(describing: sent.drawsViews)); shown \(shown.frames) frames "
+              + "main actor \(String(format: "%.2f", sent.mainActorMilliseconds)) ms; shown \(shown.frames) frames "
               + "\(shown.frameSize), difference \(String(format: "%.1f", Self.difference(sent.signature!, shown.signature!))); "
               + "placement \(sent.placement) shown \(shown.placement)")
         print("SHARE \(what) sent colors: \(sent.signature!.colors)")
@@ -264,6 +265,31 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
             return shown.frames > frames && Self.difference(earlier, shownLook) > 40 && Self.difference(sentLook, shownLook) < 18
         }
         print("SHARE \(key) changed: shown colors \(viewer(sent.id)?.signature?.colors ?? [])")
+    }
+
+    /// An unsent draft in the chat's composer is not in what the others see: with the conversation
+    /// unchanged, new frames keep its look, the composer's strip along the bottom included.
+    private func assertDraftStaysPrivate() throws {
+        let id = try XCTUnwrap(shared(Self.chat)?.id)
+        let before = try XCTUnwrap(viewer(id)?.signature)
+        let draft = "unsent private draft"
+        try typeIn("Message", "")
+        typeFirst(String(draft.prefix(1)), "Message") { controls.report?.fields["Message"]?.lowercased() == String(draft.prefix(1)) }
+        type(String(draft.dropFirst()))
+        wait("the draft typed, not sent") { $0.fields["Message"]?.lowercased() == draft }
+        let frames = try XCTUnwrap(viewer(id)?.frames)
+        wait("frames with the draft in the composer", timeout: 20) { report in
+            (Self.viewer(id, in: report)?.frames ?? 0) > frames + 12
+        }
+        let after = try XCTUnwrap(viewer(id)?.signature)
+        let strip = zip(before.colors.suffix(6), after.colors.suffix(6)).map { pair in
+            zip(pair.0, pair.1).map { abs($0 - $1) }.max() ?? 0
+        }.max() ?? 255
+        print("SHARE draft: shown difference \(String(format: "%.1f", Self.difference(before, after))), bottom strip \(strip)")
+        XCTAssertLessThan(Self.difference(before, after), 3, "What is shown changed with an unsent draft")
+        XCTAssertLessThan(strip, 8, "The composer's strip changed with an unsent draft")
+        XCTAssertEqual(controls.report?.fields["Message"]?.lowercased(), draft, "The draft was sent")
+        shot("draft-unsent")
     }
 
     /// Nothing shared or shown comes back after it has gone, from frames still on their way.

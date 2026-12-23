@@ -240,7 +240,6 @@ private final class SharedWindowProducer {
     var testReport: SharedWindowsTestReport.Shared {
         SharedWindowsTestReport.Shared(
             id: id.uuidString, kind: kind.rawValue, isPublished: sink != nil, frames: sender.sentFrames,
-            drawsViews: (source as? ChatAttachmentCapture)?.drawsViews,
             placement: placement.map(\.testArray) ?? [],
             mainActorMilliseconds: mainActorSeconds.isEmpty ? 0 : mainActorSeconds.reduce(0, +) / Double(mainActorSeconds.count) * 1000,
             signature: sender.lastSignature
@@ -315,8 +314,6 @@ struct SharedWindowsTestReport: Codable, Equatable {
         var kind: String
         var isPublished: Bool
         var frames: Int
-        /// For a chat, whether its native views drew into frames, or only its conversation page.
-        var drawsViews: Bool?
         /// Position, orientation (x, y, z, w) and size in meters, in the shared space.
         var placement: [Float]
         var mainActorMilliseconds: Double
