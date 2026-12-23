@@ -221,17 +221,17 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         try press("Share Window \(Self.chat)")
         try assertShown(Self.chat, kind: "chat", what: "the shared chat")
         let id = try XCTUnwrap(shared(Self.chat)?.id)
-        let hosted = try XCTUnwrap(viewer(id)?.signature?.bottom)
-        XCTAssertFalse(Self.showsMagenta(hosted), "Chat's own composer showed with Tuner's")
+        let hosted = try XCTUnwrap(viewer(id)?.signature)
+        XCTAssertFalse(Self.showsMagenta(hosted.bottom ?? []), "Chat's own composer showed with Tuner's")
 
         fixture.advance("declined")
         wait("Chat to keep its own composer") { !$0.buttons.contains("Open composer attachments") }
-        let drafted = try assertBar(Self.chat, "Chat's own composer with its draft", changedFrom: hosted, magenta: true)
+        _ = try assertBar(Self.chat, "Chat's own composer with its draft", changedFrom: hosted, magenta: true)
         shot("own-composer-draft")
 
         try assertFollowsChange(of: Self.chat, fixture: "chat")
-        let changed = try XCTUnwrap(viewer(id)?.signature?.bottom)
-        XCTAssertTrue(Self.showsMagenta(changed), "Chat's own composer went with the conversation's change")
+        let changed = try XCTUnwrap(viewer(id)?.signature)
+        XCTAssertTrue(Self.showsMagenta(changed.bottom ?? []), "Chat's own composer went with the conversation's change")
         shot("own-composer-conversation-changed")
 
         fixture.advance("declined")
@@ -240,8 +240,6 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         fixture.advance("declined")
         let cleared = try assertBar(Self.chat, "the page draft cleared", changedFrom: edited, magenta: true)
         shot("own-composer-cleared")
-        print("SHARE own composer: hosted \(Self.columnDifference(hosted, drafted)), "
-              + "edited \(Self.columnDifference(changed, edited)), cleared \(Self.columnDifference(edited, cleared))")
 
         fixture.advance("declined")
         wait("Tuner's composer back") { $0.buttons.contains("Open composer attachments") }
@@ -259,20 +257,18 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
 
         try press("Share Window \(Self.chat)")
         try assertShown(Self.chat, kind: "chat", what: "the shared chat")
-        let mine = try XCTUnwrap(viewer(try XCTUnwrap(shared(Self.chat)?.id))?.signature?.bottom)
+        let mine = try XCTUnwrap(viewer(try XCTUnwrap(shared(Self.chat)?.id))?.signature?.bottomLight)
         try press("Share Window \(other)")
         try assertShown(other, kind: "chat", what: "the other chat, shared too")
-        let report = try XCTUnwrap(controls.report)
-        let theirs = try XCTUnwrap(Self.viewer(try XCTUnwrap(Self.shared(other, in: report)?.id), in: report)?.signature?.bottom)
-        let mineNow = try XCTUnwrap(Self.viewer(try XCTUnwrap(Self.shared(Self.chat, in: report)?.id), in: report)?.signature?.bottom)
-        // Past the placeholder, the empty bar is one color; the other chat's draft runs on there.
-        let empty = Self.spread(mineNow, Self.pastPlaceholder), drafted = Self.columnDifference(mineNow, theirs, Self.pastPlaceholder)
-        print("SHARE other draft: shared chat past its placeholder \(empty), other chat's bar there \(drafted)")
-        print("SHARE other draft bars: mine \(mineNow) theirs \(theirs)")
-        XCTAssertLessThan(Self.spread(mine, Self.pastPlaceholder), 6, "The shared chat's empty bar held text")
-        XCTAssertLessThan(empty, 6, "The other chat's draft showed in the shared chat")
-        XCTAssertGreaterThan(drafted, 8, "The other chat's draft is not in its own shared window")
         shot("other-draft-own-window")
+        let report = try XCTUnwrap(controls.report)
+        let theirs = try XCTUnwrap(Self.viewer(try XCTUnwrap(Self.shared(other, in: report)?.id), in: report)?.signature?.bottomLight)
+        let mineNow = try XCTUnwrap(Self.viewer(try XCTUnwrap(Self.shared(Self.chat, in: report)?.id), in: report)?.signature?.bottomLight)
+        print("SHARE other draft text: shared chat before \(mine), with the other shared \(mineNow), other chat \(theirs)")
+        // Past its placeholder, the shared chat's empty bar holds no text; the other chat's draft runs on there.
+        XCTAssertLessThan(Self.most(mine, Self.pastPlaceholder), 6, "The shared chat's empty bar held text")
+        XCTAssertLessThan(Self.most(mineNow, Self.pastPlaceholder), 6, "The other chat's draft showed in the shared chat")
+        XCTAssertGreaterThan(Self.most(theirs, Self.pastPlaceholder), 15, "The other chat's draft is not in its own shared window")
     }
 
     /// Seeds `names` as more chats, which float with the first, and `drafts` in their composers.
@@ -399,7 +395,8 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
     /// and edited, and the placeholder comes back when it is cleared. Nothing is sent.
     private func assertDraftShown() throws {
         let id = try XCTUnwrap(shared(Self.chat)?.id)
-        let empty = try XCTUnwrap(viewer(id)?.signature?.bottom)
+        let empty = try XCTUnwrap(viewer(id)?.signature)
+        XCTAssertLessThan(Self.most(empty.bottomLight ?? [255]), 6, "The empty input bar showed text")
         let draft = "meet me where we went", more = " when we were home"
         try typeIn("Message", "")
         typeFirst(String(draft.prefix(1)), "Message") { controls.report?.fields["Message"]?.lowercased() == String(draft.prefix(1)) }
@@ -411,38 +408,48 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         wait("the draft edited") { $0.fields["Message"]?.lowercased() == draft + more }
         let edited = try assertBar(Self.chat, "the edited draft in the shown input bar", changedFrom: typed, magenta: false)
         shot("draft-edited")
-        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: (draft + more).count))
+        // As with the first key typed, the keyboard can lose the first delete after a pause.
+        let length = (draft + more).count
+        typeFirst(XCUIKeyboardKey.delete.rawValue, "Message") { (controls.report?.fields["Message"]?.count ?? length) < length }
+        let left = controls.report?.fields["Message"]?.count ?? length
+        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left))
         wait("the draft cleared") { ($0.fields["Message"] ?? "").isEmpty }
         let frames = try XCTUnwrap(viewer(id)?.frames)
-        wait("the placeholder back in the shown input bar", timeout: 20) { report in
+        wait("the placeholder back in the shown input bar, no text", timeout: 20) { report in
             guard let sent = Self.shared(Self.chat, in: report), let shown = Self.viewer(sent.id, in: report),
-                  let sentBar = sent.signature?.bottom, let shownBar = shown.signature?.bottom else { return false }
-            return shown.frames > frames + 2 && Self.columnDifference(sentBar, shownBar) < 8 && Self.columnDifference(empty, shownBar) < 6
+                  let sentText = sent.signature?.bottomLight, let shownText = shown.signature?.bottomLight else { return false }
+            return shown.frames > frames + 2 && Self.most(sentText) < 6 && Self.most(shownText) < 6
         }
-        let cleared = try XCTUnwrap(viewer(id)?.signature?.bottom)
-        print("SHARE draft: typed \(Self.columnDifference(empty, typed)), edited \(Self.columnDifference(typed, edited)), "
-              + "cleared against empty \(Self.columnDifference(empty, cleared))")
-        print("SHARE draft bars: empty \(empty) typed \(typed) edited \(edited) cleared \(cleared)")
+        let cleared = try XCTUnwrap(viewer(id)?.signature)
+        print("SHARE draft text: empty \(empty.bottomLight ?? []) typed \(typed.bottomLight ?? []) "
+              + "edited \(edited.bottomLight ?? []) cleared \(cleared.bottomLight ?? [])")
         XCTAssertNotNil(shared(Self.chat), "Typing in the composer stopped sharing")
         shot("draft-cleared")
     }
 
     /// The shared window's input bar, as the other peer shows it, changes from `earlier` and matches
-    /// what was sent; with Chat's own composer (`magenta`) or Tuner's. Gives the bar as shown.
-    @discardableResult
-    private func assertBar(_ key: String, _ what: String, changedFrom earlier: [[Int]], magenta: Bool) throws -> [[Int]] {
+    /// what was sent; with Chat's own composer (`magenta`) or Tuner's. Text is told by how much of
+    /// each narrow column along the bottom is near white. Gives what is shown.
+    private func assertBar(
+        _ key: String, _ what: String, changedFrom earlier: Controls.SharedWindows.Signature, magenta: Bool
+    ) throws -> Controls.SharedWindows.Signature {
         let frames = try XCTUnwrap(shared(key).flatMap { viewer($0.id) }?.frames)
+        let before = earlier.bottomLight ?? []
         wait(what, timeout: 20) { report in
             guard let sent = Self.shared(key, in: report), let shown = Self.viewer(sent.id, in: report),
-                  let sentBar = sent.signature?.bottom, let shownBar = shown.signature?.bottom else { return false }
-            return shown.frames > frames + 2 && Self.columnDifference(earlier, shownBar) > 8
-                && Self.columnDifference(sentBar, shownBar) < 8 && Self.showsMagenta(shownBar) == magenta
+                  let sentText = sent.signature?.bottomLight, let shownText = shown.signature?.bottomLight,
+                  let shownColors = shown.signature?.bottom else { return false }
+            return shown.frames > frames + 2 && Self.columnDifference(before, shownText) > 15
+                && Self.columnDifference(sentText, shownText) < Self.columnDifference(before, shownText) / 2
+                && Self.showsMagenta(shownColors) == magenta
         }
         let report = try XCTUnwrap(controls.report)
         let sent = try XCTUnwrap(Self.shared(key, in: report))
-        let shown = try XCTUnwrap(Self.viewer(sent.id, in: report)?.signature?.bottom)
-        print("SHARE \(what): sent \(sent.frames) frames, bar changed \(Self.columnDifference(earlier, shown)), "
-              + "sent against shown \(Self.columnDifference(sent.signature?.bottom ?? [], shown))")
+        let shown = try XCTUnwrap(Self.viewer(sent.id, in: report)?.signature)
+        let shownText = shown.bottomLight ?? []
+        print("SHARE \(what): sent \(sent.frames) frames, text changed \(Self.columnDifference(before, shownText)), "
+              + "sent against shown \(Self.columnDifference(sent.signature?.bottomLight ?? [], shownText)); "
+              + "sent \(sent.signature?.bottomLight ?? []) shown \(shownText)")
         return shown
     }
 
@@ -485,26 +492,19 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         return Double(total) / Double(a.colors.count * 3)
     }
 
-    /// The input bar's columns past a placeholder's end, short of its right edge.
-    private static let pastPlaceholder = 11..<21
+    /// The input bar's columns past a placeholder's end.
+    private static let pastPlaceholder = 7..<23
 
-    /// The most any column of a bar differs from the other's, in any channel, 0–255.
-    private static func columnDifference(_ a: [[Int]], _ b: [[Int]], _ columns: Range<Int>? = nil) -> Int {
-        guard a.count == b.count, !a.isEmpty else { return 255 }
-        let range = columns ?? 0..<a.count
-        return range.clamped(to: 0..<a.count).map { column in
-            zip(a[column], b[column]).map { abs($0 - $1) }.max() ?? 255
-        }.max() ?? 255
+    /// The most any column differs from the other's, 0–1000.
+    private static func columnDifference(_ a: [Int], _ b: [Int]) -> Int {
+        guard a.count == b.count, !a.isEmpty else { return 1000 }
+        return zip(a, b).map { abs($0 - $1) }.max() ?? 1000
     }
 
-    /// How far apart the bar's columns in `columns` are, in any channel, 0–255.
-    private static func spread(_ bar: [[Int]], _ columns: Range<Int>) -> Int {
-        let picked = columns.clamped(to: 0..<bar.count).map { bar[$0] }
-        guard let first = picked.first else { return 255 }
-        return (0..<first.count).map { channel in
-            let values = picked.map { $0[channel] }
-            return (values.max() ?? 0) - (values.min() ?? 0)
-        }.max() ?? 255
+    /// The most of any column in `columns`, 0–1000.
+    private static func most(_ columns: [Int], _ range: Range<Int>? = nil) -> Int {
+        guard !columns.isEmpty else { return 1000 }
+        return (range ?? 0..<columns.count).clamped(to: 0..<columns.count).map { columns[$0] }.max() ?? 1000
     }
 
     /// Several colors, not one flat color or the backdrop.

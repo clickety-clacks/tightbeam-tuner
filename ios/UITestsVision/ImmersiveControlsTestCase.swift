@@ -99,6 +99,8 @@ class ImmersiveControlsTestCase: XCTestCase {
                 var colors: [[Int]]
                 /// The bottom tenth, where a chat's input bar is, in narrow columns from the left.
                 var bottom: [[Int]]?
+                /// How much of each of those columns is near white, in thousandths.
+                var bottomLight: [Int]?
                 var width: Int
                 var height: Int
             }

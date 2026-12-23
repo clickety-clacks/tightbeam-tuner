@@ -318,6 +318,9 @@ struct SharedWindowSignature: Codable, Equatable, Sendable {
     /// Red, green and blue across the bottom tenth, where a chat's input bar is, in narrow columns
     /// from the left, 0–255.
     var bottom: [[Int]] = []
+    /// How much of each of those columns is near white, as text typed in a chat's input bar is, in
+    /// thousandths: not the placeholder, the empty bar or the fixture pages' colors.
+    var bottomLight: [Int] = []
     var width = 0
     var height = 0
 
@@ -325,6 +328,7 @@ struct SharedWindowSignature: Codable, Equatable, Sendable {
     static func of(base: UnsafeRawPointer, width: Int, height: Int, bytesPerRow: Int, isBGRA: Bool) -> SharedWindowSignature {
         var sums = [[Int]](repeating: [0, 0, 0, 0], count: cells * cells)
         var bottomSums = [[Int]](repeating: [0, 0, 0, 0], count: bottomCells)
+        var light = [Int](repeating: 0, count: bottomCells)
         let step = max(1, min(width, height) / 96)
         let bottomTop = height - height / 10
         for y in stride(from: 0, to: height, by: step) {
@@ -351,10 +355,14 @@ struct SharedWindowSignature: Codable, Equatable, Sendable {
                 bottomSums[cell][1] += Int(pixel[1])
                 bottomSums[cell][2] += Int(b)
                 bottomSums[cell][3] += 1
+                if r > 180, pixel[1] > 180, b > 180 { light[cell] += 1 }
             }
         }
         let average: ([Int]) -> [Int] = { $0[3] == 0 ? [0, 0, 0] : [$0[0] / $0[3], $0[1] / $0[3], $0[2] / $0[3]] }
-        return SharedWindowSignature(colors: sums.map(average), bottom: bottomSums.map(average), width: width, height: height)
+        return SharedWindowSignature(
+            colors: sums.map(average), bottom: bottomSums.map(average),
+            bottomLight: zip(light, bottomSums).map { $1[3] == 0 ? 0 : $0 * 1000 / $1[3] }, width: width, height: height
+        )
     }
 
     static func of(_ buffer: CVPixelBuffer) -> SharedWindowSignature? {
