@@ -26,6 +26,8 @@ struct WindowShareButton: View {
             .hoverEffect(.lift)
             .accessibilityLabel(label)
             .pressedInUITests(as: "\(label) \(key)", action)
+            // Share and Stop Sharing are separate controls, each with its own name in UI tests.
+            .id(isShared)
         }
     }
 }
