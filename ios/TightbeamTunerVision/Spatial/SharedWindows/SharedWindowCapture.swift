@@ -65,21 +65,23 @@ private struct SharedWindowProbeView: UIViewRepresentable {
 
 /// A chat window's conversation, its own web view, from `WKWebView.takeSnapshot`, where it is in the
 /// window, over the backdrop. Nothing else of the window is drawn: not the composer or its draft.
+/// Frames are taken only while Chat has handed its composer to Tuner (`hostComposerActive`); at
+/// other times Chat's own composer, with any draft, is in the page, and no new frame is made.
 @MainActor
 final class ChatAttachmentCapture: SharedWindowCaptureSource {
     let probe: SharedWindowViewProbe
-    private let conversation: @MainActor () -> WKWebView?
+    private let chat: @MainActor () -> ChatHostBridge?
     private let queue = DispatchQueue(label: "Shared chat frames", qos: .userInitiated)
 
-    /// `conversation` gives the chat's conversation web view.
-    init(probe: SharedWindowViewProbe, conversation: @escaping @MainActor () -> WKWebView?) {
+    /// `chat` gives the chat's bridge, whose web view is its conversation.
+    init(probe: SharedWindowViewProbe, chat: @escaping @MainActor () -> ChatHostBridge?) {
         self.probe = probe
-        self.conversation = conversation
+        self.chat = chat
     }
 
     func capture(into pool: SharedWindowPixelPool, scale: CGFloat) async -> SharedWindowFrame? {
-        guard let root = probe.windowView, let webView = conversation(), webView.isDescendant(of: root),
-              !webView.bounds.isEmpty else { return nil }
+        guard let root = probe.windowView, let bridge = chat(), bridge.hostComposerActive, let webView = bridge.webView,
+              webView.isDescendant(of: root), !webView.bounds.isEmpty else { return nil }
         let size = root.bounds.size
         guard size.width >= 1, size.height >= 1 else { return nil }
         let start = CACurrentMediaTime()
@@ -92,7 +94,8 @@ final class ChatAttachmentCapture: SharedWindowCaptureSource {
         let image: UIImage? = await withCheckedContinuation { continuation in
             webView.takeSnapshot(with: configuration) { image, _ in continuation.resume(returning: image) }
         }
-        guard let cgImage = image?.cgImage else { return nil }
+        // Chat may have taken its composer back while the snapshot was made.
+        guard bridge.hostComposerActive, bridge.webView === webView, let cgImage = image?.cgImage else { return nil }
         nonisolated(unsafe) let picture = cgImage
         nonisolated(unsafe) let pool = pool
         let buffer = await withCheckedContinuation { (continuation: CheckedContinuation<UncheckedPixelBuffer, Never>) in

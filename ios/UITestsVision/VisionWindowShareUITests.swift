@@ -23,7 +23,7 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
     /// What the fixture pages show: each swaps its quadrants' colors when its number changes.
     final class Fixture: @unchecked Sendable {
         private let lock = NSLock()
-        private var values = ["chat": 0, "page": 0]
+        private var values = ["chat": 0, "page": 0, "declined": 0]
         func value(_ name: String) -> Int { lock.withLock { values[name] ?? 0 } }
         func advance(_ name: String) { lock.withLock { values[name, default: 0] += 1 } }
     }
@@ -58,10 +58,28 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         """
     }
 
+    /// Chat taking its composer back, as when it declines host mode, once the test says.
+    private static let declines = """
+        <script>
+        (() => {
+          async function poll() {
+            try {
+              if (parseInt(await (await fetch('/fixture?w=declined')).text()) > 0) {
+                window.__TIGHTBEAM_CHAT_HOST__?.onEvent({ event: 'declined', version: 1, lifetimeId: 'uitest' });
+                return;
+              }
+            } catch (e) {}
+            setTimeout(poll, 200);
+          }
+          poll();
+        })();
+        </script>
+        """
+
     override func setUp() async throws {
         continueAfterFailure = false
         let controls = controls, fixture = fixture
-        let chatPage = UITestChat.page.replacingOccurrences(of: "</body>", with: Self.quadrants("chat") + "</body>")
+        let chatPage = UITestChat.page.replacingOccurrences(of: "</body>", with: Self.quadrants("chat") + Self.declines + "</body>")
         let page = "<!doctype html><html><head><title>Shared Fixture</title>"
             + "<style>html, body { margin: 0; height: 100%; overflow: hidden }</style></head><body>"
             + Self.quadrants("page") + "</body></html>"
@@ -165,6 +183,31 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         try press("Share Window \(Self.chat)")
         try assertShown(Self.chat, kind: "chat", what: "the chat shared again after leaving")
         shot("shared-again")
+    }
+
+    /// Without Tuner's composer, Chat's own is in the page, draft and all: the chat sends no new
+    /// frames, and the others keep the last one, from before, though the conversation changes.
+    func testAChatWithoutTunersComposerSendsNoNewFrames() throws {
+        _ = try enterSharedSpace()
+        try press("Share Window \(Self.chat)")
+        try assertShown(Self.chat, kind: "chat", what: "the shared chat")
+        let id = try XCTUnwrap(shared(Self.chat)?.id)
+
+        fixture.advance("declined")
+        wait("Chat to take its composer back") { !$0.buttons.contains("Open composer attachments") }
+        sleep(1)
+        let sent = try XCTUnwrap(shared(Self.chat)?.frames)
+        let shown = try XCTUnwrap(viewer(id)?.signature)
+        fixture.advance("chat")
+        sleep(5)
+        let report = try XCTUnwrap(controls.report)
+        let now = try XCTUnwrap(Self.shared(Self.chat, in: report))
+        let look = try XCTUnwrap(Self.viewer(id, in: report)?.signature)
+        print("SHARE declined: sent \(sent) then \(now.frames) frames; shown difference \(String(format: "%.1f", Self.difference(shown, look)))")
+        XCTAssertLessThanOrEqual(now.frames, sent + 1, "The chat kept sending frames without Tuner's composer")
+        XCTAssertLessThan(Self.difference(shown, look), 3, "What is shown followed the page without Tuner's composer")
+        XCTAssertNotNil(Self.viewer(id, in: report), "The shared chat went away")
+        shot("declined-no-new-frames")
     }
 
     func testSharedChatAndPageStreamLiveAndGoAwayOnStopCloseAndLeave() throws {
