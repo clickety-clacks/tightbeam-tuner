@@ -93,6 +93,8 @@ targets:
         buildPhase: resources
     dependencies:
       - package: Lines3D
+      # Peer-to-peer video for windows shared in SharePlay.
+      - package: LiveKitWebRTC
     info:
       path: TightbeamTunerVision/Info.plist
       properties:
@@ -115,6 +117,8 @@ targets:
     settings:
       base:
         XROS_DEPLOYMENT_TARGET: '26.0'
+        # The visionOS simulator runs on Apple silicon only, and WebRTC has no Intel simulator slice.
+        EXCLUDED_ARCHS[sdk=xrsimulator*]: x86_64
         TARGETED_DEVICE_FAMILY: '7'
         PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner
         CODE_SIGN_STYLE: Automatic
@@ -139,6 +143,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner.vision.tests
         XROS_DEPLOYMENT_TARGET: '26.0'
+        EXCLUDED_ARCHS[sdk=xrsimulator*]: x86_64
         TARGETED_DEVICE_FAMILY: '7'
         GENERATE_INFOPLIST_FILE: YES
   TightbeamTunerVisionUITests:
@@ -159,12 +164,18 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: co.clicketyclacks.tightbeam-tuner.vision.uitests
         XROS_DEPLOYMENT_TARGET: '26.0'
+        EXCLUDED_ARCHS[sdk=xrsimulator*]: x86_64
         TARGETED_DEVICE_FAMILY: '7'
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: TightbeamTunerVision
 packages:
   Lines3D:
     path: Packages/Lines3D
+  # Google's WebRTC built as an XCFramework with visionOS device and simulator slices; the
+  # release's Package.swift pins the archive's checksum.
+  LiveKitWebRTC:
+    url: https://github.com/livekit/webrtc-xcframework
+    exactVersion: 150.7871.10
 schemes:
   TightbeamTuner:
     build:

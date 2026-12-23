@@ -106,6 +106,8 @@ final class UITestControls {
         var sceneTriangles: [String: [SceneDrawing.TriangleReport]] = [:]
         /// The SharePlay session, as `SpatialPersonaSharePlay.report` gives it.
         var sharePlay = ""
+        /// Window streaming's connections, as `SpatialPersonaSharePlay.streamsReport` gives them.
+        var windowShare = ""
     }
 
     /// The app's scenes, set when its model starts.
@@ -134,6 +136,7 @@ final class UITestControls {
         report.buttons = Self.actions.keys.sorted()
         report.keyboard = KeyboardHolder.currentField.map(Self.name(of:))
         report.sharePlay = Self.sharePlay?.report ?? ""
+        report.windowShare = Self.sharePlay?.streamsReport ?? ""
         report.fields = Dictionary(views.compactMap { view in Self.text(of: view).map { (Self.name(of: view), $0) } }, uniquingKeysWith: { $1 })
         report.list = views.last { $0 is UICollectionView }.map(Self.labels(in:)) ?? []
         report.scenes = Dictionary(
