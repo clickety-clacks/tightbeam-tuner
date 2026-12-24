@@ -703,7 +703,8 @@ struct ImmersiveWorkspaceView: View {
             rig.uiTestScript.step(deltaTime: deltaTime, model: model, turntable: turntableController, tracking: trackingCoordinator)
             rig.uiTestReport.step(
                 deltaTime: deltaTime, turntable: turntableController, head: trackingCoordinator.headTransform,
-                bar: rig.hudHead.isEnabled ? agentBarWorldPosition : nil, indicators: rig.indicatorEntities.mapValues(\.model),
+                bar: rig.hudHead.isEnabled ? agentBarWorldPosition : nil, barBottom: agentBarFieldBottom,
+                indicators: rig.indicatorEntities.mapValues(\.model),
                 settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], visibleMarker: rig.gapClosers.visibleID,
                 scalingHeadPreview: rig.scalingHeadPreview, crosshair: rig.crosshair.testReport,
                 generalForward: generalForwardYaw
@@ -821,6 +822,18 @@ struct ImmersiveWorkspaceView: View {
         let point = rig.hudHead.transform.matrix * SIMD4(shownSpotlightHUDOffset, 1)
         return SIMD3(point.x, point.y, point.z)
     }
+
+    #if DEBUG
+    /// For UI tests: the middle of the bottom edge of the bar's field as drawn, in the space the head
+    /// is tracked in, then its elevation from the head in degrees, while the bar is shown.
+    private var agentBarFieldBottom: [Float]? {
+        guard rig.hudHead.isEnabled else { return nil }
+        let half = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
+        let local = rig.spotlightContainer.transform.matrix * SIMD4(0, -half, 0, 1)
+        let tracked = rig.hudHead.transform.matrix * local
+        return [tracked.x, tracked.y, tracked.z, atan2(local.y, hypot(local.x, local.z)) * 180 / .pi]
+    }
+    #endif
 
     private func updateComposerPopoverOutsideSurface() {
         guard let owner = rig.composerPopoverOwner else { return }
@@ -961,16 +974,27 @@ struct ImmersiveWorkspaceView: View {
         )
     }
 
-    /// Where the search field is drawn: where it was dragged, or lower while its matches need it.
+    /// Where the search field is drawn: where it was dragged, kept above the bottom of the safe area
+    /// in effect even as that changes, or its default spot; or lower while its matches need it.
     private var shownSpotlightHUDOffset: SIMD3<Float> {
-        rig.searchListDrop.place(turntableController.spotlightHUDOffset)
+        rig.searchListDrop.place(placedSpotlightHUDOffset)
+    }
+
+    private var placedSpotlightHUDOffset: SIMD3<Float> {
+        turntableController.spotlightHUDOffset(bottomSafeArea: activeSafeArea.bottom)
+    }
+
+    /// The safe area as set in Settings, or with an edge where the hand has it while one is dragged,
+    /// until the pinch opens and it is saved.
+    private var activeSafeArea: ViewSafeArea {
+        rig.safeAreaEdgeDrag.map { $0.applied(to: ViewSafeArea()) } ?? ViewSafeArea()
     }
 
     private func stepSearchListDrop(deltaTime: Float) {
         // A hand holding the field puts it where it likes; the field comes down once let go.
         if case .spotlightHUD = rig.activeDrag { return }
         rig.searchListDrop.step(
-            from: turntableController.spotlightHUDOffset,
+            from: placedSpotlightHUDOffset,
             stiffness: ImmersiveFollowSpring.hud.defaultStiffness,
             deltaTime: deltaTime
         )
@@ -1231,8 +1255,7 @@ struct ImmersiveWorkspaceView: View {
             let half = SIMD2(Float(size.width), Float(size.height)) / 2 / Self.pointsPerMeter / PeripheralIndicatorLayout.distance
             return SIMD2(atan(half.x), atan(half.y))
         }
-        // An edge being dragged is where the hand has it until the pinch opens and it is saved.
-        let safeArea = rig.safeAreaEdgeDrag.map { $0.applied(to: ViewSafeArea()) } ?? ViewSafeArea()
+        let safeArea = activeSafeArea
         turntableController.indicators.step(
             deltaTime: deltaTime,
             head: leveledHead,
@@ -1321,7 +1344,8 @@ struct ImmersiveWorkspaceView: View {
         rig.uiTestGatherDrag.report(
             deltaTime: deltaTime, head: head, isGathering: rig.gatherLook.isGathering, areHandsHidden: hidesHands, turntable: turntableController,
             windows: rig.chatPanelEntities, indicators: rig.indicatorEntities.mapValues(\.entity),
-            safeArea: safeArea, edgeDrag: rig.safeAreaEdgeDrag?.edge, guide: rig.safeAreaGuide
+            safeArea: safeArea, edgeDrag: rig.safeAreaEdgeDrag?.edge, guide: rig.safeAreaGuide,
+            barBottom: agentBarFieldBottom
         )
         reportGather(palm: palm, deltaTime: deltaTime)
         rig.uiTestArmList.report(
@@ -2426,7 +2450,7 @@ struct ImmersiveWorkspaceView: View {
         // The bar's direction from the head is Forward at once, with a fresh history and no dwell;
         // its distance and height are kept for Forward to carry it round later.
         rig.generalForward.reset(to: atan2(away.x, -away.z))
-        turntableController.setSpotlightHUDOffset(SIMD3(0, away.y, -radius))
+        turntableController.setSpotlightHUDOffset(SIMD3(0, away.y, -radius), bottomSafeArea: activeSafeArea.bottom)
         rig.hudHead.transform = Transform(matrix: agentBarFrame)
         applySceneTransforms()
     }
