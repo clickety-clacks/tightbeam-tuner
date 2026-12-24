@@ -279,6 +279,7 @@ final class PlaygroundScene {
     #if DEBUG
     var uiTestScale: SIMD3<Float> { drawing.root.scale }
     var uiTestTriangles: [SceneDrawing.TriangleReport] { drawing.uiTestTriangles }
+    var uiTestMaterials: [SceneDrawing.MaterialReport] { drawing.uiTestMaterials }
 
     func uiTestManipulate(_ name: String, translation: SIMD3<Float>, yaw: Float, scale: Float,
                           planeHitSize: SIMD3<Float>) -> Bool {
