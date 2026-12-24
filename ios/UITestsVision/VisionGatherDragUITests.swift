@@ -837,6 +837,50 @@ final class VisionGatherDragUITests: XCTestCase {
         try checkSettings(shows: try XCTUnwrap(hands.report).savedSafeArea)
     }
 
+    /// While the bottom edge's indicator drags that edge up past the agent bar's field, the field's
+    /// bottom edge stays on the edge as the hand has it. A cancelled drag puts both back; a drag let go
+    /// leaves the field on the edge as saved.
+    func testAgentBarFieldKeepsAboveTheBottomEdgeAsItIsDragged() throws {
+        let flag = try XCTUnwrap(try openWithAnIndicatorOnEachEdge(safeArea: [18, 30, 30])["bottom"])
+        wait("the agent bar to be shown", for: 10) { $0.barBottom?.count == 4 }
+        let resting = try XCTUnwrap(hands.report?.barBottom)
+        // Where it starts is above the bottom of the Safe Area.
+        XCTAssertGreaterThan(resting[3], -29, "\(resting)")
+        func fieldOnEdge(_ report: DragReport) -> Bool {
+            guard let bottom = report.barBottom, bottom.count == 4 else { return false }
+            return abs(bottom[3] + report.safeArea[1]) < 0.1
+        }
+
+        for release in [Hands.Held.Carry.Phase.cancelled, .opened] {
+            hands.clearReports()
+            let expected = try dragEdge(of: flag, on: "bottom", by: SIMD3(0, 0.3, 0))
+            XCTAssertLessThan(expected, -resting[3] - 3, "the drag should take the edge above the field")
+            wait("the bottom edge to follow the hand with the field on it (\(release))", for: 5) { report in
+                report.edgeDrag == "bottom" && abs(report.safeArea[1] - expected) < 0.1 && fieldOnEdge(report)
+            }
+            let held = try XCTUnwrap(hands.report)
+            XCTAssertEqual(held.savedSafeArea[1], 30, accuracy: 0.05, "saved before the pinch opened")
+            print("BARFLOOR edge drag \(release) live=\(held.safeArea) bar=\(held.barBottom ?? [])")
+            hands.set { $0.carry?.phase = release }
+            wait("the drag to end (\(release))", for: 5) { $0.edgeDrag == nil && $0.guide == nil }
+            if release == .cancelled {
+                wait("the edge and the field to go back", for: 5) { report in
+                    Self.same(report.safeArea, [18, 30, 30, 30])
+                        && (report.barBottom.map { abs($0[3] - resting[3]) < 0.1 } ?? false)
+                }
+            } else {
+                wait("the field to stay on the saved edge", for: 5) { report in
+                    abs(report.savedSafeArea[1] - expected) < 0.1 && fieldOnEdge(report)
+                }
+            }
+            let after = try XCTUnwrap(hands.report)
+            print("BARFLOOR after \(release) saved=\(after.savedSafeArea) bar=\(after.barBottom ?? [])")
+            hands.set { $0.carry = nil }
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        hands.setSafeArea([])
+    }
+
     /// Before any edge is dragged, a Safe Area saved with both sides together lays out and shows in
     /// Settings with each side at that angle.
     func testBothSidesSavedTogetherAreEachSidesUntilOneIsSet() throws {
@@ -1379,6 +1423,8 @@ private struct DragReport: Decodable {
     var savedSafeArea: [Float]
     var edgeDrag: String?
     var guide: Guide?
+    /// The middle of the bottom edge of the agent bar's field, then its elevation in degrees.
+    var barBottom: [Float]?
 
     func window(_ key: String) -> Window? { windows.first { $0.key == key } }
 }

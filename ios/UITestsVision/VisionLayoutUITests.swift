@@ -45,6 +45,8 @@ final class VisionLayoutUITests: XCTestCase {
             var level: Double
             /// The middle of the agent bar's field.
             var bar: [Double]
+            /// The middle of the bottom edge of the agent bar's field, then that edge's elevation in degrees.
+            var barBottom: [Double]
             /// Each indicator in sight: its center, where its point grows from, the point's tip, and the
             /// lower left and upper right corners of its body, followed by its layout angles in degrees.
             var indicators: [String: [Double]]
@@ -70,7 +72,8 @@ final class VisionLayoutUITests: XCTestCase {
             lock.withLock {
                 places.append(Place(
                     windows: windows, drawn: drawn, scales: (read("scales") ?? [:]).compactMapValues(\.first), eye: eye, rows: rows, isMoving: query["moving"] == "true", time: time, level: level,
-                    bar: read("bar")?["bar"] ?? [], indicators: read("indicators") ?? [:],
+                    bar: read("bar")?["bar"] ?? [], barBottom: read("barBottom")?["barBottom"] ?? [],
+                    indicators: read("indicators") ?? [:],
                     gaps: read("gaps") ?? [:],
                     visibleGap: query["visibleGap"],
                     visibleEdge: query["visibleEdge"],
@@ -762,6 +765,87 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertEqual(kept.radius, moved.radius, accuracy: 0.005)
         XCTAssertEqual(kept.height, moved.height, accuracy: 0.005)
         XCTAssertLessThan(distance(kept.azimuth, reopened.forward[0]), angle(0.5))
+    }
+
+    /// The bottom edge of the agent bar's field can be dragged down to the bottom of the safe area,
+    /// lower or higher than 27 degrees down, and no lower. It keeps to the safe area as that is set,
+    /// and after a relaunch.
+    func testAgentBarFieldStopsAtTheBottomOfTheSafeArea() throws {
+        func launch() {
+            launchTileRow(chats: [Left(azimuth: 12, elevation: 0, distance: 1.7)], around: [0, 1.4, 0, 0], every: 0.2)
+        }
+        launch()
+        defaultsToForget = ["immersiveHUDOffset.v1", "safeArea.top", "safeArea.bottom", "safeArea.left", "safeArea.right", "safeArea.sides"]
+        let pitch = 22 * Double.pi / 180, half = 44 * 0.75 / 2 / 1360.0
+        let natural = atan2(-1.1 * sin(pitch) - half, 1.1 * cos(pitch)) * 180 / .pi
+        /// The field's horizontal distance from the eye, and its bottom edge's elevation in degrees.
+        func field(_ p: Places.Place) -> (radius: Double, bottom: Double) {
+            (hypot(p.barBottom[0] - p.eye[0], p.barBottom[2] - p.eye[2]), p.barBottom[3])
+        }
+        @discardableResult
+        func bottom(_ label: String, at elevation: Double, timeout: Double = 10) throws -> Places.Place {
+            XCTAssertTrue(waitFor(timeout: timeout) {
+                self.places.all.last.map { $0.barBottom.count == 4 && $0.time > 1 && abs($0.barBottom[3] - elevation) < 0.1 } ?? false
+            }, "\(label): \(places.all.last?.barBottom ?? [])")
+            let p = try XCTUnwrap(places.all.last)
+            print("BARFLOOR \(label) t=\(p.time) eye=\(p.eye) bar=\(p.bar) barBottom=\(p.barBottom) radius=\(field(p).radius)")
+            return p
+        }
+        func setSafeArea(_ area: [Double]) {
+            buttons.setSafeArea(area)
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "\(area)")
+        }
+        func press(_ label: String) {
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.shows(label) }, label)
+            buttons.press(label)
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, label)
+        }
+
+        // The default safe area holds the field's bottom at 18 degrees; a lower one lets it rest at its spot.
+        try bottom("default safe area", at: max(natural, -18), timeout: 25)
+        setSafeArea([18, 30, 30])
+        let start = try bottom("bottom 30", at: natural)
+
+        // Dragged far down, it stops with the field's bottom edge on the bottom, below the old 27 degrees.
+        press("Open Agent Search")
+        let before = try XCTUnwrap(places.all.last)
+        buttons.dragBar([0, -0.8, 0])
+        XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
+        let low = try bottom("dragged down at 30", at: -30)
+        XCTAssertEqual(field(low).radius, field(start).radius, accuracy: 0.01)
+        _ = waitFor(timeout: 2) { (self.places.all.last?.time ?? 0) > before.time + 2 }
+        try bottom("still at 30 after the drag", at: -30)
+
+        // Raised in Settings, the bottom lifts the field at once; lowered again, it comes back down.
+        setSafeArea([18, 12, 30])
+        let lifted = try bottom("live bottom 12", at: -12)
+        XCTAssertEqual(field(lifted).radius, field(low).radius, accuracy: 0.01)
+        setSafeArea([18, 30, 30])
+        try bottom("live bottom 30 again", at: -30)
+
+        // Dragged far down with a higher bottom, it stops there.
+        setSafeArea([18, 20, 30])
+        try bottom("live bottom 20", at: -20)
+        press("Open Agent Search")
+        buttons.dragBar([0, -0.8, 0])
+        XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
+        try bottom("dragged down at 20", at: -20)
+        setSafeArea([18, 30, 30])
+        try bottom("dropped at 20, then bottom 30", at: -20)
+
+        // Dragged to 30 again and relaunched, it comes back there; with a higher bottom, on that.
+        setSafeArea([18, 30, 30])
+        press("Open Agent Search")
+        buttons.dragBar([0, -0.8, 0])
+        XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
+        try bottom("dragged down at 30 again", at: -30)
+        _ = waitFor(timeout: 2) { false }
+        launch()
+        try bottom("relaunched at 30", at: -30, timeout: 25)
+        setSafeArea([18, 12, 30])
+        try bottom("bottom 12 before relaunch", at: -12)
+        launch()
+        try bottom("relaunched at 12", at: -12, timeout: 25)
     }
 
     func testForwardHysteresisDwellFollowsTheLiveSetting() throws {
@@ -1511,6 +1595,10 @@ final class VisionLayoutUITests: XCTestCase {
         launchTileRow(chats: Self.allRound.chats, pages: Self.allRound.pages, around: eye)
         try checkIndicators("the default safe area", count: 9, areInPlace: false)
         let bar = try XCTUnwrap(places.all.last).bar
+        // Where the field's bottom edge is drawn when nothing holds it up: 22 degrees down and 1.1 m
+        // away, less half the field.
+        let pitch = 22 * Double.pi / 180, half = 44 * 0.75 / 2 / 1360.0
+        let natural = atan2(-1.1 * sin(pitch) - half, 1.1 * cos(pitch)) * 180 / .pi
         for (name, area) in [
             ("the default safe area", []), ("the smallest safe area", [8, 8, 15]), ("the largest safe area", [30, 30, 45]),
             ("a low safe area", [8, 30, 30]), ("a high safe area", [30, 8, 20]),
@@ -1532,7 +1620,10 @@ final class VisionLayoutUITests: XCTestCase {
                 // At the edge, or in a corner, which is rounded.
                 XCTAssertGreaterThan(past, -2.6, "\(name): \(key) is not at its edge")
             }
-            for (was, now) in zip(bar, place.bar) { XCTAssertEqual(was, now, accuracy: 0.001, "\(name): the agent bar moved") }
+            // The agent bar stays where it is, but never with its field's bottom below the safe area's.
+            XCTAssertEqual(place.bar[0], bar[0], accuracy: 0.001, "\(name): the agent bar moved")
+            XCTAssertEqual(place.bar[2], bar[2], accuracy: 0.001, "\(name): the agent bar moved")
+            XCTAssertEqual(place.barBottom.last ?? 0, max(natural, -saved[1]), accuracy: 0.1, "\(name): the agent bar's field bottom")
         }
         XCTAssertEqual(app.state, .runningForeground)
     }

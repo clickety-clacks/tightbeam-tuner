@@ -1287,18 +1287,22 @@ final class SpatialTurntableController {
 
     // MARK: - Spotlight HUD Head-Space Offset
 
-    /// The lowest the search field HUD may be dragged in view, in radians below eye level.
-    static let lowestSpotlightHUDElevation: Float = -27 * .pi / 180
-
-    /// Puts the head-anchored Spotlight HUD wherever the user drags it, short of their own head
-    /// and with the bottom of its field no lower in view than that.
-    func setSpotlightHUDOffset(_ offset: SIMD3<Float>) {
-        guard offset.x.isFinite, offset.y.isFinite, offset.z.isFinite else { return }
+    /// Where the head-anchored Spotlight HUD goes for an `offset` it is dragged or restored to: short
+    /// of the user's own head, and with the bottom of its field no lower in view than the bottom of
+    /// the safe area, `bottomSafeArea` radians below eye level, where the bottom indicators sit.
+    static func placedSpotlightHUDOffset(_ offset: SIMD3<Float>, bottomSafeArea: Float) -> SIMD3<Float> {
         let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
-        let lowestY = hypot(offset.x, offset.z) * tan(Self.lowestSpotlightHUDElevation) + fieldHalfHeight
+        let lowestY = hypot(offset.x, offset.z) * tan(-bottomSafeArea) + fieldHalfHeight
         var offset = offset
         offset.y = max(offset.y, lowestY)
-        spotlightHUDOffset = Self.clearOfHead(offset, head: .zero)
+        return clearOfHead(offset, head: .zero)
+    }
+
+    /// Puts the head-anchored Spotlight HUD wherever the user drags it, within
+    /// `placedSpotlightHUDOffset` for the bottom of the safe area in effect.
+    func setSpotlightHUDOffset(_ offset: SIMD3<Float>, bottomSafeArea: Float = ViewSafeArea().bottom) {
+        guard offset.x.isFinite, offset.y.isFinite, offset.z.isFinite else { return }
+        spotlightHUDOffset = Self.placedSpotlightHUDOffset(offset, bottomSafeArea: bottomSafeArea)
     }
 
     nonisolated static let spotlightHUDOffsetKey = "immersiveHUDOffset.v1"
@@ -1316,7 +1320,7 @@ final class SpatialTurntableController {
     func restoreSpotlightHUDOffset(from defaults: UserDefaults = .standard) {
         guard let stored = defaults.array(forKey: Self.spotlightHUDOffsetKey) as? [Double], stored.count == 3 else { return }
         let radius = Float(hypot(stored[0], stored[2]))
-        setSpotlightHUDOffset(SIMD3(0, Float(stored[1]), -radius))
+        setSpotlightHUDOffset(SIMD3(0, Float(stored[1]), -radius), bottomSafeArea: ViewSafeArea(in: defaults).bottom)
     }
 
     // MARK: - World-Space Transforms
