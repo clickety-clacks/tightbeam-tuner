@@ -197,11 +197,12 @@ final class VisionEdgeScalingUITests: XCTestCase {
         return (1 - shrink(degrees.x, atEnd: 0.4) * projection) * (1 - shrink(degrees.y, atEnd: 0.25))
     }
 
-    /// Opens Immersive with chats left at these angles, right and up, in degrees, from an eye at `height`.
+    /// Opens Immersive with chats left at these angles, right and up, in degrees, from an eye at `height`,
+    /// `distance` away or each at its own of `distances`. Depth is on at `depthTarget` centimeters, or off.
     private func launch(
-        _ chats: [SIMD2<Double>], height: Double, distance: Double = 1.55,
-        sidewaysEndpoint: String = "60", sidewaysRamp: String = "10", editingCurves: Bool = false, depthDistance: Float = 0,
-        environment: [String: String], arguments: [String] = []
+        _ chats: [SIMD2<Double>], height: Double, distance: Double = 1.55, distances: [Double]? = nil,
+        sidewaysEndpoint: String = "60", sidewaysRamp: String = "10", editingCurves: Bool = false, depthTarget: Double? = nil,
+        earlierDepth: Double? = nil, environment: [String: String], arguments: [String] = []
     ) {
         app?.terminate()
         space.reset()
@@ -214,13 +215,18 @@ final class VisionEdgeScalingUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment.merge(environment) { $1 }
         let layout = "<plist version=\"1.0\"><dict>" + chats.enumerated().map { index, degrees in
-            let angle = degrees * .pi / 180
+            let angle = degrees * .pi / 180, distance = distances?[index] ?? distance
             let place = [distance * cos(angle.y) * sin(angle.x), height + distance * sin(angle.y), -distance * cos(angle.y) * cos(angle.x)]
             return "<key>\(key(index))</key><array>" + (place + [Self.ownSize.x, Self.ownSize.y]).map { "<real>\($0)</real>" }.joined() + "</array>"
         }.joined() + "</dict></plist>"
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: chats.indices.dropFirst().map { "Edge Agent \($0 + 1)" })
         app.launchArguments += ["-immersiveChatLayout.v1", layout, "-immersiveBrowserLayout.v1", "{}", "-immersiveWindowOverlaps.v1", "{}"]
-        app.launchArguments += ["-immersiveEdgeScaling.depthDistance", String(depthDistance)]
+        if let earlierDepth {
+            app.launchArguments += ["-immersiveEdgeScaling.depthDistance", String(earlierDepth)]
+        } else {
+            app.launchArguments += ["-immersiveEdgeScaling.depthEnabled", depthTarget == nil ? "NO" : "YES"]
+            if let depthTarget { app.launchArguments += ["-immersiveEdgeScaling.depthTarget", String(depthTarget)] }
+        }
         // The settings interaction test must be able to write through AppStorage.
         if !editingCurves {
             for (setting, value) in [("sidewaysZone", "10"), ("sidewaysRamp", sidewaysRamp), ("sidewaysEndpoint", sidewaysEndpoint),
@@ -305,43 +311,68 @@ final class VisionEdgeScalingUITests: XCTestCase {
         }
     }
 
-    func testDepthSwitchesTargetsAndReturnsWhenLookingAway() throws {
-        let distance = 1.55
-        let depth: Float = 1
-        launch([[0, 4], [55, 4]], height: try eyeHeight(), distance: distance, depthDistance: depth,
+    func testDepthBringsEachLookedAtWindowToTheSameDistanceAndLeavesANearerOneAlone() throws {
+        let target = 0.9
+        launch([[0, 4], [55, 4], [-55, 4]], height: try eyeHeight(), distances: [1.55, 2.1, 0.7], depthTarget: target * 100,
                environment: ["TUNER_UITEST_HEAD_LOOK": "55"])
-        let front = key(0), side = key(1)
-        func travel(_ key: String, in scene: Seen) -> Double {
-            guard let window = scene.windows[key] else { return -.infinity }
-            return simd_distance(window.place, scene.eye) - simd_distance(window.drawnAt, scene.eye)
+        let front = key(0), side = key(1), near = key(2)
+        func distance(_ key: String, in scene: Seen, by place: KeyPath<Seen.Window, SIMD3<Double>> = \.drawnAt) -> Double {
+            guard let window = scene.windows[key] else { return .infinity }
+            return simd_distance(window[keyPath: place], scene.effectEye ?? scene.eye)
         }
-        wait("only the front window to come 100 cm closer", for: 20) {
-            self.space.seen.last.map { abs(travel(front, in: $0) - Double(depth)) < 0.005 && abs(travel(side, in: $0)) < 0.005 } ?? false
+        /// `pulled` is drawn at the target; every other window where it stands.
+        func drawn(pulled: String?, in scene: Seen?) -> Bool {
+            guard let scene, scene.windows.count == 3 else { return false }
+            return scene.windows.allSatisfy { key, window in
+                key == pulled ? abs(distance(key, in: scene) - target) < 0.005 : simd_distance(window.drawnAt, window.place) < 0.005
+            }
         }
+        wait("only the front window to come to 90 cm", for: 20) { drawn(pulled: front, in: self.space.seen.last) }
         let initial = try XCTUnwrap(space.seen.last)
+        XCTAssertEqual(initial.depthTarget, front)
+        let standing = [front, side, near].map { distance($0, in: initial, by: \.place) }
+        XCTAssertGreaterThan(standing[1], standing[0] + 0.4, "The two far windows must stand at different distances")
+        XCTAssertLessThan(standing[2], target, "The near window must stand nearer than the target")
         space.look([-55])
-        wait("only the sideways window to come forward", for: 15) {
-            self.space.seen.last.map { abs(travel(side, in: $0) - Double(depth)) < 0.005 && abs(travel(front, in: $0)) < 0.005 } ?? false
+        wait("only the farther sideways window to come to the same 90 cm", for: 15) { drawn(pulled: side, in: self.space.seen.last) }
+        let atSide = try XCTUnwrap(space.seen.last)
+        XCTAssertEqual(atSide.depthTarget, side)
+        space.look([55])
+        wait("the nearer window to be the target and stay where it is", for: 15) {
+            guard let last = self.space.seen.last else { return false }
+            return last.depthTarget == near && drawn(pulled: nil, in: last)
         }
         space.reset()
         space.look([-110])
-        wait("the sideways window to return after looking at empty space", for: 15) {
+        wait("the windows to return after looking at empty space", for: 15) {
             let seen = self.space.seen
             guard let last = seen.last, abs(last.facing * 180 / .pi - 110) < 1 else { return false }
-            return abs(travel(side, in: last)) < 0.005 && abs(travel(front, in: last)) < 0.005
+            return last.depthTarget == nil && drawn(pulled: nil, in: last)
         }
         let samples = space.seen
-        XCTAssertTrue(samples.contains { (0.03...0.20).contains(travel(side, in: $0)) }, "The window snapped back")
+        XCTAssertTrue(samples.contains { (target + 0.05...standing[1] - 0.05).contains(distance(side, in: $0)) }, "The window snapped back")
+        XCTAssertTrue(samples.compactMap { $0.windows[near] }.allSatisfy { simd_distance($0.drawnAt, $0.place) < 0.005 },
+                      "The nearer window moved")
         let final = try XCTUnwrap(samples.last)
-        for id in [front, side] {
+        for id in [front, side, near] {
             XCTAssertEqual(final.windows[id]?.place, initial.windows[id]?.place)
             XCTAssertEqual(final.windows[id]?.size, Self.ownSize)
         }
-        print("DEPTH front pull \(travel(front, in: initial)), return \(travel(side, in: final)), over \(samples.count) reports")
+        print("DEPTH_FIXED UI standing \(standing) m; drawn front \(distance(front, in: initial)) m, side \(distance(side, in: atSide)) m, nearer \(distance(near, in: final)) m; target \(target) m; \(samples.count) reports")
+    }
+
+    /// Only the earlier relative Depth is saved: Immersive draws at 100 cm before Settings has opened.
+    func testAnEarlierDepthDrawsAt100CentimetersWithoutOpeningSettings() throws {
+        launch([[0, 4]], height: try eyeHeight(), earlierDepth: 0.25, environment: ["TUNER_UITEST_HEAD_LOOK": "45"])
+        let id = key(0)
+        wait("the window to be drawn 100 cm from the head", for: 20) {
+            self.drawnDistance(id).map { abs($0 - 1) < 0.005 } == true
+        }
+        print("DEPTH_MIGRATION UI earlier 25 cm pull drawn at \(try XCTUnwrap(drawnDistance(id))) m from 1.55 m")
     }
 
     func testHeadStabilityHoldsEffectsWhileRawHeadTurnsAndBypassesLive() throws {
-        launch([[14, 4], [50, 4]], height: try eyeHeight(), depthDistance: 0.25,
+        launch([[14, 4], [50, 4]], height: try eyeHeight(), depthTarget: 130,
                environment: ["TUNER_UITEST_HEAD_LOOK": "24"],
                arguments: ["-indicatorAppearance.horizontal", "46", "-indicatorAppearance.vertical", "30"])
         let near = key(0), far = key(1)
@@ -367,7 +398,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
             guard let scene = self.space.seen.last, let window = scene.windows[far],
                   let oldScale = before.windows[far]?.scale else { return false }
             return window.scale > oldScale + 0.02 && scene.indicatorOpacity[far, default: 0] < 0.02
-                && self.depthTravel(near).map { abs($0 - 0.25) < 0.005 } == true
+                && self.drawnDistance(near).map { abs($0 - 1.3) < 0.005 } == true
         }
         let bypassed = try XCTUnwrap(space.seen.last)
         for id in [near, far] { XCTAssertEqual(bypassed.windows[id]?.place, before.windows[id]?.place) }
@@ -375,12 +406,12 @@ final class VisionEdgeScalingUITests: XCTestCase {
     }
 
     func testMixedHeadBobsLeaveSettledWindowPositionsAndScalesStill() throws {
-        launch([[0, 4], [50, 4]], height: try eyeHeight(), depthDistance: 0.4,
+        launch([[0, 4], [50, 4]], height: try eyeHeight(), depthTarget: 115,
                environment: ["TUNER_UITEST_HEAD_LOOK": "24"])
         let front = key(0), side = key(1)
         space.stabilize(zone: 0, ramp: 4)
         wait("both windows and the raw eye to be available", for: 15) {
-            self.space.isPressed && self.depthTravel(front).map { abs($0 - 0.4) < 0.005 } == true
+            self.space.isPressed && self.drawnDistance(front).map { abs($0 - 1.15) < 0.005 } == true
                 && self.space.seen.last?.windows[side].map { $0.scale < 0.9 } == true
         }
         space.reset()
@@ -709,11 +740,11 @@ final class VisionEdgeScalingUITests: XCTestCase {
     func testDepthStopsForWindowBarAndGatherDragAndCoast() throws {
         let height = try eyeHeight()
         for gather in [false, true] {
-            launch([[0, 0]], height: height, depthDistance: 0.25,
+            launch([[0, 0]], height: height, depthTarget: 130,
                    environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString,
                                  "TUNER_UITEST_HEAD_LOOK": "45"])
             let id = key(0)
-            wait("idle Depth to pull", for: 15) { self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true }
+            wait("idle Depth to draw the window 130 cm away", for: 15) { self.drawnDistance(id).map { abs($0 - 1.3) < 0.005 } == true }
             if gather {
                 space.gather()
                 wait("the one-fist gather to keep idle Depth", for: 10) {
@@ -746,7 +777,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
             try lookAtDepthWindow(id)
             wait("ordinary Depth to return after coasting", for: 15) {
                 self.space.report?.windows.first?.isCoasting == false && self.space.seen.last?.depthTarget == id
-                    && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
+                    && self.drawnDistance(id).map { abs($0 - 1.3) < 0.005 } == true
             }
             print("DEPTH_MOTION UI \(gather ? "gather drag" : "window bar") coast rendered travel \(coast) m, resumed \(try XCTUnwrap(depthTravel(id))) m")
         }
@@ -758,11 +789,11 @@ final class VisionEdgeScalingUITests: XCTestCase {
     func testStillReleaseAfterDepthPickupKeepsTheWindowWhereItIsDrawn() throws {
         let height = try eyeHeight()
         for gather in [false, true] {
-            launch([[0, 0]], height: height, depthDistance: 0.4,
+            launch([[0, 0]], height: height, depthTarget: 115,
                    environment: ["TUNER_UITEST_GATHER_DRAG": server.url("/hands").absoluteString,
                                  "TUNER_UITEST_HEAD_LOOK": "45"])
             let id = key(0)
-            wait("idle Depth to pull", for: 15) { self.depthTravel(id).map { abs($0 - 0.4) < 0.005 } == true }
+            wait("idle Depth to draw the window 115 cm away", for: 15) { self.drawnDistance(id).map { abs($0 - 1.15) < 0.005 } == true }
             if gather {
                 space.gather()
                 wait("the one-fist gather to keep idle Depth", for: 10) {
@@ -803,9 +834,9 @@ final class VisionEdgeScalingUITests: XCTestCase {
     }
 
     func testDepthStopsForCarouselGrabAndCoast() throws {
-        launch([[0, 0]], height: try eyeHeight(), depthDistance: 0.25, environment: ["TUNER_UITEST_HEAD_LOOK": "45"])
+        launch([[0, 0]], height: try eyeHeight(), depthTarget: 130, environment: ["TUNER_UITEST_HEAD_LOOK": "45"])
         let id = key(0)
-        wait("idle Depth to pull", for: 15) { self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true }
+        wait("idle Depth to draw the window 130 cm away", for: 15) { self.drawnDistance(id).map { abs($0 - 1.3) < 0.005 } == true }
         space.reset()
         space.fists(.init(turn: 0.12, seconds: 0.7))
         wait("the carousel grab", for: 10) {
@@ -820,7 +851,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         try lookAtDepthWindow(id)
         wait("ordinary Depth to return after the carousel settles", for: 20) {
             self.space.seen.last.map { !$0.isMoving && $0.depthTarget == id } == true
-                && self.depthTravel(id).map { abs($0 - 0.25) < 0.005 } == true
+                && self.drawnDistance(id).map { abs($0 - 1.3) < 0.005 } == true
         }
         XCTAssertTrue(space.seen.filter { $0.isMoving }.allSatisfy { $0.depthTarget == nil })
         print("DEPTH_MOTION UI carousel coast rendered travel \(coast) m, resumed \(try XCTUnwrap(depthTravel(id))) m")
@@ -832,6 +863,11 @@ final class VisionEdgeScalingUITests: XCTestCase {
         let yaw = atan2(offset.x, -offset.z) * 180 / .pi
         let pitch = atan2(offset.y, hypot(offset.x, offset.z)) * 180 / .pi
         space.look([Float(-yaw)], pitch: Float(pitch))
+    }
+
+    private func drawnDistance(_ id: String) -> Double? {
+        guard let scene = space.seen.last, let window = scene.windows[id] else { return nil }
+        return simd_distance(window.drawnAt, scene.effectEye ?? scene.eye)
     }
 
     private func depthTravel(_ id: String) -> Double? {

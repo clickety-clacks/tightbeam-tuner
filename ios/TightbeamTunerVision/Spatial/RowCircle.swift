@@ -135,13 +135,17 @@ struct RowCircle: Equatable, Sendable {
     }
 
     /// How far each window reaches to either side with the row `multiplier` times as far away, drawn at
-    /// the given size and forward travel in meters.
-    func reaches(times multiplier: Float, nearest: Float, effects: [SIMD2<Float>]) -> [(left: Double, right: Double)] {
+    /// the given size and Depth progress toward `depthTarget` meters from the eye.
+    func reaches(
+        times multiplier: Float, nearest: Float, effects: [SIMD2<Float>], depthTarget: Float = 0
+    ) -> [(left: Double, right: Double)] {
         zip(windows, effects).map { window, view in
             let place = self.place(window.offset, times: window.isFixed ? 1 : multiplier, nearest: nearest)
             let distance = hypot(place.x, place.z), rise = place.y - eyeHeight
             let radius = hypot(distance, rise)
-            let travel = min(max(view.y, 0), max(radius - SpatialTurntableController.headClearance, 0))
+            let travel = SpatialTurntableController.depthTravel(
+                progress: view.y, reach: max(radius - depthTarget, 0), radius: radius
+            )
             let factor = radius > 0 ? 1 - travel / radius : 1
             let reach = Self.reach(window.half * view.x, leadingWidth: window.leadingWidth * view.x,
                                    distance: distance * factor, rise: rise * factor)

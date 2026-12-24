@@ -28,7 +28,8 @@ final class HeadStabilityTests: XCTestCase {
             let ids = ["front", "neighbor", "rear", "side"]
             controller.headStabilityZone = stable ? 3 * radians : 0
             controller.headStabilityRamp = 4 * radians
-            controller.depthDistance = 0.4
+            // The front window, 1.35 m away, is drawn 40 cm nearer.
+            controller.setDepth(0.95)
             controller.arrangeAroundHead(agentIDs: ids, headTransform: rest)
             let locations: [SIMD3<Float>] = [[0, 1.4, -1.35], [0.45, 1.4, -1.28], [0.01, 1.63, -1.98], [1.1, 1.4, -1.1]]
             for (id, position) in zip(ids, locations) { controller.moveWindow(agentID: id, toLocalPosition: position, headTransform: rest) }
@@ -76,7 +77,7 @@ final class HeadStabilityTests: XCTestCase {
         let start = head(yaw: 0, at: eye)
         controller.headStabilityZone = 3 * radians
         controller.headStabilityRamp = 4 * radians
-        controller.depthDistance = 0.4
+        controller.setDepth(1.1)
         controller.arrangeAroundHead(agentIDs: ["front", "side"], headTransform: start)
         controller.moveWindow(agentID: "front", toLocalPosition: eye + [0, 0, -1.5], headTransform: start)
         controller.moveWindow(agentID: "side", toLocalPosition: eye + [1.1, 0, -1.1], headTransform: start)
@@ -221,7 +222,7 @@ final class HeadStabilityTests: XCTestCase {
         let rest = head(yaw: 0, at: eye)
         controller.headStabilityZone = 3 * radians
         controller.headStabilityRamp = 4 * radians
-        controller.depthDistance = 0.4
+        controller.setDepth(0.35)
         controller.arrangeAroundHead(agentIDs: ["near"], headTransform: rest)
         controller.moveWindow(agentID: "near", toLocalPosition: eye + [0, 0, -0.46], headTransform: rest)
         for _ in 0..<500 { controller.step(deltaTime: 1 / 90, headTransform: rest) }
@@ -239,7 +240,7 @@ final class HeadStabilityTests: XCTestCase {
         let rest = head(yaw: 0, at: eye)
         controller.headStabilityZone = 3 * radians
         controller.headStabilityRamp = 4 * radians
-        controller.depthDistance = 0.4
+        controller.setDepth(1.1)
         controller.arrangeAroundHead(agentIDs: ["held"], headTransform: rest)
         controller.moveWindow(agentID: "held", toLocalPosition: eye + [0, 0, -1.5], headTransform: rest)
         for _ in 0..<540 { controller.step(deltaTime: 1 / 90, headTransform: rest) }
@@ -263,6 +264,26 @@ final class HeadStabilityTests: XCTestCase {
         XCTAssertEqual(controller.effectEye, eye)
         controller.endHandMoves()
         XCTAssertTrue(controller.windowCoasts.isEmpty)
+
+        // A quick pull toward the eye while Depth eases out, from the bobbed head, and letting go
+        // part way through: the grip moves as far as the hand, and the release cannot jump.
+        let (released, drag) = try SpatialTurntableController.radialDrag({
+            let controller = SpatialTurntableController()
+            controller.headStabilityZone = 3 * radians
+            controller.headStabilityRamp = 4 * radians
+            controller.setDepth(1.1)
+            controller.arrangeAroundHead(agentIDs: ["held"], headTransform: rest)
+            controller.moveWindow(agentID: "held", toLocalPosition: eye + [0, 0, -1.5], headTransform: rest)
+            for _ in 0..<540 { controller.step(deltaTime: 1 / 90, headTransform: rest) }
+            controller.step(deltaTime: 1 / 90, headTransform: bob)
+            return controller
+        }, id: "held", spot: bar, radial: -0.2, seconds: 0.2, releaseAfter: 0.2, head: bob)
+        print("WINDOW_BOB quick pull: pickup \(drag.pickupError) m, worst radial error \(drag.worstError) m, release jump \(drag.releaseJump) m")
+        XCTAssertLessThan(drag.pickupError, 1e-4)
+        XCTAssertLessThan(drag.worstError, 0.008)
+        XCTAssertGreaterThan(drag.progressAtRelease, 0.3)
+        XCTAssertLessThan(drag.releaseJump, 1e-4)
+        XCTAssertEqual(released.effectEye, eye)
     }
 
     func testATurnJustBeyondTheZoneStillFinishesAndEstablishesItsNewRest() throws {

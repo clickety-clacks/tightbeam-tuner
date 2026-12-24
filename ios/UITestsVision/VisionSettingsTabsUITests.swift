@@ -82,7 +82,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         server?.stop()
     }
 
-    private func launch(agents: [String] = [], floating: Bool = false, showingNames: Bool = false, legacyDepth: Double? = nil) {
+    private func launch(agents: [String] = [], floating: Bool = false, showingNames: Bool = false, arguments: [String] = []) {
         app?.terminate()
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
@@ -93,7 +93,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         if floating { app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1" }
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: agents)
         app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
-        if let legacyDepth { app.launchArguments += ["-immersiveEdgeScaling.depth", String(legacyDepth)] }
+        app.launchArguments += arguments
         app.launch()
     }
 
@@ -212,7 +212,7 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
             tab.tap()
         }
 
-        openScalingSettings(legacyDepth: 0.25)
+        openScalingSettings(arguments: ["-immersiveEdgeScaling.depth", "0.25"])
         XCTAssertFalse(app.sliders["windowScalingPreviewAngle"].exists)
         XCTAssertTrue(element("Open Settings in Immersive for a live preview.").exists)
         XCTAssertFalse(app.staticTexts["windowScalingLiveReading"].exists)
@@ -227,10 +227,17 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         let vertical = try values()
         for (before, after) in zip(beforeVertical, vertical) { XCTAssertNotEqual(before, after) }
 
-        let depth = try control("immersiveEdgeScaling.depthDistance")
-        XCTAssertEqual(depth.value as? String, "0 cm")
-        drag(depth, to: 1)
-        XCTAssertEqual(depth.value as? String, "100 cm")
+        XCTAssertEqual(try depthSwitch().value as? String, "0", "The oldest Depth key does not turn Depth on")
+        XCTAssertEqual(try control(Self.depthTarget).value as? String, "100 cm")
+        drag(try control(Self.depthTarget), to: 1)
+        XCTAssertEqual(try control(Self.depthTarget).value as? String, "200 cm", "The distance is set while Depth is off")
+        try depthSwitch().tap()
+        XCTAssertEqual(try depthSwitch().value as? String, "1")
+        drag(try control(Self.depthTarget), to: 0)
+        XCTAssertEqual(try control(Self.depthTarget).value as? String, "35 cm")
+        try depthSwitch().tap()
+        XCTAssertEqual(try depthSwitch().value as? String, "0")
+        XCTAssertEqual(try control(Self.depthTarget).value as? String, "35 cm", "Turning Depth off keeps its distance")
 
         openScalingSettings()
         XCTAssertEqual(try values(), sideways)
@@ -242,15 +249,42 @@ final class VisionSettingsTabsUITests: ImmersiveControlsTestCase {
         XCTAssertEqual(try values(), ["10°", "10°", "50", "75%"])
         try choose("Sideways")
         XCTAssertEqual(try values(), sideways)
-        XCTAssertEqual(try control("immersiveEdgeScaling.depthDistance").value as? String, "100 cm")
+        XCTAssertEqual(try depthSwitch().value as? String, "0")
+        XCTAssertEqual(try control(Self.depthTarget).value as? String, "35 cm")
+    }
+
+    /// The earlier Depth was a relative pull: it turns Depth on at 100 cm, until Depth is set anew.
+    /// Each run has a new simulator and tests run in name order, so nothing has set Depth before this.
+    func testAnEarlierDepthOpensOnAt100CentimetersUntilChanged() throws {
+        let earlier = ["-immersiveEdgeScaling.depthDistance", "0.4"]
+        openScalingSettings(arguments: earlier)
+        XCTAssertEqual(try depthSwitch().value as? String, "1")
+        let target = app.sliders[Self.depthTarget]
+        try bringScalingControlIntoView(target)
+        XCTAssertEqual(target.value as? String, "100 cm")
+        try depthSwitch().tap()
+        XCTAssertEqual(try depthSwitch().value as? String, "0")
+
+        openScalingSettings(arguments: earlier)
+        XCTAssertEqual(try depthSwitch().value as? String, "0", "Turning Depth off wins over the earlier setting")
+        openScalingSettings(arguments: ["-immersiveEdgeScaling.depthDistance", "0"])
+        XCTAssertEqual(try depthSwitch().value as? String, "0")
+    }
+
+    private static let depthTarget = "immersiveEdgeScaling.depthTarget"
+
+    private func depthSwitch() throws -> XCUIElement {
+        let toggle = app.switches["immersiveEdgeScaling.depthEnabled"]
+        try bringScalingControlIntoView(toggle)
+        return toggle
     }
 
     private func knob(of slider: XCUIElement) -> XCUIElement {
         slider.descendants(matching: .other).matching(identifier: "AXSliderKnob").firstMatch
     }
 
-    private func openScalingSettings(legacyDepth: Double? = nil) {
-        launch(legacyDepth: legacyDepth)
+    private func openScalingSettings(arguments: [String] = []) {
+        launch(arguments: arguments)
         openSettingsOutside()
         tab("Window Scaling").tap()
     }
