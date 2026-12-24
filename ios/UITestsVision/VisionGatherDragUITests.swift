@@ -849,8 +849,8 @@ final class VisionGatherDragUITests: XCTestCase {
         )["bottom"])
         wait("the agent bar to be shown", for: 10) { $0.barBottom?.count == 4 }
         let resting = try XCTUnwrap(hands.report?.barBottom)
-        // Where it starts is above the bottom of the Safe Area.
-        XCTAssertEqual(resting[3], -25, accuracy: 0.1, "\(resting)")
+        // Put back at 25 degrees down, or higher if the bottom saved when Tuner opened was higher.
+        XCTAssertGreaterThanOrEqual(resting[3], -25.1, "\(resting)")
         func fieldOnEdge(_ report: DragReport) -> Bool {
             guard let bottom = report.barBottom, bottom.count == 4 else { return false }
             return abs(bottom[3] + report.safeArea[1]) < 0.1
@@ -858,7 +858,7 @@ final class VisionGatherDragUITests: XCTestCase {
 
         for release in [Hands.Held.Carry.Phase.cancelled, .opened] {
             hands.clearReports()
-            let expected = try dragEdge(of: flag, on: "bottom", by: SIMD3(0, 0.3, 0))
+            let expected = try dragEdge(of: flag, on: "bottom", by: SIMD3(0, 0.5, 0))
             XCTAssertLessThan(expected, -resting[3] - 3, "the drag should take the edge above the field")
             wait("the bottom edge to follow the hand with the field on it (\(release))", for: 5) { report in
                 report.edgeDrag == "bottom" && abs(report.safeArea[1] - expected) < 0.1 && fieldOnEdge(report)
