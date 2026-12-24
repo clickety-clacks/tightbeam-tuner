@@ -5,6 +5,8 @@ struct VisionAgentChatContentView: View {
     let agentID: String
     /// Reload requests from the window's reload button, which its host draws.
     let reloadRequests: Int
+    /// In the Immersive Space, told where the composer is, for sharing the window (`ChatAttachmentCapture`).
+    let captureProbe: SharedWindowViewProbe?
 
     @State private var bridge: ChatHostBridge?
     @State private var bridgeURL: URL?
@@ -14,11 +16,13 @@ struct VisionAgentChatContentView: View {
     init(
         model: VisionAppModel,
         agentID: String,
-        reloadRequests: Int = 0
+        reloadRequests: Int = 0,
+        captureProbe: SharedWindowViewProbe? = nil
     ) {
         self.model = model
         self.agentID = agentID
         self.reloadRequests = reloadRequests
+        self.captureProbe = captureProbe
         let initialURL = model.chatURL(for: agentID)
         _bridgeURL = State(initialValue: initialURL)
         _bridge = State(initialValue: initialURL.map { Self.makeBridge(url: $0, agentID: agentID, model: model) })
@@ -100,6 +104,10 @@ struct VisionAgentChatContentView: View {
                                 model.recordWindowInteraction(for: agentID)
                             }
                         ) { _ in }
+                        .onGeometryChange(for: CGRect.self) {
+                            $0.frame(in: .named(ComposerPopoverHost.coordinateSpace))
+                        } action: { [captureProbe] in captureProbe?.composerFrame = $0 }
+                        .onDisappear { [captureProbe] in captureProbe?.composerFrame = nil }
                         .padding(.bottom, 10)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
                     }
