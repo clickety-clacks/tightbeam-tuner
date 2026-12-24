@@ -974,17 +974,14 @@ struct ImmersiveWorkspaceView: View {
         )
     }
 
-    /// Where the search field is drawn: where it was dragged, or lower while its matches need it,
-    /// and never with its bottom below the safe area in effect, even as that changes.
+    /// Where the search field is drawn: where it was dragged, kept above the bottom of the safe area
+    /// in effect even as that changes, or its default spot; or lower while its matches need it.
     private var shownSpotlightHUDOffset: SIMD3<Float> {
         rig.searchListDrop.place(placedSpotlightHUDOffset)
     }
 
-    /// Where the field was dragged, kept above the bottom of the safe area in effect.
     private var placedSpotlightHUDOffset: SIMD3<Float> {
-        SpatialTurntableController.placedSpotlightHUDOffset(
-            turntableController.spotlightHUDOffset, bottomSafeArea: activeSafeArea.bottom
-        )
+        turntableController.spotlightHUDOffset(bottomSafeArea: activeSafeArea.bottom)
     }
 
     /// The safe area as set in Settings, or with an edge where the hand has it while one is dragged,

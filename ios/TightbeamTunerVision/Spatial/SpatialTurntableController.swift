@@ -1303,6 +1303,17 @@ final class SpatialTurntableController {
     func setSpotlightHUDOffset(_ offset: SIMD3<Float>, bottomSafeArea: Float = ViewSafeArea().bottom) {
         guard offset.x.isFinite, offset.y.isFinite, offset.z.isFinite else { return }
         spotlightHUDOffset = Self.placedSpotlightHUDOffset(offset, bottomSafeArea: bottomSafeArea)
+        isSpotlightHUDPlaced = true
+    }
+
+    /// Whether the HUD has been dragged, or put back where it was dragged on an earlier visit.
+    private(set) var isSpotlightHUDPlaced = false
+
+    /// Where the HUD is for the bottom of the safe area now in effect: where it was dragged or
+    /// restored, kept above that bottom as it changes, or its default spot if it never was.
+    func spotlightHUDOffset(bottomSafeArea: Float) -> SIMD3<Float> {
+        guard isSpotlightHUDPlaced else { return spotlightHUDOffset }
+        return Self.placedSpotlightHUDOffset(spotlightHUDOffset, bottomSafeArea: bottomSafeArea)
     }
 
     nonisolated static let spotlightHUDOffsetKey = "immersiveHUDOffset.v1"

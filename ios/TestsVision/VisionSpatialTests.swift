@@ -1813,10 +1813,15 @@ final class VisionSpatialTests: XCTestCase {
         }
         let degree = Float.pi / 180
 
-        // The default spot is straight ahead, 22 degrees down.
+        // The default spot is straight ahead, 22 degrees down, and stays there for any safe area until
+        // the field is dragged.
         let start = SpatialTurntableController.defaultSpotlightHUDOffset
         XCTAssertEqual(start.x, 0)
         XCTAssertEqual(HeadSpace.angles(of: start).y, -22 * degree, accuracy: 1e-5)
+        XCTAssertFalse(controller.isSpotlightHUDPlaced)
+        for bottom in [Float(8), 18, 30] {
+            XCTAssertEqual(controller.spotlightHUDOffset(bottomSafeArea: bottom * degree), start, "\(bottom)")
+        }
 
         // For a safe area whose bottom is lower or higher than the old 27 degree floor, a field dragged
         // far down, ahead or off to a side, stops with its bottom edge on that bottom.
@@ -1832,6 +1837,11 @@ final class VisionSpatialTests: XCTestCase {
             let above = SIMD3<Float>(0, -1.1 * tan((bottom - 3) * degree) + fieldHalfHeight, -1.1)
             controller.setSpotlightHUDOffset(above, bottomSafeArea: bottom * degree)
             XCTAssertLessThan(simd_distance(controller.spotlightHUDOffset, above), 1e-6, "\(bottom)")
+            // Once dragged, a higher bottom lifts it there and a lower one leaves it where it was put.
+            let higher = controller.spotlightHUDOffset(bottomSafeArea: (bottom - 6) * degree)
+            XCTAssertEqual(bottomElevation(higher), -(bottom - 6) * degree, accuracy: 1e-3, "\(bottom)")
+            XCTAssertEqual(higher.z, above.z, accuracy: 1e-5)
+            XCTAssertLessThan(simd_distance(controller.spotlightHUDOffset(bottomSafeArea: 30 * degree), above), 1e-6)
         }
 
         // With no bottom given, it is the one saved in Settings.

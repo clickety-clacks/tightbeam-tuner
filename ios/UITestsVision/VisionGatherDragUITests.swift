@@ -837,15 +837,20 @@ final class VisionGatherDragUITests: XCTestCase {
         try checkSettings(shows: try XCTUnwrap(hands.report).savedSafeArea)
     }
 
-    /// While the bottom edge's indicator drags that edge up past the agent bar's field, the field's
-    /// bottom edge stays on the edge as the hand has it. A cancelled drag puts both back; a drag let go
-    /// leaves the field on the edge as saved.
+    /// While the bottom edge's indicator drags that edge up past an agent bar put back where it was
+    /// dragged, the field's bottom edge stays on the edge as the hand has it. A cancelled drag puts both
+    /// back; a drag let go leaves the field on the edge as saved.
     func testAgentBarFieldKeepsAboveTheBottomEdgeAsItIsDragged() throws {
-        let flag = try XCTUnwrap(try openWithAnIndicatorOnEachEdge(safeArea: [18, 30, 30])["bottom"])
+        // Dragged on an earlier visit 1.1 m away, with its field's bottom 25 degrees down.
+        let half = 44 * 0.75 / 2 / 1360.0, height = -1.1 * tan(25 * Double.pi / 180) + half
+        let placed = "<plist version=\"1.0\"><array><real>0</real><real>\(height)</real><real>-1.1</real></array></plist>"
+        let flag = try XCTUnwrap(try openWithAnIndicatorOnEachEdge(
+            safeArea: [18, 30, 30], arguments: ["-immersiveHUDOffset.v1", placed]
+        )["bottom"])
         wait("the agent bar to be shown", for: 10) { $0.barBottom?.count == 4 }
         let resting = try XCTUnwrap(hands.report?.barBottom)
         // Where it starts is above the bottom of the Safe Area.
-        XCTAssertGreaterThan(resting[3], -29, "\(resting)")
+        XCTAssertEqual(resting[3], -25, accuracy: 0.1, "\(resting)")
         func fieldOnEdge(_ report: DragReport) -> Bool {
             guard let bottom = report.barBottom, bottom.count == 4 else { return false }
             return abs(bottom[3] + report.safeArea[1]) < 0.1
@@ -988,7 +993,7 @@ final class VisionGatherDragUITests: XCTestCase {
     /// Opens Immersive with a chat ahead and one out of view above, below, left and right of it, so an
     /// indicator stands on each edge of the Safe Area, set to `safeArea` (`UITestControls`). Returns
     /// each edge's indicator.
-    private func openWithAnIndicatorOnEachEdge(safeArea: [Double]) throws -> [String: String] {
+    private func openWithAnIndicatorOnEachEdge(safeArea: [Double], arguments: [String] = []) throws -> [String: String] {
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         // Where the eye starts in the simulator, near enough: each window is well past its edge.
@@ -1005,7 +1010,7 @@ final class VisionGatherDragUITests: XCTestCase {
         }.joined() + "</dict></plist>"
         app.launchArguments = UITestChat.seededDefaults(extraAgentNames: (2...places.count).map { "Edge Agent \($0)" }) + [
             "-immersiveChatLayout.v1", layout, "-immersiveBrowserLayout.v1", "{}", "-immersiveWindowOverlaps.v1", "{}",
-        ]
+        ] + arguments
         app.launch()
         enterImmersive()
         return try setSafeAreaAndFindEdges(safeArea)
