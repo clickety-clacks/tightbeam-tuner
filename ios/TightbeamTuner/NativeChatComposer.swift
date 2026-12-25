@@ -417,26 +417,34 @@ struct NativeChatComposer: View {
     }
 
     private var addAttachmentMenu: some View {
-        Menu {
-            PasteButton(supportedContentTypes: [.image], payloadAction: addPastedPhotos)
-                .disabled(!offersPhotos)
-            Button("Photo Library", systemImage: "photo.on.rectangle") { showingLibrary = true }
-                .disabled(!offersPhotos)
-#if !os(visionOS)
-            Button("Camera", systemImage: "camera") { showingCamera = true }
-                .disabled(!offersPhotos || !UIImagePickerController.isSourceTypeAvailable(.camera))
-#endif
-            Button("Files", systemImage: "folder") { showingFiles = true }
-                .disabled(!offersFiles)
-        } label: {
-            addAttachmentLabel
-        }
 #if os(visionOS)
-        // A menu's default button there is a tinted capsule wider than its slot in the composer.
-        .buttonStyle(.plain)
+        AttachmentMenu(
+            conversation: ObjectIdentifier(bridge),
+            offersPhotos: offersPhotos,
+            offersFiles: offersFiles,
+            canAddAttachment: canAddAttachment,
+            label: addAttachmentLabel,
+            onPaste: addPastedPhotos,
+            onLibrary: { showingLibrary = true },
+            onFiles: { showingFiles = true }
+        )
+        // Draws the menu again only when what it offers changes; see AttachmentMenu.
+        .equatable()
+#else
+        AttachmentMenu(
+            conversation: ObjectIdentifier(bridge),
+            offersPhotos: offersPhotos,
+            offersFiles: offersFiles,
+            canAddAttachment: canAddAttachment,
+            label: addAttachmentLabel,
+            onPaste: addPastedPhotos,
+            onLibrary: { showingLibrary = true },
+            onCamera: { showingCamera = true },
+            onFiles: { showingFiles = true }
+        )
+        // Draws the menu again only when what it offers changes; see AttachmentMenu.
+        .equatable()
 #endif
-        .disabled(!canAddAttachment)
-        .accessibilityLabel("Add attachment")
     }
 
     /// Adds a photo Chat accepts; false when there is none or Chat does not take its type.
@@ -694,6 +702,55 @@ extension ChatHostBridge.Connection {
         case .connecting, .reconnecting: .chatCaution
         case .disconnected, .unsupported, .unauthorized: .chatDanger
         }
+    }
+}
+
+/// The add button's menu. iOS lets PasteButton paste without asking only when, at the tap, the
+/// button is fully drawn; drawing the open menu again, as any change to the message field did,
+/// fades it in again, and a tap during that fade gets nothing from the clipboard. So the menu is
+/// drawn again only when what it offers changes.
+private struct AttachmentMenu<Label: View>: View, Equatable {
+    /// The Chat the actions add to; a window that shows another agent's Chat draws the menu again.
+    let conversation: ObjectIdentifier
+    let offersPhotos: Bool
+    let offersFiles: Bool
+    let canAddAttachment: Bool
+    let label: Label
+    let onPaste: ([NSItemProvider]) -> Void
+    let onLibrary: () -> Void
+#if !os(visionOS)
+    let onCamera: () -> Void
+#endif
+    let onFiles: () -> Void
+
+    var body: some View {
+        Menu {
+            PasteButton(supportedContentTypes: [.image], payloadAction: onPaste)
+                .disabled(!offersPhotos)
+            Button("Photo Library", systemImage: "photo.on.rectangle", action: onLibrary)
+                .disabled(!offersPhotos)
+#if !os(visionOS)
+            Button("Camera", systemImage: "camera", action: onCamera)
+                .disabled(!offersPhotos || !UIImagePickerController.isSourceTypeAvailable(.camera))
+#endif
+            Button("Files", systemImage: "folder", action: onFiles)
+                .disabled(!offersFiles)
+        } label: {
+            label
+        }
+#if os(visionOS)
+        // A menu's default button there is a tinted capsule wider than its slot in the composer.
+        .buttonStyle(.plain)
+#endif
+        .disabled(!canAddAttachment)
+        .accessibilityLabel("Add attachment")
+    }
+
+    /// The actions read the message field's current draft and limits when they run, so for the same
+    /// Chat a menu drawn earlier stays correct.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.conversation == rhs.conversation && lhs.offersPhotos == rhs.offersPhotos
+            && lhs.offersFiles == rhs.offersFiles && lhs.canAddAttachment == rhs.canAddAttachment
     }
 }
 

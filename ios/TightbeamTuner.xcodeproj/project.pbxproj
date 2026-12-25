@@ -144,6 +144,7 @@
 		BBD67A858232EA357D06B29E /* VisionEdgeScalingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A164DE8CB9802925E6BF9C /* VisionEdgeScalingSettings.swift */; };
 		BC4EF3FDE297BDD2BFFBB4C5 /* skinned-wings.jsx in Resources */ = {isa = PBXBuildFile; fileRef = 12218BB63462A2E125138322 /* skinned-wings.jsx */; };
 		BDEAD2F79386D0AE69E592B4 /* TurntableWindowEntities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D88A2E36210B50BDF242028 /* TurntableWindowEntities.swift */; };
+		BEA0683980651AD532863D78 /* ComposerPasteMenuUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13397A358583D8C85F5D5B89 /* ComposerPasteMenuUITests.swift */; };
 		BFD33986031B52EFA16F83F3 /* Replied.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF57441B6732A2AF8915BA63 /* Replied.swift */; };
 		C0A111621DAC966D7FDE41E3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E849A636E74EE986F0D51A87 /* Assets.xcassets */; };
 		C160BC6FE1958BE71D5EF4AB /* RosterCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51A223A372FEA4339231AA77 /* RosterCacheTests.swift */; };
@@ -236,6 +237,7 @@
 		0F7BDB9A5AADD32C6110D720 /* RowCircle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowCircle.swift; sourceTree = "<group>"; };
 		1002610F5FD92DFCCE889EBE /* DM-Sans-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "DM-Sans-OFL.txt"; sourceTree = "<group>"; };
 		12218BB63462A2E125138322 /* skinned-wings.jsx */ = {isa = PBXFileReference; path = "skinned-wings.jsx"; sourceTree = "<group>"; };
+		13397A358583D8C85F5D5B89 /* ComposerPasteMenuUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerPasteMenuUITests.swift; sourceTree = "<group>"; };
 		14B57F2DDEE42B558885EA0C /* VisionSoundVolumeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionSoundVolumeUITests.swift; sourceTree = "<group>"; };
 		167AC2EC332605EAD5CDBFF7 /* VisionGatherArmUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionGatherArmUITests.swift; sourceTree = "<group>"; };
 		18B5E41F047CE9E6C322D958 /* ImmersiveWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveWorkspaceView.swift; sourceTree = "<group>"; };
@@ -680,6 +682,7 @@
 		DDE40E8385A387EAFF74C649 /* UITests */ = {
 			isa = PBXGroup;
 			children = (
+				13397A358583D8C85F5D5B89 /* ComposerPasteMenuUITests.swift */,
 				3824BC949999392959A7B65D /* ComposerReturnKeyUITests.swift */,
 				8DEAABBA72FAB6F19CAC178A /* FilterKeyboardUITests.swift */,
 				EC392243AA175C214688B9FC /* NativeAgentLinkUITests.swift */,
@@ -941,6 +944,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BEA0683980651AD532863D78 /* ComposerPasteMenuUITests.swift in Sources */,
 				2E95B1C72DAAE4C299269530 /* ComposerReturnKeyUITests.swift in Sources */,
 				EFFF45EF9F1DD4B8E7BCC2BB /* ConnectingUITests.swift in Sources */,
 				D824249C4C172152106DF837 /* FilterKeyboardUITests.swift in Sources */,
