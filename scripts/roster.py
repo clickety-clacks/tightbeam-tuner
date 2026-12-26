@@ -78,7 +78,7 @@ def main() -> int:
             result["requestId"] = request_id
         print(json.dumps(result))
         return 0
-    except (OSError, ValueError, KeyError, json.JSONDecodeError,
+    except (OSError, ValueError, KeyError,
             subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         # Never echo CLI output: it can contain deployment details.
         result = {"error": type(exc).__name__ + ": " + str(exc)[:180]}
