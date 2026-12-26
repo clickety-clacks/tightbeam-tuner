@@ -50,14 +50,9 @@ FloatingWindow {
         return Object.keys(found).sort((a, b) => a.localeCompare(b))
     }
 
-    function archetypeAllowed(agent) {
-        const selected = Object.keys(selectedArchetypes).filter(k => selectedArchetypes[k])
-        return selected.length === 0 || selected.indexOf(agent.archetype) !== -1
-    }
-
     function buildRows() {
         const query = sidebarQuery.trim().toLocaleLowerCase()
-        const archetypeFilterActive = Object.keys(selectedArchetypes).some(k => selectedArchetypes[k])
+        const allowed = Object.keys(selectedArchetypes).filter(k => selectedArchetypes[k])
         const byKey = {}
         const children = {}
         const roots = []
@@ -82,10 +77,10 @@ FloatingWindow {
             const row = { agent: agent, depth: depth, hasChildren: children[agent.key].length > 0,
                           contextOnly: false }
             result.push(row)
-            const ownMatch = win.archetypeAllowed(agent) &&
+            const ownMatch = (!allowed.length || allowed.includes(agent.archetype)) &&
                 (!query || agent.name.toLocaleLowerCase().includes(query))
             let descendantMatch = false
-            if (query || archetypeFilterActive || !win.collapsed[agent.key]) {
+            if (query || allowed.length || !win.collapsed[agent.key]) {
                 for (const child of children[agent.key]) {
                     if (visit(child, depth + 1)) descendantMatch = true
                 }
@@ -174,12 +169,16 @@ FloatingWindow {
             console.warn("Could not open link in the browser")
     }
 
+    function populateSettings(data) {
+        settingsPane.chatBase = data.chatBase || ""
+        settingsPane.gatewayOrigin = data.gatewayOrigin || ""
+        settingsPane.cliCommand = data.cliCommand || "tightbeam"
+        settingsPane.rosterUser = data.rosterUser || ""
+    }
+
     function openSettings() {
         if (!settingsOpen && configured) {
-            settingsPane.chatBase = currentSettings.chatBase || ""
-            settingsPane.gatewayOrigin = currentSettings.gatewayOrigin || ""
-            settingsPane.cliCommand = currentSettings.cliCommand || "tightbeam"
-            settingsPane.rosterUser = currentSettings.rosterUser || ""
+            populateSettings(currentSettings)
             settingsPane.message = ""
             settingsPane.messageIsError = false
         }
@@ -226,6 +225,17 @@ FloatingWindow {
         if (!configured || rosterProcess.running || rosterRequestPending)
             return
         requestRoster()
+    }
+
+    function reportRosterError(message) {
+        rosterError = message
+        if (connecting) {
+            connecting = false
+            settingsPane.saving = false
+            openSettings()
+            settingsPane.message = message
+            settingsPane.messageIsError = true
+        }
     }
 
     function rosterIncompleteMessage() {
@@ -282,10 +292,7 @@ FloatingWindow {
             onStreamFinished: {
                 try {
                     const data = JSON.parse(this.text)
-                    settingsPane.chatBase = data.chatBase || ""
-                    settingsPane.gatewayOrigin = data.gatewayOrigin || ""
-                    settingsPane.cliCommand = data.cliCommand || "tightbeam"
-                    settingsPane.rosterUser = data.rosterUser || ""
+                    win.populateSettings(data)
                     win.configured = !!data.configured
                     win.settingsKnown = true
                     if (win.configured) {
@@ -402,14 +409,7 @@ FloatingWindow {
                     if (data.error !== undefined && typeof data.error !== "string")
                         throw new Error("Invalid roster response")
                     if (data.error) {
-                        win.rosterError = data.error
-                        if (win.connecting) {
-                            win.connecting = false
-                            settingsPane.saving = false
-                            win.openSettings()
-                            settingsPane.message = data.error
-                            settingsPane.messageIsError = true
-                        }
+                        win.reportRosterError(data.error)
                     } else {
                         if (!Array.isArray(data.agents) ||
                                 !Number.isInteger(data.incompleteCount) || data.incompleteCount < 0)
@@ -426,14 +426,7 @@ FloatingWindow {
                         }
                     }
                 } catch (error) {
-                    win.rosterError = "Could not read the agent roster"
-                    if (win.connecting) {
-                        win.connecting = false
-                        settingsPane.saving = false
-                        win.openSettings()
-                        settingsPane.message = win.rosterError
-                        settingsPane.messageIsError = true
-                    }
+                    win.reportRosterError("Could not read the agent roster")
                 }
             }
         }
