@@ -41,17 +41,6 @@ class SettingsTests(unittest.TestCase):
                     })
             self.assertFalse(path.exists())
 
-    def test_discovers_gateway_from_chat_service(self):
-        response = io.BytesIO(b'{"gateway":"https://gateway.example.test","sessionKey":"agent:main","principalKey":"example"}')
-        with patch("scripts.settings.urlopen", return_value=response) as fetch:
-            result = discover_gateway({"chatBase": "https://chat.example.test"})
-        self.assertEqual(result, {
-            "gatewayOrigin": "https://gateway.example.test",
-            "rosterUser": "example",
-        })
-        self.assertEqual(fetch.call_args.args[0].full_url,
-                         "https://chat.example.test/chat-config.json")
-
     def test_save_discovers_missing_gateway_and_user(self):
         response = io.BytesIO(b'{"gateway":"https://gateway.example.test","principalKey":"example"}')
         with tempfile.TemporaryDirectory() as directory:

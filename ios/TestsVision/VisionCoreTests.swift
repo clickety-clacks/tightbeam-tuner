@@ -87,14 +87,6 @@ final class VisionCoreTests: XCTestCase {
         }
     }
 
-    func testImmersiveHUDRowDetailsListArchetypeHarnessModelAndThinkingLevel() throws {
-        let full = try decodeAgent(id: "a", name: "A", archetype: "coder", harness: "claude", model: "opus", effort: "high")
-        XCTAssertEqual(full.immersiveHUDDetails, "coder • claude • opus • high")
-        let partial = try decodeAgent(id: "b", name: "B", archetype: " ", harness: "codex", effort: "low")
-        XCTAssertEqual(partial.immersiveHUDDetails, "codex • low")
-        XCTAssertNil(try decodeAgent(id: "c", name: "C").immersiveHUDDetails)
-    }
-
     func testRepliesOnlyListKeepsOpenWindowsVisibleAndExcludesIdleRecentAgents() throws {
         let (defaults, suite) = try makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }

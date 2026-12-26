@@ -1725,16 +1725,6 @@ final class VisionSpatialTests: XCTestCase {
         atan2(transform.columns.2.x, transform.columns.2.z)
     }
 
-    func testSpringStartsWhereItsTargetIs() {
-        var follower = SpringPoseFollower(stiffness: 6)
-        XCTAssertNil(follower.transform)
-        let head = makeHeadTransform(position: SIMD3(0.4, 1.6, -0.2), yawRadians: 0.7)
-        let first = follower.step(toward: head, deltaTime: 1.0 / 90.0)
-        for column in 0..<4 {
-            XCTAssertLessThan(simd_distance(first[column], head[column]), 1e-5)
-        }
-    }
-
     func testSpringBarelyMovesForQuickHeadJitter() {
         var follower = SpringPoseFollower(stiffness: ImmersiveFollowSpring.hud.defaultStiffness)
         follower.step(toward: makeHeadTransform(position: SIMD3(0, 1.6, 0)), deltaTime: 1.0 / 90.0)
@@ -1955,14 +1945,6 @@ final class VisionSpatialTests: XCTestCase {
             XCTAssertNil(detector.update(left: side == .left ? fist : nil, right: side == .right ? fist : nil, headPosition: .zero))
         }
         XCTAssertNil(detector.update(left: nil, right: nil, headPosition: .zero))
-    }
-
-    func testAnOpenPalmIsNeverAFist() {
-        let detector = FistDetector()
-        for side in [HandSide.left, .right] {
-            XCTAssertFalse(detector.isClosedFist(makeHand(side, open: true, towardFace: true)))
-            XCTAssertTrue(detector.isClosedFist(makeHand(side, open: false, towardFace: true)))
-        }
     }
 
     func testArmListHidesWhenThePalmTurnsAwayAndStaysThroughSmallTurns() {

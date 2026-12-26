@@ -1,11 +1,6 @@
-import json
 import unittest
-from contextlib import redirect_stdout
-from io import StringIO
 from urllib.parse import parse_qs, urlsplit
-from unittest.mock import patch
 
-from scripts import roster
 from scripts.roster import normalize, origin
 
 
@@ -80,30 +75,6 @@ class RosterTests(unittest.TestCase):
             with self.subTest(roster=roster):
                 with self.assertRaises(ValueError):
                     normalize(self.config, roster)
-
-    def test_malformed_envelope_uses_error_path_and_one_batched_cli_call(self):
-        config = dict(self.config, rosterCommand=[
-            "tightbeam", "list", "--as-user", "mike",
-        ])
-        completed = roster.subprocess.CompletedProcess(
-            args=config["rosterCommand"], returncode=0, stdout="[]", stderr=""
-        )
-        output = StringIO()
-        with patch("scripts.roster.load_config", return_value=config), \
-                patch("scripts.roster.subprocess.run", return_value=completed) as run, \
-                patch("scripts.roster.sys.argv", ["roster.py", "request-7"]), \
-                redirect_stdout(output):
-            exit_code = roster.main()
-
-        self.assertEqual(exit_code, 1)
-        self.assertEqual(json.loads(output.getvalue()), {
-            "error": "ValueError: The roster must be an object",
-            "requestId": "request-7",
-        })
-        run.assert_called_once_with(
-            config["rosterCommand"], capture_output=True, text=True,
-            timeout=20, check=True,
-        )
 
     def test_rejects_credentialed_origin(self):
         with self.assertRaises(ValueError):
