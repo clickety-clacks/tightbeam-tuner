@@ -1859,6 +1859,10 @@ struct ImmersiveWorkspaceView: View {
         } else {
             addChatPanel(to: container, agentID: window.agentID, state: state)
         }
+        for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
+            container.addChild(makeResizeHandleEntity(agentID: window.agentID, corner: corner, state: state))
+        }
+        layOutChatWindowControls(in: container, agentID: window.agentID, size: state.size)
         return container
     }
 
@@ -1910,19 +1914,9 @@ struct ImmersiveWorkspaceView: View {
         )
         container.addChild(panelAttachment)
 
-        let title = Entity()
-        title.name = "chat-title-\(agentID)"
-        title.components.set(
-            ViewAttachmentComponent(
-                rootView: ImmersiveChatTitleAttachment(
-                    model: model,
-                    agentID: agentID,
-                    state: state,
-                    inset: Self.chatCornerRadius
-                )
-            )
-        )
-        container.addChild(title)
+        container.addAttachment(named: "chat-title-\(agentID)", ImmersiveChatTitleAttachment(
+            model: model, agentID: agentID, state: state, inset: Self.chatCornerRadius
+        ))
 
         let grabHandle = makeGrabHandleEntity(
             name: "chat-grab-handle-\(agentID)",
@@ -1932,70 +1926,45 @@ struct ImmersiveWorkspaceView: View {
         container.addChild(grabHandle)
 
         // Not the whole workspace: the attachment keeps its closures for a while.
-        let closeButton = Entity()
-        closeButton.name = "chat-close-\(agentID)"
-        closeButton.components.set(
-            ViewAttachmentComponent(
-                rootView: ChatWindowControlButton(
-                    systemImage: "xmark",
-                    accessibilityLabel: "Close Chat", isClose: true
-                ) { [model] in
-                    model.closeChatWindow(for: agentID)
-                }
-            )
-        )
-        container.addChild(closeButton)
+        container.addAttachment(named: "chat-close-\(agentID)", ChatWindowControlButton(
+            systemImage: "xmark",
+            accessibilityLabel: "Close Chat", isClose: true
+        ) { [model] in
+            model.closeChatWindow(for: agentID)
+        })
 
-        let reloadButton = Entity()
-        reloadButton.name = "chat-reload-\(agentID)"
-        reloadButton.components.set(
-            ViewAttachmentComponent(
-                rootView: ChatWindowControlButton(
-                    systemImage: "arrow.clockwise",
-                    accessibilityLabel: "Reload Chat"
-                ) { [model, state] in
-                    model.recordWindowInteraction(for: agentID)
-                    state.reloadRequests += 1
-                }
-            )
-        )
-        container.addChild(reloadButton)
-
-        for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
-            container.addChild(makeResizeHandleEntity(agentID: agentID, corner: corner, state: state))
-        }
-        layOutChatWindowControls(in: container, agentID: agentID, size: state.size)
+        container.addAttachment(named: "chat-reload-\(agentID)", ChatWindowControlButton(
+            systemImage: "arrow.clockwise",
+            accessibilityLabel: "Reload Chat"
+        ) { [model, state] in
+            model.recordWindowInteraction(for: agentID)
+            state.reloadRequests += 1
+        })
     }
 
     /// Settings, with its tabs beside it and a chat window's controls but for reload, which it has no
     /// use for.
     private func addSettingsPanel(to container: Entity, state: ImmersiveChatPanelState) {
         let key = VisionAppModel.settingsWindowKey
-        func add(_ name: String, _ view: some View) {
-            let entity = Entity()
-            entity.name = name + key
-            entity.components.set(ViewAttachmentComponent(rootView: view))
-            container.addChild(entity)
-        }
         // The sounds a volume slider plays come from here. Not from the container, which holds the
         // view: the two would keep each other for good.
         let soundSource = Entity()
         container.addChild(soundSource)
-        add("chat-attachment-", ImmersiveSettingsPanel(model: model, state: state, cornerRadius: Self.chatCornerRadius,
-                                                        scalingHeadPreview: rig.scalingHeadPreview)
-            .environment(\.soundPreviewSource, soundSource))
-        add("chat-tabs-", VisionSettingsTabStrip())
-        add("chat-title-", ImmersiveSettingsTitle(model: model, state: state, inset: Self.chatCornerRadius))
+        container.addAttachment(named: "chat-attachment-\(key)", ImmersiveSettingsPanel(
+            model: model, state: state, cornerRadius: Self.chatCornerRadius, scalingHeadPreview: rig.scalingHeadPreview
+        ).environment(\.soundPreviewSource, soundSource))
+        container.addAttachment(named: "chat-tabs-\(key)", VisionSettingsTabStrip())
+        container.addAttachment(named: "chat-title-\(key)", ImmersiveSettingsTitle(
+            model: model, state: state, inset: Self.chatCornerRadius
+        ))
         container.addChild(makeGrabHandleEntity(
             name: "chat-grab-handle-\(key)", width: ChatWindowControlLayout.barWidth, role: .chatWindow(agentID: key)
         ))
-        add("chat-close-", ChatWindowControlButton(systemImage: "xmark", accessibilityLabel: "Close Settings", isClose: true) { [model] in
+        container.addAttachment(named: "chat-close-\(key)", ChatWindowControlButton(
+            systemImage: "xmark", accessibilityLabel: "Close Settings", isClose: true
+        ) { [model] in
             model.closeFloatingSettings()
         })
-        for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
-            container.addChild(makeResizeHandleEntity(agentID: key, corner: corner, state: state))
-        }
-        layOutChatWindowControls(in: container, agentID: key, size: state.size)
     }
 
     /// Where this browser window was left, or one opened with the same address, unless another
@@ -2034,14 +2003,9 @@ struct ImmersiveWorkspaceView: View {
         )
         container.addChild(panelAttachment)
 
-        let title = Entity()
-        title.name = "chat-title-\(key)"
-        title.components.set(
-            ViewAttachmentComponent(
-                rootView: ImmersiveBrowserTitleAttachment(page: page, state: state, inset: Self.chatCornerRadius)
-            )
-        )
-        container.addChild(title)
+        container.addAttachment(named: "chat-title-\(key)", ImmersiveBrowserTitleAttachment(
+            page: page, state: state, inset: Self.chatCornerRadius
+        ))
 
         container.addChild(makeGrabHandleEntity(
             name: "chat-grab-handle-\(key)",
@@ -2049,39 +2013,20 @@ struct ImmersiveWorkspaceView: View {
             role: .chatWindow(agentID: key)
         ))
 
-        let closeButton = Entity()
-        closeButton.name = "chat-close-\(key)"
-        closeButton.components.set(
-            ViewAttachmentComponent(
-                rootView: ChatWindowControlButton(
-                    systemImage: "xmark",
-                    accessibilityLabel: "Close Browser", isClose: true
-                ) { [model] in
-                    model.closeBrowser(key)
-                }
-            )
-        )
-        container.addChild(closeButton)
+        container.addAttachment(named: "chat-close-\(key)", ChatWindowControlButton(
+            systemImage: "xmark",
+            accessibilityLabel: "Close Browser", isClose: true
+        ) { [model] in
+            model.closeBrowser(key)
+        })
 
-        let reloadButton = Entity()
-        reloadButton.name = "chat-reload-\(key)"
-        reloadButton.components.set(
-            ViewAttachmentComponent(
-                rootView: ChatWindowControlButton(
-                    systemImage: "arrow.clockwise",
-                    accessibilityLabel: "Reload Page"
-                ) { [model] in
-                    model.recordWindowInteraction(for: key)
-                    page.reload()
-                }
-            )
-        )
-        container.addChild(reloadButton)
-
-        for corner in [ChatResizeCorner.bottomLeading, .bottomTrailing] {
-            container.addChild(makeResizeHandleEntity(agentID: key, corner: corner, state: state))
-        }
-        layOutChatWindowControls(in: container, agentID: key, size: state.size)
+        container.addAttachment(named: "chat-reload-\(key)", ChatWindowControlButton(
+            systemImage: "arrow.clockwise",
+            accessibilityLabel: "Reload Page"
+        ) { [model] in
+            model.recordWindowInteraction(for: key)
+            page.reload()
+        })
     }
 
     /// Places the window bar, its buttons and the resize handles around a window of `size`.
@@ -2868,5 +2813,14 @@ private struct ChatWindowControlButton: View {
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
         }
+    }
+}
+
+private extension Entity {
+    func addAttachment(named name: String, _ view: some View) {
+        let entity = Entity()
+        entity.name = name
+        entity.components.set(ViewAttachmentComponent(rootView: view))
+        addChild(entity)
     }
 }
