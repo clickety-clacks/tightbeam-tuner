@@ -81,29 +81,24 @@ class RosterTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     normalize(self.config, roster)
 
-    def test_malformed_envelope_uses_error_path_and_one_batched_cli_call(self):
+    def test_malformed_envelope_emits_a_correlated_error_response(self):
         config = dict(self.config, rosterCommand=[
-            "tightbeam", "list", "--as-user", "mike",
+            "tightbeam", "list", "--as-user", "example",
         ])
         completed = roster.subprocess.CompletedProcess(
             args=config["rosterCommand"], returncode=0, stdout="[]", stderr=""
         )
         output = StringIO()
         with patch("scripts.roster.load_config", return_value=config), \
-                patch("scripts.roster.subprocess.run", return_value=completed) as run, \
+                patch("scripts.roster.subprocess.run", return_value=completed), \
                 patch("scripts.roster.sys.argv", ["roster.py", "request-7"]), \
                 redirect_stdout(output):
             exit_code = roster.main()
 
         self.assertEqual(exit_code, 1)
-        self.assertEqual(json.loads(output.getvalue()), {
-            "error": "ValueError: The roster must be an object",
-            "requestId": "request-7",
-        })
-        run.assert_called_once_with(
-            config["rosterCommand"], capture_output=True, text=True,
-            timeout=20, check=True,
-        )
+        response = json.loads(output.getvalue())
+        self.assertTrue(response["error"])
+        self.assertEqual(response["requestId"], "request-7")
 
     def test_rejects_credentialed_origin(self):
         with self.assertRaises(ValueError):

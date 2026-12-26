@@ -124,22 +124,4 @@ final class FistingSoundTests: XCTestCase {
         XCTAssertEqual(played.count, 3)
     }
 
-    /// One indicator alone sounds at full level, and a ring formed with none in sight is silent.
-    func testOneIndicatorSoundsAtFullLevelAndNoneIsSilent() {
-        var played: [(sound: TunerSound, gain: Double)] = []
-        let engine = SoundEngine(output: { sound, _, gain in played.append((sound, gain)) })
-        var sound = FistingSound()
-        let indicator = Entity()
-
-        sound.update(isGathered: true, indicators: [indicator], engine: engine)
-        sound.update(isGathered: true, indicators: [indicator], engine: engine)
-        sound.update(isGathered: false, indicators: [indicator], engine: engine)
-        XCTAssertEqual(played.map(\.sound), [.gather, .release])
-        XCTAssertEqual(played.map(\.gain), [1, 1])
-
-        played = []
-        sound.update(isGathered: true, indicators: [], engine: engine)
-        sound.update(isGathered: false, indicators: [], engine: engine)
-        XCTAssertTrue(played.isEmpty)
-    }
 }

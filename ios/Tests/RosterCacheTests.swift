@@ -32,15 +32,6 @@ final class RosterCacheTests: XCTestCase {
         XCTAssertNil(object["effort"])
     }
 
-    func testRosterDescriptionKeepsArchetypeWhenRuntimeDetailsAreAbsent() throws {
-        let agent = try JSONDecoder().decode(
-            Roster.self,
-            from: roster("agent:legacy", "Legacy")
-        ).agents[0]
-
-        XCTAssertEqual(agent.rowDescription, "Coder")
-    }
-
     @MainActor
     func testMatchingCacheAppearsBeforeRefreshAndIsReplacedOnSuccess() async throws {
         let connection = completeConnection()

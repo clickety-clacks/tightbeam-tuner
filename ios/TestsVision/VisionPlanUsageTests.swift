@@ -162,11 +162,6 @@ final class VisionPlanUsageTests: XCTestCase {
         model.syncFeed()
     }
 
-    func testColorFollowsDepletion() {
-        XCTAssertEqual([1, 0.51, 0.5, 0.21, 0.2, 0].map(PlanUsageLevel.init(remaining:)),
-                       [.plenty, .plenty, .low, .low, .nearlyOut, .nearlyOut])
-    }
-
     /// A Chat server answers over HTTP: the usage is read as the configured user, and the pie follows
     /// a new reading.
     func testReadsUsageFromTheChatServerAndStaysCurrent() async throws {

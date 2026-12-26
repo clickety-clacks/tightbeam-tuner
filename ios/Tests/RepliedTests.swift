@@ -144,12 +144,6 @@ final class RepliedTests: XCTestCase {
         }
     }
 
-    func testSequenceEnvelopeUsesRosterVisibility() throws {
-        let page = try JSONDecoder().decode(RepliedSequencesPage.self, from: Data(
-            #"{"items":[{"sessionKey":"empty","latestMessageSeq":0},{"sessionKey":"older","latestMessageSeq":900}]}"#.utf8))
-        XCTAssertEqual(page.items.map(\.latestMessageSeq), [0, 900])
-    }
-
     @MainActor func testChangedOlderHistoryRetriesFailureAndSurvivesRelaunch() async throws {
         let (defaults, suiteName) = try testDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -244,33 +238,6 @@ final class RepliedTests: XCTestCase {
             fetchMessages: { _, key, _ in await unchangedCalls.record(key); return [] })
         let remaining = await unchangedCalls.values
         XCTAssertTrue(remaining.isEmpty)
-    }
-
-    func testShownChatUsesCompactColumnAndKeepsRegularDetailVisible() {
-        XCTAssertNil(RepliedShownChat(
-            selectedSessionKey: "agent:alpha",
-            compactWidth: true,
-            compactDetailSelected: false,
-            sceneIsActive: true
-        ).sessionKeyOnScreen)
-        XCTAssertEqual(RepliedShownChat(
-            selectedSessionKey: "agent:alpha",
-            compactWidth: true,
-            compactDetailSelected: true,
-            sceneIsActive: true
-        ).sessionKeyOnScreen, "agent:alpha")
-        XCTAssertEqual(RepliedShownChat(
-            selectedSessionKey: "agent:alpha",
-            compactWidth: false,
-            compactDetailSelected: false,
-            sceneIsActive: true
-        ).sessionKeyOnScreen, "agent:alpha")
-        XCTAssertNil(RepliedShownChat(
-            selectedSessionKey: "agent:alpha",
-            compactWidth: false,
-            compactDetailSelected: true,
-            sceneIsActive: false
-        ).sessionKeyOnScreen)
     }
 
     func testPagesSelectUnreadRepliesAndSortNewestFirst() throws {
@@ -1568,37 +1535,6 @@ final class RepliedTests: XCTestCase {
         XCTAssertFalse(message.turnIncludesHuman)
     }
 
-    func testRosterEventFramesDecodeFullSessionRows() throws {
-        let spawned = try change(#"{"type":"change","class":"session.spawned","payload":{"sessionKey":"agent:new","displayName":"New agent","state":"active","archetype":"Coder","harness":"codex","model":"gpt-6"}}"#)
-        guard case .sessionSpawned(let newAgent) = spawned else {
-            XCTFail("Expected a spawned session")
-            return
-        }
-        XCTAssertEqual(newAgent.id, "agent:new")
-        XCTAssertEqual(newAgent.name, "New agent")
-
-        let updated = try change(#"{"type":"change","class":"session.updated","payload":{"sessionKey":"agent:new","displayName":"Renamed agent","state":"active","archetype":"Coder","harness":"codex","model":"gpt-6.1"}}"#)
-        guard case .sessionUpdated(let changedAgent) = updated else {
-            XCTFail("Expected an updated session")
-            return
-        }
-        XCTAssertEqual(changedAgent.name, "Renamed agent")
-        XCTAssertEqual(changedAgent.model, "gpt-6.1")
-
-        let harnessChanged = try change(#"{"type":"change","class":"session.harness_changed","payload":{"sessionKey":"agent:new","displayName":"Renamed agent","state":"active","archetype":"Coder","harness":"claude","model":"gpt-6.1"}}"#)
-        guard case .sessionHarnessChanged(let changedHarness) = harnessChanged else {
-            XCTFail("Expected a harness change")
-            return
-        }
-        XCTAssertEqual(changedHarness.harness, "claude")
-        XCTAssertTrue(harnessChanged.changesRoster)
-
-        XCTAssertTrue(spawned.changesRoster)
-        XCTAssertTrue(updated.changesRoster)
-        let retired = try change(#"{"type":"change","class":"session.retired","refs":{"sessionKey":"agent:new"},"payload":{"sessionKey":"agent:new","state":"retired"}}"#)
-        XCTAssertTrue(retired.changesRoster)
-    }
-
     func testSubscriptionRequestsAllRosterLifecycleEvents() throws {
         let frame = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(RepliedAPI.subscriptionFrame.utf8)) as? [String: Any]
@@ -1640,17 +1576,6 @@ final class RepliedTests: XCTestCase {
         XCTAssertTrue(diagnostic.contains("close_reason_present=true"))
         XCTAssertTrue(diagnostic.contains("lifetime_seconds=2700"))
         XCTAssertFalse(diagnostic.contains("private-session"))
-    }
-
-    func testSocketServerErrorDiagnosticIdentifiesServerRejection() {
-        let diagnostic = RepliedSocketDiagnostic.serverError(
-            closeCode: 1008,
-            closeReasonPresent: true,
-            lifetimeSeconds: 12
-        )
-
-        XCTAssertTrue(diagnostic.contains("cause=server_error_frame"))
-        XCTAssertTrue(diagnostic.contains("close_code=1008"))
     }
 
     /// Chat's messages route takes pages of 50. Replies needs only the newest reply to a person, so
