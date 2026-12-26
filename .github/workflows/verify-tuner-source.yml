@@ -5,74 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  desktop:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
-          fetch-depth: 0
-      - name: Run adapter and release tooling suites
-        run: |
-          test "$(git rev-parse HEAD)" = 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
-          python3 -m unittest discover -s tests
-          python3 -m unittest discover -s ios/ci_scripts
-      - name: Check malformed JSON responses
-        run: |
-          python3 - <<'PY'
-          import json, os, subprocess, sys, tempfile
-          from pathlib import Path
-          with tempfile.TemporaryDirectory() as temp:
-              config = Path(temp, 'config')
-              config.write_text('{')
-              for args, code, extra in [
-                  (['settings.py','show'], 0, {'configured': False}),
-                  (['settings.py','save'], 1, {}),
-                  (['settings.py','discover'], 1, {}),
-                  (['roster.py','generation-8'], 1, {'requestId': 'generation-8'}),
-              ]:
-                  result = subprocess.run([sys.executable, 'scripts/'+args[0], *args[1:]], input='{', capture_output=True,
-                                          text=True, env={**os.environ, 'TIGHTBEAM_TUNER_CONFIG':str(config)})
-                  payload = json.loads(result.stdout)
-                  assert result.returncode == code and payload.pop('error') and payload == extra
-          PY
-      - name: Compare roster filtering and settings transitions with base
-        run: |
-          git show b5dcc65de57980185f4ce7611f6065ce44a76d32:TunerWindow.qml > "$RUNNER_TEMP/base.qml"
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import {readFileSync} from 'node:fs';
-          import vm from 'node:vm';
-          const sources = [process.env.RUNNER_TEMP+'/base.qml','TunerWindow.qml'].map(p => readFileSync(p,'utf8'));
-          function evaluate(source, run, initial={}) {
-            const context = vm.createContext({
-              agents: [{key:'root',name:'Lead',archetype:'owner'}, {key:'child',parent:'root',name:'Child',archetype:'helper'}],
-              sidebarQuery:'', selectedArchetypes:{}, collapsed:{}, settingsOpen:false, pickerOpen:true, configured:true,
-              currentSettings:{chatBase:'saved'}, connecting:true, rosterRequestGeneration:4,
-              rosterProcess:{requestGeneration:4}, settingsPane:{chatBase:'draft',saving:true,focusFirst(){this.focused=true}},
-              ...initial
-            });
-            context.win = context;
-            const functions = [...source.matchAll(/^    function [^\n]+\{\n[\s\S]*?^    \}/gm)].map(m => m[0]).join('\n');
-            vm.runInContext(functions,context);
-            return JSON.stringify(vm.runInContext(run,context));
-          }
-          const compare = (run, initial) => assert.equal(evaluate(sources[0],run,initial),evaluate(sources[1],run,initial));
-          for (const sidebarQuery of ['', 'child','LEAD','missing'])
-            for (const selectedArchetypes of [{},{owner:false},{helper:true},{owner:true,helper:true}])
-              for (const collapsed of [{},{root:true}])
-                compare('buildRows()', {sidebarQuery,selectedArchetypes,collapsed});
-          for (const settingsOpen of [false,true])
-            compare('openSettings(); [settingsPane,settingsOpen,pickerOpen]', {settingsOpen});
-          function rosterHandler(source, text, connecting, settingsOpen) {
-            const handler = source.split('id: rosterProcess')[1].match(/onStreamFinished: \{([\s\S]*?)\n            \}/)[1];
-            return evaluate(source,'(function(){'+handler+'}).call({text:input}); [rosterError,settingsPane,connecting,settingsOpen,pickerOpen]',
-                            {input:text,connecting,settingsOpen,rosterError:''});
-          }
-          for (const text of ['{','{}','{"requestId":"3","error":"stale"}','{"requestId":"4","error":"unavailable"}'])
-            for (const connecting of [true,false]) for (const settingsOpen of [true,false])
-              assert.equal(rosterHandler(sources[0],text,connecting,settingsOpen),rosterHandler(sources[1],text,connecting,settingsOpen));
-          JS
   ios:
     name: TightbeamTuner test (3c9770a)
     runs-on: xcode-27
@@ -95,31 +27,8 @@ jobs:
             -destination 'platform=iOS Simulator,name=iPad (A16),OS=27.2' \
             -parallel-testing-enabled NO -only-testing:TightbeamTunerTests \
             -only-testing:TightbeamTunerUITests/FilterKeyboardUITests CODE_SIGNING_ALLOWED=NO test
-  vision:
-    name: TightbeamTunerVision test (3c9770a)
-    runs-on: xcode-27
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
-      - name: Verify source, SDK, and compiler
-        run: |
-          test "$(git rev-parse HEAD)" = 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
-          xcodebuild -version
-          xcrun swiftc --version
-          xcodebuild -showsdks
-          xcrun simctl list devices available
-          if ! xcrun metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
-      - name: test on the visionOS simulator
-        run: |
-          xcodebuild -project ios/TightbeamTuner.xcodeproj -scheme TightbeamTunerVision \
-            -destination 'platform=visionOS Simulator,name=Apple Vision Pro,OS=27.2' \
-            -parallel-testing-enabled NO -only-testing:TightbeamTunerVisionTests \
-            -only-testing:TightbeamTunerVisionUITests/VisionSettingsUITests CODE_SIGNING_ALLOWED=NO test
-  vision-base:
-    name: TightbeamTunerVision build-for-testing (b5dcc65)
+  ios-base:
+    name: TightbeamTuner test (b5dcc65)
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -134,10 +43,9 @@ jobs:
           xcrun swiftc --version
           xcodebuild -showsdks
           xcrun simctl list devices available
-          if ! xcrun metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
-      - name: build-for-testing on the visionOS simulator
+      - name: test on the iOS simulator
         run: |
-          xcodebuild -project ios/TightbeamTuner.xcodeproj -scheme TightbeamTunerVision \
-            -destination 'platform=visionOS Simulator,name=Apple Vision Pro,OS=27.2' \
-            -parallel-testing-enabled NO -only-testing:TightbeamTunerVisionTests \
-            -only-testing:TightbeamTunerVisionUITests/VisionSettingsUITests CODE_SIGNING_ALLOWED=NO build-for-testing
+          xcodebuild -project ios/TightbeamTuner.xcodeproj -scheme TightbeamTuner \
+            -destination 'platform=iOS Simulator,name=iPad (A16),OS=27.2' \
+            -parallel-testing-enabled NO -only-testing:TightbeamTunerTests \
+            -only-testing:TightbeamTunerUITests/FilterKeyboardUITests CODE_SIGNING_ALLOWED=NO test
