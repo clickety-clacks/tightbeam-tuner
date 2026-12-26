@@ -3,7 +3,9 @@ import { readFile } from 'node:fs/promises'
 import { Worker } from 'node:worker_threads'
 import vm from 'node:vm'
 
-const runtime = await readFile(new URL('../../../ios/TightbeamTunerVision/Playground/scene-runtime.js', import.meta.url), 'utf8')
+const shippedRuntime = new URL('../../../ios/TightbeamTunerVision/Playground/scene-runtime.js', import.meta.url)
+const runtime = await readFile(process.argv[2] ?? shippedRuntime, 'utf8')
+console.log(`Testing scene runtime: ${process.argv[2] ?? 'visionOS bundle'}`)
 const source = await readFile(new URL('../bezier.jsx', import.meta.url), 'utf8')
 const context = () => {
   const scope = vm.createContext({ setTimeout, clearTimeout, performance, queueMicrotask, console: { ...console, error() {} } })
@@ -28,12 +30,20 @@ const original = await load(source)
 assert.equal(frame(original).parts.filter(({ kind }) => kind === 'line').length, 4)
 assert.equal(Object.keys(frame(original).positions).length, 9)
 const end = 'tangent 1 in', middle = 'tangent 1 middle'
+const curve = scene => frame(scene).parts.find(part => part.kind === 'line' && part.points.length > 2)
+const initialStart = curve(original).points[0]
 const first = drag(original, end, [0, 0.1, 0])
 const second = drag(original, middle, [0, 0, 0.06])
 const edited = await load(source.replace('0.14, -0.06', '0.24, -0.06'), [first, second])
 close(at(edited, end), at(original, end))
 close(at(edited, middle), at(original, middle))
 close(at(edited, 'tangent 3 in'), [0.24, -0.06, -0.02])
+// The first endpoint follows both the half-tangent drag and the midpoint drag.
+const movedStart = [initialStart[0], initialStart[1] + 0.05, initialStart[2] + 0.06]
+close(curve(original).points[0], movedStart)
+close(curve(edited).points[0], movedStart)
+close(curve(edited).points.at(-1), at(edited, 'tangent 3 middle'))
+console.log('Bezier journey passed: drag handles, edit JSX, reopen with saved moves, inspect redrawn curve')
 
 const group = (props, child, controlled = false) => `
   import { useState } from 'react'
