@@ -4,6 +4,7 @@ set -euo pipefail
 output=${1:?usage: build-harnesses OUTPUT_DIRECTORY}
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 revision=$(git -C "$root" rev-parse HEAD)
+runner=${ORG_E2E_RUNNER:-$(command -v org-e2e || :)}
 mkdir -p "$output"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -16,7 +17,7 @@ for entry in "$scratch"/tuner/scripts/e2e/journeys/*.sh; do
     cp "$scratch/source.tar.gz" "$project/inputs/source.tar.gz"
     printf '%s\n' "$revision" > "$project/inputs/revision"
     cp "$entry" "$project/journey.sh"
-    if [[ -n ${ORG_E2E_RUNNER:-} ]]; then
-        python3 "$ORG_E2E_RUNNER" init "$output/$target"
+    if [[ -n "$runner" ]]; then
+        python3 "$runner" init "$output/$target"
     fi
 done
