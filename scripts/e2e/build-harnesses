@@ -1,0 +1,19 @@
+#!/bin/bash
+# Build one Ops input project per journey at the checked-out revision.
+set -euo pipefail
+output=${1:?usage: build-harnesses OUTPUT_DIRECTORY}
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+revision=$(git -C "$root" rev-parse HEAD)
+mkdir -p "$output"
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+git -C "$root" archive --format=tar.gz --prefix=tuner/ -o "$scratch/source.tar.gz" "$revision"
+tar -xzf "$scratch/source.tar.gz" -C "$scratch" tuner/scripts/e2e/journeys
+for entry in "$scratch"/tuner/scripts/e2e/journeys/*.sh; do
+    target=$(basename "$entry" .sh)
+    project="$output/$target/org-e2e"
+    mkdir -p "$project/inputs"
+    cp "$scratch/source.tar.gz" "$project/inputs/source.tar.gz"
+    printf '%s\n' "$revision" > "$project/inputs/revision"
+    cp "$entry" "$project/journey.sh"
+done

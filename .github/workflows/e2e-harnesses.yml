@@ -1,0 +1,22 @@
+name: Build E2E harnesses
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package Tuner journeys at this revision
+        run: scripts/e2e/build-harnesses "$RUNNER_TEMP/harnesses"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tuner-e2e-${{ github.sha }}
+          path: ${{ runner.temp }}/harnesses/
+          if-no-files-found: error
