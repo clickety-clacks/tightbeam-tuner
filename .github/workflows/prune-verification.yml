@@ -1,0 +1,50 @@
+name: Tuner pruning verification
+
+on:
+  push:
+    branches:
+      - checks/tuner-pr167-7efe379
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux tests for PR 167 at 7efe3792
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7efe379230ad19e5adab770c4d38f58eefe9cc8a
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Record candidate revision and runtimes
+        shell: bash
+        run: |
+          mkdir -p check-results
+          git rev-parse HEAD | tee check-results/revision.txt
+          test "$(git rev-parse HEAD)" = 7efe379230ad19e5adab770c4d38f58eefe9cc8a
+          python3 --version | tee check-results/python-version.txt
+          node --version | tee check-results/node-version.txt
+      - name: Desktop Python tests
+        shell: bash
+        run: python3 -m unittest discover -s tests -v 2>&1 | tee check-results/desktop.log
+      - name: Release-note Python tests and integration
+        shell: bash
+        run: python3 -m unittest discover -s ios/ci_scripts -p 'test_*.py' -v 2>&1 | tee check-results/release.log
+      - name: Install locked scene-runtime dependencies
+        working-directory: tools/playground/r3f
+        run: npm ci --ignore-scripts
+      - name: Scene-runtime integration
+        shell: bash
+        run: node tools/playground/r3f/trial.mjs 2>&1 | tee check-results/playground.log
+      - name: Preserve verification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tuner-pr167-linux-7efe3792
+          path: check-results/
