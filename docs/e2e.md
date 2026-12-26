@@ -1,6 +1,6 @@
 # Tuner end-to-end journeys
 
-The **Build E2E harnesses** workflow packages every registered journey on each pull request and push to `main`. Its artifact contains one directory per target. Each directory includes the journey entry point, the source archive from the tested commit, and the commit ID. After uploading the artifact, the same Linux worker executes the packaged scene journey. Download the artifact to exercise a target on another allocated runner.
+The **Build E2E harnesses** workflow packages every registered journey on each pull request and push to `main`. Its artifact contains one directory per target. Each directory includes the journey entry point, the source archive from the tested commit, and the commit ID. After uploading the artifact, the same Linux worker executes the packaged scene journey. A separate job builds the WebEngine-patched Quickshell 0.3.1 in an Arch container pinned to a dated package snapshot ([`provision-desktop-arch`](../scripts/e2e/ci/provision-desktop-arch)) and executes the packaged desktop journey under Xvfb. Download the artifact to exercise a target on another allocated runner.
 
 | Target | Journey | Resource |
 | --- | --- | --- |

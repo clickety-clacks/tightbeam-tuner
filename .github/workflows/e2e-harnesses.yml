@@ -29,3 +29,27 @@ jobs:
           export ORG_E2E_INPUTS="$project/inputs"
           export ORG_E2E_WORK="$(mktemp -d "$RUNNER_TEMP/scene.XXXXXXXX")"
           bash "$project/journey.sh"
+
+  desktop:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel-20261004.0.606936
+    steps:
+      - name: Install checkout prerequisites
+        run: pacman -Sy --noconfirm --needed git
+      - uses: actions/checkout@v4
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Build the WebEngine-patched Quickshell 0.3.1
+        run: scripts/e2e/ci/provision-desktop-arch
+      - name: Package Tuner journeys at this revision
+        run: scripts/e2e/build-harnesses "$RUNNER_TEMP/harnesses"
+      # Qt WebEngine refuses to start its sandboxed renderer as root.
+      - name: Exercise the packaged desktop journey
+        run: |
+          useradd --create-home journey
+          project="$RUNNER_TEMP/harnesses/desktop/org-e2e"
+          work="$(mktemp -d /tmp/desktop.XXXXXXXX)"
+          chmod a+x "$RUNNER_TEMP" && chmod -R a+rX "$RUNNER_TEMP/harnesses"
+          chown journey "$work"
+          runuser -u journey -- env ORG_E2E_INPUTS="$project/inputs" ORG_E2E_WORK="$work" \
+            bash "$project/journey.sh"
