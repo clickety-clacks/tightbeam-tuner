@@ -1,0 +1,109 @@
+name: Verify Tuner source cleanup
+on:
+  push:
+    branches: [verify/tuner-source-168]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
+          fetch-depth: 0
+      - name: Run adapter and release tooling suites
+        run: |
+          test "$(git rev-parse HEAD)" = 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
+          python3 -m unittest discover -s tests
+          python3 -m unittest discover -s ios/ci_scripts
+      - name: Check malformed JSON responses
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys, tempfile
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as temp:
+              config = Path(temp, 'config')
+              config.write_text('{')
+              for args, code, extra in [
+                  (['settings.py','show'], 0, {'configured': False}),
+                  (['settings.py','save'], 1, {}),
+                  (['settings.py','discover'], 1, {}),
+                  (['roster.py','generation-8'], 1, {'requestId': 'generation-8'}),
+              ]:
+                  result = subprocess.run([sys.executable, 'scripts/'+args[0], *args[1:]], input='{', capture_output=True,
+                                          text=True, env={**os.environ, 'TIGHTBEAM_TUNER_CONFIG':str(config)})
+                  payload = json.loads(result.stdout)
+                  assert result.returncode == code and payload.pop('error') and payload == extra
+          PY
+      - name: Compare roster filtering and settings transitions with base
+        run: |
+          git show b5dcc65de57980185f4ce7611f6065ce44a76d32:TunerWindow.qml > "$RUNNER_TEMP/base.qml"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import vm from 'node:vm';
+          const sources = [process.env.RUNNER_TEMP+'/base.qml','TunerWindow.qml'].map(p => readFileSync(p,'utf8'));
+          function evaluate(source, run, initial={}) {
+            const context = vm.createContext({
+              agents: [{key:'root',name:'Lead',archetype:'owner'}, {key:'child',parent:'root',name:'Child',archetype:'helper'}],
+              sidebarQuery:'', selectedArchetypes:{}, collapsed:{}, settingsOpen:false, pickerOpen:true, configured:true,
+              currentSettings:{chatBase:'saved'}, connecting:true, rosterRequestGeneration:4,
+              rosterProcess:{requestGeneration:4}, settingsPane:{chatBase:'draft',saving:true,focusFirst(){this.focused=true}},
+              ...initial
+            });
+            context.win = context;
+            const functions = [...source.matchAll(/^    function [^\n]+\{\n[\s\S]*?^    \}/gm)].map(m => m[0]).join('\n');
+            vm.runInContext(functions,context);
+            return JSON.stringify(vm.runInContext(run,context));
+          }
+          const compare = (run, initial) => assert.equal(evaluate(sources[0],run,initial),evaluate(sources[1],run,initial));
+          for (const sidebarQuery of ['', 'child','LEAD','missing'])
+            for (const selectedArchetypes of [{},{owner:false},{helper:true},{owner:true,helper:true}])
+              for (const collapsed of [{},{root:true}])
+                compare('buildRows()', {sidebarQuery,selectedArchetypes,collapsed});
+          for (const settingsOpen of [false,true])
+            compare('openSettings(); [settingsPane,settingsOpen,pickerOpen]', {settingsOpen});
+          function rosterHandler(source, text, connecting, settingsOpen) {
+            const handler = source.split('id: rosterProcess')[1].match(/onStreamFinished: \{([\s\S]*?)\n            \}/)[1];
+            return evaluate(source,'(function(){'+handler+'}).call({text:input}); [rosterError,settingsPane,connecting,settingsOpen,pickerOpen]',
+                            {input:text,connecting,settingsOpen,rosterError:''});
+          }
+          for (const text of ['{','{}','{"requestId":"3","error":"stale"}','{"requestId":"4","error":"unavailable"}'])
+            for (const connecting of [true,false]) for (const settingsOpen of [true,false])
+              assert.equal(rosterHandler(sources[0],text,connecting,settingsOpen),rosterHandler(sources[1],text,connecting,settingsOpen));
+          JS
+  apple:
+    name: ${{ matrix.scheme }} simulator
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: TightbeamTuner
+            device: iPhone 17
+            platform: iOS
+            ui: FilterKeyboardUITests
+          - scheme: TightbeamTunerVision
+            device: Apple Vision Pro
+            platform: visionOS
+            ui: VisionSettingsUITests
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
+      - name: Run unit suite and affected interface tests
+        env:
+          SCHEME: ${{ matrix.scheme }}
+          DEVICE: ${{ matrix.device }}
+          PLATFORM: ${{ matrix.platform }}
+          UI_TEST: ${{ matrix.ui }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
+          export DEVELOPER_DIR=/Applications/Xcode_26.5.app/Contents/Developer
+          xcodebuild -version
+          xcodebuild -project ios/TightbeamTuner.xcodeproj -scheme "$SCHEME" \
+            -destination "platform=$PLATFORM Simulator,name=$DEVICE,OS=26.5" \
+            -parallel-testing-enabled NO -only-testing:"${SCHEME}Tests" \
+            -only-testing:"${SCHEME}UITests/$UI_TEST" test
