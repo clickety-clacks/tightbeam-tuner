@@ -73,37 +73,71 @@ jobs:
             for (const connecting of [true,false]) for (const settingsOpen of [true,false])
               assert.equal(rosterHandler(sources[0],text,connecting,settingsOpen),rosterHandler(sources[1],text,connecting,settingsOpen));
           JS
-  apple:
-    name: ${{ matrix.scheme }} simulator
-    runs-on: macos-26
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - scheme: TightbeamTuner
-            device: iPhone 17
-            platform: iOS
-            ui: FilterKeyboardUITests
-          - scheme: TightbeamTunerVision
-            device: Apple Vision Pro
-            platform: visionOS
-            ui: VisionSettingsUITests
+  ios:
+    name: TightbeamTuner test (3c9770a)
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
           ref: 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
-      - name: Run unit suite and affected interface tests
-        env:
-          SCHEME: ${{ matrix.scheme }}
-          DEVICE: ${{ matrix.device }}
-          PLATFORM: ${{ matrix.platform }}
-          UI_TEST: ${{ matrix.ui }}
+      - name: Verify source, SDK, and compiler
         run: |
-          set -eu
           test "$(git rev-parse HEAD)" = 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
-          export DEVELOPER_DIR=/Applications/Xcode_26.5.app/Contents/Developer
           xcodebuild -version
-          xcodebuild -project ios/TightbeamTuner.xcodeproj -scheme "$SCHEME" \
-            -destination "platform=$PLATFORM Simulator,name=$DEVICE,OS=26.5" \
-            -parallel-testing-enabled NO -only-testing:"${SCHEME}Tests" \
-            -only-testing:"${SCHEME}UITests/$UI_TEST" test
+          xcrun swiftc --version
+          xcodebuild -showsdks
+          xcrun simctl list devices available
+      - name: test on the iOS simulator
+        run: |
+          xcodebuild -project ios/TightbeamTuner.xcodeproj -scheme TightbeamTuner \
+            -destination 'platform=iOS Simulator,name=iPad (A16),OS=27.2' \
+            -parallel-testing-enabled NO -only-testing:TightbeamTunerTests \
+            -only-testing:TightbeamTunerUITests/FilterKeyboardUITests CODE_SIGNING_ALLOWED=NO test
+  vision:
+    name: TightbeamTunerVision test (3c9770a)
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
+      - name: Verify source, SDK, and compiler
+        run: |
+          test "$(git rev-parse HEAD)" = 3c9770ae6f601ea3c7bb53338b9c79fe25f3f388
+          xcodebuild -version
+          xcrun swiftc --version
+          xcodebuild -showsdks
+          xcrun simctl list devices available
+          if ! xcrun metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
+      - name: test on the visionOS simulator
+        run: |
+          xcodebuild -project ios/TightbeamTuner.xcodeproj -scheme TightbeamTunerVision \
+            -destination 'platform=visionOS Simulator,name=Apple Vision Pro,OS=27.2' \
+            -parallel-testing-enabled NO -only-testing:TightbeamTunerVisionTests \
+            -only-testing:TightbeamTunerVisionUITests/VisionSettingsUITests CODE_SIGNING_ALLOWED=NO test
+  vision-base:
+    name: TightbeamTunerVision build-for-testing (b5dcc65)
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b5dcc65de57980185f4ce7611f6065ce44a76d32
+      - name: Verify source, SDK, and compiler
+        run: |
+          test "$(git rev-parse HEAD)" = b5dcc65de57980185f4ce7611f6065ce44a76d32
+          xcodebuild -version
+          xcrun swiftc --version
+          xcodebuild -showsdks
+          xcrun simctl list devices available
+          if ! xcrun metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
+      - name: build-for-testing on the visionOS simulator
+        run: |
+          xcodebuild -project ios/TightbeamTuner.xcodeproj -scheme TightbeamTunerVision \
+            -destination 'platform=visionOS Simulator,name=Apple Vision Pro,OS=27.2' \
+            -parallel-testing-enabled NO -only-testing:TightbeamTunerVisionTests \
+            -only-testing:TightbeamTunerVisionUITests/VisionSettingsUITests CODE_SIGNING_ALLOWED=NO build-for-testing
