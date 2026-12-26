@@ -20,3 +20,12 @@ jobs:
           name: tuner-e2e-${{ github.sha }}
           path: ${{ runner.temp }}/harnesses/
           if-no-files-found: error
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Exercise the packaged scene journey
+        run: |
+          project="$RUNNER_TEMP/harnesses/r3f/org-e2e"
+          export ORG_E2E_INPUTS="$project/inputs"
+          export ORG_E2E_WORK="$(mktemp -d "$RUNNER_TEMP/scene.XXXXXXXX")"
+          bash "$project/journey.sh"

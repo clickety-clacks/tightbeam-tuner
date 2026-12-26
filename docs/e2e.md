@@ -1,6 +1,6 @@
 # Tuner end-to-end journeys
 
-The **Build E2E harnesses** workflow packages every registered journey on each pull request and push to `main`. Its artifact contains one directory per target. Each directory includes the journey entry point, the source archive from the tested commit, and the commit ID. Download the artifact for the revision you want to exercise.
+The **Build E2E harnesses** workflow packages every registered journey on each pull request and push to `main`. Its artifact contains one directory per target. Each directory includes the journey entry point, the source archive from the tested commit, and the commit ID. After uploading the artifact, the same Linux worker executes the packaged scene journey. Download the artifact to exercise a target on another allocated runner.
 
 | Target | Journey | Resource |
 | --- | --- | --- |
