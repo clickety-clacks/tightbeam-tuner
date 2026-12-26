@@ -5,7 +5,7 @@ The **Build E2E harnesses** workflow packages every registered journey on each p
 | Target | Journey | Resource |
 | --- | --- | --- |
 | `ios` | Connect to a fixture Chat server through the app | Allocated Mac with Xcode and an iOS Simulator runtime |
-| `visionos` | Exercise the native app through its visionOS UI test scheme | Allocated Mac with Xcode and a visionOS Simulator runtime |
+| `visionos` | Connect to fixture Chat, open a linked scene and move its indexed mesh | Allocated Mac with Xcode and a visionOS Simulator runtime |
 | `desktop` | Select a fixture agent in the picker and wait for its Chat page to load | Linux with the [desktop journey dependencies](../tests/desktop/README.md) |
 | `r3f` | Edit, reload and redraw a scene against both the source-built runtime and the shipped bundle | Linux with Node 22 or later, npm and access to the locked dependencies |
 
@@ -14,10 +14,10 @@ To build the same inputs locally, start in a checkout of the commit to test. On 
 ```sh
 output=$(mktemp -d)
 scripts/e2e/build-harnesses "$output"
-python3 "$ORG_E2E_RUNNER" run "$output/r3f" linux
+sh "$output/r3f/org-e2e/run" linux
 ```
 
-The shared runner initializes the selected project on submission. It stages the inputs in a fresh work directory and returns the journey exit status. Use the desktop target on a Linux allocation with the patched Quickshell build. For Apple, select an allocation with the corresponding simulator runtime and use the [Apple journey entry points](../ios/e2e/README.md). The packages can also be built with the workflow’s manual trigger.
+With `ORG_E2E_RUNNER` exported, the build initializes each target with the shared tool. For an artifact downloaded from CI, run `python3 "$ORG_E2E_RUNNER" run <target-directory> <platform>` on the submission client to initialize and submit it. It stages the inputs in a fresh work directory and returns the journey exit status. Use the desktop target on a Linux allocation with the patched Quickshell build. For iOS, select a Mac allocation with a compatible iPhone simulator runtime. For visionOS, use the native Mac allocation that has the visionOS runtime and invoke `ios/e2e/run-allocated.sh visionos` from the extracted source. Set `TUNER_E2E_OUTPUT_DIR` inside the allocation to retain the Xcode result bundle. See the [Apple journey entry points](../ios/e2e/README.md). The packages can also be built with the workflow’s manual trigger.
 
 To register another subproject, add its launcher in `scripts/e2e/journeys/` and its product assertions alongside the subproject. The packager discovers the launcher by filename. For a code change, give the independent E2E modifier the behavior request, revision and applicable journey, and record the journey command, revision and result on its linked review assignment.
 

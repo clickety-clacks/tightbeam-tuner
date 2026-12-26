@@ -16,4 +16,7 @@ for entry in "$scratch"/tuner/scripts/e2e/journeys/*.sh; do
     cp "$scratch/source.tar.gz" "$project/inputs/source.tar.gz"
     printf '%s\n' "$revision" > "$project/inputs/revision"
     cp "$entry" "$project/journey.sh"
+    if [[ -n ${ORG_E2E_RUNNER:-} ]]; then
+        python3 "$ORG_E2E_RUNNER" init "$output/$target"
+    fi
 done
