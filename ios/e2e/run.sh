@@ -19,7 +19,9 @@ shift 3
 if [[ $# -eq 0 ]]; then
     set -- ConnectingUITests/testTheChatServersAddressConnects
     if [[ "$scheme" == TightbeamTunerVision ]]; then
-        set -- "$@" VisionSceneUITests/testIndexedBufferGeometryPreservesNativeMeshAndMovesWithItsHandle
+        set -- "$@" \
+            VisionSceneUITests/testIndexedBufferGeometryPreservesNativeMeshAndMovesWithItsHandle \
+            VisionSceneUITests/testLinkedSceneDragsReportsAndReloads
     fi
 fi
 

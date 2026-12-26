@@ -9,7 +9,7 @@ ios/e2e/run.sh visionos "$VISIONOS_SIMULATOR_UDID" "$RUN_DIR/visionos"
 
 Both commands run the existing `ConnectingUITests/testTheChatServersAddressConnects` journey. It launches Tuner, enters a fixture Chat address, checks the warning for an older server, connects to the supported fixture, selects an agent, and checks the reply in chat. The fixture runs locally inside the test environment.
 
-The visionOS batch also runs `VisionSceneUITests/testIndexedBufferGeometryPreservesNativeMeshAndMovesWithItsHandle`. This journey opens a linked Playground scene in Immersive, checks the indexed mesh and tests its movement.
+The visionOS batch also runs `VisionSceneUITests/testIndexedBufferGeometryPreservesNativeMeshAndMovesWithItsHandle`. This journey opens a linked Playground scene in Immersive, checks the indexed mesh and tests its movement. The same batch runs `VisionSceneUITests/testLinkedSceneDragsReportsAndReloads` to exercise dragging and hot reload.
 
 To exercise a change, pass one or more affected XCUITest methods as trailing `TestClass/testMethod` arguments. These replace the default selection. Batch methods for the same simulator in one invocation. For example, to keep the connection journey and also exercise the incomplete-roster warning on iOS:
 
