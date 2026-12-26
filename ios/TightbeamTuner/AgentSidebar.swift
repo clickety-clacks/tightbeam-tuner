@@ -106,13 +106,16 @@ private struct AgentBranch: View {
         selectedID == node.id ? Color.nordicSelection : Color.nordicSurface
     }
 
+    private var agentLink: some View {
+        NavigationLink(value: node.id) {
+            AgentRowLabel(agent: node.agent, contextOnly: node.contextOnly,
+                          waitingForReply: waitingSessionKeys.contains(node.id))
+        }
+    }
+
     var body: some View {
         if node.children.isEmpty {
-            NavigationLink(value: node.id) {
-                AgentRowLabel(agent: node.agent, contextOnly: node.contextOnly,
-                              waitingForReply: waitingSessionKeys.contains(node.id))
-            }
-            .listRowBackground(rowBackground)
+            agentLink.listRowBackground(rowBackground)
         } else {
             DisclosureGroup(isExpanded: Binding(
                 get: { filtering || !collapsed.contains(node.id) },
@@ -124,10 +127,7 @@ private struct AgentBranch: View {
                                 collapsed: $collapsed)
                 }
             } label: {
-                NavigationLink(value: node.id) {
-                    AgentRowLabel(agent: node.agent, contextOnly: node.contextOnly,
-                                  waitingForReply: waitingSessionKeys.contains(node.id))
-                }
+                agentLink
             }
             .listRowBackground(rowBackground)
         }
@@ -362,7 +362,7 @@ struct AgentSidebar: View {
 #endif
             Section(isExpanded: $agentsSectionExpanded) {
                 ForEach(visibleRoots) { node in
-                    AgentBranch(node: node, filtering: !words.isEmpty || !selectedArchetypes.isEmpty,
+                    AgentBranch(node: node, filtering: filter.isActive,
                                 selectedID: store.selectedID, waitingSessionKeys: waitingSessionKeys,
                                 collapsed: $collapsed)
                 }
