@@ -9,6 +9,8 @@ ios/e2e/run.sh visionos "$VISIONOS_SIMULATOR_UDID" "$RUN_DIR/visionos"
 
 Both commands run the existing `ConnectingUITests/testTheChatServersAddressConnects` journey. It launches Tuner, enters a fixture Chat address, checks the warning for an older server, connects to the supported fixture, selects an agent, and checks the reply in chat. The fixture runs locally inside the test environment.
 
+The visionOS batch also runs `VisionSceneUITests/testIndexedBufferGeometryPreservesNativeMeshAndMovesWithItsHandle`. This journey opens a linked Playground scene in Immersive, checks the indexed mesh and tests its movement.
+
 To exercise a change, pass one or more affected XCUITest methods as trailing `TestClass/testMethod` arguments. These replace the default selection. Batch methods for the same simulator in one invocation. For example, to keep the connection journey and also exercise the incomplete-roster warning on iOS:
 
 ```sh
@@ -20,3 +22,9 @@ ios/e2e/run.sh ios "$IOS_SIMULATOR_UDID" "$RUN_DIR/ios-roster" \
 Exit zero means Xcode succeeded and the result records each requested method as passed. The output directory contains `xcodebuild.log`, and Xcode writes `result.xcresult` with per-test results and any attachments. After a successful Xcode command, `tests.json` contains the exported test tree. An early build or destination failure can leave only a log. Retain the evidence privately with the tested revision. The temporary `DerivedData` directory is build output.
 
 The project defines iOS and visionOS application targets. The Lines3D Swift package declares macOS support as a library and is linked into the visionOS app.
+
+## Allocated shell
+
+Run `ios/e2e/run-allocated.sh ios` or `ios/e2e/run-allocated.sh visionos` inside the Mac allocation. The wrapper uses the newest installed compatible runtime, creates a supported iPhone or Apple Vision Pro simulator, registers its UDID in `MAC_TEST_SIMULATOR_REGISTRY` for allocator cleanup, then boots it and runs the same batch. Trailing test method arguments select a custom batch.
+
+Each invocation prints its results directory and each verified method to the job log. For native evidence that outlives a temporary allocation, set `TUNER_E2E_OUTPUT_DIR` to a retained directory supplied by the runner. Otherwise the files live under `ORG_E2E_WORK` or the temporary directory for the lifetime of the allocation.

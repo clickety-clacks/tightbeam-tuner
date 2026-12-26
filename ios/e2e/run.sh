@@ -18,6 +18,9 @@ shift 3
 [[ -n "$simulator" && -n "$output" ]] || usage
 if [[ $# -eq 0 ]]; then
     set -- ConnectingUITests/testTheChatServersAddressConnects
+    if [[ "$scheme" == TightbeamTunerVision ]]; then
+        set -- "$@" VisionSceneUITests/testIndexedBufferGeometryPreservesNativeMeshAndMovesWithItsHandle
+    fi
 fi
 
 filters=()
@@ -53,4 +56,5 @@ for journey in sys.argv[2:]:
     matches = [case for case in cases if case.get("nodeIdentifier") == journey + "()"]
     if not matches or any(case.get("result") != "Passed" for case in matches):
         sys.exit(f"Missing or unsuccessful XCUITest journey: {journey}")
+    print(f"XCUITest passed: {journey}")
 PY
