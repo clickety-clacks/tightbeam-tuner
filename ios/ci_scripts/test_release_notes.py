@@ -95,6 +95,184 @@ class ExactReleaseNoteSelectionTests(unittest.TestCase):
         self.assertTrue(note.items)
         self.assertTrue(all(item.title.strip() and item.detail.strip() for item in note.items))
 
+    def test_shipped_build_59_notes_remain_available_after_current_note_advances(self):
+        note = release_notes.exact_note(self.history, 59)
+        self.assertEqual(note.build, 59)
+        self.assertEqual(
+            [(item.title, item.detail) for item in note.items],
+            [
+                (
+                    "Keep Chat clear during its first layout",
+                    "Tuner reserves space for its message field before Chat's first layout measurement, keeping the conversation controls clear.",
+                ),
+                (
+                    "See your saved agents at launch",
+                    "Tuner shows the saved agent list as soon as it opens, then reconciles it with the current roster.",
+                ),
+                (
+                    "Send sits beside the message field",
+                    "Send is a separate control beside the field and stays aligned with the last line as the field grows.",
+                ),
+                (
+                    "See when an agent is replying",
+                    "After you send a prompt, its row moves to Replies with a spinner until a new assistant message arrives. If sending fails, the row stays where it was.",
+                ),
+                (
+                    "Send matches the message field",
+                    "The one-line Send control matches the 44-point field height, while multiline drafts keep it aligned with the last line.",
+                ),
+                (
+                    "Release notes match the build",
+                    "Each numbered archive requires notes for that exact build. Tuner's What's Changed and TestFlight use the same authored notes.",
+                ),
+            ],
+        )
+
+    def test_shipped_build_62_notes_remain_available_after_current_note_advances(self):
+        note = release_notes.exact_note(self.history, 62)
+        self.assertEqual(note.build, 62)
+        self.assertEqual(
+            [(item.title, item.detail) for item in note.items],
+            [
+                (
+                    "See when an agent is replying",
+                    "After an accepted prompt, the agent moves from Agents to Replies with a spinner until a new assistant message arrives. If sending fails, the agent stays in Agents.",
+                ),
+                (
+                    "Keep release notes with every update",
+                    "Each numbered update needs its own author-written notes before release. The same notes appear in What's Changed and TestFlight.",
+                ),
+            ],
+        )
+
+    def test_shipped_build_63_notes_remain_available_after_current_note_advances(self):
+        note = release_notes.exact_note(self.history, 63)
+        self.assertEqual(note.build, 63)
+        self.assertEqual(
+            [(item.title, item.detail) for item in note.items],
+            [
+                (
+                    "Match Chat colors across appearances",
+                    "Chat's background, composer accents, and connection indicator now match Chat in both light and dark appearances.",
+                ),
+            ],
+        )
+
+    def test_shipped_build_67_notes_remain_available_after_current_note_advances(self):
+        note = release_notes.exact_note(self.history, 67)
+        self.assertEqual(note.build, 67)
+        self.assertEqual(
+            [(item.title, item.detail) for item in note.items],
+            [
+                (
+                    "Let the conversation run under the message field",
+                    "The conversation fills the chat screen, folded or unfolded, in portrait and landscape. The toolbar and message field float over it, with no empty or white bars, and Latest messages stays clear of the message field.",
+                ),
+                (
+                    "Leave room above the keyboard",
+                    "With the keyboard up, the message field sits a small gap above it. The message field now follows the system layout instead of lining up with Filter agents.",
+                ),
+            ],
+        )
+
+    def test_shipped_build_69_notes_remain_available_after_current_note_advances(self):
+        note = release_notes.exact_note(self.history, 69)
+        self.assertEqual(note.build, 69)
+        self.assertEqual(
+            [(item.title, item.detail) for item in note.items],
+            [
+                (
+                    "Keep waiting agents on their rows",
+                    "After you send a prompt, the agent stays in its existing Recent and Agents rows with a spinner while it waits. Waiting agents stay in Recent even if the list grows beyond ten. After relaunch, agents still waiting regain their spinner, and existing Replies entries remain available. A reply stops the spinner and restores the existing Replies behavior; failed sends show no spinner.",
+                ),
+            ],
+        )
+
+    def test_shipped_build_70_notes_remain_available_after_current_note_advances(self):
+        note = release_notes.exact_note(self.history, 70)
+        self.assertEqual(note.build, 70)
+        self.assertEqual(
+            [(item.title, item.detail) for item in note.items],
+            [
+                (
+                    "Give the message field more room",
+                    "The one-line message field is taller and keeps its ends fully rounded. Multiline editing and Send remain available.",
+                ),
+            ],
+        )
+
+    def test_shipped_build_71_notes_remain_available_after_current_note_advances(self):
+        note = release_notes.exact_note(self.history, 71)
+        self.assertEqual(note.build, 71)
+        self.assertEqual(
+            [(item.title, item.detail) for item in note.items],
+            [
+                (
+                    "Send photos from the message field",
+                    "Tap + beside the status dot to paste a photo, choose photos from your library, or take one with the camera. Photos wait above the message field, where you can remove them, and send with or without words. A photo that does not send comes back with its words so you can retry. The + button appears when the conversation's Chat version accepts photos from Tuner; until then the message field is unchanged.",
+                ),
+            ],
+        )
+
+    def test_shipped_build_72_note_is_preserved_in_history(self):
+        note = release_notes.exact_note(self.history, 72)
+        self.assertEqual(note.build, 72)
+        self.assertEqual(
+            [(item.title, item.detail) for item in note.items],
+            [
+                (
+                    "See the photo button in every conversation",
+                    "The + button beside the status dot now always shows. It is greyed out when the conversation's Chat version does not yet accept photos from Tuner, and works as before when it does.",
+                ),
+            ],
+        )
+
+    def test_shipped_build_73_note_is_preserved_in_history(self):
+        note = release_notes.exact_note(self.history, 73)
+        self.assertEqual(note.build, 73)
+        self.assertEqual(
+            [(item.title, item.detail) for item in note.items],
+            [
+                (
+                    "Compatibility",
+                    "Compatible with Tightbeam CLI 0.1.16 and Gateway 0.1.16 (build 4283), plus Chat v0.1.100, for the tested paths: the CLI roster returned the required fields, and Tuner opened a conversation, sent one prompt, and showed the reply. Tuner's in-app SSH roster fetch was not exercised.",
+                ),
+                ("Breaking changes", "None."),
+            ],
+        )
+
+    def test_shipped_build_74_note_is_preserved_in_history(self):
+        note = release_notes.exact_note(self.history, 74)
+        self.assertEqual(note.build, 74)
+        self.assertEqual(
+            [(item.title, item.detail) for item in note.items],
+            [
+                (
+                    "Recover embedded Chat automatically",
+                    "Tuner now checks embedded Chat after a navigation or connection failure and tries to restore it if it stays unavailable. When you return to Tuner, it waits before checking so a slow page has time to load.",
+                ),
+                (
+                    "Compatibility",
+                    "Compatible with Tightbeam CLI 0.1.16 and Gateway 0.1.16 (build 4283), plus Chat v0.1.100, for the tested paths: the CLI roster returned the required fields, and Tuner opened a conversation, sent one prompt, and showed the reply. Tuner's in-app SSH roster fetch was not exercised.",
+                ),
+                ("Breaking changes", "None."),
+            ],
+        )
+
+    def test_shipped_build_75_note_is_preserved_in_history(self):
+        note = release_notes.exact_note(self.history, 75)
+        self.assertEqual(note.build, 75)
+        self.assertEqual(
+            [(item.title, item.detail) for item in note.items],
+            [
+                (
+                    "Compatibility",
+                    "Known compatibility evidence is limited to these checks: Tightbeam CLI 0.1.16 and Gateway 0.1.16 (build 4283) roster output contained the required string fields; a pre-recovery Tuner Debug build opened a conversation, sent one prompt, and displayed the reply with Chat v0.1.100. That conversation check predates the recovery change. The recovery change has not been exercised with Chat v0.1.101, and Tuner's in-app SSH roster fetch was not exercised.",
+                ),
+                ("Breaking changes", "None."),
+            ],
+        )
+
     def test_shipped_build_76_note_remains_selectable_after_current_note_advances(self):
         expected_items = [
             (
@@ -243,6 +421,13 @@ class ExactReleaseNoteSelectionTests(unittest.TestCase):
     def test_missing_historical_build_does_not_fall_back_to_latest(self):
         with self.assertRaisesRegex(release_notes.ReleaseNoteError, "build 57"):
             release_notes.exact_note(self.history, 57)
+
+    def test_testflight_text_uses_the_same_titles_and_details(self):
+        note = release_notes.exact_note(self.history, 52)
+        text = note.tester_text()
+        for item in note.items:
+            self.assertIn(item.title, text)
+            self.assertIn(item.detail, text)
 
     def test_testflight_text_includes_compatibility_and_breaking_change_items(self):
         with tempfile.TemporaryDirectory() as temporary_directory:

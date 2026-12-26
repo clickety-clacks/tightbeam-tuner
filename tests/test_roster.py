@@ -1,6 +1,11 @@
+import json
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
 
+from scripts import roster
 from scripts.roster import normalize, origin
 
 
@@ -75,6 +80,25 @@ class RosterTests(unittest.TestCase):
             with self.subTest(roster=roster):
                 with self.assertRaises(ValueError):
                     normalize(self.config, roster)
+
+    def test_malformed_envelope_emits_a_correlated_error_response(self):
+        config = dict(self.config, rosterCommand=[
+            "tightbeam", "list", "--as-user", "example",
+        ])
+        completed = roster.subprocess.CompletedProcess(
+            args=config["rosterCommand"], returncode=0, stdout="[]", stderr=""
+        )
+        output = StringIO()
+        with patch("scripts.roster.load_config", return_value=config), \
+                patch("scripts.roster.subprocess.run", return_value=completed), \
+                patch("scripts.roster.sys.argv", ["roster.py", "request-7"]), \
+                redirect_stdout(output):
+            exit_code = roster.main()
+
+        self.assertEqual(exit_code, 1)
+        response = json.loads(output.getvalue())
+        self.assertTrue(response["error"])
+        self.assertEqual(response["requestId"], "request-7")
 
     def test_rejects_credentialed_origin(self):
         with self.assertRaises(ValueError):

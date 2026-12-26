@@ -116,6 +116,24 @@ final class FlameWhooshTests: XCTestCase {
         XCTAssertEqual(states["agent:c"], .working)
     }
 
+    /// A green flame lighting a window that was not burning, as when a reply arrives from
+    /// elsewhere, is a fire too; and a working flame turning green sounds as well.
+    func testAnyFlameAppearingFromNothingIsAnIgnition() {
+        XCTAssertTrue(FlameWhoosh.ignites(from: .none, to: .working))
+        XCTAssertTrue(FlameWhoosh.ignites(from: .none, to: .answered))
+        XCTAssertTrue(FlameWhoosh.ignites(from: .working, to: .answered))
+        XCTAssertFalse(FlameWhoosh.ignites(from: .answered, to: .working))
+        XCTAssertFalse(FlameWhoosh.ignites(from: .working, to: .none))
+        XCTAssertFalse(FlameWhoosh.ignites(from: .none, to: .none))
+        XCTAssertEqual(
+            FlameWhoosh.ignitedWindows(
+                from: ["a": .none, "b": .working, "c": .none],
+                to: ["a": .answered, "b": .answered, "c": .none, "d": .working]
+            ),
+            ["a", "b"]
+        )
+    }
+
     /// The whump itself plays from the window's entity, as a spatial point source: a take just
     /// synthesized, not a file.
     func testWhumpPlaysAsASpatialSourceOnTheWindowEntity() async throws {

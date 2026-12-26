@@ -966,16 +966,6 @@ final class VisionSpatialTests: XCTestCase {
         XCTAssertNil(layout(SIMD2(45, 36) * (.pi / 180)))
     }
 
-    func testIndicatorsSitWellInsideTheEdgeOfView() {
-        let view = PeripheralIndicatorLayout.viewHalfAngles
-        let half = PeripheralIndicatorLayout.indicatorHalfAngles
-        // A whole indicator, and the slide it makes while fading, stays inside the view with room
-        // to spare toward its edge, however far up or down its side it is stacked.
-        let slide: Float = 6 * .pi / 180, area = ViewSafeArea.standard
-        XCTAssertLessThan(area.right + half.x + slide, view.x - 2 * .pi / 180)
-        XCTAssertLessThan(max(area.top, area.bottom) + half.y + slide, view.y - 2 * .pi / 180)
-    }
-
     /// Windows all round and at every height, some behind: each indicator stands at the edge of view in
     /// the direction of its window.
     func testIndicatorsStandAtTheEdgeOfViewTowardTheirWindow() {

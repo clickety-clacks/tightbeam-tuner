@@ -62,4 +62,18 @@ final class ReleaseNotesTests: XCTestCase {
         XCTAssertEqual(unseen.first?.items.map(\.detail), latest.items.map(\.detail))
     }
 
+    func testFreshInstallStillStartsWithoutReleaseNotes() {
+        let latest = ReleaseNote(version: "1.0", build: 900001, date: "", items: [
+            .init(symbol: "text.bubble", title: "Current build", detail: "Current details.")
+        ])
+
+        let unseen = ReleaseNotes.unseenNotes(
+            in: [latest],
+            currentBuild: 900001,
+            lastSeenBuild: nil,
+            firstInstall: true
+        )
+
+        XCTAssertTrue(unseen.isEmpty)
+    }
 }
