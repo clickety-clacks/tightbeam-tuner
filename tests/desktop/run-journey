@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+driver=$(dirname "$(realpath "$0")")/journey.py
+state=$(mktemp -d)
+trap 'rm -rf "$state"' EXIT
+export HOME="$state" XDG_RUNTIME_DIR="$state/runtime" XDG_CONFIG_HOME="$state/config"
+export XDG_CACHE_HOME="$state/cache" XDG_STATE_HOME="$state/state" XDG_DATA_HOME="$state/data"
+export TIGHTBEAM_TUNER_CONFIG="$state/config.json" QT_QPA_PLATFORM=xcb
+export LIBGL_ALWAYS_SOFTWARE=1
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' python3 "$driver"

@@ -246,4 +246,12 @@ The [three-tangent Bézier demo](../tools/playground/bezier.jsx) opens as a link
 
 ## Rebuild the bundled runtime
 
-Run `npm ci` and `node build.mjs` in `tools/playground/r3f`. Copy the resulting `runtime.js` to `ios/TightbeamTunerVision/Playground/scene-runtime.js` and its notices file to the same directory. From `tools/playground/r3f`, run `node trial.mjs` to check the engine against the bundled scene, scene edits, transformed handles, and failing scripts. Tuner consumes the checked-in bundle during an Xcode build.
+From the repository root, run the scene journey with Node.js 22 or later and npm.
+```sh
+npm ci --prefix tools/playground/r3f
+npm --prefix tools/playground/r3f test
+```
+
+The test builds the working tree once and runs the same trial against that build and the bundle shipped with visionOS. It opens the Bézier example, drags two handles, reloads edited JSX with the saved moves, and checks the resulting curve in the drawing sent to the native renderer. The log identifies each runtime and each passing trial. A failed build or assertion exits nonzero.
+
+To update the app bundle after testing, copy `runtime.js` and `scene-runtime-notices.txt` from `tools/playground/r3f` to `ios/TightbeamTunerVision/Playground`, naming the runtime `scene-runtime.js`. Xcode consumes the checked-in bundle.
