@@ -280,6 +280,12 @@ extension SpatialTurntableController {
         SIMD2(viewEffects(agentID).x, 0)
     }
 
+    /// The size a window is drawn once its scale has settled at its own place. One just put down is
+    /// still springing from the size it had where it was before.
+    private func settledLayoutEffects(_ agentID: String) -> SIMD2<Float> {
+        SIMD2(window(for: agentID).map { edgeScale(at: $0.localPosition) } ?? 1, 0)
+    }
+
     func edgeScale(at position: SIMD3<Float>) -> Float {
         edgeScaling.scale(ofWindowAt: position, from: effectEye,
                           head: stabilizedHeadTransform ?? latestHeadTransform)
@@ -774,11 +780,15 @@ extension SpatialTurntableController {
 
     /// Where each window of `rows` stands, with room for the ones beside it: in its own place, or as far
     /// round as it must go, at the sizes the windows are drawn.
-    func spread(_ rows: [StandingRow], proposed: [String: SpatialChatWindow] = [:], includeDepth: Bool = false) -> [String: SpatialChatWindow] {
+    func spread(
+        _ rows: [StandingRow], proposed: [String: SpatialChatWindow] = [:], includeDepth: Bool = false, settled: Bool = false
+    ) -> [String: SpatialChatWindow] {
         let eye = effectEye
         var places: [String: SpatialChatWindow] = [:]
         for row in rows {
-            let effects = row.circle.windows.map { includeDepth ? viewEffects($0.agentID) : layoutEffects($0.agentID) }
+            let effects = row.circle.windows.map {
+                settled ? settledLayoutEffects($0.agentID) : includeDepth ? viewEffects($0.agentID) : layoutEffects($0.agentID)
+            }
             let reaches = row.circle.reaches(times: row.multiplier, nearest: row.nearest, effects: effects)
             for (item, moved) in zip(row.circle.windows, row.circle.spread(reaches)) where item.pinned == nil {
                 guard var window = proposed[item.agentID] ?? window(for: item.agentID) else { continue }
@@ -821,7 +831,8 @@ extension SpatialTurntableController {
             return
         }
         overlaps = overlaps.filter { pair, _ in !unresolved.contains(pair.first) && !unresolved.contains(pair.second) }
-        let shown = spread(standingRows(resting.filter { !unresolved.contains($0.agentID) }))
+        // As they stand once each is drawn at the size of its own place, so what is kept is what stays.
+        let shown = spread(standingRows(resting.filter { !unresolved.contains($0.agentID) }), settled: true)
 
         let places = resting.map { shown[$0.agentID] ?? $0 }
         for row in rows(of: resting) where !row.agentIDs.isDisjoint(with: unresolved) {
@@ -852,7 +863,7 @@ extension SpatialTurntableController {
     /// its distance, if that is less than the smallest gap, until one of the two grows.
     private func recordOverlaps(of put: Set<String>, among standing: [SpatialChatWindow]) {
         let row = circle(standing)
-        let reaches = row.reaches(times: 1, nearest: 0, effects: row.windows.map { layoutEffects($0.agentID) })
+        let reaches = row.reaches(times: 1, nearest: 0, effects: row.windows.map { settledLayoutEffects($0.agentID) })
         for i in row.windows.indices {
             for j in row.windows.indices where j > i {
                 let pair = WindowPair(row.windows[i].agentID, row.windows[j].agentID)
