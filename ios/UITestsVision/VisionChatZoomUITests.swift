@@ -187,7 +187,8 @@ final class VisionChatZoomUITests: XCTestCase {
 
         try press(["tap page0", "in", "in", "in", "in"], zooms: [first: 1.2], from: start)
         try press(["use page1", "out", "out"], zooms: [first: 1.2, second: 0.9], from: start)
-        try press(["tap " + chats[0], "in", "in"], zooms: [first: 1.2, second: 0.9], from: start)
+        // The second chat is the one off to the side by now, so it has an indicator to tap.
+        try press(["tap " + chats[1], "in", "in"], zooms: [first: 1.2, second: 0.9], from: start)
 
         checkTextSizes([chats[0]: 1.1, chats[1]: 1.1], from: text)
         for chat in chats { try assertClear(chat, clear) }
