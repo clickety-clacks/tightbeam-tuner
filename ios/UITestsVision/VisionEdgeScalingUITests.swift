@@ -251,7 +251,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
             space.press(label)
             wait("\(label) to be pressed", for: 20) { self.space.isPressed }
         }
-        wait("the Immersive menu", for: 30) { self.space.shows("Menu") }
+        // The Menu is shown while the Agent Bar is activated.
+        wait("the Agent Bar", for: 30) { self.space.shows("Open Agent Search") }
         press("Open Agent Search")
         press("Menu")
         press("Settings…")
@@ -540,7 +541,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
         launch(chats, height: try eyeHeight(), sidewaysEndpoint: "20", sidewaysRamp: "1",
                environment: ["TUNER_UITEST_HEAD_LOOK": "40"])
         wait("the windows", for: 60) { self.space.seen.last?.windows.count == chats.count }
-        for button in ["Menu", "Tile Row"] {
+        // The Menu is shown while the Agent Bar is activated.
+        for button in ["Open Agent Search", "Menu", "Tile Row"] {
             wait("the \(button) button", for: 20) { self.space.shows(button) }
             space.press(button)
             wait("the \(button) action", for: 10) { self.space.isPressed }

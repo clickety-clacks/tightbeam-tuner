@@ -59,7 +59,8 @@ final class VisionSharePlayUITests: ImmersiveControlsTestCase {
         wait("SharePlay in the menu again") { $0.buttons.contains("SharePlay") }
         XCTAssertFalse(immersive.exists, "Ending the session left Immersive")
 
-        try press("Exit Immersive")
+        // Nothing is left in Immersive to say it was done; the window coming back does.
+        _ = controls.next(press: "Exit Immersive")
         XCTAssertTrue(immersive.waitForExistence(timeout: 30), "Exit Immersive did not bring the window back")
         XCTAssertTrue(sharePlay.waitForExistence(timeout: 10), "The window does not offer SharePlay again")
     }

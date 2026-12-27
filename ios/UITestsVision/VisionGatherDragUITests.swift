@@ -1210,6 +1210,8 @@ final class VisionGatherDragUITests: XCTestCase {
         // The system can exit while a fist is held. The Agent Bar is suppressed during the grab.
         hands.press("End the Immersive visit")
         XCTAssertTrue(app.buttons["Immersive"].waitForExistence(timeout: 30), "Exit Immersive did not leave")
+        // The next visit starts with no step done, and would leave again at once.
+        hands.startOver()
         hands.set { ($0.left, $0.right) = (.open, .open) }
         // The window is back a little before the space has closed, and the space reports until it has.
         hands.clearReports()
@@ -1442,6 +1444,8 @@ private final class Hands: @unchecked Sendable {
     /// Runs the action of one of the space's own buttons (`UITestControls`).
     func press(_ button: String) { lock.withLock { step = ControlStep(number: step.number + 1, press: button) } }
     func look(_ degrees: Float) { lock.withLock { step = ControlStep(number: step.number + 1, look: [degrees]) } }
+    /// Leaves the next visit nothing to do yet.
+    func startOver() { lock.withLock { step = ControlStep(number: step.number + 1) } }
     /// Saves the Safe Area (`UITestControls`): top, bottom and both sides together, or each edge.
     func setSafeArea(_ angles: [Double]) { lock.withLock { step = ControlStep(number: step.number + 1, safeArea: angles) } }
     /// The buttons there are to press.

@@ -208,7 +208,9 @@ final class VisionLayoutUITests: XCTestCase {
         server?.stop()
     }
 
-    func testOpeningTurningAndDraggingInImmersive() async throws {
+    /// Not async: a failure in an async test runs the tear-down inside the failed assertion, on the
+    /// main actor the test still holds, where this class's async tear-down can never start.
+    func testOpeningTurningAndDraggingInImmersive() throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_LAYOUT_PAGE"] = server.url("/page").absoluteString
@@ -217,14 +219,19 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: Self.agents)
         // Not where earlier tests left these agents' windows: they open around the user.
-        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"] + Self.usualRowSettings
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
+        // The chats open at the level before the simulator gives a head pose, 0.25 m lower than it then
+        // says the eyes are, and the page opens at eye height. At the usual level, 0.15 m below the eyes,
+        // that puts the page exactly a row's spread above the chats, in their row or out of it by a
+        // rounding. A level 0.05 m below the eyes puts it 0.3 m above them, well inside their row.
+        app.launchArguments += ["-immersiveRows.height", "<plist version=\"1.0\"><real>-0.05</real></plist>", "-immersiveRows.force", "1.5"]
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
         immersive.tap()
 
         // The script takes 41 seconds.
-        await fulfillment(of: [reported], timeout: 120)
+        wait(for: [reported], timeout: 120)
         for drag in ["near", "far"] {
             func value(_ name: String) throws -> Double { try XCTUnwrap(report["\(drag).\(name)"], "\(drag) \(name)") }
             let peeked = try value("peeked"), shown = try value("stripsShown"), movedOn = try value("movedOn")
@@ -241,9 +248,9 @@ final class VisionLayoutUITests: XCTestCase {
         let hands = try XCTUnwrap(report["lift.hands"]), windows = try XCTUnwrap(report["lift.windows"])
         print("The fists went \(hands) m up and the windows \(windows) m")
         XCTAssertEqual(windows, hands * 16 / 9, accuracy: 0.005, "T7: the windows do not go 16/9 as far up as the fists")
-        // The turntable has been turned, raised and pushed out to three times as far. The chats are
-        // still a row, at the level, and the page, once a little above them, is now well above.
-        try checkTileRow("after the fists", inRow: 3)
+        // The turntable has been turned, raised and pushed out to three times as far. Every window kept
+        // its height, so the page, a little above the chats, is still in their row.
+        try checkTileRow("after the fists", inRow: 4)
         XCTAssertEqual(app.state, .runningForeground)
     }
 
@@ -964,7 +971,8 @@ final class VisionLayoutUITests: XCTestCase {
     private func checkTileRow(_ name: String, inRow count: Int, gap: Double? = 5, fillsFront: Bool = false) throws {
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
         let before = try XCTUnwrap(places.resting, name)
-        for button in ["Menu", "Tile Row"] {
+        // The Menu is shown while the Agent Bar is activated.
+        for button in ["Open Agent Search", "Menu", "Tile Row"] {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "\(name): no \(button)")
             buttons.press(button)
             XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "\(name): \(button) did nothing")
@@ -1254,7 +1262,8 @@ final class VisionLayoutUITests: XCTestCase {
         app.terminate()
         launchTileRow(chats: nil, around: eye, every: 0.1)
         try check("After a relaunch")
-        for button in ["Menu", "Exit Immersive"] {
+        // The Menu is shown while the Agent Bar is activated.
+        for button in ["Open Agent Search", "Menu", "Exit Immersive"] {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "no \(button)")
             buttons.press(button)
         }
@@ -1299,7 +1308,8 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.isPressed }, "no \(name)")
         }
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the windows never came to rest")
-        for button in ["Menu", "Settings…", "Gestures tab"] {
+        // The Menu is shown while the Agent Bar is activated.
+        for button in ["Open Agent Search", "Menu", "Settings…", "Gestures tab"] {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "no \(button)")
             press(button)
         }
@@ -1368,8 +1378,8 @@ final class VisionLayoutUITests: XCTestCase {
             let after = try XCTUnwrap(try move(name) { buttons.move(fists) }.last)
             let row = after.rows[ending], height = row.reduce(0) { $0 + after.windows[$1]![1] } / Double(row.count)
             XCTAssertEqual(height, after.level, accuracy: 0.002, "\(name), T5")
-            // Tile Row tiles the same row, and no other.
-            for button in ["Menu", "Tile Row"] {
+            // Tile Row tiles the same row, and no other. The Menu is shown while the Agent Bar is activated.
+            for button in ["Open Agent Search", "Menu", "Tile Row"] {
                 XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "\(name): no \(button)")
                 buttons.press(button)
                 XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "\(name): \(button) did nothing")
