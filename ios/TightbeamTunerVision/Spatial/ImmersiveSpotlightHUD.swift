@@ -247,6 +247,8 @@ struct ImmersiveSpotlightHUD: View {
             } else {
                 do {
                     try await Task.sleep(for: .seconds(idleDelay))
+                    // The sleep can end just as the bar is activated, which has then already shown them.
+                    try Task.checkCancellation()
                     visibility.showControls(false)
                 } catch {
                     return
