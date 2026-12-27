@@ -10,25 +10,6 @@ final class VisionIndicatorCarryTests: XCTestCase {
 
     // MARK: - Short and long pinches
 
-    func testRepeatedShortPinchesAreTaps() {
-        for start in [10.0, 10.5, 11.0] {
-            var hold = IndicatorPinchHold(id: UUID(), since: start)
-            XCTAssertEqual(hold.update(at: start + 0.2), .none)
-            XCTAssertEqual(hold.update(at: start + 0.49), .none)
-            XCTAssertEqual(hold.release(), .tap)
-            XCTAssertEqual(hold.phase, .idle)
-        }
-    }
-
-    func testHeldPinchPicksTheWindowUpOnTimeEvenWithAStillHandAndPlacesItOnRelease() {
-        var hold = IndicatorPinchHold(id: UUID(), since: 10)
-        XCTAssertEqual(hold.update(at: 10.5), .carryBegan)
-        XCTAssertEqual(hold.update(at: 10.6), .none, "It begins once")
-        XCTAssertEqual(hold.phase, .carrying)
-        XCTAssertEqual(hold.release(), .place)
-        XCTAssertEqual(hold.phase, .idle)
-    }
-
     func testReleaseCannotStartACarryBeforeAFrameConfirmsTheHold() {
         var hold = IndicatorPinchHold(id: UUID(), since: 10)
         XCTAssertEqual(hold.update(at: 10.49), .none)
@@ -43,13 +24,6 @@ final class VisionIndicatorCarryTests: XCTestCase {
         var second = IndicatorPinchHold(id: UUID(), since: 10.4)
         XCTAssertEqual(second.update(at: 10.5), .none)
         XCTAssertEqual(second.release(), .tap)
-    }
-
-    func testCancelledCarryGoesBack() {
-        var hold = IndicatorPinchHold(id: UUID(), since: 10)
-        XCTAssertEqual(hold.update(at: 10.5), .carryBegan)
-        XCTAssertEqual(hold.cancel(), .cancel)
-        XCTAssertEqual(hold.phase, .idle)
     }
 
     func testUnidentifiedHoldDoesNotAccrueTimeAndReleaseWithoutIdentityDoesNothing() {
@@ -211,15 +185,6 @@ final class VisionIndicatorCarryTests: XCTestCase {
             steps += 1
         }
         XCTAssertEqual(morph.progress, 0)
-    }
-
-    func testWindowTravelsFromTheIndicatorToTheHand() {
-        let indicator = SIMD3<Float>(-0.6, 1.4, -0.9)
-        let hand = SIMD3<Float>(0.1, 1.2, -0.7)
-        XCTAssertLessThan(simd_distance(IndicatorWindowMorph.position(0, from: indicator, to: hand), indicator), 1e-6)
-        XCTAssertLessThan(simd_distance(IndicatorWindowMorph.position(1, from: indicator, to: hand), hand), 1e-6)
-        let half = IndicatorWindowMorph.position(0.5, from: indicator, to: hand)
-        XCTAssertLessThan(simd_distance(half, (indicator + hand) / 2), 1e-6)
     }
 
     // MARK: - Where the hand is

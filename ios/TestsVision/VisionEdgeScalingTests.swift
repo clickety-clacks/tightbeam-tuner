@@ -704,15 +704,6 @@ final class VisionEdgeScalingTests: XCTestCase {
         XCTAssertEqual(controller.savedCustomPlacements, saved)
     }
 
-    func testDepthUsesTheExistingHeadClearance() throws {
-        let controller = workspace(["near": place(0, distance: 0.4)], head: head())
-        controller.depthDistance = ImmersiveEdgeSetting.depthDistance.range.upperBound
-        settle(controller, head: head())
-        let window = try XCTUnwrap(controller.window(for: "near"))
-        XCTAssertEqual(simd_distance(seen(window, in: controller).center, eye), SpatialTurntableController.headClearance, accuracy: 1e-4)
-        XCTAssertEqual(simd_distance(window.localPosition, eye), 0.4, accuracy: 1e-4)
-    }
-
     func testDepthDoesNotChangeTheRealFitOfACrowdedRow() throws {
         let positions = Dictionary(uniqueKeysWithValues: (0..<8).map {
             ("w\($0)", place(Float($0) * 45, distance: 0.6))

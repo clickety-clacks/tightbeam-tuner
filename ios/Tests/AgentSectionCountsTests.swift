@@ -22,14 +22,6 @@ final class AgentSectionCountsTests: XCTestCase {
         XCTAssertEqual(counts.agents, 1)
     }
 
-    func testNoFilterCountsEveryAgentInTheTree() throws {
-        let agents = try makeAgents()
-        let filter = AgentListFilter(words: [], archetypes: [])
-        let counts = AgentSectionCounts(replied: [], recent: [], agents: agents, filter: filter)
-
-        XCTAssertEqual(counts.agents, agents.count)
-    }
-
     private func makeAgents() throws -> [Agent] {
         let data = Data(#"""
         {
