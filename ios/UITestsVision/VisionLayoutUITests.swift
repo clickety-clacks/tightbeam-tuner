@@ -208,7 +208,9 @@ final class VisionLayoutUITests: XCTestCase {
         server?.stop()
     }
 
-    func testOpeningTurningAndDraggingInImmersive() async throws {
+    /// Not async: a failure in an async test runs the tear-down inside the failed assertion, on the
+    /// main actor the test still holds, where this class's async tear-down can never start.
+    func testOpeningTurningAndDraggingInImmersive() throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_LAYOUT_PAGE"] = server.url("/page").absoluteString
@@ -224,7 +226,7 @@ final class VisionLayoutUITests: XCTestCase {
         immersive.tap()
 
         // The script takes 41 seconds.
-        await fulfillment(of: [reported], timeout: 120)
+        wait(for: [reported], timeout: 120)
         for drag in ["near", "far"] {
             func value(_ name: String) throws -> Double { try XCTUnwrap(report["\(drag).\(name)"], "\(drag) \(name)") }
             let peeked = try value("peeked"), shown = try value("stripsShown"), movedOn = try value("movedOn")
