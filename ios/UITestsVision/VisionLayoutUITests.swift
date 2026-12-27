@@ -219,7 +219,12 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: Self.agents)
         // Not where earlier tests left these agents' windows: they open around the user.
-        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"] + Self.usualRowSettings
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
+        // The chats open at the level before the simulator gives a head pose, 0.25 m lower than it then
+        // says the eyes are, and the page opens at eye height. At the usual level, 0.15 m below the eyes,
+        // that puts the page exactly a row's spread above the chats, in their row or out of it by a
+        // rounding. A level 0.05 m below the eyes puts it 0.3 m above them, well inside their row.
+        app.launchArguments += ["-immersiveRows.height", "<plist version=\"1.0\"><real>-0.05</real></plist>", "-immersiveRows.force", "1.5"]
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
