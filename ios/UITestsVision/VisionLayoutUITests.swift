@@ -964,7 +964,8 @@ final class VisionLayoutUITests: XCTestCase {
     private func checkTileRow(_ name: String, inRow count: Int, gap: Double? = 5, fillsFront: Bool = false) throws {
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
         let before = try XCTUnwrap(places.resting, name)
-        for button in ["Menu", "Tile Row"] {
+        // The Menu is shown while the Agent Bar is activated.
+        for button in ["Open Agent Search", "Menu", "Tile Row"] {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "\(name): no \(button)")
             buttons.press(button)
             XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "\(name): \(button) did nothing")
@@ -1254,7 +1255,8 @@ final class VisionLayoutUITests: XCTestCase {
         app.terminate()
         launchTileRow(chats: nil, around: eye, every: 0.1)
         try check("After a relaunch")
-        for button in ["Menu", "Exit Immersive"] {
+        // The Menu is shown while the Agent Bar is activated.
+        for button in ["Open Agent Search", "Menu", "Exit Immersive"] {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "no \(button)")
             buttons.press(button)
         }
@@ -1299,7 +1301,8 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.isPressed }, "no \(name)")
         }
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the windows never came to rest")
-        for button in ["Menu", "Settings…", "Gestures tab"] {
+        // The Menu is shown while the Agent Bar is activated.
+        for button in ["Open Agent Search", "Menu", "Settings…", "Gestures tab"] {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "no \(button)")
             press(button)
         }
@@ -1368,8 +1371,8 @@ final class VisionLayoutUITests: XCTestCase {
             let after = try XCTUnwrap(try move(name) { buttons.move(fists) }.last)
             let row = after.rows[ending], height = row.reduce(0) { $0 + after.windows[$1]![1] } / Double(row.count)
             XCTAssertEqual(height, after.level, accuracy: 0.002, "\(name), T5")
-            // Tile Row tiles the same row, and no other.
-            for button in ["Menu", "Tile Row"] {
+            // Tile Row tiles the same row, and no other. The Menu is shown while the Agent Bar is activated.
+            for button in ["Open Agent Search", "Menu", "Tile Row"] {
                 XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "\(name): no \(button)")
                 buttons.press(button)
                 XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "\(name): \(button) did nothing")
