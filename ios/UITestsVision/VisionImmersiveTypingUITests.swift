@@ -80,6 +80,9 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
     }
 
     func testOptInKeyboardTraceCopiesSceneAndFocusWithoutDraftText() throws {
+        // The trace is in Settings → General. Settings opens on the tab used last, which an earlier
+        // test on this simulator may have left elsewhere.
+        app.launchArguments += ["-settingsTab", "general"]
         app.launch()
         try showOnTheRight(Self.message)
 
