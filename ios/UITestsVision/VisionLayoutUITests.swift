@@ -241,9 +241,9 @@ final class VisionLayoutUITests: XCTestCase {
         let hands = try XCTUnwrap(report["lift.hands"]), windows = try XCTUnwrap(report["lift.windows"])
         print("The fists went \(hands) m up and the windows \(windows) m")
         XCTAssertEqual(windows, hands * 16 / 9, accuracy: 0.005, "T7: the windows do not go 16/9 as far up as the fists")
-        // The turntable has been turned, raised and pushed out to three times as far. The chats are
-        // still a row, at the level, and the page, once a little above them, is now well above.
-        try checkTileRow("after the fists", inRow: 3)
+        // The turntable has been turned, raised and pushed out to three times as far. Every window kept
+        // its height, so the page, a little above the chats, is still in their row.
+        try checkTileRow("after the fists", inRow: 4)
         XCTAssertEqual(app.state, .runningForeground)
     }
 
