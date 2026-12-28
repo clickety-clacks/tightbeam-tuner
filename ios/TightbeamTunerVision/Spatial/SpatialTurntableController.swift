@@ -209,8 +209,11 @@ final class SpatialTurntableController {
     var peekOrder: [String] = []
     /// How windows are drawn smaller away from the head's direction, read from Settings every frame.
     var edgeScaling = EdgeScaling()
-    /// How many meters the panel on the head ray should move toward the user.
-    var depthDistance = ImmersiveEdgeSetting.depthDistance.defaultValue
+    /// Whether the panel on the head ray is drawn at `depthTargetDistance` from the head.
+    var depthEnabled = false
+    /// How many meters from the head the panel on the head ray is drawn, if it is farther than that.
+    /// Kept while Depth is off, so a window easing back out still has the distance it eases from.
+    var depthTargetDistance = DepthSetting.defaultTarget / 100
     /// The single window whose visible panel acquired focused Depth.
     @ObservationIgnored var depthTargetID: String?
     /// What a hand has hold of, while it drags or resizes a window.
@@ -1117,8 +1120,8 @@ final class SpatialTurntableController {
         LayoutSpring.step(&turntableOrigin, &swing.originVelocity, toward: swing.origin, omega: Self.focusSpringStiffness, deltaTime: deltaTime)
         // The visible gap can still widen while Depth eases, after the turn is nearly at rest.
         let depthIsSettled = swing.agentIDs.allSatisfy { id in
-            guard let state = drawn[id], let travel = state.viewEffects?.y else { return true }
-            return state.viewEffectsVelocity.y == 0 && (travel == 0 || travel == depthDistance)
+            guard let state = drawn[id], let depth = state.viewEffects?.y else { return true }
+            return state.viewEffectsVelocity.y == 0 && (depth == 0 || depth == 1)
         }
         let isOver = abs(swing.left).max() <= focusSnapEpsilon && abs(swing.leftVelocity).max() <= focusSnapEpsilon
             && simd_distance(swing.origin, turntableOrigin) <= focusSnapEpsilon && simd_length(swing.originVelocity) <= focusSnapEpsilon

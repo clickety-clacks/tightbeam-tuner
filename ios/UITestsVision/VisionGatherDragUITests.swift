@@ -146,7 +146,7 @@ final class VisionGatherDragUITests: XCTestCase {
 
     func testGatherAndIndicatorTapsCenterTheVisibleRowWithDepth() throws {
         let key = "s_uitest", neighbor = "s_uitest2"
-        let depth: Float = 0.4
+        let target: Float = 1.15
         for (entry, angles) in [("gather", [15.0, 36.0]), ("indicator", [-60.0, -81.0])] {
             app.terminate()
             hands.set { $0.left = .none; $0.pinch = nil; $0.carry = nil }
@@ -159,7 +159,7 @@ final class VisionGatherDragUITests: XCTestCase {
             app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
             app.launchArguments = UITestChat.seededDefaults(extraAgentNames: ["Neighbor"]) + [
                 "-immersiveChatLayout.v1", "<plist version=\"1.0\"><dict>\(places)</dict></plist>",
-                "-immersiveEdgeScaling.depthDistance", String(depth),
+                "-immersiveEdgeScaling.depthEnabled", "YES", "-immersiveEdgeScaling.depthTarget", String(target * 100),
             ]
             app.launch()
             enterImmersive()
@@ -179,8 +179,7 @@ final class VisionGatherDragUITests: XCTestCase {
             wait("the \(entry) tap to center and pull the drawn window", for: 12) {
                 guard !$0.isFocusing, let panel = $0.window(key), !panel.isCarried else { return false }
                 let eye = self.point($0.eye), drawn = self.point(panel.position) - eye
-                let travel = simd_length(self.point(panel.anchor) - eye) - simd_length(drawn)
-                return drawn.z < 0 && abs(drawn.x) < 0.005 && abs(travel - depth) < 0.005
+                return drawn.z < 0 && abs(drawn.x) < 0.005 && abs(simd_length(drawn) - target) < 0.005
             }
             let report = try XCTUnwrap(hands.report)
             print("DEPTH_CENTER UI \(entry): drawn center from eye \(try position(of: key) - point(report.eye))")
@@ -201,7 +200,7 @@ final class VisionGatherDragUITests: XCTestCase {
             app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
             app.launchArguments = UITestChat.seededDefaults() + [
                 "-immersiveChatLayout.v1", "<plist version=\"1.0\"><dict><key>\(key)</key><array>\(placement)</array></dict></plist>",
-                "-immersiveEdgeScaling.depthDistance", "0",
+                "-immersiveEdgeScaling.depthEnabled", "NO",
             ]
             app.launch()
             enterImmersive()

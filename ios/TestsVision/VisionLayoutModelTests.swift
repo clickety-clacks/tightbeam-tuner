@@ -1680,7 +1680,7 @@ final class VisionLayoutModelTests: XCTestCase {
         let head = self.head()
         let ids = ["a", "b", "c"]
         let controller = workspace(ids, head: head, scaling: false)
-        controller.depthDistance = 0
+        controller.depthEnabled = false
         for (id, angle) in zip(ids, [-46.0, -20.0, 20.0] as [Float]) {
             place(controller, id, CGSize(width: 680, height: 420), azimuth: angle, distance: 1.55, head: head)
         }
@@ -1754,7 +1754,7 @@ final class VisionLayoutModelTests: XCTestCase {
 
     func testGapUsesTheSharedHeadStabilityRayWithDepthOff() {
         let controller = SpatialTurntableController()
-        controller.depthDistance = 0
+        controller.depthEnabled = false
         controller.headStabilityZone = 0.10
         controller.headStabilityRamp = 0.08
         controller.step(deltaTime: 1 / 90, headTransform: head())
