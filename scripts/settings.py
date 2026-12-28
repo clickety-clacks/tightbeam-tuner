@@ -111,7 +111,7 @@ def main() -> int:
                 result = display_config(load_config())
             except FileNotFoundError:
                 result = {"configured": False}
-            except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            except (ValueError, KeyError, TypeError) as exc:
                 result = {"configured": False, "error": str(exc)}
         elif sys.argv[1:] == ["save"]:
             result = save_config(json.loads(sys.stdin.readline()))
@@ -121,7 +121,7 @@ def main() -> int:
             raise ValueError("Expected show, save, or discover")
         print(json.dumps(result))
         return 0
-    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 1
 
