@@ -67,6 +67,19 @@ class ImmersiveControlsTestCase: XCTestCase {
             let skin: SceneSkin?
         }
 
+        struct SceneMaterial: Codable {
+            let id: String
+            let kind: String
+            let color: [Float]
+            let faceCulling: String
+            let opacity: Float?
+            let roughness: Float?
+            let metallic: Float?
+            let emissive: [Float]?
+            let emissiveIntensity: Float?
+            let hasNormals: Bool
+        }
+
         struct SceneSkin: Codable {
             let joints: Int
             let influencesPerVertex: Int
@@ -88,7 +101,50 @@ class ImmersiveControlsTestCase: XCTestCase {
             var sceneRoomPoses: [String: [Float]]
             var sceneScales: [String: [Float]]
             var sceneTriangles: [String: [SceneTriangles]]
+            var sceneMaterials: [String: [SceneMaterial]]
             var sharePlay: String?
+            var windowShare: String?
+            var sharedWindows: SharedWindows?
+        }
+
+        /// Windows shared from the app, and the ones it shows from others (`WindowSharing`).
+        struct SharedWindows: Codable {
+            struct Signature: Codable {
+                var colors: [[Int]]
+                /// The bottom tenth, where a chat's input bar is, in narrow columns from the left.
+                var bottom: [[Int]]?
+                /// How much of each of those columns is near white, in thousandths.
+                var bottomLight: [Int]?
+                var width: Int
+                var height: Int
+            }
+
+            struct Shared: Codable {
+                /// The window's random id, as the transport has it.
+                var id: String
+                var kind: String
+                var isPublished: Bool
+                var frames: Int
+                /// Position, orientation (x, y, z, w) and size in meters.
+                var placement: [Float]
+                var mainActorMilliseconds: Double
+                var signature: Signature?
+            }
+
+            struct Viewer: Codable {
+                var id: String
+                var owner: String
+                var frames: Int
+                var frameSize: [Int]
+                var placement: [Float]
+                var isInSpace: Bool
+                var showsTexture: Bool
+                var signature: Signature?
+            }
+
+            var canShare: Bool
+            var shared: [String: Shared]
+            var viewers: [Viewer]
         }
 
         private let lock = NSLock()

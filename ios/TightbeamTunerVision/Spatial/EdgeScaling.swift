@@ -88,11 +88,10 @@ struct EdgeScaling: Equatable, Sendable {
     }
 }
 
-/// Scaling and Depth preferences, read live by Settings and the Immersive layout.
+/// Scaling preferences, read live by Settings and the Immersive layout.
 enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
     case sidewaysZone, sidewaysRamp, sidewaysShape, sidewaysEndpoint
     case upDownZone, upDownRamp, upDownShape, upDownEndpoint
-    case depthDistance
 
     var id: String { rawValue }
     var defaultsKey: String { "immersiveEdgeScaling.\(rawValue)" }
@@ -107,7 +106,6 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         case .upDownRamp: "Up and down ease-in ramp"
         case .upDownShape: "Up and down shrink sooner or later"
         case .upDownEndpoint: "Up and down size at 90°"
-        case .depthDistance: "Depth"
         }
     }
 
@@ -118,7 +116,6 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         case .sidewaysShape, .upDownShape: 50
         case .sidewaysEndpoint: 60
         case .upDownEndpoint: 75
-        case .depthDistance: 0
         }
     }
 
@@ -128,7 +125,6 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         case .sidewaysRamp, .upDownRamp: 1...30
         case .sidewaysShape, .upDownShape: 0...100
         case .sidewaysEndpoint, .upDownEndpoint: 20...100
-        case .depthDistance: 0...1
         }
     }
 
@@ -150,7 +146,7 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         case .sidewaysZone, .upDownZone: key = "immersiveEdgeScaling.deadZone"
         case .sidewaysEndpoint: key = "immersiveEdgeScaling.sidewaysAmount"
         case .upDownEndpoint: key = "immersiveEdgeScaling.upDownAmount"
-        case .sidewaysRamp, .upDownRamp, .sidewaysShape, .upDownShape, .depthDistance: return nil
+        case .sidewaysRamp, .upDownRamp, .sidewaysShape, .upDownShape: return nil
         }
         guard defaults.object(forKey: key) != nil else { return nil }
         let value = defaults.double(forKey: key)
@@ -158,5 +154,30 @@ enum ImmersiveEdgeSetting: String, CaseIterable, Identifiable, Sendable {
         case .sidewaysEndpoint, .upDownEndpoint: return Float(100 * (1 - value))
         default: return Float(value)
         }
+    }
+}
+
+/// Depth: the window on the head ray is drawn this far from the head, read live by Settings and
+/// the Immersive layout. Whether it is on and how far are saved apart, so each is kept while the
+/// other changes.
+enum DepthSetting {
+    static let enabledKey = "immersiveEdgeScaling.depthEnabled"
+    /// Centimeters from the head.
+    static let targetKey = "immersiveEdgeScaling.depthTarget"
+    /// The earlier Depth: meters to bring the window nearer, by however far it was. No distance from
+    /// the head matches that for every window, so it only says whether Depth was on.
+    static let legacyRelativeKey = "immersiveEdgeScaling.depthDistance"
+
+    static let targetRange: ClosedRange<Float> = 35...200
+    static let defaultTarget: Float = 100
+
+    static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        if defaults.object(forKey: enabledKey) != nil { return defaults.bool(forKey: enabledKey) }
+        return defaults.double(forKey: legacyRelativeKey) > 0
+    }
+
+    static func targetCentimeters(in defaults: UserDefaults = .standard) -> Float {
+        guard defaults.object(forKey: targetKey) != nil else { return defaultTarget }
+        return min(max(Float(defaults.double(forKey: targetKey)), targetRange.lowerBound), targetRange.upperBound)
     }
 }

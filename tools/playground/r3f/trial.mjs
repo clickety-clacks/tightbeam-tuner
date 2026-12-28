@@ -3,7 +3,9 @@ import { readFile } from 'node:fs/promises'
 import { Worker } from 'node:worker_threads'
 import vm from 'node:vm'
 
-const runtime = await readFile(new URL('../../../ios/TightbeamTunerVision/Playground/scene-runtime.js', import.meta.url), 'utf8')
+const shippedRuntime = new URL('../../../ios/TightbeamTunerVision/Playground/scene-runtime.js', import.meta.url)
+const runtime = await readFile(process.argv[2] ?? shippedRuntime, 'utf8')
+console.log(`Testing scene runtime: ${process.argv[2] ?? 'visionOS bundle'}`)
 const source = await readFile(new URL('../bezier.jsx', import.meta.url), 'utf8')
 const context = () => {
   const scope = vm.createContext({ setTimeout, clearTimeout, performance, queueMicrotask, console: { ...console, error() {} } })
@@ -28,12 +30,20 @@ const original = await load(source)
 assert.equal(frame(original).parts.filter(({ kind }) => kind === 'line').length, 4)
 assert.equal(Object.keys(frame(original).positions).length, 9)
 const end = 'tangent 1 in', middle = 'tangent 1 middle'
+const curve = scene => frame(scene).parts.find(part => part.kind === 'line' && part.points.length > 2)
+const initialStart = curve(original).points[0]
 const first = drag(original, end, [0, 0.1, 0])
 const second = drag(original, middle, [0, 0, 0.06])
 const edited = await load(source.replace('0.14, -0.06', '0.24, -0.06'), [first, second])
 close(at(edited, end), at(original, end))
 close(at(edited, middle), at(original, middle))
 close(at(edited, 'tangent 3 in'), [0.24, -0.06, -0.02])
+// The first endpoint follows both the half-tangent drag and the midpoint drag.
+const movedStart = [initialStart[0], initialStart[1] + 0.05, initialStart[2] + 0.06]
+close(curve(original).points[0], movedStart)
+close(curve(edited).points[0], movedStart)
+close(curve(edited).points.at(-1), at(edited, 'tangent 3 middle'))
+console.log('Bezier journey passed: drag handles, edit JSX, reopen with saved moves, inspect redrawn curve')
 
 const group = (props, child, controlled = false) => `
   import { useState } from 'react'
@@ -385,3 +395,42 @@ const peak = values => values.indexOf(Math.max(...values))
 assert.ok(peak(tipHeights) > peak(shoulderHeights), `tip peak ${peak(tipHeights)} should trail ${peak(shoulderHeights)}`)
 console.log(`Wing peaks: shoulder step ${peak(shoulderHeights)}, tip step ${peak(tipHeights)} of 32`)
 console.log('Skinned mesh trial passed')
+
+// Lit materials: MeshStandardMaterial adds flat values; Basic frames are unchanged.
+const litSource = await readFile(new URL('../lit-materials.jsx', import.meta.url), 'utf8')
+const litParts = frame(await load(litSource)).parts
+const [unlitSheet, litSheet] = litParts.filter(part => part.kind === 'BufferGeometry')
+for (const key of ['material', 'roughness', 'metalness', 'emissive', 'emissiveIntensity']) assert.ok(!(key in unlitSheet), key)
+assert.equal(litSheet.material, 'standard')
+assert.equal(litSheet.roughness, 0.35)
+assert.equal(litSheet.metalness, 0)
+assert.deepEqual(litSheet.color, unlitSheet.color)
+assert.deepEqual(litSheet.triangles, unlitSheet.triangles, 'lit and unlit sheets share one smooth indexed geometry')
+assert.equal(litSheet.triangles.normals.length, litSheet.triangles.positions.length)
+assert.ok(litSheet.triangles.normals.some(n => Math.abs(n[0]) > 0.1), 'the normals follow the curved sheet')
+const spheres = litParts.filter(part => part.kind === 'SphereGeometry')
+assert.deepEqual(spheres.map(s => [s.material, s.roughness, s.metalness]), [
+  ['standard', 0.9, 0], ['standard', 0.15, 0], ['standard', 0.25, 1], ['standard', 0.4, 0], ['standard', 0.6, 0]])
+assert.equal(spheres[3].opacity, 0.5)
+assert.deepEqual(spheres.map(s => s.emissiveIntensity), [undefined, undefined, undefined, undefined, 1.5])
+assert.ok(spheres[4].emissive[0] > 0.9 && spheres[4].emissive[2] < 0.02)
+const litWing = frame(await load(await readFile(new URL('../lit-skinned-wing.jsx', import.meta.url), 'utf8'))).parts
+  .find(part => part.triangles?.skin)
+assert.equal(litWing.material, 'standard')
+assert.equal(litWing.triangles.normals.length, litWing.triangles.positions.length)
+assert.equal(litWing.joints.length, 7)
+
+// An unchanged lit material keeps a drag on the compact transform path; a material change sends a full drawing.
+const litChanging = changing.replace(
+  "<meshBasicMaterial color={pos[0] > 2 ? 'blue' : 'red'} />",
+  "<meshStandardMaterial color=\"red\" roughness={pos[0] > 2 ? 0.2 : 0.7} metalness={0.5} />")
+assert.notEqual(litChanging, changing)
+const litDrag = await load(litChanging)
+litDrag.input({ kind: 'begin', name: 'point' })
+litDrag.snapshot('begin')
+for (const [x, count] of [[1, 1], [1, 0], [3, null]]) {
+  litDrag.input({ kind: 'move', name: 'point', delta: [x, 0, 0] })
+  const { transforms } = readMove(litDrag)
+  assert.equal(transforms ? Object.keys(transforms).length : null, count)
+}
+console.log('Lit material trial passed')

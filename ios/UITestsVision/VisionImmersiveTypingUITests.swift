@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Typing in the Immersive Space on every visit, however the last one ended and whatever had the
@@ -79,6 +80,9 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
     }
 
     func testOptInKeyboardTraceCopiesSceneAndFocusWithoutDraftText() throws {
+        // The trace is in Settings → General. Settings opens on the tab used last, which an earlier
+        // test on this simulator may have left elsewhere.
+        app.launchArguments += ["-settingsTab", "general"]
         app.launch()
         try showOnTheRight(Self.message)
 
@@ -115,11 +119,10 @@ final class VisionImmersiveTypingUITests: ImmersiveControlsTestCase {
         XCTAssertTrue(start.exists)
         app.buttons["Cancel"].tap()
 
-        try showOnTheRight(Self.message)
-        message.focus()
-        app.typeKey(XCUIKeyboardKey(rawValue: "v"), modifierFlags: .command)
-        XCTAssertTrue(waitFor { (message.value as? String)?.contains("Tuner keyboard trace v1") == true })
-        let pasted = try XCTUnwrap(message.value as? String)
+        // The visionOS simulator drops the Command key, so Command-V cannot paste the trace into a
+        // field here. This runner shares the simulator's pasteboard with the app: read the copy there.
+        XCTAssertTrue(waitFor { UIPasteboard.general.string?.contains("Tuner keyboard trace v1") == true })
+        let pasted = try XCTUnwrap(UIPasteboard.general.string)
         let traceStart = try XCTUnwrap(pasted.range(of: "Tuner keyboard trace v1")).lowerBound
         let trace = String(pasted[traceStart...])
         XCTAssertTrue(trace.contains("editing.begin hardware="))

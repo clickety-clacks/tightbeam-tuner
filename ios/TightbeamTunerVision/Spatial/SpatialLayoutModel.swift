@@ -47,9 +47,14 @@ struct DrawnWindow: Equatable, Sendable {
     /// Scale and opacity: a window popping in starts small and clear and springs to 1 and 1.
     var appearance: SIMD2<Float> = .one
     var appearanceVelocity: SIMD2<Float> = .zero
-    /// The drawn scale and forward travel in meters. Nil until the first frame.
+    /// The drawn scale, and how far along its way to the Depth distance the window is drawn, from
+    /// 0 where it stands to 1 at the Depth distance from the head. Nil until the first frame.
     var viewEffects: SIMD2<Float>?
     var viewEffectsVelocity: SIMD2<Float> = .zero
+    /// While Depth eases out of a window that a hand, the fists or a coast is moving, the travel it
+    /// had then per unit of progress. Its Depth then shrinks only as the progress does, so the window
+    /// follows the motion one to one. Nil once that Depth is gone or handed back to the target.
+    var depthReach: Float?
 
     init(_ window: SpatialChatWindow, poppingIn: Bool = false) {
         position = window.localPosition
@@ -231,11 +236,13 @@ extension SpatialTurntableController {
         return shown
     }
 
+    /// How far toward `eye` the window is drawn, from where it stands without Depth. `window` must be
+    /// at that unpulled place, never where Depth has already drawn it, so each frame starts afresh.
     private func depthTravel(of window: SpatialChatWindow, from eye: SIMD3<Float>) -> Float {
         let offset = window.localPosition - eye, radius = simd_length(offset)
-        let available = max(radius - Self.headClearance, 0)
-        let requested = max(viewEffects(window.agentID).y, 0) * (window.activity.carry?.morph.progress ?? 1)
-        let travel = min(requested, available)
+        let progress = viewEffects(window.agentID).y * (window.activity.carry?.morph.progress ?? 1)
+        let reach = drawn[window.agentID]?.depthReach ?? max(radius - depthTargetDistance, 0)
+        let travel = Self.depthTravel(progress: progress, reach: reach, radius: radius)
         guard travel > 0, stabilizedHeadTransform != nil else { return travel }
         let rawEye = localEyePoint(from: latestHeadTransform)
         guard eye != rawEye else { return travel }
@@ -248,6 +255,26 @@ extension SpatialTurntableController {
         let intersection = towardEye * towardEye - outside
         guard towardEye > 0, intersection >= 0 else { return travel }
         return min(travel, outside / (towardEye + intersection.squareRoot()))
+    }
+
+    /// How far toward the eye a window `radius` from it is drawn, `progress` of the way along `reach`.
+    /// The reach to the Depth distance is `radius - target`, or none for a window already that near;
+    /// none comes nearer than the head clearance.
+    nonisolated static func depthTravel(progress: Float, reach: Float, radius: Float) -> Float {
+        min(max(progress, 0) * reach, max(radius - headClearance, 0))
+    }
+
+    /// How far from the eye the window stands without Depth, where its Depth travel is worked out.
+    private func unpulledRadius(of window: SpatialChatWindow) -> Float {
+        let place = window.activity == .resting ? drawn[window.agentID]?.position ?? window.localPosition : window.localPosition
+        return simd_distance(place, effectEye)
+    }
+
+    /// Fixes the Depth a window has now as it starts to ease out under motion: see `depthReach`.
+    private func holdDepthReach(of window: SpatialChatWindow) {
+        guard var state = drawn[window.agentID], state.depthReach == nil, (state.viewEffects?.y ?? 0) > 0 else { return }
+        state.depthReach = max(unpulledRadius(of: window) - depthTargetDistance, 0)
+        drawn[window.agentID] = state
     }
 
     private static func pulling(_ position: SIMD3<Float>, by meters: Float, toward eye: SIMD3<Float>) -> SIMD3<Float> {
@@ -280,6 +307,12 @@ extension SpatialTurntableController {
         SIMD2(viewEffects(agentID).x, 0)
     }
 
+    /// The size a window is drawn once its scale has settled at its own place. One just put down is
+    /// still springing from the size it had where it was before.
+    private func settledLayoutEffects(_ agentID: String) -> SIMD2<Float> {
+        SIMD2(window(for: agentID).map { edgeScale(at: $0.localPosition) } ?? 1, 0)
+    }
+
     func edgeScale(at position: SIMD3<Float>) -> Float {
         edgeScaling.scale(ofWindowAt: position, from: effectEye,
                           head: stabilizedHeadTransform ?? latestHeadTransform)
@@ -298,10 +331,23 @@ extension SpatialTurntableController {
         let targetID = allowsDepth ? depthTarget(from: eye, along: direction) : nil
         depthTargetID = targetID
         for window in windows {
+            if !allowsDepth { holdDepthReach(of: window) }
             var state = drawn[window.agentID] ?? DrawnWindow(window)
             let scale = edgeScaling.scale(ofWindowAt: window.localPosition, from: eye, head: effectHead)
-            let target = SIMD2(scale, window.agentID == targetID ? depthDistance : 0)
+            var target = SIMD2(scale, window.agentID == targetID ? 1 : 0)
             var value = state.viewEffects ?? SIMD2(scale, 0)
+            if let reach = state.depthReach, target.y == 1 {
+                // Looked at again with Depth from before the motion left: carry on from the same
+                // travel toward the Depth distance, or ease it out where the window is now that near.
+                let toTarget = max(unpulledRadius(of: window) - depthTargetDistance, 0)
+                if toTarget > 0 {
+                    value.y *= reach / toTarget
+                    state.viewEffectsVelocity.y *= reach / toTarget
+                    state.depthReach = nil
+                } else {
+                    target.y = 0
+                }
+            }
             // Stop any inward momentum at pickup without changing the displayed position.
             if !allowsDepth { state.viewEffectsVelocity.y = min(state.viewEffectsVelocity.y, 0) }
             LayoutSpring.step(&value, &state.viewEffectsVelocity, toward: target, omega: EdgeScaling.stiffness, deltaTime: deltaTime)
@@ -309,6 +355,7 @@ extension SpatialTurntableController {
                 value[axis] = target[axis]
                 state.viewEffectsVelocity[axis] = 0
             }
+            if allowsDepth, value.y <= 0 { state.depthReach = nil }
             state.viewEffects = value
             drawn[window.agentID] = state
         }
@@ -317,7 +364,7 @@ extension SpatialTurntableController {
 
     /// A precise visible hit wins. Only the current window gets the larger retention bounds.
     private func depthTarget(from eye: SIMD3<Float>, along ray: SIMD3<Float>) -> String? {
-        guard depthDistance > 0 else { return nil }
+        guard depthEnabled else { return nil }
         let eligible = windows.filter { $0.activity.carry == nil }
         if let precise = firstVisibleWindowHit(from: eye, along: ray, among: eligible, includingTabs: false) {
             return precise.id
@@ -774,12 +821,17 @@ extension SpatialTurntableController {
 
     /// Where each window of `rows` stands, with room for the ones beside it: in its own place, or as far
     /// round as it must go, at the sizes the windows are drawn.
-    func spread(_ rows: [StandingRow], proposed: [String: SpatialChatWindow] = [:], includeDepth: Bool = false) -> [String: SpatialChatWindow] {
+    func spread(
+        _ rows: [StandingRow], proposed: [String: SpatialChatWindow] = [:], includeDepth: Bool = false, settled: Bool = false
+    ) -> [String: SpatialChatWindow] {
         let eye = effectEye
         var places: [String: SpatialChatWindow] = [:]
         for row in rows {
-            let effects = row.circle.windows.map { includeDepth ? viewEffects($0.agentID) : layoutEffects($0.agentID) }
-            let reaches = row.circle.reaches(times: row.multiplier, nearest: row.nearest, effects: effects)
+            let effects = row.circle.windows.map {
+                settled ? settledLayoutEffects($0.agentID) : includeDepth ? viewEffects($0.agentID) : layoutEffects($0.agentID)
+            }
+            let reaches = row.circle.reaches(times: row.multiplier, nearest: row.nearest, effects: effects,
+                                             depthTarget: depthTargetDistance)
             for (item, moved) in zip(row.circle.windows, row.circle.spread(reaches)) where item.pinned == nil {
                 guard var window = proposed[item.agentID] ?? window(for: item.agentID) else { continue }
                 let place = row.place(of: item)
@@ -821,7 +873,8 @@ extension SpatialTurntableController {
             return
         }
         overlaps = overlaps.filter { pair, _ in !unresolved.contains(pair.first) && !unresolved.contains(pair.second) }
-        let shown = spread(standingRows(resting.filter { !unresolved.contains($0.agentID) }))
+        // As they stand once each is drawn at the size of its own place, so what is kept is what stays.
+        let shown = spread(standingRows(resting.filter { !unresolved.contains($0.agentID) }), settled: true)
 
         let places = resting.map { shown[$0.agentID] ?? $0 }
         for row in rows(of: resting) where !row.agentIDs.isDisjoint(with: unresolved) {
@@ -852,7 +905,7 @@ extension SpatialTurntableController {
     /// its distance, if that is less than the smallest gap, until one of the two grows.
     private func recordOverlaps(of put: Set<String>, among standing: [SpatialChatWindow]) {
         let row = circle(standing)
-        let reaches = row.reaches(times: 1, nearest: 0, effects: row.windows.map { layoutEffects($0.agentID) })
+        let reaches = row.reaches(times: 1, nearest: 0, effects: row.windows.map { settledLayoutEffects($0.agentID) })
         for i in row.windows.indices {
             for j in row.windows.indices where j > i {
                 let pair = WindowPair(row.windows[i].agentID, row.windows[j].agentID)
@@ -1754,6 +1807,7 @@ extension SpatialTurntableController {
 
     private func hold(_ agentID: String, at hand: SIMD3<Float>, corner: ChatResizeCorner? = nil) {
         guard let window = window(for: agentID) else { return }
+        holdDepthReach(of: window)
         let resizing = corner.map {
             HandHold.Resizing(corner: $0, startSize: window.size,
                               depthOffset: drawnWindow(window).localPosition - window.localPosition)

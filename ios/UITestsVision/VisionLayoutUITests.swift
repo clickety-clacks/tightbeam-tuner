@@ -45,6 +45,8 @@ final class VisionLayoutUITests: XCTestCase {
             var level: Double
             /// The middle of the agent bar's field.
             var bar: [Double]
+            /// The middle of the bottom edge of the agent bar's field, then that edge's elevation in degrees.
+            var barBottom: [Double]
             /// Each indicator in sight: its center, where its point grows from, the point's tip, and the
             /// lower left and upper right corners of its body, followed by its layout angles in degrees.
             var indicators: [String: [Double]]
@@ -70,7 +72,8 @@ final class VisionLayoutUITests: XCTestCase {
             lock.withLock {
                 places.append(Place(
                     windows: windows, drawn: drawn, scales: (read("scales") ?? [:]).compactMapValues(\.first), eye: eye, rows: rows, isMoving: query["moving"] == "true", time: time, level: level,
-                    bar: read("bar")?["bar"] ?? [], indicators: read("indicators") ?? [:],
+                    bar: read("bar")?["bar"] ?? [], barBottom: read("barBottom")?["barBottom"] ?? [],
+                    indicators: read("indicators") ?? [:],
                     gaps: read("gaps") ?? [:],
                     visibleGap: query["visibleGap"],
                     visibleEdge: query["visibleEdge"],
@@ -208,7 +211,9 @@ final class VisionLayoutUITests: XCTestCase {
         server?.stop()
     }
 
-    func testOpeningTurningAndDraggingInImmersive() async throws {
+    /// Not async: a failure in an async test runs the tear-down inside the failed assertion, on the
+    /// main actor the test still holds, where this class's async tear-down can never start.
+    func testOpeningTurningAndDraggingInImmersive() throws {
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
         app.launchEnvironment["TUNER_UITEST_LAYOUT_PAGE"] = server.url("/page").absoluteString
@@ -217,14 +222,19 @@ final class VisionLayoutUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchArguments += UITestChat.seededDefaults(extraAgentNames: Self.agents)
         // Not where earlier tests left these agents' windows: they open around the user.
-        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"] + Self.usualRowSettings
+        app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
+        // The chats open at the level before the simulator gives a head pose, 0.25 m lower than it then
+        // says the eyes are, and the page opens at eye height. At the usual level, 0.15 m below the eyes,
+        // that puts the page exactly a row's spread above the chats, in their row or out of it by a
+        // rounding. A level 0.05 m below the eyes puts it 0.3 m above them, well inside their row.
+        app.launchArguments += ["-immersiveRows.height", "<plist version=\"1.0\"><real>-0.05</real></plist>", "-immersiveRows.force", "1.5"]
         app.launch()
         let immersive = app.buttons["Immersive"]
         XCTAssertTrue(immersive.waitForExistence(timeout: 20))
         immersive.tap()
 
         // The script takes 41 seconds.
-        await fulfillment(of: [reported], timeout: 120)
+        wait(for: [reported], timeout: 120)
         for drag in ["near", "far"] {
             func value(_ name: String) throws -> Double { try XCTUnwrap(report["\(drag).\(name)"], "\(drag) \(name)") }
             let peeked = try value("peeked"), shown = try value("stripsShown"), movedOn = try value("movedOn")
@@ -241,9 +251,9 @@ final class VisionLayoutUITests: XCTestCase {
         let hands = try XCTUnwrap(report["lift.hands"]), windows = try XCTUnwrap(report["lift.windows"])
         print("The fists went \(hands) m up and the windows \(windows) m")
         XCTAssertEqual(windows, hands * 16 / 9, accuracy: 0.005, "T7: the windows do not go 16/9 as far up as the fists")
-        // The turntable has been turned, raised and pushed out to three times as far. The chats are
-        // still a row, at the level, and the page, once a little above them, is now well above.
-        try checkTileRow("after the fists", inRow: 3)
+        // The turntable has been turned, raised and pushed out to three times as far. Every window kept
+        // its height, so the page, a little above the chats, is still in their row.
+        try checkTileRow("after the fists", inRow: 4)
         XCTAssertEqual(app.state, .runningForeground)
     }
 
@@ -330,7 +340,7 @@ final class VisionLayoutUITests: XCTestCase {
         capture("empty")
 
         let fixedFootprint = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100",
-                              "-immersiveEdgeScaling.depthDistance", "0", "-immersiveHeadStability.deadZone", "0"]
+                              "-immersiveEdgeScaling.depthEnabled", "NO", "-immersiveHeadStability.deadZone", "0"]
         launchTileRow(chats: [-155, -111, -67, -23, 31, 75, 119, 163].map { Left($0, up: 0) },
                       around: first.eye, every: 0.2, environment: headLook, scalingSettings: fixedFootprint)
         let gap = try check("gap")
@@ -359,7 +369,7 @@ final class VisionLayoutUITests: XCTestCase {
         launchTileRow(chats: [Left(0, up: 0)], around: [0, 1.4, 0, 0])
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil })
         let eye = try XCTUnwrap(places.resting).eye
-        let fixedFootprint = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100", "-immersiveEdgeScaling.depthDistance", "0"]
+        let fixedFootprint = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100", "-immersiveEdgeScaling.depthEnabled", "NO"]
         let degrees = 180 / Double.pi
 
         launchTileRow(chats: [-155, -111, -67, -23, 31, 75, 119, 163].map { Left($0, up: 0) },
@@ -434,10 +444,12 @@ final class VisionLayoutUITests: XCTestCase {
         let scaling = [
             "-immersiveEdgeScaling.sidewaysEndpoint", "90", "-immersiveEdgeScaling.upDownEndpoint", "75",
         ]
-        let neutral = try checkPartialRowGap(around: eye, settings: scaling + ["-immersiveEdgeScaling.depthDistance", "0"],
-                                            label: "with scaling", depth: 0)
-        let focused = try checkPartialRowGap(around: eye, settings: scaling + ["-immersiveEdgeScaling.depthDistance", "0.15"],
-                                            label: "with scaling and depth", depth: 0.15)
+        let neutral = try checkPartialRowGap(around: eye, settings: scaling + ["-immersiveEdgeScaling.depthEnabled", "NO"],
+                                            label: "with scaling", shifted: true)
+        let focused = try checkPartialRowGap(
+            around: eye, settings: scaling + ["-immersiveEdgeScaling.depthEnabled", "YES", "-immersiveEdgeScaling.depthTarget", "140"],
+            label: "with scaling and depth", shifted: true, depthTarget: 1.4
+        )
         for (id, before) in neutral {
             for (a, b) in zip(before, try XCTUnwrap(focused[id])) {
                 XCTAssertEqual(a, b, accuracy: 0.002, "\(id): temporary Depth travel changed the saved anchor")
@@ -451,7 +463,7 @@ final class VisionLayoutUITests: XCTestCase {
         let eye = try XCTUnwrap(places.resting).eye
         let layout = [-68, -43, -18, 18, 43, 68].map { Left($0, up: 0) } + [Left(48, up: 0.85)]
         let fixed = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100",
-                     "-immersiveEdgeScaling.depthDistance", "0", "-immersiveHeadStability.deadZone", "0"]
+                     "-immersiveEdgeScaling.depthEnabled", "NO", "-immersiveHeadStability.deadZone", "0"]
         let gap = "s_uitest3 s_uitest4"
         func launch() {
             launchTileRow(chats: layout, around: eye, every: 0.25,
@@ -525,7 +537,7 @@ final class VisionLayoutUITests: XCTestCase {
         let eye = try XCTUnwrap(places.resting).eye
         let layout = [-68, -43, -18, 18, 43, 68].map { Left($0, up: 0) } + [Left(48, up: 0.85)]
         let fixed = ["-immersiveEdgeScaling.sidewaysEndpoint", "100", "-immersiveEdgeScaling.upDownEndpoint", "100",
-                     "-immersiveEdgeScaling.depthDistance", "0", "-immersiveHeadStability.deadZone", "0",
+                     "-immersiveEdgeScaling.depthEnabled", "NO", "-immersiveHeadStability.deadZone", "0",
                      "-immersiveForwardHysteresis", "8"]
         let gap = "s_uitest3 s_uitest4"
         func press(_ step: String) {
@@ -577,9 +589,12 @@ final class VisionLayoutUITests: XCTestCase {
         }
     }
 
-    private func checkPartialRowGap(around eye: [Double], settings: [String], label: String, depth: Double? = nil) throws -> [String: [Double]] {
+    /// `depthTarget` is the distance from the eye the window looked at is drawn, with Depth on.
+    private func checkPartialRowGap(
+        around eye: [Double], settings: [String], label: String, shifted: Bool = false, depthTarget: Double? = nil
+    ) throws -> [String: [Double]] {
         let selected = "s_uitest3 s_uitest4", degrees = 180 / Double.pi
-        launchTileRow(chats: [-68, -43, -18, 18, 43, 68].map { Left($0 + (depth != nil ? 18 : 0), up: 0) } + [Left(48, up: 0.85)],
+        launchTileRow(chats: [-68, -43, -18, 18, 43, 68].map { Left($0 + (shifted ? 18 : 0), up: 0) } + [Left(48, up: 0.85)],
                       around: eye, scalingSettings: settings)
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting?.gaps[selected] != nil })
         if label == "fixed footprint" {
@@ -589,10 +604,10 @@ final class VisionLayoutUITests: XCTestCase {
         let before = try XCTUnwrap(places.resting)
         XCTAssertEqual(Set(before.gaps.keys), [selected], "The unused sector must have no marker")
         let marker = try XCTUnwrap(before.gaps[selected])
-        if let depth {
+        if shifted {
             let own = offset(try XCTUnwrap(before.windows["s_uitest3"]), in: before)
             let shown = offset(try XCTUnwrap(before.drawn["s_uitest3"]), in: before)
-            XCTAssertEqual(simd_length(own) - simd_length(shown), depth, accuracy: 0.01)
+            XCTAssertEqual(simd_length(shown), depthTarget ?? simd_length(own), accuracy: 0.01)
             XCTAssertLessThan(try XCTUnwrap(before.scales["s_uitest6"]), 0.99)
         }
         sleep(3)
@@ -764,6 +779,92 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertLessThan(distance(kept.azimuth, reopened.forward[0]), angle(0.5))
     }
 
+    /// The agent bar's field stays at its default spot until it is dragged. Its bottom edge can be
+    /// dragged down to the bottom of the safe area, lower or higher than 27 degrees down, and no lower.
+    /// Once dragged it keeps to the safe area as that is set, and after a relaunch.
+    func testAgentBarFieldStopsAtTheBottomOfTheSafeArea() throws {
+        func launch() {
+            launchTileRow(chats: [Left(azimuth: 12, elevation: 0, distance: 1.7)], around: [0, 1.4, 0, 0], every: 0.2)
+        }
+        launch()
+        defaultsToForget = ["immersiveHUDOffset.v1", "safeArea.top", "safeArea.bottom", "safeArea.left", "safeArea.right", "safeArea.sides"]
+        let pitch = 22 * Double.pi / 180, half = 44 * 0.75 / 2 / 1360.0
+        let natural = atan2(-1.1 * sin(pitch) - half, 1.1 * cos(pitch)) * 180 / .pi
+        /// The field's horizontal distance from the eye, and its bottom edge's elevation in degrees.
+        func field(_ p: Places.Place) -> (radius: Double, bottom: Double) {
+            (hypot(p.barBottom[0] - p.eye[0], p.barBottom[2] - p.eye[2]), p.barBottom[3])
+        }
+        @discardableResult
+        func bottom(_ label: String, at elevation: Double, timeout: Double = 10) throws -> Places.Place {
+            XCTAssertTrue(waitFor(timeout: timeout) {
+                self.places.all.last.map { $0.barBottom.count == 4 && $0.time > 1 && abs($0.barBottom[3] - elevation) < 0.1 } ?? false
+            }, "\(label): \(places.all.last?.barBottom ?? [])")
+            let p = try XCTUnwrap(places.all.last)
+            print("BARFLOOR \(label) t=\(p.time) eye=\(p.eye) bar=\(p.bar) barBottom=\(p.barBottom) radius=\(field(p).radius)")
+            return p
+        }
+        func setSafeArea(_ area: [Double]) {
+            buttons.setSafeArea(area)
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "\(area)")
+        }
+        func press(_ label: String) {
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.shows(label) }, label)
+            buttons.press(label)
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, label)
+        }
+
+        // Never dragged, the field stays at its default spot whatever the safe area, even above its bottom.
+        try bottom("default safe area", at: natural, timeout: 25)
+        setSafeArea([18, 8, 30])
+        try bottom("never dragged, bottom 8", at: natural)
+        let still = try XCTUnwrap(places.all.last)
+        _ = waitFor(timeout: 1.5) { false }
+        XCTAssertFalse(places.all.contains { $0.time > still.time && $0.barBottom.count == 4 && abs($0.barBottom[3] - natural) > 0.1 }, "the default spot moved")
+        setSafeArea([18, 30, 30])
+        let start = try bottom("bottom 30", at: natural)
+
+        // Dragged far down, it stops with the field's bottom edge on the bottom, below the old 27 degrees.
+        press("Open Agent Search")
+        let before = try XCTUnwrap(places.all.last)
+        buttons.dragBar([0, -0.8, 0])
+        XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
+        let low = try bottom("dragged down at 30", at: -30)
+        XCTAssertEqual(field(low).radius, field(start).radius, accuracy: 0.01)
+        _ = waitFor(timeout: 2) { (self.places.all.last?.time ?? 0) > before.time + 2 }
+        try bottom("still at 30 after the drag", at: -30)
+
+        // Raised in Settings, the bottom lifts the field at once; lowered again, it comes back down.
+        setSafeArea([18, 12, 30])
+        let lifted = try bottom("live bottom 12", at: -12)
+        XCTAssertEqual(field(lifted).radius, field(low).radius, accuracy: 0.01)
+        setSafeArea([18, 30, 30])
+        try bottom("live bottom 30 again", at: -30)
+
+        // Dragged far down with a higher bottom, it stops there.
+        setSafeArea([18, 20, 30])
+        try bottom("live bottom 20", at: -20)
+        press("Open Agent Search")
+        buttons.dragBar([0, -0.8, 0])
+        XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
+        try bottom("dragged down at 20", at: -20)
+        setSafeArea([18, 30, 30])
+        try bottom("dropped at 20, then bottom 30", at: -20)
+
+        // Dragged to 30 again and relaunched, it comes back there; with a higher bottom, on that.
+        setSafeArea([18, 30, 30])
+        press("Open Agent Search")
+        buttons.dragBar([0, -0.8, 0])
+        XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
+        try bottom("dragged down at 30 again", at: -30)
+        _ = waitFor(timeout: 2) { false }
+        launch()
+        try bottom("relaunched at 30", at: -30, timeout: 25)
+        setSafeArea([18, 12, 30])
+        try bottom("bottom 12 before relaunch", at: -12)
+        launch()
+        try bottom("relaunched at 12", at: -12, timeout: 25)
+    }
+
     func testForwardHysteresisDwellFollowsTheLiveSetting() throws {
         launchTileRow(
             chats: [Left(azimuth: 12, elevation: 0, distance: 1.7)],
@@ -908,7 +1009,7 @@ final class VisionLayoutUITests: XCTestCase {
         "-immersiveEdgeScaling.sidewaysZone", "10", "-immersiveEdgeScaling.sidewaysRamp", "10",
         "-immersiveEdgeScaling.sidewaysEndpoint", "60", "-immersiveEdgeScaling.upDownZone", "10",
         "-immersiveEdgeScaling.upDownRamp", "10", "-immersiveEdgeScaling.upDownEndpoint", "75",
-        "-immersiveEdgeScaling.depthDistance", "0",
+        "-immersiveEdgeScaling.depthEnabled", "NO",
     ]
 
     /// Opens Immersive with windows left at these places around `eye` in an earlier visit, or, with
@@ -964,7 +1065,8 @@ final class VisionLayoutUITests: XCTestCase {
     private func checkTileRow(_ name: String, inRow count: Int, gap: Double? = 5, fillsFront: Bool = false) throws {
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "\(name): the windows never came to rest")
         let before = try XCTUnwrap(places.resting, name)
-        for button in ["Menu", "Tile Row"] {
+        // The Menu is shown while the Agent Bar is activated.
+        for button in ["Open Agent Search", "Menu", "Tile Row"] {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "\(name): no \(button)")
             buttons.press(button)
             XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "\(name): \(button) did nothing")
@@ -1254,7 +1356,8 @@ final class VisionLayoutUITests: XCTestCase {
         app.terminate()
         launchTileRow(chats: nil, around: eye, every: 0.1)
         try check("After a relaunch")
-        for button in ["Menu", "Exit Immersive"] {
+        // The Menu is shown while the Agent Bar is activated.
+        for button in ["Open Agent Search", "Menu", "Exit Immersive"] {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "no \(button)")
             buttons.press(button)
         }
@@ -1299,7 +1402,8 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.isPressed }, "no \(name)")
         }
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the windows never came to rest")
-        for button in ["Menu", "Settings…", "Gestures tab"] {
+        // The Menu is shown while the Agent Bar is activated.
+        for button in ["Open Agent Search", "Menu", "Settings…", "Gestures tab"] {
             XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "no \(button)")
             press(button)
         }
@@ -1368,8 +1472,8 @@ final class VisionLayoutUITests: XCTestCase {
             let after = try XCTUnwrap(try move(name) { buttons.move(fists) }.last)
             let row = after.rows[ending], height = row.reduce(0) { $0 + after.windows[$1]![1] } / Double(row.count)
             XCTAssertEqual(height, after.level, accuracy: 0.002, "\(name), T5")
-            // Tile Row tiles the same row, and no other.
-            for button in ["Menu", "Tile Row"] {
+            // Tile Row tiles the same row, and no other. The Menu is shown while the Agent Bar is activated.
+            for button in ["Open Agent Search", "Menu", "Tile Row"] {
                 XCTAssertTrue(waitFor(timeout: 20) { self.buttons.shows(button) }, "\(name): no \(button)")
                 buttons.press(button)
                 XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "\(name): \(button) did nothing")

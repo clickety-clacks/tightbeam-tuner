@@ -1805,30 +1805,64 @@ final class VisionSpatialTests: XCTestCase {
     }
 
     @MainActor
-    func testHUDStartsLowInFrontAndCannotBeDraggedBelowTheIndicatorBand() {
+    func testHUDFieldBottomStopsAtTheBottomOfTheSafeArea() throws {
         let controller = SpatialTurntableController()
         let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
         func bottomElevation(_ offset: SIMD3<Float>) -> Float {
             HeadSpace.angles(of: offset - SIMD3(0, fieldHalfHeight, 0)).y
         }
-        let lowest = SpatialTurntableController.lowestSpotlightHUDElevation
-        XCTAssertEqual(lowest, -27 * .pi / 180, accuracy: 1e-5)
+        let degree = Float.pi / 180
 
-        // The default spot, straight ahead and 22 degrees down, is inside the limit.
+        // The default spot is straight ahead, 22 degrees down, and stays there for any safe area until
+        // the field is dragged.
         let start = SpatialTurntableController.defaultSpotlightHUDOffset
         XCTAssertEqual(start.x, 0)
-        XCTAssertEqual(HeadSpace.angles(of: start).y, -22 * .pi / 180, accuracy: 1e-5)
-        controller.setSpotlightHUDOffset(start)
-        XCTAssertLessThan(simd_distance(controller.spotlightHUDOffset, start), 1e-6)
-        XCTAssertGreaterThan(bottomElevation(start), lowest)
+        XCTAssertEqual(HeadSpace.angles(of: start).y, -22 * degree, accuracy: 1e-5)
+        XCTAssertFalse(controller.isSpotlightHUDPlaced)
+        for bottom in [Float(8), 18, 30] {
+            XCTAssertEqual(controller.spotlightHUDOffset(bottomSafeArea: bottom * degree), start, "\(bottom)")
+        }
 
-        // Dragged far down, ahead or off to a side, it stops with the field's bottom on the band's.
-        for low in [SIMD3<Float>(0, -1.2, -1.0), SIMD3<Float>(0.5, -0.9, -0.6), SIMD3<Float>(-0.3, -2, 0.4)] {
-            controller.setSpotlightHUDOffset(low)
-            let placed = controller.spotlightHUDOffset
-            XCTAssertEqual(bottomElevation(placed), lowest, accuracy: 1e-3)
-            XCTAssertEqual(placed.x, low.x, accuracy: 1e-5)
-            XCTAssertEqual(placed.z, low.z, accuracy: 1e-5)
+        // For a safe area whose bottom is lower or higher than the old 27 degree floor, a field dragged
+        // far down, ahead or off to a side, stops with its bottom edge on that bottom.
+        for bottom in [Float(30), 27, 20, 8] {
+            for low in [SIMD3<Float>(0, -1.2, -1.0), SIMD3<Float>(0.5, -0.9, -0.6), SIMD3<Float>(-0.3, -2, 0.4)] {
+                controller.setSpotlightHUDOffset(low, bottomSafeArea: bottom * degree)
+                let placed = controller.spotlightHUDOffset
+                XCTAssertEqual(bottomElevation(placed), -bottom * degree, accuracy: 1e-3, "\(bottom)")
+                XCTAssertEqual(placed.x, low.x, accuracy: 1e-5)
+                XCTAssertEqual(placed.z, low.z, accuracy: 1e-5)
+            }
+            // Above the bottom it goes where it is put.
+            let above = SIMD3<Float>(0, -1.1 * tan((bottom - 3) * degree) + fieldHalfHeight, -1.1)
+            controller.setSpotlightHUDOffset(above, bottomSafeArea: bottom * degree)
+            XCTAssertLessThan(simd_distance(controller.spotlightHUDOffset, above), 1e-6, "\(bottom)")
+            // Once dragged, a higher bottom lifts it there and a lower one leaves it where it was put.
+            let higher = controller.spotlightHUDOffset(bottomSafeArea: (bottom - 6) * degree)
+            XCTAssertEqual(bottomElevation(higher), -(bottom - 6) * degree, accuracy: 1e-3, "\(bottom)")
+            XCTAssertEqual(higher.z, above.z, accuracy: 1e-5)
+            XCTAssertLessThan(simd_distance(controller.spotlightHUDOffset(bottomSafeArea: 30 * degree), above), 1e-6)
+        }
+
+        // With no bottom given, it is the one saved in Settings.
+        let saved = ViewSafeArea.Edge.bottom.defaultsKey
+        let before = UserDefaults.standard.object(forKey: saved)
+        defer { UserDefaults.standard.set(before, forKey: saved) }
+        UserDefaults.standard.set(29.0, forKey: saved)
+        controller.setSpotlightHUDOffset(SIMD3(0, -2, -1))
+        XCTAssertEqual(bottomElevation(controller.spotlightHUDOffset), -29 * degree, accuracy: 1e-3)
+
+        // A restored spot keeps to the bottom saved with it, lower or higher than 27 degrees.
+        let suite = "hud-floor-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        controller.setSpotlightHUDOffset(SIMD3(0, -2, -1), bottomSafeArea: 30 * degree)
+        controller.saveSpotlightHUDOffset(in: defaults)
+        for bottom in [30.0, 12] {
+            defaults.set(bottom, forKey: saved)
+            let next = SpatialTurntableController()
+            next.restoreSpotlightHUDOffset(from: defaults)
+            XCTAssertEqual(bottomElevation(next.spotlightHUDOffset), -Float(bottom) * degree, accuracy: 1e-3, "\(bottom)")
         }
     }
 

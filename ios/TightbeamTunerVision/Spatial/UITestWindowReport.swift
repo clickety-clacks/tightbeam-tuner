@@ -9,7 +9,8 @@ import simd
 /// window's center and size, by window key; where the windows are drawn, and how large as a share of
 /// their size; the rows they are in, lowest
 /// first; whether the turntable moves; the eye and which way it faces (its azimuth); the height of the
-/// level rows rest at; where the agent bar's field is; and for each off-screen indicator its center,
+/// level rows rest at; where the agent bar's field is, and the middle of its bottom edge with that
+/// edge's elevation in degrees; and for each off-screen indicator its center,
 /// where its point grows from, the point's tip, the lower left and upper right corners of its body,
 /// and its layout angles in degrees.
 /// While Settings is open, also the lower left, lower right and upper left corners of its window
@@ -23,7 +24,7 @@ struct UITestWindowReport {
     @MainActor
     mutating func step(
         deltaTime: Float, turntable: SpatialTurntableController, head: simd_float4x4,
-        bar: SIMD3<Float>?, indicators: [String: PeripheralIndicatorModel], settings: Entity?,
+        bar: SIMD3<Float>?, barBottom: [Float]?, indicators: [String: PeripheralIndicatorModel], settings: Entity?,
         visibleMarker: SpatialTurntableController.RowMarker.ID?,
         scalingHeadPreview: WindowScalingHeadPreview, crosshair: [String: [Double]],
         generalForward: Float?, size: (String) -> CGSize
@@ -95,6 +96,9 @@ struct UITestWindowReport {
         // Only once the bar's frame is placed at the tracked head.
         if let field = bar {
             values["bar"] = ["bar": [Double(field.x), Double(field.y), Double(field.z)]]
+        }
+        if let barBottom {
+            values["barBottom"] = ["barBottom": barBottom.map(Double.init)]
         }
         var items = values.compactMapValues { try? JSONEncoder().encode($0) }.map {
             URLQueryItem(name: $0.key, value: String(decoding: $0.value, as: UTF8.self))

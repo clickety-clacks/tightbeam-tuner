@@ -3,8 +3,8 @@ import Foundation
 import Observation
 
 /// SharePlay in Tuner: people on a FaceTime call see one another's spatial Personas in the
-/// Immersive Space. Nothing of Tuner's is shared: each person keeps their own chats, windows,
-/// pages, layout and settings, and no message is ever sent through the session.
+/// Immersive Space. Each person keeps their own chats, windows, pages, layout and settings; a
+/// window someone chooses to share is streamed to the others by `WindowStreamTransport`.
 struct TunerSpatialSessionActivity: GroupActivity {
     static let activityIdentifier = "co.clicketyclacks.tightbeam-tuner.spatial-personas"
 
@@ -28,6 +28,17 @@ protocol SpatialPersonaSession: AnyObject {
     func join()
     /// Ends once the session is invalidated: this person left, the call ended, or it was replaced.
     func waitUntilInvalidated() async
+    /// Window streaming for this session, made once it is joined. Called before joining, so what
+    /// carries its messages is there from the start.
+    func streamsMaker() -> (@MainActor () -> SessionStreams)?
+}
+
+/// Window streaming for one joined session: the transport Tuner shares and views windows
+/// through, how to end it, and how its connections are, for UI tests.
+struct SessionStreams {
+    let transport: any WindowShareTransport
+    let end: @MainActor () -> Void
+    let report: @MainActor () -> String
 }
 
 /// The one listener for Tuner's SharePlay sessions, for the life of the app, and what the window and
@@ -56,6 +67,11 @@ final class SpatialPersonaSharePlay {
     private(set) var wantsImmersive = false
     /// How the last session was configured before it was joined, for UI tests.
     private(set) var report = "none"
+    /// Window streaming for the joined session, from when it is joined until it ends.
+    var streams: (any WindowShareTransport)? { sessionStreams?.transport }
+    private var sessionStreams: SessionStreams?
+    /// The streaming connections, for UI tests.
+    var streamsReport: String { sessionStreams?.report() ?? "" }
 
     /// SharePlay can be started from the window or the Agent Bar Menu.
     var canOffer: Bool { isEligible && phase == .none }
@@ -126,6 +142,9 @@ final class SpatialPersonaSharePlay {
         // replaces the last, which the system invalidates.
         current = session
         phase = .joining
+        sessionStreams?.end()
+        sessionStreams = nil
+        let makeStreams = session.streamsMaker()
         Task {
             let configuration = Self.configuration
             let configured = await session.configure(configuration)
@@ -137,8 +156,12 @@ final class SpatialPersonaSharePlay {
             report += "joined"
             phase = .joined
             wantsImmersive = true
+            let joinedStreams = makeStreams?()
+            sessionStreams = joinedStreams
             await session.waitUntilInvalidated()
+            joinedStreams?.end()
             guard current === session else { return }
+            sessionStreams = nil
             current = nil
             phase = .none
             wantsImmersive = false
@@ -167,29 +190,52 @@ private final class GroupSessionHandle: SpatialPersonaSession {
             if case .invalidated = state { return }
         }
     }
+
+    func streamsMaker() -> (@MainActor () -> SessionStreams)? {
+        let signaling = GroupSessionSignaling(session: session)
+        return {
+            let transport = WindowStreamTransport(signaling: signaling)
+            return SessionStreams(transport: transport, end: transport.end, report: { transport.connectionReport })
+        }
+    }
 }
 
 #if DEBUG
 /// With `TUNER_UITEST_SHAREPLAY` set, a stand-in for FaceTime: `eligible` says a call can take
-/// SharePlay, and starting it gives a session at once; `incoming` also gives one as Tuner launches. A UI test ends that session by pressing
-/// "End SharePlay Session" (`UITestControls`), as when the call ends or the person leaves.
+/// SharePlay, and starting it gives a session at once; `incoming` also gives one as Tuner launches;
+/// `streaming` is `incoming` with window streaming to a simulated participant in the app
+/// (`StandInWindowStreams`). A UI test ends that session by pressing "End SharePlay Session"
+/// (`UITestControls`), as when the call ends or the person leaves.
 @MainActor
 private struct SharePlayStandIn {
     let isEligible: Bool
     let isIncoming: Bool
+    let isStreaming: Bool
 
     static var fromEnvironment: SharePlayStandIn? {
         ProcessInfo.processInfo.environment["TUNER_UITEST_SHAREPLAY"].map {
-            SharePlayStandIn(isEligible: $0 == "eligible" || $0 == "incoming", isIncoming: $0 == "incoming")
+            SharePlayStandIn(isEligible: ["eligible", "incoming", "streaming"].contains($0),
+                             isIncoming: $0 == "incoming" || $0 == "streaming", isStreaming: $0 == "streaming")
         }
     }
 
-    func makeSession() -> any SpatialPersonaSession { StandInSession() }
+    func makeSession() -> any SpatialPersonaSession { StandInSession(isStreaming: isStreaming) }
 
     private final class StandInSession: SpatialPersonaSession {
+        private let isStreaming: Bool
         private var ended: CheckedContinuation<Void, Never>?
 
+        init(isStreaming: Bool) { self.isStreaming = isStreaming }
+
         func configure(_ configuration: SystemCoordinator.Configuration) async -> Bool { true }
+
+        func streamsMaker() -> (@MainActor () -> SessionStreams)? {
+            guard isStreaming else { return nil }
+            return {
+                let streams = StandInWindowStreams()
+                return SessionStreams(transport: streams, end: streams.end, report: { streams.report })
+            }
+        }
 
         func join() {
             UITestControls.actions["End SharePlay Session"] = { [weak self] in self?.end() }

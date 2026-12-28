@@ -146,7 +146,7 @@ final class VisionGatherDragUITests: XCTestCase {
 
     func testGatherAndIndicatorTapsCenterTheVisibleRowWithDepth() throws {
         let key = "s_uitest", neighbor = "s_uitest2"
-        let depth: Float = 0.4
+        let target: Float = 1.15
         for (entry, angles) in [("gather", [15.0, 36.0]), ("indicator", [-60.0, -81.0])] {
             app.terminate()
             hands.set { $0.left = .none; $0.pinch = nil; $0.carry = nil }
@@ -159,7 +159,7 @@ final class VisionGatherDragUITests: XCTestCase {
             app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
             app.launchArguments = UITestChat.seededDefaults(extraAgentNames: ["Neighbor"]) + [
                 "-immersiveChatLayout.v1", "<plist version=\"1.0\"><dict>\(places)</dict></plist>",
-                "-immersiveEdgeScaling.depthDistance", String(depth),
+                "-immersiveEdgeScaling.depthEnabled", "YES", "-immersiveEdgeScaling.depthTarget", String(target * 100),
             ]
             app.launch()
             enterImmersive()
@@ -179,8 +179,7 @@ final class VisionGatherDragUITests: XCTestCase {
             wait("the \(entry) tap to center and pull the drawn window", for: 12) {
                 guard !$0.isFocusing, let panel = $0.window(key), !panel.isCarried else { return false }
                 let eye = self.point($0.eye), drawn = self.point(panel.position) - eye
-                let travel = simd_length(self.point(panel.anchor) - eye) - simd_length(drawn)
-                return drawn.z < 0 && abs(drawn.x) < 0.005 && abs(travel - depth) < 0.005
+                return drawn.z < 0 && abs(drawn.x) < 0.005 && abs(simd_length(drawn) - target) < 0.005
             }
             let report = try XCTUnwrap(hands.report)
             print("DEPTH_CENTER UI \(entry): drawn center from eye \(try position(of: key) - point(report.eye))")
@@ -201,7 +200,7 @@ final class VisionGatherDragUITests: XCTestCase {
             app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
             app.launchArguments = UITestChat.seededDefaults() + [
                 "-immersiveChatLayout.v1", "<plist version=\"1.0\"><dict><key>\(key)</key><array>\(placement)</array></dict></plist>",
-                "-immersiveEdgeScaling.depthDistance", "0",
+                "-immersiveEdgeScaling.depthEnabled", "NO",
             ]
             app.launch()
             enterImmersive()
@@ -837,6 +836,55 @@ final class VisionGatherDragUITests: XCTestCase {
         try checkSettings(shows: try XCTUnwrap(hands.report).savedSafeArea)
     }
 
+    /// While the bottom edge's indicator drags that edge up past an agent bar put back where it was
+    /// dragged, the field's bottom edge stays on the edge as the hand has it. A cancelled drag puts both
+    /// back; a drag let go leaves the field on the edge as saved.
+    func testAgentBarFieldKeepsAboveTheBottomEdgeAsItIsDragged() throws {
+        // Dragged on an earlier visit 1.1 m away, with its field's bottom 25 degrees down.
+        let half = 44 * 0.75 / 2 / 1360.0, height = -1.1 * tan(25 * Double.pi / 180) + half
+        let placed = "<plist version=\"1.0\"><array><real>0</real><real>\(height)</real><real>-1.1</real></array></plist>"
+        let flag = try XCTUnwrap(try openWithAnIndicatorOnEachEdge(
+            safeArea: [18, 30, 30], arguments: ["-immersiveHUDOffset.v1", placed]
+        )["bottom"])
+        wait("the agent bar to be shown", for: 10) { $0.barBottom?.count == 4 }
+        let resting = try XCTUnwrap(hands.report?.barBottom)
+        // Put back at 25 degrees down, or higher if the bottom saved when Tuner opened was higher.
+        XCTAssertGreaterThanOrEqual(resting[3], -25.1, "\(resting)")
+        func fieldOnEdge(_ report: DragReport) -> Bool {
+            guard let bottom = report.barBottom, bottom.count == 4 else { return false }
+            return abs(bottom[3] + report.safeArea[1]) < 0.1
+        }
+
+        for release in [Hands.Held.Carry.Phase.cancelled, .opened] {
+            hands.clearReports()
+            let expected = try dragEdge(of: flag, on: "bottom", by: SIMD3(0, 0.5, 0))
+            XCTAssertLessThan(expected, -resting[3] - 3, "the drag should take the edge above the field")
+            wait("the bottom edge to follow the hand with the field on it (\(release))", for: 5) { report in
+                report.edgeDrag == "bottom" && abs(report.safeArea[1] - expected) < 0.1 && fieldOnEdge(report)
+            }
+            let held = try XCTUnwrap(hands.report)
+            XCTAssertEqual(held.savedSafeArea[1], 30, accuracy: 0.05, "saved before the pinch opened")
+            print("BARFLOOR edge drag \(release) live=\(held.safeArea) bar=\(held.barBottom ?? [])")
+            hands.set { $0.carry?.phase = release }
+            wait("the drag to end (\(release))", for: 5) { $0.edgeDrag == nil && $0.guide == nil }
+            if release == .cancelled {
+                wait("the edge and the field to go back", for: 5) { report in
+                    Self.same(report.safeArea, [18, 30, 30, 30])
+                        && (report.barBottom.map { abs($0[3] - resting[3]) < 0.1 } ?? false)
+                }
+            } else {
+                wait("the field to stay on the saved edge", for: 5) { report in
+                    abs(report.savedSafeArea[1] - expected) < 0.1 && fieldOnEdge(report)
+                }
+            }
+            let after = try XCTUnwrap(hands.report)
+            print("BARFLOOR after \(release) saved=\(after.savedSafeArea) bar=\(after.barBottom ?? [])")
+            hands.set { $0.carry = nil }
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+        }
+        hands.setSafeArea([])
+    }
+
     /// Before any edge is dragged, a Safe Area saved with both sides together lays out and shows in
     /// Settings with each side at that angle.
     func testBothSidesSavedTogetherAreEachSidesUntilOneIsSet() throws {
@@ -944,7 +992,7 @@ final class VisionGatherDragUITests: XCTestCase {
     /// Opens Immersive with a chat ahead and one out of view above, below, left and right of it, so an
     /// indicator stands on each edge of the Safe Area, set to `safeArea` (`UITestControls`). Returns
     /// each edge's indicator.
-    private func openWithAnIndicatorOnEachEdge(safeArea: [Double]) throws -> [String: String] {
+    private func openWithAnIndicatorOnEachEdge(safeArea: [Double], arguments: [String] = []) throws -> [String: String] {
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         // Where the eye starts in the simulator, near enough: each window is well past its edge.
@@ -961,7 +1009,7 @@ final class VisionGatherDragUITests: XCTestCase {
         }.joined() + "</dict></plist>"
         app.launchArguments = UITestChat.seededDefaults(extraAgentNames: (2...places.count).map { "Edge Agent \($0)" }) + [
             "-immersiveChatLayout.v1", layout, "-immersiveBrowserLayout.v1", "{}", "-immersiveWindowOverlaps.v1", "{}",
-        ]
+        ] + arguments
         app.launch()
         enterImmersive()
         return try setSafeAreaAndFindEdges(safeArea)
@@ -1210,6 +1258,8 @@ final class VisionGatherDragUITests: XCTestCase {
         // The system can exit while a fist is held. The Agent Bar is suppressed during the grab.
         hands.press("End the Immersive visit")
         XCTAssertTrue(app.buttons["Immersive"].waitForExistence(timeout: 30), "Exit Immersive did not leave")
+        // The next visit starts with no step done, and would leave again at once.
+        hands.startOver()
         hands.set { ($0.left, $0.right) = (.open, .open) }
         // The window is back a little before the space has closed, and the space reports until it has.
         hands.clearReports()
@@ -1379,6 +1429,8 @@ private struct DragReport: Decodable {
     var savedSafeArea: [Float]
     var edgeDrag: String?
     var guide: Guide?
+    /// The middle of the bottom edge of the agent bar's field, then its elevation in degrees.
+    var barBottom: [Float]?
 
     func window(_ key: String) -> Window? { windows.first { $0.key == key } }
 }
@@ -1442,6 +1494,8 @@ private final class Hands: @unchecked Sendable {
     /// Runs the action of one of the space's own buttons (`UITestControls`).
     func press(_ button: String) { lock.withLock { step = ControlStep(number: step.number + 1, press: button) } }
     func look(_ degrees: Float) { lock.withLock { step = ControlStep(number: step.number + 1, look: [degrees]) } }
+    /// Leaves the next visit nothing to do yet.
+    func startOver() { lock.withLock { step = ControlStep(number: step.number + 1) } }
     /// Saves the Safe Area (`UITestControls`): top, bottom and both sides together, or each edge.
     func setSafeArea(_ angles: [Double]) { lock.withLock { step = ControlStep(number: step.number + 1, safeArea: angles) } }
     /// The buttons there are to press.

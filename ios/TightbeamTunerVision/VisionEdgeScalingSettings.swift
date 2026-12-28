@@ -117,27 +117,35 @@ private struct ScalingDirectionSettings: View {
 }
 
 private struct FocusedDepthSlider: View {
-    private static let setting = ImmersiveEdgeSetting.depthDistance
-    @AppStorage(Self.setting.defaultsKey) private var distance = Double(Self.setting.defaultValue)
+    // Both start from the same reading the Immersive layout uses, including an earlier Depth.
+    @AppStorage private var isEnabled: Bool
+    @AppStorage private var centimeters: Double
 
-    private var centimeters: Binding<Double> {
-        Binding(get: { distance * 100 }, set: { distance = $0 / 100 })
+    init() {
+        _isEnabled = AppStorage(wrappedValue: DepthSetting.isEnabled(), DepthSetting.enabledKey)
+        _centimeters = AppStorage(wrappedValue: Double(DepthSetting.targetCentimeters()), DepthSetting.targetKey)
     }
 
     var body: some View {
-        ScalingSlider(
-            title: "Depth", value: centimeters, range: Self.setting.displayRange(multiplier: 100),
-            displayedValue: "\(centimeters.wrappedValue.formatted(.number.precision(.fractionLength(0)))) cm",
-            unit: " cm", identifier: Self.setting.defaultsKey,
-            hint: "Bring the window you look at this much closer."
-        )
-        .id(Self.setting.defaultsKey)
+        VStack(alignment: .leading, spacing: 14) {
+            Toggle("Depth", isOn: $isEnabled)
+                .fontWeight(.medium)
+                .accessibilityIdentifier(DepthSetting.enabledKey)
+            ScalingSlider(
+                title: "Distance from your head",
+                value: $centimeters,
+                range: Double(DepthSetting.targetRange.lowerBound)...Double(DepthSetting.targetRange.upperBound),
+                displayedValue: "\(centimeters.formatted(.number.precision(.fractionLength(0)))) cm",
+                unit: " cm", identifier: DepthSetting.targetKey,
+                hint: "Bring the window you look at this close. One already closer stays where it is."
+            )
+        }
     }
 }
 
 private extension ImmersiveEdgeSetting {
-    func displayRange(multiplier: Float = 1) -> ClosedRange<Double> {
-        Double((range.lowerBound * multiplier).rounded())...Double((range.upperBound * multiplier).rounded())
+    func displayRange() -> ClosedRange<Double> {
+        Double(range.lowerBound.rounded())...Double(range.upperBound.rounded())
     }
 }
 

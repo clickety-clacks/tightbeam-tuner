@@ -209,8 +209,11 @@ final class SpatialTurntableController {
     var peekOrder: [String] = []
     /// How windows are drawn smaller away from the head's direction, read from Settings every frame.
     var edgeScaling = EdgeScaling()
-    /// How many meters the panel on the head ray should move toward the user.
-    var depthDistance = ImmersiveEdgeSetting.depthDistance.defaultValue
+    /// Whether the panel on the head ray is drawn at `depthTargetDistance` from the head.
+    var depthEnabled = false
+    /// How many meters from the head the panel on the head ray is drawn, if it is farther than that.
+    /// Kept while Depth is off, so a window easing back out still has the distance it eases from.
+    var depthTargetDistance = DepthSetting.defaultTarget / 100
     /// The single window whose visible panel acquired focused Depth.
     @ObservationIgnored var depthTargetID: String?
     /// What a hand has hold of, while it drags or resizes a window.
@@ -1117,8 +1120,8 @@ final class SpatialTurntableController {
         LayoutSpring.step(&turntableOrigin, &swing.originVelocity, toward: swing.origin, omega: Self.focusSpringStiffness, deltaTime: deltaTime)
         // The visible gap can still widen while Depth eases, after the turn is nearly at rest.
         let depthIsSettled = swing.agentIDs.allSatisfy { id in
-            guard let state = drawn[id], let travel = state.viewEffects?.y else { return true }
-            return state.viewEffectsVelocity.y == 0 && (travel == 0 || travel == depthDistance)
+            guard let state = drawn[id], let depth = state.viewEffects?.y else { return true }
+            return state.viewEffectsVelocity.y == 0 && (depth == 0 || depth == 1)
         }
         let isOver = abs(swing.left).max() <= focusSnapEpsilon && abs(swing.leftVelocity).max() <= focusSnapEpsilon
             && simd_distance(swing.origin, turntableOrigin) <= focusSnapEpsilon && simd_length(swing.originVelocity) <= focusSnapEpsilon
@@ -1287,18 +1290,33 @@ final class SpatialTurntableController {
 
     // MARK: - Spotlight HUD Head-Space Offset
 
-    /// The lowest the search field HUD may be dragged in view, in radians below eye level.
-    static let lowestSpotlightHUDElevation: Float = -27 * .pi / 180
-
-    /// Puts the head-anchored Spotlight HUD wherever the user drags it, short of their own head
-    /// and with the bottom of its field no lower in view than that.
-    func setSpotlightHUDOffset(_ offset: SIMD3<Float>) {
-        guard offset.x.isFinite, offset.y.isFinite, offset.z.isFinite else { return }
+    /// Where the head-anchored Spotlight HUD goes for an `offset` it is dragged or restored to: short
+    /// of the user's own head, and with the bottom of its field no lower in view than the bottom of
+    /// the safe area, `bottomSafeArea` radians below eye level, where the bottom indicators sit.
+    static func placedSpotlightHUDOffset(_ offset: SIMD3<Float>, bottomSafeArea: Float) -> SIMD3<Float> {
         let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
-        let lowestY = hypot(offset.x, offset.z) * tan(Self.lowestSpotlightHUDElevation) + fieldHalfHeight
+        let lowestY = hypot(offset.x, offset.z) * tan(-bottomSafeArea) + fieldHalfHeight
         var offset = offset
         offset.y = max(offset.y, lowestY)
-        spotlightHUDOffset = Self.clearOfHead(offset, head: .zero)
+        return clearOfHead(offset, head: .zero)
+    }
+
+    /// Puts the head-anchored Spotlight HUD wherever the user drags it, within
+    /// `placedSpotlightHUDOffset` for the bottom of the safe area in effect.
+    func setSpotlightHUDOffset(_ offset: SIMD3<Float>, bottomSafeArea: Float = ViewSafeArea().bottom) {
+        guard offset.x.isFinite, offset.y.isFinite, offset.z.isFinite else { return }
+        spotlightHUDOffset = Self.placedSpotlightHUDOffset(offset, bottomSafeArea: bottomSafeArea)
+        isSpotlightHUDPlaced = true
+    }
+
+    /// Whether the HUD has been dragged, or put back where it was dragged on an earlier visit.
+    private(set) var isSpotlightHUDPlaced = false
+
+    /// Where the HUD is for the bottom of the safe area now in effect: where it was dragged or
+    /// restored, kept above that bottom as it changes, or its default spot if it never was.
+    func spotlightHUDOffset(bottomSafeArea: Float) -> SIMD3<Float> {
+        guard isSpotlightHUDPlaced else { return spotlightHUDOffset }
+        return Self.placedSpotlightHUDOffset(spotlightHUDOffset, bottomSafeArea: bottomSafeArea)
     }
 
     nonisolated static let spotlightHUDOffsetKey = "immersiveHUDOffset.v1"
@@ -1316,7 +1334,7 @@ final class SpatialTurntableController {
     func restoreSpotlightHUDOffset(from defaults: UserDefaults = .standard) {
         guard let stored = defaults.array(forKey: Self.spotlightHUDOffsetKey) as? [Double], stored.count == 3 else { return }
         let radius = Float(hypot(stored[0], stored[2]))
-        setSpotlightHUDOffset(SIMD3(0, Float(stored[1]), -radius))
+        setSpotlightHUDOffset(SIMD3(0, Float(stored[1]), -radius), bottomSafeArea: ViewSafeArea(in: defaults).bottom)
     }
 
     // MARK: - World-Space Transforms

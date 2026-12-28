@@ -67,6 +67,8 @@ final class VisionAppModel {
     let playground: ScenePlayground
     /// SharePlay in a FaceTime call, for spatial Personas in the Immersive Space.
     let sharePlay = SpatialPersonaSharePlay()
+    /// Windows shared with others during SharePlay, and the ones they share.
+    let windowSharing = WindowSharing()
     /// The chats floating in the Immersive Space. They stay open between visits: the window outside
     /// shows one chat or page at a time and has no set of its own.
     var openChatIDs: [String] = []
@@ -340,6 +342,11 @@ final class VisionAppModel {
 
     func unbindSceneChat(_ bridge: ChatHostBridge, window: String) {
         if sceneChats[window]?.bridge === bridge { sceneChats[window] = nil }
+    }
+
+    /// The bridge of the chat shown in the Immersive window `window`, whose web view is its conversation.
+    func sceneChatBridge(for window: String) -> ChatHostBridge? {
+        sceneChats[window]?.bridge
     }
 
     func sceneWindowActivitySnapshot() -> SceneWindowActivities {
@@ -628,6 +635,11 @@ final class VisionAppModel {
 
     var repliesAgents: [Agent] {
         repliedFeed.state.agents(from: store.agents)
+    }
+
+    /// The unsent draft in the agent's composer.
+    func draft(for agentID: String) -> String {
+        textDrafts[agentID] ?? ""
     }
 
     func draftBinding(for agentID: String) -> Binding<String> {

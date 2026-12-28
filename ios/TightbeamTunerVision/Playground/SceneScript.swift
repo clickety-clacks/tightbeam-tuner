@@ -106,6 +106,12 @@ final class SceneScript: @unchecked Sendable {
         let worldUnits: Bool?
         let radius: Float?
         let opacity: Float?
+        /// "standard" for a MeshStandardMaterial; absent for the unlit materials.
+        let material: String?
+        let roughness: Float?
+        let metalness: Float?
+        let emissive: [Float]?
+        let emissiveIntensity: Float?
         let softness: Float?
         let glow: Float?
         let height: Float?

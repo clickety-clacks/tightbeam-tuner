@@ -92,6 +92,7 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
             "/telemetry.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/triangles.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/wings.jsx": { _ in PageServer.Response(body: chat.file()) },
+            "/lit.jsx": { _ in PageServer.Response(body: chat.file()) },
             "/heard": { chat.hear($0.query["command"] ?? ""); return PageServer.Response(body: "") },
         ])
         app = XCUIApplication()
@@ -655,6 +656,121 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         print("Skinned wings capture window begins \(Date().timeIntervalSince1970)")
         RunLoop.current.run(until: Date().addingTimeInterval(8))
         print("Skinned wings capture window ends \(Date().timeIntervalSince1970)")
+    }
+
+    func testStandardMaterialLightsSmoothMeshesBesideBasic() throws {
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "lit-materials", withExtension: "jsx"))
+        let source = try String(contentsOf: fixture, encoding: .utf8)
+        let name = "Lit"
+        launchIntoImmersive()
+        chat.offer(server.url("/lit.jsx"), source: source, name: name)
+        wait("two sheets and five lit spheres") { report in
+            report.sceneMaterials[name]?.count == 7 && report.sceneTriangles[name]?.count == 2
+        }
+        let materials = try XCTUnwrap(controls.report?.sceneMaterials[name])
+        let unlit = materials.filter { $0.kind == "unlit" }, lit = materials.filter { $0.kind == "pbr" }
+        XCTAssertEqual(unlit.count, 1)
+        XCTAssertEqual(lit.count, 6)
+        XCTAssertTrue(materials.allSatisfy { $0.faceCulling == "none" && $0.hasNormals })
+        func near(_ a: [Float], _ b: [Float], _ tolerance: Float = 0.002) -> Bool {
+            a.count == b.count && zip(a, b).allSatisfy { abs($0 - $1) < tolerance }
+        }
+        // #3f9fd8 in the linear working space Three.js and the native drawing share.
+        let sheetColor: [Float] = [0.0497, 0.3467, 0.6867]
+        let basic = try XCTUnwrap(unlit.first)
+        XCTAssertTrue(near(basic.color, sheetColor), "\(basic.color)")
+        XCTAssertNil(basic.opacity)
+        let litSheet = try XCTUnwrap(lit.first { abs(($0.roughness ?? 0) - 0.35) < 0.001 })
+        XCTAssertTrue(near(litSheet.color, basic.color))
+        XCTAssertEqual(litSheet.metallic ?? -1, 0, accuracy: 0.001)
+        XCTAssertNil(litSheet.opacity)
+        // Both sheets hold the same smooth indexed geometry and per-vertex normals.
+        let sheets = try XCTUnwrap(controls.report?.sceneTriangles[name])
+        XCTAssertEqual(sheets[0].vertices, sheets[1].vertices)
+        XCTAssertEqual(sheets[0].indices, sheets[1].indices)
+        XCTAssertEqual(sheets[0].normals, sheets[1].normals)
+        XCTAssertEqual(sheets[0].normals?.count, sheets[0].vertices.count)
+        func sphere(_ roughness: Float) throws -> Controls.SceneMaterial {
+            try XCTUnwrap(lit.first { abs(($0.roughness ?? -1) - roughness) < 0.001 }, "roughness \(roughness)")
+        }
+        XCTAssertEqual(try sphere(0.9).metallic ?? -1, 0, accuracy: 0.001)
+        XCTAssertEqual(try sphere(0.15).metallic ?? -1, 0, accuracy: 0.001)
+        XCTAssertEqual(try sphere(0.25).metallic ?? -1, 1, accuracy: 0.001)
+        XCTAssertEqual(try sphere(0.4).opacity ?? -1, 0.5, accuracy: 0.001)
+        XCTAssertNil(try sphere(0.9).opacity)
+        let glowing = try sphere(0.6)
+        XCTAssertEqual(glowing.emissiveIntensity ?? -1, 1.5, accuracy: 0.001)
+        XCTAssertGreaterThan(glowing.emissive?[0] ?? 0, 0.9)
+        XCTAssertLessThan(glowing.emissive?[2] ?? 1, 0.02)
+        XCTAssertLessThan(try sphere(0.9).emissive?.max() ?? 1, 0.001)
+
+        // A material edit replaces the lit material and keeps the native mesh.
+        let resources = Set(sheets.map(\.resource))
+        chat.edit(source.replacingOccurrences(of: "roughness={0.35} metalness={0}", with: "roughness={0.8} metalness={0.6}"))
+        wait("the edited lit material") { report in
+            report.sceneMaterials[name]?.contains { abs(($0.roughness ?? 0) - 0.8) < 0.001 && abs(($0.metallic ?? 0) - 0.6) < 0.001 } == true
+        }
+        XCTAssertEqual(Set(controls.report?.sceneTriangles[name]?.map(\.resource) ?? []), resources)
+        XCTAssertEqual(controls.report?.sceneMaterials[name]?.filter { $0.kind == "unlit" }.count, 1)
+        chat.edit(source)
+        wait("the original lit material again") { report in
+            report.sceneMaterials[name]?.contains { abs(($0.roughness ?? 0) - 0.35) < 0.001 } == true
+        }
+
+        // Hold the comparison in view for a device capture taken outside the test.
+        chat.linkTo("tuner://scene/move?name=\(name)&position=front&distance=0.5")
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        print("Lit materials capture window begins \(Date().timeIntervalSince1970)")
+        RunLoop.current.run(until: Date().addingTimeInterval(5))
+        print("Lit materials capture window ends \(Date().timeIntervalSince1970)")
+    }
+
+    func testLitSkinnedWingKeepsSmoothNormalsWhileFlexing() throws {
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "lit-skinned-wing", withExtension: "jsx"))
+        let full = try String(contentsOf: fixture, encoding: .utf8)
+        let columns = 6, width = 2 * columns + 1
+        let coarse = full.replacingOccurrences(of: "const COLUMNS = 24", with: "const COLUMNS = \(columns)")
+        XCTAssertNotEqual(coarse, full)
+        let name = "Lit wing"
+        launchIntoImmersive()
+        chat.offer(server.url("/lit.jsx"), source: coarse, name: name)
+        wait("the lit skinned surface") { report in
+            report.sceneTriangles[name]?.first?.skin != nil && report.sceneMaterials[name]?.first?.kind == "pbr"
+        }
+        let material = try XCTUnwrap(controls.report?.sceneMaterials[name]?.first)
+        XCTAssertEqual(material.roughness ?? -1, 0.45, accuracy: 0.001)
+        XCTAssertEqual(material.metallic ?? -1, 0.1, accuracy: 0.001)
+        XCTAssertEqual(material.faceCulling, "none")
+        XCTAssertTrue(material.hasNormals)
+        let rest = try XCTUnwrap(controls.report?.sceneTriangles[name]?.first)
+        XCTAssertEqual(rest.normals?.count, rest.vertices.count)
+        var tipHeights: [Float] = []
+        let start = Date()
+        while tipHeights.count < 8, Date().timeIntervalSince(start) < 30 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.55))
+            guard let now = controls.report?.sceneTriangles[name]?.first, let skin = now.skin else { continue }
+            XCTAssertEqual(now.resource, rest.resource, "the lit native mesh is reused while the bones move")
+            XCTAssertEqual(now.vertices, rest.vertices)
+            XCTAssertEqual(now.normals, rest.normals, "the bind-pose normals stay static; RealityKit skins them")
+            XCTAssertEqual(controls.report?.sceneMaterials[name]?.first?.kind, "pbr")
+            tipHeights.append(skin.deformed[width - 1][1] - skin.deformed[columns][1])
+        }
+        XCTAssertGreaterThanOrEqual(tipHeights.count, 6)
+        XCTAssertGreaterThan((tipHeights.max() ?? 0) - (tipHeights.min() ?? 0), 0.06, "the lit wing flexes")
+        print("Lit wing tip heights \(tipHeights)")
+
+        // Full resolution, lit and then unlit, each held in view for a device capture.
+        chat.edit(full)
+        chat.linkTo("tuner://scene/move?name=\(name)&position=front&distance=0.55")
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        print("Lit wing capture window begins \(Date().timeIntervalSince1970)")
+        RunLoop.current.run(until: Date().addingTimeInterval(6))
+        print("Lit wing capture window ends \(Date().timeIntervalSince1970)")
+        chat.edit(full.replacingOccurrences(of: "const LIT = true", with: "const LIT = false"))
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        print("Unlit wing capture window begins \(Date().timeIntervalSince1970)")
+        RunLoop.current.run(until: Date().addingTimeInterval(6))
+        print("Unlit wing capture window ends \(Date().timeIntervalSince1970)")
     }
 
     func testOrreryHasRoomHandle() throws {

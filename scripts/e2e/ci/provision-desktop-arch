@@ -1,0 +1,32 @@
+#!/bin/bash
+# Provision an Arch container with the WebEngine-patched Quickshell 0.3.1 and
+# the desktop journey's runtime dependencies. Run as root from the repository.
+set -euo pipefail
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || realpath "$(dirname "$0")/../../..")
+snapshot=${ARCH_SNAPSHOT:-2026/10/04}
+quickshell_tag=v0.3.1
+quickshell_commit=1a4716cde794a59928d9d9fc15f2afc7a95de360
+
+# Match the container image date (base-devel-20261004). Pin packages so Qt, Qt WebEngine and the Quickshell build share one Qt version.
+printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' "$snapshot" \
+    > /etc/pacman.d/mirrorlist
+pacman -Syyuu --noconfirm --needed \
+    base-devel git cmake ninja pkgconf cli11 \
+    qt6-base qt6-declarative qt6-shadertools qt6-svg qt6-webengine \
+    libxcb xorg-server-xvfb xorg-xauth xdotool dbus python mesa ttf-dejavu
+
+src=$(mktemp -d)
+git clone --depth 1 --branch "$quickshell_tag" https://github.com/quickshell-mirror/quickshell.git "$src"
+test "$(git -C "$src" rev-parse HEAD)" = "$quickshell_commit"
+git -C "$src" apply "$root/patches/quickshell-0.3.1-webengine.patch"
+cmake -S "$src" -B "$src/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr \
+    -DDISTRIBUTOR="Tuner E2E CI" -DINSTALL_QML_PREFIX=lib/qt6/qml \
+    -DCRASH_HANDLER=OFF -DUSE_JEMALLOC=OFF -DWAYLAND=OFF -DI3=OFF \
+    -DSERVICE_STATUS_NOTIFIER=OFF -DSERVICE_PIPEWIRE=OFF -DSERVICE_MPRIS=OFF \
+    -DSERVICE_PAM=OFF -DSERVICE_POLKIT=OFF -DSERVICE_GREETD=OFF -DSERVICE_UPOWER=OFF \
+    -DSERVICE_NOTIFICATIONS=OFF -DBLUETOOTH=OFF -DNETWORK=OFF
+cmake --build "$src/build"
+cmake --install "$src/build"
+rm -rf "$src"
+quickshell --version

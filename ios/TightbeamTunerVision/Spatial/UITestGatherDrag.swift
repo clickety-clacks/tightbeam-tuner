@@ -128,6 +128,8 @@ final class UITestGatherDrag {
         /// The edge an indicator is dragging, and the line drawn along it.
         var edgeDrag: String?
         var guide: Guide?
+        /// The middle of the bottom edge of the agent bar's field, then its elevation in degrees.
+        var barBottom: [Float]?
     }
 
     enum PinchEvent {
@@ -293,7 +295,8 @@ final class UITestGatherDrag {
     func report(
         deltaTime: Float, head: simd_float4x4, isGathering: Bool, areHandsHidden: Bool,
         turntable: SpatialTurntableController, windows: [String: Entity], indicators: [String: Entity],
-        safeArea: ViewSafeArea = ViewSafeArea(), edgeDrag: ViewSafeArea.Edge? = nil, guide: SafeAreaGuideEntity? = nil
+        safeArea: ViewSafeArea = ViewSafeArea(), edgeDrag: ViewSafeArea.Edge? = nil, guide: SafeAreaGuideEntity? = nil,
+        barBottom: [Float]? = nil
     ) {
         guard let address = Self.address else { return }
         if let landed {
@@ -374,7 +377,7 @@ final class UITestGatherDrag {
             pinched: landed?.entity.name, pinchedIsActive: landed?.entity.isActive, aimed: aimed,
             pinchDown: isPinching, pinchTravel: landed.map { _ in array(moved) }, offHand: offHand,
             safeArea: degrees(safeArea), savedSafeArea: degrees(ViewSafeArea()),
-            edgeDrag: edgeDrag?.rawValue, guide: guideReport
+            edgeDrag: edgeDrag?.rawValue, guide: guideReport, barBottom: barBottom
         )
         nearest = [:]
         offHand = 0
