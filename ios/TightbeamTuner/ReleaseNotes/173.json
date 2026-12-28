@@ -1,0 +1,89 @@
+{
+  "version": "1.0",
+  "build": 173,
+  "date": "December 28, 2026",
+  "items": [
+    {
+      "symbol": "shareplay",
+      "title": "Share windows in SharePlay",
+      "detail": "Share a chat or browser page from its window during an Immersive SharePlay session. Others see a live, read-only copy that follows the window's size and position, including the chat's draft as you type. Unsharing, closing the window, or leaving ends the share.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "arrow.up.left.and.arrow.down.right",
+      "title": "Drag to adjust Safe Area",
+      "detail": "Pinch and drag an off-screen window indicator to move its edge. A line shows the boundary as it moves. Release to save the setting. Top, Bottom, Left, and Right can be adjusted separately in Settings → Indicators.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "ruler",
+      "title": "Depth at a fixed distance",
+      "detail": "A focused window farther away than your chosen distance moves to it; closer windows stay put. Settings → Window Scaling has a Depth switch and a 35–200 cm slider. If you had Depth on before, it starts at 100 cm.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "rectangle.bottomhalf.inset.filled",
+      "title": "Agent Bar respects the Safe Area",
+      "detail": "Dragging the Agent Bar down now stops at the bottom Safe Area, and a placed bar follows changes to it.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "cube",
+      "title": "Lit materials for 3D scenes",
+      "detail": "Scenes can use lit materials for smooth, shaded surfaces on static and skinned meshes.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "wrench.and.screwdriver",
+      "title": "Fixes",
+      "detail": "The Agent Bar's Menu no longer disappears when you open the bar just as it goes idle. A window put down over another now stays where you put it.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "doc.on.clipboard",
+      "title": "Paste stays put",
+      "detail": "Paste in the composer's + menu no longer flickers or fails to paste an image while a chat updates.",
+      "platforms": [
+        "iphone"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "With two Vision Pros in SharePlay, share a chat and a browser page, type in the shared chat, then unshare. Drag an indicator on each edge to move the Safe Area. Set Depth to a few distances and focus near and far windows. Drag the Agent Bar to the bottom edge.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Open the composer's + menu while a chat is updating and paste an image.",
+      "platforms": [
+        "iphone"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
