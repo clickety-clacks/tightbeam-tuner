@@ -1,0 +1,6 @@
+#!/bin/bash
+# Invoked within the fresh work directory assigned to this journey.
+set -euo pipefail
+printf 'Tuner revision %s\n' "$(cat "$ORG_E2E_INPUTS/revision")"
+cd "$ORG_E2E_WORK/tuner"
+exec "$@"

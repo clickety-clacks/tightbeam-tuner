@@ -1,6 +1,6 @@
 # Tightbeam Tuner
 
-Tuner has desktop and native iOS/iPadOS apps. The mobile project is in [`ios/`](ios/).
+Tuner has desktop and native iOS/iPadOS apps. The mobile project is in [`ios/`](ios/). See the [end-to-end journeys](docs/e2e.md) for test packages and runner requirements.
 
 Tightbeam Tuner is a Quickshell desktop app for browsing an agent tree and opening the existing Tightbeam Chat in the same window. It uses a normal floating window, so it works under both Omarchy and Scottland.
 
