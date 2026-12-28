@@ -72,6 +72,18 @@ function skin(mesh, count) {
 const jointPoses = mesh => mesh.skeleton.bones.map(bone =>
   new THREE.Matrix4().multiplyMatrices(mesh.bindMatrixInverse, bone?.matrixWorld ?? new THREE.Matrix4()).toArray())
 
+// A MeshStandardMaterial draws with RealityKit's physically based material. Its values stay
+// flat numbers and arrays so an unchanged material still compares equal during a drag.
+function standard(material, part) {
+  part.material = 'standard'
+  part.roughness = material.roughness
+  part.metalness = material.metalness
+  if (material.emissive.r || material.emissive.g || material.emissive.b) {
+    part.emissive = material.emissive.toArray()
+    part.emissiveIntensity = material.emissiveIntensity
+  }
+}
+
 function sameValues(a, b) {
   if (a === b) return true
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
@@ -241,6 +253,7 @@ export async function openScene(source, moves, honorReset = false) {
           }
           part.opacity = material.opacity
           part.color = material.color
+          if (material.type === 'MeshStandardMaterial') standard(material, part)
         } else if (!object.isScene && !object.isGroup && !object.isLight && !object.isBone && object.type !== 'Object3D') {
           throw new Error(`${object.type} is not available`)
         }

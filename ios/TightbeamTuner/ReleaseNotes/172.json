@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 172,
+  "date": "December 22, 2026",
+  "items": [
+    {
+      "symbol": "cube",
+      "title": "Lit materials for 3D scenes",
+      "detail": "Vision Pro scenes can use MeshStandardMaterial for smooth, lit surfaces on static and skinned meshes.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Compare lit and unlit meshes with smooth normals. Watch a lit skinned mesh flex and check that its shading follows the surface.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

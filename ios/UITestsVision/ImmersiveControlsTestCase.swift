@@ -67,6 +67,19 @@ class ImmersiveControlsTestCase: XCTestCase {
             let skin: SceneSkin?
         }
 
+        struct SceneMaterial: Codable {
+            let id: String
+            let kind: String
+            let color: [Float]
+            let faceCulling: String
+            let opacity: Float?
+            let roughness: Float?
+            let metallic: Float?
+            let emissive: [Float]?
+            let emissiveIntensity: Float?
+            let hasNormals: Bool
+        }
+
         struct SceneSkin: Codable {
             let joints: Int
             let influencesPerVertex: Int
@@ -88,6 +101,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var sceneRoomPoses: [String: [Float]]
             var sceneScales: [String: [Float]]
             var sceneTriangles: [String: [SceneTriangles]]
+            var sceneMaterials: [String: [SceneMaterial]]
             var sharePlay: String?
         }
 
