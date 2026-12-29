@@ -1095,7 +1095,7 @@ struct ComposerPasteDraft {
     }
 }
 
-/// Only a user-initiated Paste reads providers. A normal text or image-only paste stays with UIKit.
+/// Only a user-initiated Paste reads providers. A normal text paste stays with UIKit.
 struct ComposerPasteInput: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
@@ -1262,7 +1262,14 @@ struct ComposerPasteInput: UIViewRepresentable {
             let items = providers.compactMap(ComposerPasteItem.init)
             let hasAttachment = items.contains { item in
                 switch item {
-                case .file, .image: return true
+                case .file: return true
+                case let .image(provider, _):
+                    // Apps can offer a picture of copied text alongside its text representation.
+                    // Keep that paste with UIKit so the text is inserted instead of attaching it.
+                    return !provider.registeredTypeIdentifiers.contains {
+                        guard let type = UTType($0) else { return false }
+                        return type.conforms(to: .text) || type.conforms(to: .url)
+                    }
                 case .text: return false
                 }
             }
