@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 174,
+  "date": "December 29, 2026",
+  "items": [
+    {
+      "symbol": "arrow.down.circle",
+      "title": "Back on TestFlight",
+      "detail": "This is the first Vision Pro build since 169, so it brings everything listed for build 173, including sharing windows in SharePlay. Tuner still never uses the camera.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "With two Vision Pros in SharePlay, share a chat and a browser page, type in the shared chat, then unshare. Drag an indicator on each edge to move the Safe Area. Set Depth to a few distances and focus near and far windows. Drag the Agent Bar to the bottom edge. Check that Tuner never asks for camera access.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
