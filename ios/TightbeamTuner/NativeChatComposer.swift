@@ -1246,7 +1246,8 @@ struct ComposerPasteInput: UIViewRepresentable {
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             if action == #selector(paste(_:)), isEditable, UIPasteboard.general.types.contains(where: {
                 guard let type = UTType($0) else { return false }
-                return type == .fileURL || type == .data || ComposerPasteItem.isOrdinaryType(type)
+                return type == .fileURL || type == .data || type.conforms(to: .image)
+                    || ComposerPasteItem.isOrdinaryType(type)
             }) { return true }
             return super.canPerformAction(action, withSender: sender)
         }
@@ -1259,7 +1260,13 @@ struct ComposerPasteInput: UIViewRepresentable {
 
         func pasteFiles(from providers: [NSItemProvider]) -> Bool {
             let items = providers.compactMap(ComposerPasteItem.init)
-            guard items.contains(where: \.isFile), let onPaste else { return false }
+            let hasAttachment = items.contains { item in
+                switch item {
+                case .file, .image: return true
+                case .text: return false
+                }
+            }
+            guard hasAttachment, let onPaste else { return false }
             let selection = selectedRange
             let original = text
             onPaste(items) { [weak self] plainText in
