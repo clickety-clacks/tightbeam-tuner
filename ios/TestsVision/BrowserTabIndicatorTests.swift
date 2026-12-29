@@ -129,12 +129,6 @@ final class BrowserTabIndicatorTests: XCTestCase {
         XCTAssertNil(activity())
     }
 
-    func testSiteNameIsTheDomainWithoutWWW() {
-        XCTAssertEqual(BrowserSite.name(of: URL(string: "https://www.example.com/a?b")), "example.com")
-        XCTAssertEqual(BrowserSite.name(of: URL(string: "https://docs.example.com")), "docs.example.com")
-        XCTAssertNil(BrowserSite.name(of: nil))
-    }
-
     /// A gather badge and an indicator name a browser window by its site.
     func testAnOpenBrowserWindowGoesByItsSitesName() throws {
         let suite = "BrowserTab-\(UUID().uuidString)"

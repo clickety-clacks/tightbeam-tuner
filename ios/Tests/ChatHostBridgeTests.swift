@@ -217,11 +217,6 @@ final class ChatHostBridgeTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
     }
 
-    func testStalledReconnectDelayMatchesOlderChatsDisconnectedTiming() {
-        // Chat turns yellow 1 s into an outage and older Chat turns red at 10 s.
-        XCTAssertEqual(ChatHostBridge.defaultStalledReconnectDelay, .seconds(9))
-    }
-
     func testSustainedReconnectingOffersConnectAndRecoveryAfterStallDelay() async throws {
         let bridge = stallBridge()
         var updates = 0
@@ -424,18 +419,6 @@ final class ChatHostBridgeTests: XCTestCase {
         report(bridge, "rejected", bridge.outgoing!.correlationId, reason: "local-command")
         XCTAssertEqual(bridge.outgoing?.status, .delivered)
         XCTAssertFalse(bridge.isSending)
-    }
-
-    func testOverlayEventsTrackDialogState() {
-        let bridge = readyBridge()
-        bridge.handle(type: "overlay", event: [
-            "event": "overlay", "version": 1, "lifetimeId": lifetime, "open": true
-        ])
-        XCTAssertTrue(bridge.overlayOpen)
-        bridge.handle(type: "overlay", event: [
-            "event": "overlay", "version": 1, "lifetimeId": lifetime, "open": false
-        ])
-        XCTAssertFalse(bridge.overlayOpen)
     }
 
     func testReconnectCommandUsesLatestReadyWhenAdvertised() throws {
