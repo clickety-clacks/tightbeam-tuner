@@ -26,14 +26,13 @@
       "title": "What to Test",
       "detail": "Switch agents from the sidebar.",
       "platforms": [
-        "iphone",
-        "ipad"
+        "iphone"
       ]
     },
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "Type in the composer, open and close an overlay, and check that typing focus returns.",
+      "detail": "Switch agents from the sidebar. Type in the composer, open and close an overlay, and check that typing focus returns.",
       "platforms": [
         "ipad"
       ]
