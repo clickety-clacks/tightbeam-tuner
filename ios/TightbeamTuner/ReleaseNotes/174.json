@@ -1,0 +1,44 @@
+{
+  "version": "1.0",
+  "build": 174,
+  "date": "December 29, 2026",
+  "items": [
+    {
+      "symbol": "hammer",
+      "title": "Under the hood",
+      "detail": "The agent sidebar and the controls around chat and browser windows now share simpler setup code. Nothing should look or behave differently.",
+      "platforms": [
+        "iphone",
+        "ipad",
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "In Immersive, use Reload, Share and both resize handles on a chat window and a browser window. Open the agent sidebar and switch agents.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "On iPad, type in the composer, open and close an overlay, and check that typing focus returns. Switch agents from the sidebar.",
+      "platforms": [
+        "iphone",
+        "ipad"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
