@@ -19,6 +19,9 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "/chat": UITestChat.page,
             "/page": Self.browserPage,
             "/next": Self.nextPage,
+            "/photo-chat": UITestChat.page.replacingOccurrences(of: "capabilities: {}", with: """
+                capabilities: { attachments: { maxAttachments: 4, maxAttachmentBytes: 100000, maxTotalBytes: 400000 } }
+                """),
         ])
         app = XCUIApplication()
         app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
@@ -148,6 +151,57 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         paste(into: field)
         XCTAssertTrue(waitFor { (field.value as? String).map { !$0.isEmpty && Self.replyText.contains($0) } == true },
                       "Got \(String(describing: field.value))")
+    }
+
+    /// A photo copied in another app pastes straight into the message field and joins the draft, as
+    /// the + menu's Paste adds it; copied text, including text carrying a picture of itself, still pastes as text.
+    func testPhotoPastesStraightIntoMessageFieldAndTextStillPastesAsText() throws {
+        app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/photo-chat").absoluteString
+        let field = try openChat()
+        let pasted = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove pasted-image'"))
+        // A draft can outlive the app; start without photos.
+        for _ in 0..<4 where pasted.count > 0 { pasted.firstMatch.tap() }
+        XCTAssertEqual(pasted.count, 0)
+
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { context in
+            UIColor.systemOrange.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        }
+        UIPasteboard.general.setData(image.pngData()!, forPasteboardType: "public.png")
+        XCTAssertTrue(pasteFromFieldMenu(field), "the message field offers no Paste for a copied photo")
+        XCTAssertTrue(waitFor { pasted.count == 1 }, "the draft has \(pasted.count) photos after pasting one")
+        XCTAssertFalse(app.staticTexts["Could not add a photo"].exists)
+        XCTAssertEqual(field.value as? String ?? "", "", "the photo also went into the text")
+
+        // Some apps copy text with a picture of it in the same item; that pastes the text and no photo.
+        UIPasteboard.general.items = [["public.utf8-plain-text": "Words with a picture", "public.png": image.pngData()!]]
+        XCTAssertTrue(pasteFromFieldMenu(field), "the message field offers no Paste for text with a picture")
+        XCTAssertTrue(waitFor { (field.value as? String) == "Words with a picture" }, "Got \(String(describing: field.value))")
+        XCTAssertEqual(pasted.count, 1, "pasting text with a picture added a photo")
+        clear(field)
+
+        UIPasteboard.general.string = "Pasted words"
+        XCTAssertTrue(pasteFromFieldMenu(field), "the message field offers no Paste for text")
+        XCTAssertTrue(waitFor { (field.value as? String) == "Pasted words" }, "Got \(String(describing: field.value))")
+        XCTAssertEqual(pasted.count, 1, "pasting text added a photo")
+        clear(field)
+        for _ in 0..<4 where pasted.count > 0 { pasted.firstMatch.tap() }
+    }
+
+    /// Holds in the field until its Paste command shows, holding again nearby when the menu does not appear.
+    private func pasteFromFieldMenu(_ field: XCUIElement) -> Bool {
+        let paste = app.menuItems["Paste"]
+        // The field's text can sit off its reported frame, as focus() finds; hold where focus landed, then nearby.
+        let focused = field.focus()
+        for point in [focused] + [-0.5, 0.0, 1.0].map({ field.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: $0)) }) {
+            point.press(forDuration: 1.5)
+            if paste.waitForExistence(timeout: 4) {
+                paste.tap()
+                return true
+            }
+        }
+        attachScreenshot("no-paste-menu")
+        return false
     }
 
     func testCopySettingsPastesAllTabsWithSavedConnectionAndEffectiveValues() throws {
