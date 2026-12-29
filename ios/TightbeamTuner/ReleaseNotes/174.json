@@ -16,7 +16,7 @@
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "In Immersive, use Reload, Share and both resize handles on a chat window and a browser window. Open the agent sidebar and switch agents.",
+      "detail": "In Immersive, start a SharePlay session, then use Reload, Share and both resize handles on a chat window and a browser window. Share appears only during SharePlay. Return to the main window to switch agents from the sidebar.",
       "platforms": [
         "vision"
       ]
@@ -24,9 +24,17 @@
     {
       "symbol": "checklist",
       "title": "What to Test",
-      "detail": "On iPad, type in the composer, open and close an overlay, and check that typing focus returns. Switch agents from the sidebar.",
+      "detail": "Switch agents from the sidebar.",
       "platforms": [
         "iphone",
+        "ipad"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Type in the composer, open and close an overlay, and check that typing focus returns.",
+      "platforms": [
         "ipad"
       ]
     },
