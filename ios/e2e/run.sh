@@ -60,3 +60,13 @@ for journey in sys.argv[2:]:
         sys.exit(f"Missing or unsuccessful XCUITest journey: {journey}")
     print(f"XCUITest passed: {journey}")
 PY
+
+# App Store Connect refuses a visionOS upload without a camera purpose string (ITMS-90683),
+# because the window-sharing video library links camera capture code. Check the app just tested.
+if [[ "$scheme" == TightbeamTunerVision ]]; then
+    plist=$(find "$output/DerivedData/Build/Products" -path '*-xrsimulator/TightbeamTunerVision.app/Info.plist' | head -n 1)
+    [[ -n "$plist" ]] || { echo "Built TightbeamTunerVision.app not found" >&2; exit 1; }
+    purpose=$(/usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' "$plist" 2>/dev/null) || purpose=
+    [[ -n "$purpose" ]] || { echo "Built visionOS app has no NSCameraUsageDescription: $plist" >&2; exit 1; }
+    echo "Packaged visionOS app declares NSCameraUsageDescription: $purpose"
+fi

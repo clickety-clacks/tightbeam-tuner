@@ -19,7 +19,9 @@ ios/e2e/run.sh ios "$IOS_SIMULATOR_UDID" "$RUN_DIR/ios-roster" \
     ConnectingUITests/testAnOlderServersListSaysChatNeedsUpdating
 ```
 
-Exit zero means Xcode succeeded and the result records each requested method as passed. The output directory contains `xcodebuild.log`, and Xcode writes `result.xcresult` with per-test results and any attachments. After a successful Xcode command, `tests.json` contains the exported test tree. An early build or destination failure can leave only a log. Retain the evidence privately with the tested revision. The temporary `DerivedData` directory is build output.
+Every visionOS run also checks that the app it built declares `NSCameraUsageDescription`. App Store Connect refuses the upload without it, because the video library behind SharePlay window sharing contains camera code; Tuner never opens the camera. `VisionWindowShareUITests/testSharedChatAndPageStreamLiveAndGoAwayOnStopCloseAndLeave` is the journey that streams shared windows through that library.
+
+Exit zero means Xcode succeeded, the result records each requested method as passed, and, for visionOS, the camera purpose string is present. The output directory contains `xcodebuild.log`, and Xcode writes `result.xcresult` with per-test results and any attachments. After a successful Xcode command, `tests.json` contains the exported test tree. An early build or destination failure can leave only a log. Retain the evidence privately with the tested revision. The temporary `DerivedData` directory is build output.
 
 The project defines iOS and visionOS application targets. The Lines3D Swift package declares macOS support as a library and is linked into the visionOS app.
 
