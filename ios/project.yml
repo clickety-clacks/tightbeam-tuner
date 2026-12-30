@@ -108,6 +108,9 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
           UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
+        # App Store Connect refuses the upload without this (ITMS-90683): LiveKitWebRTC contains camera
+        # capture code. Tuner feeds it window frames and never opens the camera, so nobody is asked.
+        NSCameraUsageDescription: Tuner does not use the camera on Apple Vision Pro. The video library that streams windows you share in SharePlay includes camera support, which Tuner leaves off.
         NSHandsTrackingUsageDescription: Show your agent list beside your hand when you turn an open palm toward you, and detect a two-hand grab gesture to rotate your chat space like a turntable.
     # SharePlay, for spatial Personas in the Immersive Space during a FaceTime call.
     entitlements:
