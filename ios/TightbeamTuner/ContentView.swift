@@ -171,6 +171,11 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Extend the detail host too; extending only the nested page leaves a top band.
+            .ignoresSafeArea(.container, edges:
+                horizontalSizeClass == .regular
+                    && store.selectedAgent.flatMap({ store.connection.chatURL(for: $0) }) != nil
+                    ? .top : [])
             .background {
                 if store.selectedAgent.flatMap({ store.connection.chatURL(for: $0) }) != nil {
                     // Fills the side safe areas beside the page, so they match the conversation.
