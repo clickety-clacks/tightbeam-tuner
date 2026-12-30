@@ -40,7 +40,8 @@ final class ConnectingUITests: XCTestCase {
     }
 
     /// The Chat server's address is all a new device needs. One that can't serve Tuner changes
-    /// nothing, and Tuner says why.
+    /// nothing, and Tuner says why. On iPhone and iPad the chat it opens then fills the screen to
+    /// the top edge, under the floating top buttons.
     func testTheChatServersAddressConnects() throws {
         app.launch()
         let field = app.textFields["Chat server URL"]
@@ -60,6 +61,15 @@ final class ConnectingUITests: XCTestCase {
         keepPicture("connected")
         agent.tap()
         XCTAssertTrue(app.staticTexts[UITestChat.replyText].waitForExistence(timeout: 30), "The chat did not open")
+#if os(iOS)
+        assertChatReachesTheTop("chat-open")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // A regular-width chat reaches the top in either orientation, with or without the agent list beside it.
+            XCUIDevice.shared.orientation = .landscapeLeft
+            defer { XCUIDevice.shared.orientation = .portrait }
+            assertChatReachesTheTop("chat-open-landscape")
+        }
+#endif
     }
 
     /// An older server's agents are listed, and the list says that Chat needs updating.
@@ -136,6 +146,26 @@ final class ConnectingUITests: XCTestCase {
         field.typeText(server.url("").absoluteString)
         app.buttons["Save and connect"].tap()
     }
+
+#if os(iOS)
+    /// The conversation scrolls up under the floating top buttons to the top of the screen; no
+    /// opaque bar sits above it. The chat page's frame starts at the window's top edge, and the
+    /// Reload Chat button lies over the page rather than above it.
+    private func assertChatReachesTheTop(_ picture: String) {
+        let page = app.webViews.firstMatch, reload = app.buttons["Reload Chat"]
+        XCTAssertTrue(page.waitForExistence(timeout: 10), "The chat page is not shown")
+        XCTAssertTrue(reload.waitForExistence(timeout: 10), "Reload Chat is not shown")
+        // After a rotation the window and page take a moment to settle.
+        let window = app.windows.firstMatch
+        let atTop = expectation(for: NSPredicate { _, _ in page.frame.minY <= window.frame.minY + 1 }, evaluatedWith: page)
+        _ = XCTWaiter.wait(for: [atTop], timeout: 10)
+        keepPicture(picture)
+        XCTAssertLessThanOrEqual(page.frame.minY, window.frame.minY + 1,
+                                 "The chat page starts \(page.frame.minY - window.frame.minY) pt below the top of the window")
+        XCTAssertTrue(page.frame.contains(reload.frame), "Reload Chat \(reload.frame) is not over the chat page \(page.frame)")
+        XCTAssertTrue(app.staticTexts[UITestChat.replyText].isHittable, "The agent's reply is hidden")
+    }
+#endif
 
     private func text(containing part: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
