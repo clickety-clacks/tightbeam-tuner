@@ -108,7 +108,10 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
     private func launchIntoImmersive(reopening: Bool = false) {
         app.launchArguments = UITestChat.seededDefaults(reopening: reopening)
         if !reopening {
-            app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
+            // Earlier scenarios send prompts without replies. A fresh scene starts idle,
+            // while reopening retains the scenario's own persisted reply state.
+            app.launchArguments += ["-repliedStateSnapshot.v1", "",
+                                    "-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
         }
         app.launch()
         if !reopening {
