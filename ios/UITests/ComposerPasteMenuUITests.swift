@@ -69,13 +69,21 @@ final class ComposerPasteMenuUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove pasted-image'"))
     }
 
+    /// The + menu's Paste. While the message field has the keyboard, iPad's shortcut bar above the
+    /// keyboard has a Paste button too; that one pastes through the field rather than the menu, so it
+    /// is left out.
+    private var menuPaste: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == 'Paste' AND identifier != %@",
+                                         "assistantPaste:forEvent:")).firstMatch
+    }
+
     /// Opens the + menu, taps its Paste once, and checks that the photo joined the draft.
     private func pasteWithOneTap(_ step: String) {
         let before = pasted.count
         let add = app.buttons["Add attachment"]
         XCTAssertTrue(add.waitForExistence(timeout: 10))
         add.tap()
-        let paste = app.buttons["Paste"].firstMatch
+        let paste = menuPaste
         XCTAssertTrue(paste.waitForExistence(timeout: 5), "\(step): the menu has no Paste")
         XCTAssertTrue(paste.isEnabled, "\(step): Paste is unavailable")
         paste.tap()
@@ -83,7 +91,9 @@ final class ComposerPasteMenuUITests: XCTestCase {
         let result = XCTWaiter.wait(for: [added], timeout: 10)
         XCTAssertFalse(app.staticTexts["Could not add a photo"].exists, "\(step): the photo could not be read")
         XCTAssertEqual(result, .completed, "\(step): one tap on Paste did not add the photo")
-        XCTAssertFalse(app.buttons["Paste"].exists, "\(step): the menu stayed open")
+        XCTAssertFalse(menuPaste.exists, "\(step): the menu stayed open")
+        XCTAssertFalse(app.buttons["Photo Library"].exists, "\(step): the menu stayed open")
+        XCTAssertFalse(app.buttons["Files"].exists, "\(step): the menu stayed open")
     }
 
     private var field: XCUIElement { app.textViews["Message"] }
