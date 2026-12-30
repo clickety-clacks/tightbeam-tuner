@@ -1,7 +1,8 @@
 import UniformTypeIdentifiers
 import XCTest
 
-/// Paste in the message field's + menu adds the copied photo with one tap, each time the menu opens.
+/// Paste in the message field's + menu adds the copied photo with one tap, each time the menu opens,
+/// and pasting a photo straight into the message field adds it the same way while text still pastes as text.
 @MainActor
 final class ComposerPasteMenuUITests: XCTestCase {
     private var server: PageServer!
@@ -68,13 +69,21 @@ final class ComposerPasteMenuUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remove pasted-image'"))
     }
 
+    /// The + menu's Paste. While the message field has the keyboard, iPad's shortcut bar above the
+    /// keyboard has a Paste button too; that one pastes through the field rather than the menu, so it
+    /// is left out.
+    private var menuPaste: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == 'Paste' AND identifier != %@",
+                                         "assistantPaste:forEvent:")).firstMatch
+    }
+
     /// Opens the + menu, taps its Paste once, and checks that the photo joined the draft.
     private func pasteWithOneTap(_ step: String) {
         let before = pasted.count
         let add = app.buttons["Add attachment"]
         XCTAssertTrue(add.waitForExistence(timeout: 10))
         add.tap()
-        let paste = app.buttons["Paste"].firstMatch
+        let paste = menuPaste
         XCTAssertTrue(paste.waitForExistence(timeout: 5), "\(step): the menu has no Paste")
         XCTAssertTrue(paste.isEnabled, "\(step): Paste is unavailable")
         paste.tap()
@@ -82,7 +91,34 @@ final class ComposerPasteMenuUITests: XCTestCase {
         let result = XCTWaiter.wait(for: [added], timeout: 10)
         XCTAssertFalse(app.staticTexts["Could not add a photo"].exists, "\(step): the photo could not be read")
         XCTAssertEqual(result, .completed, "\(step): one tap on Paste did not add the photo")
-        XCTAssertFalse(app.buttons["Paste"].exists, "\(step): the menu stayed open")
+        XCTAssertFalse(menuPaste.exists, "\(step): the menu stayed open")
+        XCTAssertFalse(app.buttons["Photo Library"].exists, "\(step): the menu stayed open")
+        XCTAssertFalse(app.buttons["Files"].exists, "\(step): the menu stayed open")
+    }
+
+    private var field: XCUIElement { app.textViews["Message"] }
+
+    /// Pastes into the message field with its own Paste command, as a person does by tapping the field.
+    private func pasteFromFieldMenu(_ step: String) {
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "\(step): no message field")
+        let paste = app.menuItems["Paste"]
+        // A tap in the focused field shows its edit menu; a hold does too when the caret is not under the tap.
+        field.tap()
+        if !paste.waitForExistence(timeout: 2) { field.tap() }
+        if !paste.waitForExistence(timeout: 2) { field.press(forDuration: 1.2) }
+        if !paste.waitForExistence(timeout: 5) {
+            keepScreenshot("\(step)-no-paste-command")
+            XCTFail("\(step): the message field offers no Paste")
+            return
+        }
+        paste.tap()
+    }
+
+    private func waitForPhotos(_ count: Int, _ step: String) {
+        let added = expectation(for: NSPredicate(format: "count == %d", count), evaluatedWith: pasted)
+        let result = XCTWaiter.wait(for: [added], timeout: 10)
+        XCTAssertFalse(app.staticTexts["Could not add a photo"].exists, "\(step): the photo could not be read")
+        XCTAssertEqual(result, .completed, "\(step): the draft has \(pasted.count) photos, not \(count)")
     }
 
     private func keepScreenshot(_ name: String) {
@@ -116,5 +152,50 @@ final class ComposerPasteMenuUITests: XCTestCase {
         pasteWithOneTap("third opening")
         XCTAssertEqual(pasted.count, 3)
         keepScreenshot("pasted-while-chat-updates")
+    }
+
+    /// The photo pastes straight into the message field, from its Paste command and with Command-V,
+    /// and joins the draft as one from the + menu's Paste does. Copied text, including text that carries
+    /// a picture of itself, still pastes as text.
+    func testPhotoPastesStraightIntoTheMessageFieldAndTextStillPastesAsText() async throws {
+        copyPhoto(.systemOrange)
+        try await launchChat(updating: false)
+
+        pasteFromFieldMenu("field Paste command")
+        waitForPhotos(1, "field Paste command")
+        XCTAssertEqual(field.value as? String ?? "", "", "the photo also went into the text")
+
+        copyPhoto(.systemPurple)
+        field.typeKey("v", modifierFlags: .command)
+        waitForPhotos(2, "Command-V")
+
+        // The + menu's Paste adds the same kind of photo beside them.
+        pasteWithOneTap("+ menu after field pastes")
+        XCTAssertEqual(pasted.count, 3)
+        keepScreenshot("photos-pasted-into-field")
+
+        // Some apps copy text with a picture of it in the same item; that pastes the text and no photo.
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        }
+        UIPasteboard.general.items = [[UTType.utf8PlainText.identifier: "Words with a picture",
+                                       UTType.png.identifier: picture.pngData()!]]
+        pasteFromFieldMenu("text with a picture Paste command")
+        let withPicture = expectation(for: NSPredicate(format: "value == %@", "Words with a picture"), evaluatedWith: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [withPicture], timeout: 10), .completed,
+                       "text with a picture pasted as \(String(describing: field.value))")
+        XCTAssertEqual(pasted.count, 3, "pasting text with a picture added a photo")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Words with a picture".count))
+
+        UIPasteboard.general.string = "Pasted words"
+        pasteFromFieldMenu("text Paste command")
+        let typed = expectation(for: NSPredicate(format: "value == %@", "Pasted words"), evaluatedWith: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 10), .completed,
+                       "text pasted as \(String(describing: field.value))")
+        XCTAssertEqual(pasted.count, 3, "pasting text added a photo")
+        keepScreenshot("text-pasted-into-field")
+        // The draft outlives the app; leave the field empty for the tests after this one.
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Pasted words".count))
     }
 }

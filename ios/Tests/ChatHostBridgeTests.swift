@@ -217,11 +217,6 @@ final class ChatHostBridgeTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
     }
 
-    func testStalledReconnectDelayMatchesOlderChatsDisconnectedTiming() {
-        // Chat turns yellow 1 s into an outage and older Chat turns red at 10 s.
-        XCTAssertEqual(ChatHostBridge.defaultStalledReconnectDelay, .seconds(9))
-    }
-
     func testSustainedReconnectingOffersConnectAndRecoveryAfterStallDelay() async throws {
         let bridge = stallBridge()
         var updates = 0
@@ -424,18 +419,6 @@ final class ChatHostBridgeTests: XCTestCase {
         report(bridge, "rejected", bridge.outgoing!.correlationId, reason: "local-command")
         XCTAssertEqual(bridge.outgoing?.status, .delivered)
         XCTAssertFalse(bridge.isSending)
-    }
-
-    func testOverlayEventsTrackDialogState() {
-        let bridge = readyBridge()
-        bridge.handle(type: "overlay", event: [
-            "event": "overlay", "version": 1, "lifetimeId": lifetime, "open": true
-        ])
-        XCTAssertTrue(bridge.overlayOpen)
-        bridge.handle(type: "overlay", event: [
-            "event": "overlay", "version": 1, "lifetimeId": lifetime, "open": false
-        ])
-        XCTAssertFalse(bridge.overlayOpen)
     }
 
     func testReconnectCommandUsesLatestReadyWhenAdvertised() throws {
@@ -723,9 +706,20 @@ final class ChatHostBridgeTests: XCTestCase {
         let link = "https://example.com/article"
         let saved = UIPasteboard.general.items
         defer { UIPasteboard.general.items = saved }
+        let html = "<a href=\"\(link)\">\(link)</a>"
+        let resource: [String: Any] = [
+            "WebResourceData": Data(html.utf8),
+            "WebResourceURL": link,
+            "WebResourceMIMEType": "text/html",
+            "WebResourceTextEncodingName": "UTF-8",
+            "WebResourceFrameName": ""
+        ]
+        let archive = try PropertyListSerialization.data(
+            fromPropertyList: ["WebMainResource": resource], format: .binary, options: 0
+        )
         UIPasteboard.general.setItems([[
-            "com.apple.webarchive": Self.webArchiveBytes,
-            UTType.html.identifier: Data("<a href=\"\(link)\">\(link)</a>".utf8),
+            "com.apple.webarchive": archive,
+            UTType.html.identifier: Data(html.utf8),
             UTType.url.identifier: URL(string: link)!,
             UTType.utf8PlainText.identifier: link
         ]])

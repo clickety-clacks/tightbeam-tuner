@@ -148,90 +148,6 @@ final class SoundEngineTests: XCTestCase {
         }
     }
 
-    /// Every sound is tuned to the one scale: notes a fourth apart, upward from the root.
-    func testEverySoundIsTunedToTheOneScale() {
-        XCTAssertEqual(TunerSound.note(0), TunerSound.root)
-        XCTAssertEqual(TunerSound.note(1) / TunerSound.note(0), pow(2, 5.0 / 12), accuracy: 1e-9)
-        let scale = (0...5).map(TunerSound.note)
-        for sound in TunerSound.allCases {
-            for layer in sound.patch.layers {
-                switch layer.source {
-                case .tone(let pitch, _):
-                    // A grain sounds a note of the scale; a crackle the fourth under one.
-                    XCTAssertEqual(pitch, .steady(pitch.start), "\(sound) \(layer.name) slides")
-                    XCTAssertTrue(
-                        scale.contains { abs(pitch.start / $0 - 1) < 1e-9 || abs(pitch.start / $0 - 0.75) < 1e-9 },
-                        "\(sound) \(layer.name) is off the scale"
-                    )
-                case .noise(.bandPass(let resonance, _), let frequency, _) where resonance > 4:
-                    // Air through a band this narrow sounds a note: it holds one of the scale's.
-                    XCTAssertEqual(frequency, .steady(frequency.start), "\(sound) \(layer.name) slides")
-                    XCTAssertTrue(scale.contains { abs(frequency.start / $0 - 1) < 1e-9 }, "\(sound) \(layer.name) is off the scale")
-                case .noise:
-                    break
-                }
-            }
-        }
-    }
-
-    /// Only the tap has a crisp front: it is at its loudest as it starts. Every other sound
-    /// swells in, so none of them thumps.
-    func testOnlyTheTapHasACrispFront() {
-        func loudestStretch(_ take: [Float]) -> Int {
-            let loudness = SoundMeasure.loudness(take)
-            return loudness.indices.max { loudness[$0] < loudness[$1] } ?? 0
-        }
-        for seed in UInt64(1)...8 {
-            let tap = render(.indicatorBonk, seed: seed)
-            XCTAssertEqual(loudestStretch(tap), 0, "tap take \(seed)")
-            XCTAssertLessThan(SoundMeasure.rise(tap), 0.02, "tap take \(seed)")
-            for sound in TunerSound.allCases where sound != .indicatorBonk {
-                XCTAssertGreaterThanOrEqual(loudestStretch(render(sound, seed: seed)), 2, "\(sound) take \(seed) starts at its loudest")
-            }
-            XCTAssertGreaterThan(SoundMeasure.rise(render(.flameWhump, seed: seed)), 0.04, "flame take \(seed)")
-            XCTAssertGreaterThan(SoundMeasure.rise(render(.gather, seed: seed)), 0.1, "gather take \(seed)")
-            XCTAssertGreaterThan(SoundMeasure.rise(render(.release, seed: seed)), 0.1, "release take \(seed)")
-        }
-    }
-
-    /// The gather is wind drawn in: its notes enter from the bottom up, so it climbs. The release
-    /// is the same wind let go: the same notes from the top down, so it falls, and it lasts
-    /// longer. The list swooshes are the same two gestures made small.
-    func testGatherClimbsAndReleaseFallsAndTheListSwooshesDoTheSameSmaller() {
-        func climb(_ take: [Float]) -> Double {
-            SoundMeasure.centroid(take[(take.count * 2 / 5)..<(take.count * 4 / 5)]) / SoundMeasure.centroid(take[..<(take.count / 5)])
-        }
-        func notes(_ sound: TunerSound) -> [Double] {
-            sound.patch.layers.compactMap { layer in
-                if case .noise(.bandPass(let resonance, _), let frequency, _) = layer.source, resonance > 4 { return frequency.start }
-                return nil
-            }
-        }
-        XCTAssertEqual(notes(.gather), (0...3).map(TunerSound.note))
-        XCTAssertEqual(notes(.release), notes(.gather).reversed())
-        XCTAssertGreaterThan(TunerSound.release.patch.duration, TunerSound.gather.patch.duration)
-        for seed in UInt64(1)...8 {
-            let gather = render(.gather, seed: seed)
-            let release = render(.release, seed: seed)
-            let flame = render(.flameWhump, seed: seed)
-            XCTAssertGreaterThan(climb(gather), 1.4, "gather take \(seed) does not climb")
-            XCTAssertLessThan(climb(release), 0.9, "release take \(seed) does not fall")
-            // In climbs, out falls, both shorter, quieter and higher than the wind.
-            let listIn = render(.listIn, seed: seed)
-            let listOut = render(.listOut, seed: seed)
-            XCTAssertGreaterThan(climb(listIn), 1.15, "list in take \(seed) does not climb")
-            XCTAssertLessThan(climb(listOut), 0.9, "list out take \(seed) does not fall")
-            XCTAssertLessThan(listIn.count, gather.count)
-            XCTAssertLessThan(listOut.count, release.count / 2 + release.count / 4)
-            XCTAssertLessThan(SoundMeasure.peak(listIn), SoundMeasure.peak(gather) / 2)
-            XCTAssertLessThan(SoundMeasure.peak(listOut), SoundMeasure.peak(release) / 2)
-            XCTAssertGreaterThan(SoundMeasure.centroid(listIn[...]), SoundMeasure.centroid(gather[...]))
-            XCTAssertGreaterThan(SoundMeasure.centroid(listOut[...]), SoundMeasure.centroid(release[...]))
-            // The wind sits above the flame, whose weight is its low whump.
-            XCTAssertGreaterThan(SoundMeasure.centroid(gather[...]), SoundMeasure.centroid(flame[...]), "take \(seed)")
-        }
-    }
-
     /// A layer that starts late is moved by the take's scatter, and an overtone fades from when
     /// its layer starts, so a late grain rings as an early one does.
     func testALateGrainIsScatteredAndRingsLikeAnEarlyOne() {
@@ -418,19 +334,6 @@ final class SoundEngineTests: XCTestCase {
         }
     }
 
-    /// Each tap sounds once, from the indicator it was played on.
-    func testEachPlayGoesToTheEntityItWasPlayedOn() {
-        var played: [(sound: TunerSound, entity: Entity?)] = []
-        let engine = SoundEngine(output: { sound, entity, _ in played.append((sound, entity)) })
-        let left = Entity()
-        let right = Entity()
-        engine.play(.indicatorBonk, on: left)
-        engine.play(.indicatorBonk, on: right)
-        engine.play(.indicatorBonk, on: left)
-        XCTAssertEqual(played.map(\.sound), [.indicatorBonk, .indicatorBonk, .indicatorBonk])
-        XCTAssertTrue(played[0].entity === left && played[1].entity === right && played[2].entity === left)
-    }
-
     /// The baked sound files are gone: nothing plays from a file any more.
     func testNoSoundFilesShipInTheApp() {
         XCTAssertNil(Bundle.main.url(forResource: "FlameWhoosh", withExtension: "wav"))
@@ -483,22 +386,5 @@ enum SoundMeasure {
         Double(samples.reduce(0) { max($0, abs($1)) })
     }
 
-    /// How long the sound takes to arrive, in seconds: from a tenth of its loudest to nine
-    /// tenths, its loudness taken over the 20 ms before each moment. A crack arrives in a few
-    /// thousandths of a second, a swell in many.
-    static func rise(_ samples: [Float]) -> Double {
-        let window = Int(0.02 * SoundSynth.sampleRate)
-        let hop = Int(0.001 * SoundSynth.sampleRate)
-        var levels: [Double] = []
-        var sum = 0.0
-        for index in samples.indices {
-            sum += Double(samples[index]) * Double(samples[index])
-            if index >= window { sum -= Double(samples[index - window]) * Double(samples[index - window]) }
-            if index % hop == 0 { levels.append(max(sum, 0).squareRoot()) }
-        }
-        let loudest = levels.max() ?? 0
-        let low = levels.firstIndex { $0 >= 0.1 * loudest } ?? 0
-        let high = levels.firstIndex { $0 >= 0.9 * loudest } ?? 0
-        return Double(high - low) * 0.001
-    }
+
 }

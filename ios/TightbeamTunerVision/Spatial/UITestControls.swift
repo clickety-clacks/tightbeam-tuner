@@ -6,8 +6,7 @@ extension View {
     @ViewBuilder
     func pressedInUITests(as name: String, _ action: @escaping () -> Void) -> some View {
         #if DEBUG
-        onAppear { UITestControls.actions[name] = action }
-            .onDisappear { UITestControls.actions[name] = nil }
+        modifier(UITestActionRegistration(name: name, action: action))
         #else
         self
         #endif
@@ -15,6 +14,26 @@ extension View {
 }
 
 #if DEBUG
+private struct UITestActionRegistration: ViewModifier {
+    let name: String
+    let action: () -> Void
+    @State private var identity = UUID()
+    @MainActor private static var owners: [String: UUID] = [:]
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            Self.owners[name] = identity
+            UITestControls.actions[name] = action
+        }.onDisappear {
+            // The shared window can disappear after its immersive replacement appears.
+            // Its old registration must not remove the replacement's action.
+            guard Self.owners[name] == identity else { return }
+            Self.owners[name] = nil
+            UITestControls.actions[name] = nil
+        }
+    }
+}
+
 /// Lets a UI test use the Immersive Space's panels, which the simulator does not expose to it. With
 /// `TUNER_UITEST_CONTROLS` set to an address, the app asks for it twice a second with a `Report` in
 /// the query's `state`, and does what the answer says once for each new number: runs a control's

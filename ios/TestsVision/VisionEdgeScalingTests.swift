@@ -385,6 +385,18 @@ final class VisionEdgeScalingTests: XCTestCase {
     }
 
     func testNearestDepthClearsTheHeadAndUnwindsWhileHeld() throws {
+        // A controller input below the settings range must still respect head clearance.
+        do {
+            let controller = workspace(["near": place(0, distance: 0.4)], head: head())
+            for target in [DepthSetting.targetRange.lowerBound / 100, 0.2] {
+                controller.setDepth(target)
+                settle(controller, head: head())
+                let window = try XCTUnwrap(controller.window(for: "near"))
+                XCTAssertEqual(simd_distance(seen(window, in: controller).center, eye), SpatialTurntableController.headClearance, accuracy: 1e-4)
+                XCTAssertEqual(simd_distance(window.localPosition, eye), 0.4, accuracy: 1e-4)
+            }
+        }
+
         let controller = workspace(["held": place(0, distance: 0.47)], head: head())
         let window = try XCTUnwrap(controller.window(for: "held"))
         controller.setDepth(DepthSetting.targetRange.lowerBound / 100)
@@ -799,17 +811,6 @@ final class VisionEdgeScalingTests: XCTestCase {
         try check(["front": 1.55, "side": 2, "near": 0.8, "level": 1.25], "Off puts every window back")
         XCTAssertEqual(controller.windows, homes)
         XCTAssertEqual(controller.savedCustomPlacements, saved)
-    }
-
-    func testDepthUsesTheExistingHeadClearance() throws {
-        let controller = workspace(["near": place(0, distance: 0.4)], head: head())
-        for target in [DepthSetting.targetRange.lowerBound / 100, 0.2] {
-            controller.setDepth(target)
-            settle(controller, head: head())
-            let window = try XCTUnwrap(controller.window(for: "near"))
-            XCTAssertEqual(simd_distance(seen(window, in: controller).center, eye), SpatialTurntableController.headClearance, accuracy: 1e-4)
-            XCTAssertEqual(simd_distance(window.localPosition, eye), 0.4, accuracy: 1e-4)
-        }
     }
 
     func testDepthDoesNotChangeTheRealFitOfACrowdedRow() throws {

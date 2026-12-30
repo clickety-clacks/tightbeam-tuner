@@ -1095,7 +1095,7 @@ struct ComposerPasteDraft {
     }
 }
 
-/// Only a user-initiated Paste reads providers. A normal text or image-only paste stays with UIKit.
+/// Only a user-initiated Paste reads providers. A normal text paste stays with UIKit.
 struct ComposerPasteInput: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
@@ -1246,7 +1246,8 @@ struct ComposerPasteInput: UIViewRepresentable {
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             if action == #selector(paste(_:)), isEditable, UIPasteboard.general.types.contains(where: {
                 guard let type = UTType($0) else { return false }
-                return type == .fileURL || type == .data || ComposerPasteItem.isOrdinaryType(type)
+                return type == .fileURL || type == .data || type.conforms(to: .image)
+                    || ComposerPasteItem.isOrdinaryType(type)
             }) { return true }
             return super.canPerformAction(action, withSender: sender)
         }
@@ -1259,7 +1260,20 @@ struct ComposerPasteInput: UIViewRepresentable {
 
         func pasteFiles(from providers: [NSItemProvider]) -> Bool {
             let items = providers.compactMap(ComposerPasteItem.init)
-            guard items.contains(where: \.isFile), let onPaste else { return false }
+            let hasAttachment = items.contains { item in
+                switch item {
+                case .file: return true
+                case let .image(provider, _):
+                    // Apps can offer a picture of copied text alongside its text representation.
+                    // Keep that paste with UIKit so the text is inserted instead of attaching it.
+                    return !provider.registeredTypeIdentifiers.contains {
+                        guard let type = UTType($0) else { return false }
+                        return type.conforms(to: .text) || type.conforms(to: .url)
+                    }
+                case .text: return false
+                }
+            }
+            guard hasAttachment, let onPaste else { return false }
             let selection = selectedRange
             let original = text
             onPaste(items) { [weak self] plainText in

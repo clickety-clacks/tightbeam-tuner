@@ -1,0 +1,61 @@
+{
+  "version": "1.0",
+  "build": 175,
+  "date": "December 30, 2026",
+  "items": [
+    {
+      "symbol": "photo.on.rectangle",
+      "title": "Paste images into the message field",
+      "detail": "A copied image now pastes straight into the message field and is added as an attachment. You no longer need to tap + first. Copied text still pastes as text.",
+      "platforms": [
+        "iphone",
+        "ipad",
+        "vision"
+      ]
+    },
+    {
+      "symbol": "hammer",
+      "title": "Under the hood",
+      "detail": "The agent sidebar and the controls around chat and browser windows now share simpler setup code. Nothing should look or behave differently.",
+      "platforms": [
+        "iphone",
+        "ipad",
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Copy an image, then paste it into the message field: it should attach without tapping +. Paste copied text and check it stays text. In Immersive, start a SharePlay session, then use Reload, Share and both resize handles on a chat window and a browser window. Share appears only during SharePlay. Return to the main window to switch agents from the sidebar.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Copy an image, then paste it into the message field: it should attach without tapping +. Paste copied text and check it stays text. Switch agents from the sidebar.",
+      "platforms": [
+        "iphone"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "Copy an image, then paste it into the message field: it should attach without tapping +. Paste copied text and check it stays text. Switch agents from the sidebar. Type in the composer, open and close an overlay, and check that typing focus returns.",
+      "platforms": [
+        "ipad"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
