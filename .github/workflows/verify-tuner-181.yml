@@ -1,0 +1,102 @@
+name: Verify Tuner desktop and release tooling
+on:
+  push:
+    branches: [verify/tuner-tooling-181-5e22eee]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    name: Desktop and release tooling (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5e22eee888e45848351175c6e82e4e6988d84b9f
+          fetch-depth: 0
+      - name: Run adapter and release tooling suites
+        run: |
+          test "$(git rev-parse HEAD)" = 5e22eee888e45848351175c6e82e4e6988d84b9f
+          python3 -m unittest discover -s tests
+          python3 -m unittest discover -s ios/ci_scripts
+      - name: Check malformed JSON responses
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys, tempfile
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as temp:
+              config = Path(temp, 'config')
+              config.write_text('{')
+              for args, code, extra in [
+                  (['settings.py','show'], 0, {'configured': False}),
+                  (['settings.py','save'], 1, {}),
+                  (['settings.py','discover'], 1, {}),
+                  (['roster.py','generation-8'], 1, {'requestId': 'generation-8'}),
+              ]:
+                  result = subprocess.run([sys.executable, 'scripts/'+args[0], *args[1:]], input='{', capture_output=True,
+                                          text=True, env={**os.environ, 'TIGHTBEAM_TUNER_CONFIG':str(config)})
+                  payload = json.loads(result.stdout)
+                  assert result.returncode == code and payload.pop('error') and payload == extra
+          PY
+      - name: Compare roster filtering and settings transitions with base
+        run: |
+          git show 7ce6d0e0b1e1dfaadaaad9cec7b16fc5d8a30022:TunerWindow.qml > "$RUNNER_TEMP/base.qml"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {readFileSync} from 'node:fs';
+          import vm from 'node:vm';
+          const sources = [process.env.RUNNER_TEMP+'/base.qml','TunerWindow.qml'].map(p => readFileSync(p,'utf8'));
+          function evaluate(source, run, initial={}) {
+            const context = vm.createContext({
+              agents: [{key:'root',name:'Lead',archetype:'owner'}, {key:'child',parent:'root',name:'Child',archetype:'helper'}],
+              sidebarQuery:'', selectedArchetypes:{}, collapsed:{}, settingsOpen:false, pickerOpen:true, configured:true,
+              currentSettings:{chatBase:'saved'}, connecting:true, rosterRequestGeneration:4,
+              rosterProcess:{requestGeneration:4}, settingsPane:{chatBase:'draft',saving:true,focusFirst(){this.focused=true}},
+              ...initial
+            });
+            context.win = context;
+            const functions = [...source.matchAll(/^    function [^\n]+\{\n[\s\S]*?^    \}/gm)].map(m => m[0]).join('\n');
+            vm.runInContext(functions,context);
+            return JSON.stringify(vm.runInContext(run,context));
+          }
+          const compare = (run, initial) => assert.equal(evaluate(sources[0],run,initial),evaluate(sources[1],run,initial));
+          for (const sidebarQuery of ['', 'child','LEAD','missing'])
+            for (const selectedArchetypes of [{},{owner:false},{helper:true},{owner:true,helper:true}])
+              for (const collapsed of [{},{root:true}])
+                compare('buildRows()', {sidebarQuery,selectedArchetypes,collapsed});
+          for (const settingsOpen of [false,true])
+            compare('openSettings(); [settingsPane,settingsOpen,pickerOpen]', {settingsOpen});
+          function rosterHandler(source, text, connecting, settingsOpen) {
+            const handler = source.split('id: rosterProcess')[1].match(/onStreamFinished: \{([\s\S]*?)\n            \}/)[1];
+            return evaluate(source,'(function(){'+handler+'}).call({text:input}); [rosterError,settingsPane,connecting,settingsOpen,pickerOpen]',
+                            {input:text,connecting,settingsOpen,rosterError:''});
+          }
+          for (const text of ['{','{}','{"requestId":"3","error":"stale"}','{"requestId":"4","error":"unavailable"}'])
+            for (const connecting of [true,false]) for (const settingsOpen of [true,false])
+              assert.equal(rosterHandler(sources[0],text,connecting,settingsOpen),rosterHandler(sources[1],text,connecting,settingsOpen));
+          JS
+      - name: Verify device-specific tester instructions
+        run: |
+          python3 ios/ci_scripts/release_notes.py validate --build-number 174
+          python3 ios/ci_scripts/release_notes.py validate --build-number 175
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, 'ios/ci_scripts')
+          from release_notes import note_for_build
+
+          note = note_for_build(Path('ios/TightbeamTuner/ReleaseNotes'), Path('ios/TightbeamTuner/ReleaseNotes.swift'), 175)
+          for device in ('iphone', 'ipad', 'vision'):
+              visible = note.items_for(device)
+              titles = [item.title for item in visible]
+              assert len(titles) == len(set(titles)), (device, titles)
+              instructions, = [item.detail for item in visible if item.title == 'What to Test']
+              print(device, instructions)
+              assert 'switch agents' in instructions.lower(), device
+              assert 'copy an image' in instructions.lower() and 'stays text' in instructions.lower(), device
+              assert ('typing focus' in instructions) == (device == 'ipad'), device
+              assert ('SharePlay' in instructions) == (device == 'vision'), device
+          PYTHON
