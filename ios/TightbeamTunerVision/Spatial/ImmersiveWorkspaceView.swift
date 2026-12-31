@@ -982,13 +982,24 @@ struct ImmersiveWorkspaceView: View {
     }
 
     /// Where the search field is drawn: where it was dragged, kept above the bottom of the safe area
-    /// in effect even as that changes, or its default spot; or lower while its matches need it.
+    /// in effect as that is in view, even as it changes or the head tilts, or its default spot; or
+    /// lower while its matches need it.
     private var shownSpotlightHUDOffset: SIMD3<Float> {
         rig.searchListDrop.place(placedSpotlightHUDOffset)
     }
 
     private var placedSpotlightHUDOffset: SIMD3<Float> {
-        turntableController.spotlightHUDOffset(bottomSafeArea: activeSafeArea.bottom)
+        turntableController.spotlightHUDOffset(bottomSafeArea: activeSafeArea.bottom, headUp: safeAreaHeadUp)
+    }
+
+    /// The up of the head the safe area is laid out round, the one the flags ride on, in the Agent
+    /// Bar's frame. The bar's frame stays level while that head tilts up and down with the user's, so
+    /// the bottom of the safe area goes down in the bar's frame as the user looks down, and up as they
+    /// look up.
+    private var safeAreaHeadUp: SIMD3<Float> {
+        let head = turntableController.indicators.follower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
+        let up = agentBarFrame.inverse * head.columns.1
+        return SIMD3(up.x, up.y, up.z)
     }
 
     /// The safe area as set in Settings, or with an edge where the hand has it while one is dragged,
@@ -2433,7 +2444,9 @@ struct ImmersiveWorkspaceView: View {
         // The bar's direction from the head is Forward at once, with a fresh history and no dwell;
         // its distance and height are kept for Forward to carry it round later.
         rig.generalForward.reset(to: atan2(away.x, -away.z))
-        turntableController.setSpotlightHUDOffset(SIMD3(0, away.y, -radius), bottomSafeArea: activeSafeArea.bottom)
+        turntableController.setSpotlightHUDOffset(
+            SIMD3(0, away.y, -radius), bottomSafeArea: activeSafeArea.bottom, headUp: safeAreaHeadUp
+        )
         rig.hudHead.transform = Transform(matrix: agentBarFrame)
         applySceneTransforms()
     }

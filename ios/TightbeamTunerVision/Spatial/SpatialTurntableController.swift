@@ -1290,22 +1290,38 @@ final class SpatialTurntableController {
 
     // MARK: - Spotlight HUD Head-Space Offset
 
-    /// Where the head-anchored Spotlight HUD goes for an `offset` it is dragged or restored to: short
+    /// Where the head-anchored Spotlight HUD goes for an `offset` it is dragged to or shown at: short
     /// of the user's own head, and with the bottom of its field no lower in view than the bottom of
-    /// the safe area, `bottomSafeArea` radians below eye level, where the bottom indicators sit.
-    static func placedSpotlightHUDOffset(_ offset: SIMD3<Float>, bottomSafeArea: Float) -> SIMD3<Float> {
+    /// the safe area, where the bottom indicators sit: `bottomSafeArea` radians below straight ahead
+    /// of the head they ride on. `headUp` is that head's up in the HUD's frame, which stays level:
+    /// straight up while the head is level, and leaning as the head tilts up or down, which takes
+    /// the bottom of the safe area up or down in view with it.
+    static func placedSpotlightHUDOffset(
+        _ offset: SIMD3<Float>, bottomSafeArea: Float, headUp: SIMD3<Float> = SIMD3(0, 1, 0)
+    ) -> SIMD3<Float> {
         let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
-        let lowestY = hypot(offset.x, offset.z) * tan(-bottomSafeArea) + fieldHalfHeight
         var offset = offset
-        offset.y = max(offset.y, lowestY)
+        let ahead = hypot(offset.x, offset.z)
+        // How far the head's up leans toward the field, and what is left of it for the field's
+        // direction to turn against as the field goes down.
+        let lean = ahead > 0 ? (offset.x * headUp.x + offset.z * headUp.z) / ahead : 0
+        let turn = hypot(lean, headUp.y)
+        if turn > sin(bottomSafeArea) {
+            // The elevation, from level, at which the field's direction from the head meets the bottom.
+            let lowest = -asin(sin(bottomSafeArea) / turn) - atan2(lean, headUp.y)
+            // A head tilted far enough down has the whole way down inside the safe area.
+            if abs(lowest) < .pi / 2 { offset.y = max(offset.y, ahead * tan(lowest) + fieldHalfHeight) }
+        }
         return clearOfHead(offset, head: .zero)
     }
 
     /// Puts the head-anchored Spotlight HUD wherever the user drags it, within
     /// `placedSpotlightHUDOffset` for the bottom of the safe area in effect.
-    func setSpotlightHUDOffset(_ offset: SIMD3<Float>, bottomSafeArea: Float = ViewSafeArea().bottom) {
+    func setSpotlightHUDOffset(
+        _ offset: SIMD3<Float>, bottomSafeArea: Float = ViewSafeArea().bottom, headUp: SIMD3<Float> = SIMD3(0, 1, 0)
+    ) {
         guard offset.x.isFinite, offset.y.isFinite, offset.z.isFinite else { return }
-        spotlightHUDOffset = Self.placedSpotlightHUDOffset(offset, bottomSafeArea: bottomSafeArea)
+        spotlightHUDOffset = Self.placedSpotlightHUDOffset(offset, bottomSafeArea: bottomSafeArea, headUp: headUp)
         isSpotlightHUDPlaced = true
     }
 
@@ -1314,9 +1330,9 @@ final class SpatialTurntableController {
 
     /// Where the HUD is for the bottom of the safe area now in effect: where it was dragged or
     /// restored, kept above that bottom as it changes, or its default spot if it never was.
-    func spotlightHUDOffset(bottomSafeArea: Float) -> SIMD3<Float> {
+    func spotlightHUDOffset(bottomSafeArea: Float, headUp: SIMD3<Float> = SIMD3(0, 1, 0)) -> SIMD3<Float> {
         guard isSpotlightHUDPlaced else { return spotlightHUDOffset }
-        return Self.placedSpotlightHUDOffset(spotlightHUDOffset, bottomSafeArea: bottomSafeArea)
+        return Self.placedSpotlightHUDOffset(spotlightHUDOffset, bottomSafeArea: bottomSafeArea, headUp: headUp)
     }
 
     nonisolated static let spotlightHUDOffsetKey = "immersiveHUDOffset.v1"
@@ -1333,8 +1349,12 @@ final class SpatialTurntableController {
     /// off to one side by an earlier build keeps its horizontal distance and height, straight ahead.
     func restoreSpotlightHUDOffset(from defaults: UserDefaults = .standard) {
         guard let stored = defaults.array(forKey: Self.spotlightHUDOffsetKey) as? [Double], stored.count == 3 else { return }
-        let radius = Float(hypot(stored[0], stored[2]))
-        setSpotlightHUDOffset(SIMD3(0, Float(stored[1]), -radius), bottomSafeArea: ViewSafeArea(in: defaults).bottom)
+        let offset = SIMD3(0, Float(stored[1]), -Float(hypot(stored[0], stored[2])))
+        guard offset.y.isFinite, offset.z.isFinite else { return }
+        // Where it was dropped, however the head was tilted then: `spotlightHUDOffset(bottomSafeArea:headUp:)`
+        // keeps it above the bottom of the safe area as that is in view now.
+        spotlightHUDOffset = Self.clearOfHead(offset, head: .zero)
+        isSpotlightHUDPlaced = true
     }
 
     // MARK: - World-Space Transforms
