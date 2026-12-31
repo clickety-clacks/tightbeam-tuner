@@ -10,7 +10,8 @@ import simd
 /// their size; the rows they are in, lowest
 /// first; whether the turntable moves; the eye and which way it faces (its azimuth); the height of the
 /// level rows rest at; where the agent bar's field is, and the middle of its bottom edge with that
-/// edge's elevation in degrees; and for each off-screen indicator its center,
+/// edge's elevation in degrees, from level and from straight ahead of the head the indicators are
+/// drawn on; and for each off-screen indicator its center,
 /// where its point grows from, the point's tip, the lower left and upper right corners of its body,
 /// and its layout angles in degrees.
 /// While Settings is open, also the lower left, lower right and upper left corners of its window

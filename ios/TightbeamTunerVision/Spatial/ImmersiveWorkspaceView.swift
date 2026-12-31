@@ -829,13 +829,16 @@ struct ImmersiveWorkspaceView: View {
 
     #if DEBUG
     /// For UI tests: the middle of the bottom edge of the bar's field as drawn, in the space the head
-    /// is tracked in, then its elevation from the head in degrees, while the bar is shown.
+    /// is tracked in, then its elevation from the head in degrees, from level and then from straight
+    /// ahead of the head the flags are drawn on, while the bar is shown.
     private var agentBarFieldBottom: [Float]? {
         guard rig.hudHead.isEnabled else { return nil }
         let half = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
         let local = rig.spotlightContainer.transform.matrix * SIMD4(0, -half, 0, 1)
         let tracked = rig.hudHead.transform.matrix * local
-        return [tracked.x, tracked.y, tracked.z, atan2(local.y, hypot(local.x, local.z)) * 180 / .pi]
+        let seen = rig.indicatorHead.transform.matrix.inverse * tracked
+        return [tracked.x, tracked.y, tracked.z, atan2(local.y, hypot(local.x, local.z)) * 180 / .pi,
+                HeadSpace.angles(of: SIMD3(seen.x, seen.y, seen.z)).y * 180 / .pi]
     }
     #endif
 
