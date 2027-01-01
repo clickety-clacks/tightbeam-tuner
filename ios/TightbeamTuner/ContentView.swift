@@ -356,7 +356,7 @@ private struct AgentChatView: View {
 
     var body: some View {
         ChatWebView(url: url, reloadToken: reloadToken, bridge: bridge,
-                    composerInset: bridge.hostComposerActive ? composerHeight : 0)
+                    composerInset: bridge.hostComposerActive && !bridge.workItemViewerOpen ? composerHeight : 0)
             .ignoresSafeArea(.container, edges: .vertical)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if bridge.hostComposerActive {
@@ -370,8 +370,15 @@ private struct AgentChatView: View {
                     ) { _ in }
                     .padding(.bottom, keyboardShown ? Self.keyboardGap : 0)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+                    // Keep the draft and focus handling mounted while the viewer owns the chat area.
+                    .frame(height: bridge.workItemViewerOpen ? 0 : nil)
+                    .clipped()
+                    .opacity(bridge.workItemViewerOpen ? 0 : 1)
+                    .allowsHitTesting(!bridge.workItemViewerOpen)
+                    .accessibilityHidden(bridge.workItemViewerOpen)
                 }
             }
+            .toolbarVisibility(bridge.workItemViewerOpen ? .hidden : .automatic, for: .navigationBar)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 keyboardShown = true
             }
