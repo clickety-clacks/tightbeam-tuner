@@ -296,7 +296,7 @@ private final class ImmersiveSceneRig {
     var uiTestArmList = UITestArmList()
     let uiTestControls = UITestControls()
     /// A hand the test carries the Agent Bar with: where it took hold, how far it goes, and how long so far.
-    var uiTestBarDrag: (grip: SIMD3<Float>, delta: SIMD3<Float>, elapsed: Float)?
+    var uiTestBarDrag: (grip: SIMD3<Float>, delta: SIMD3<Float>, elapsed: Float, circle: Bool)?
     #endif
     /// Kept after a window closes, so a chat reopened in the same visit keeps its size.
     var chatPanelStates: [String: ImmersiveChatPanelState] = [:]
@@ -592,11 +592,13 @@ struct ImmersiveWorkspaceView: View {
 
     // MARK: - Scene Assembly
 
-    private func setupScene(in content: RealityViewContent) {
+    private func setupScene(in realityContent: RealityViewContent) {
         #if DEBUG
         UITestZoomKeys.indicatorTaps = [:]
         // Turns round the user while a UI test turns the head.
-        let content = UITestHeadTurn.Room(content: content)
+        let content = UITestHeadTurn.Room(content: realityContent)
+        #else
+        let content = realityContent
         #endif
         content.add(rig.turntableRoot)
 
@@ -620,6 +622,7 @@ struct ImmersiveWorkspaceView: View {
                 rootView: ImmersivePalmPanel(
                     model: model,
                     presence: rig.armList,
+                    onRecenterAgentBar: recenterAgentBar,
                     onOpenAgent: { agent in
                         handleSpotlightSelect(agent)
                     },
@@ -661,7 +664,17 @@ struct ImmersiveWorkspaceView: View {
                     onListReach: { reach in
                         rig.searchListDrop.listReach = Float(reach) / ImmersiveSpotlightHUD.pointsPerMeter
                     },
-                    visibility: rig.agentBarVisibility
+                    visibility: rig.agentBarVisibility,
+                    onCirclePinch: { hand, grip, ended in
+                        // The gesture's space stays fixed while the attachment follows the pinch.
+                        func trackedPoint(_ point: Point3D) -> SIMD3<Float> {
+                            let local = realityContent.convert(point, from: .immersiveSpace, to: rig.hudHead)
+                            let tracked = rig.hudHead.transform.matrix * SIMD4(local, 1)
+                            return SIMD3(tracked.x, tracked.y, tracked.z)
+                        }
+                        return handleAgentBarCirclePinch(hand: trackedPoint(hand), grip: trackedPoint(grip), ended: ended)
+                    },
+                    onCircleDragCancelled: { finishSpatialDrag(committingSpace: false) }
                 )
             )
         )
@@ -717,9 +730,15 @@ struct ImmersiveWorkspaceView: View {
                 // The same carry a real hand makes, over several frames.
                 let carry: Float = 0.6
                 drag.elapsed = min(drag.elapsed + deltaTime, carry)
-                moveAgentBar(hand: drag.grip + drag.delta * (drag.elapsed / carry), grip: drag.grip)
-                rig.uiTestBarDrag = drag.elapsed < carry ? drag : nil
-                if drag.elapsed >= carry { finishSpatialDrag() }
+                let hand = drag.grip + drag.delta * (drag.elapsed / carry)
+                let ended = drag.elapsed >= carry
+                if drag.circle {
+                    _ = handleAgentBarCirclePinch(hand: hand, grip: drag.grip, ended: ended)
+                } else {
+                    moveAgentBar(hand: hand, grip: drag.grip)
+                    if ended { finishSpatialDrag() }
+                }
+                rig.uiTestBarDrag = ended ? nil : drag
             }
             rig.uiTestControls.step(deltaTime: deltaTime, windows: {
                 let head = HeadSpace.leveled(trackingCoordinator.headTransform).inverse
@@ -735,13 +754,14 @@ struct ImmersiveWorkspaceView: View {
                 turntableController.moveWindow(agentID: placement.window,
                                                toLocalPosition: SIMD3(local.x, local.y, local.z), headTransform: head)
                 return true
-            }, dragBar: { delta in
+            }, dragBar: { delta, circle in
                 guard delta.count == 3, rig.uiTestBarDrag == nil, rig.activeDrag == nil,
-                      rig.agentBarVisibility.controlsAreInteractive else { return false }
+                      circle ? !rig.agentBarVisibility.isSuppressed : rig.agentBarVisibility.controlsAreInteractive
+                else { return false }
                 let grip = agentBarWorldPosition
                 // The hand takes hold where the bar is drawn, then carries it over the next frames.
-                moveAgentBar(hand: grip, grip: grip)
-                rig.uiTestBarDrag = (grip, SIMD3(delta[0], delta[1], delta[2]), 0)
+                if !circle { moveAgentBar(hand: grip, grip: grip) }
+                rig.uiTestBarDrag = (grip, SIMD3(delta[0], delta[1], delta[2]), 0, circle)
                 return true
             })
         }
@@ -803,6 +823,11 @@ struct ImmersiveWorkspaceView: View {
     }
 
     private var generalForwardYaw: Float? { rig.generalForward.yaw }
+
+    private func recenterAgentBar() {
+        guard let yaw = rawTrackedYaw else { return }
+        rig.generalForward.reset(to: yaw)
+    }
 
     private func tileRow(windowInRow: String? = nil) {
         turntableController.tileRow(
@@ -2415,6 +2440,16 @@ struct ImmersiveWorkspaceView: View {
             state.size = resized
             layOutChatWindowControls(in: container, agentID: agentID, size: resized)
         }
+        return true
+    }
+
+    /// A circle pinch can open search until it has moved far enough to take the bar.
+    private func handleAgentBarCirclePinch(hand: SIMD3<Float>, grip: SIMD3<Float>, ended: Bool) -> Bool {
+        if case .spotlightHUD = rig.activeDrag {} else {
+            guard simd_distance(hand, grip) >= SearchListDrop.pickUpDistance else { return false }
+        }
+        moveAgentBar(hand: hand, grip: grip)
+        if ended { finishSpatialDrag() }
         return true
     }
 

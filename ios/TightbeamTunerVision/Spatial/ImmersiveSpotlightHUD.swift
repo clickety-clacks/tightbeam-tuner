@@ -70,6 +70,12 @@ struct ImmersiveSpotlightHUD: View {
     var onListReach: (CGFloat) -> Void = { _ in }
 
     let visibility: AgentBarVisibility
+    /// Takes a sample from the circle's pinch and returns whether it became a drag.
+    let onCirclePinch: (Point3D, Point3D, Bool) -> Bool
+    let onCircleDragCancelled: () -> Void
+
+    @GestureState private var isCirclePinching = false
+    @State private var isDraggingCircle = false
 
     @State private var query = ""
     @State private var isLinkDropTargeted = false
@@ -487,22 +493,26 @@ struct ImmersiveSpotlightHUD: View {
         .compositingGroup()
         .hoverEffect(hover.effect { $0.opacity($1 ? 1 : Double(reveal)) }, in: hover.followingGroup)
         .overlay {
-            Button(action: focusSearch) {
-                AgentBarOutline(hover: hover, reveal: reveal, stroke: Self.strokeWidth)
-                    .contentShape(Circle().size(width: Self.fieldHeight, height: Self.fieldHeight, anchor: .center))
-            }
-            .buttonStyle(.plain)
-            .allowsHitTesting(!keepsControlsExpanded)
-            .accessibilityRepresentation {
-                if !keepsControlsExpanded {
-                    Button("Open Agent Search", action: focusSearch)
+            AgentBarOutline(hover: hover, reveal: reveal, stroke: Self.strokeWidth)
+                .contentShape(Circle().size(width: Self.fieldHeight, height: Self.fieldHeight, anchor: .center))
+                .gesture(circlePinch)
+                .allowsHitTesting(!keepsControlsExpanded || isDraggingCircle)
+                .accessibilityRepresentation {
+                    if !keepsControlsExpanded {
+                        Button("Open Agent Search", action: focusSearch)
+                    }
                 }
-            }
         }
         .contentShape(.hoverEffect, Capsule(style: .circular))
         .hoverEffect(hover.aperture(reveal: reveal), in: hover.targetGroup)
+        .onChange(of: isCirclePinching) { _, pinching in
+            if !pinching && isDraggingCircle {
+                isDraggingCircle = false
+                onCircleDragCancelled()
+            }
+        }
         #if DEBUG
-        .pressedInUITests(as: "Open Agent Search", focusSearch)
+        .pressedInUITests(as: "Open Agent Search") { releaseCircle(at: .zero, from: .zero) }
         .pressedInUITests(as: "End the Immersive visit", onExitImmersive)
         .pressedInUITests(as: "Show agent bar hover") { searchHoverOverride = .active }
         .pressedInUITests(as: "End agent bar hover") { searchHoverOverride = .inactive }
@@ -513,6 +523,23 @@ struct ImmersiveSpotlightHUD: View {
             searchHoverOverride = .activeTemporarily(trigger: UUID())
         }
         #endif
+    }
+
+    private var circlePinch: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .immersiveSpace)
+            .updating($isCirclePinching) { _, pinching, _ in pinching = true }
+            .onChanged { value in
+                isDraggingCircle = onCirclePinch(value.location3D, value.startLocation3D, false)
+            }
+            .onEnded { value in
+                releaseCircle(at: value.location3D, from: value.startLocation3D)
+            }
+    }
+
+    private func releaseCircle(at hand: Point3D, from grip: Point3D) {
+        let dragged = onCirclePinch(hand, grip, true)
+        isDraggingCircle = false
+        if !dragged { focusSearch() }
     }
 
     private func focusSearch() {
