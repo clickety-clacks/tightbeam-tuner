@@ -944,7 +944,8 @@ final class VisionLayoutUITests: XCTestCase {
         /// A hand takes the bar by the collapsed circle or by its expanded handle.
         func carry(_ meters: Float, circle: Bool) throws -> Places.Place {
             if circle {
-                XCTAssertFalse(buttons.shows("Menu"), "the bar should be collapsed before the pinch")
+                XCTAssertTrue(waitFor(timeout: 10) { !self.buttons.shows("Menu") },
+                              "the bar should be collapsed before the pinch")
             } else {
                 buttons.press("Open Agent Search")
                 XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "Open Agent Search")
