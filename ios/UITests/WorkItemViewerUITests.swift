@@ -13,6 +13,7 @@ final class WorkItemViewerUITests: XCTestCase {
     /// The first pill reports the viewer with Chat's `presentation: 'work-item'` marker; the second
     /// reports a plain overlay, as Chat did before the marker.
     private static let page = UITestChat.page
+        .replacingOccurrences(of: "initial-scale=1", with: "initial-scale=1, viewport-fit=cover")
         .replacingOccurrences(of: "</style>\n</head>", with: """
             #viewer { display: none; position: fixed; inset: 0; background: #fff; flex-direction: column;
                       justify-content: space-between; padding-top: env(safe-area-inset-top);
@@ -78,6 +79,8 @@ final class WorkItemViewerUITests: XCTestCase {
         let closeViewer = app.webViews.buttons["Close work item"]
         let viewerBottom = app.webViews.staticTexts["Bottom of work item"]
         assertChromeShown(reload, composer, "before the viewer opens")
+        let composerHeight = composer.frame.height
+        XCTAssertGreaterThan(composerHeight, 0)
 
         // Chat marks the viewer: Tuner's top controls and composer leave the viewer the chat area.
         app.webViews.buttons["Work item pill"].tap()
@@ -86,9 +89,7 @@ final class WorkItemViewerUITests: XCTestCase {
         XCTAssertTrue(composer.waitForNonExistence(timeout: 10), "The composer stayed over the work-item viewer")
         XCTAssertTrue(closeViewer.isHittable, "The viewer's top is covered")
         XCTAssertTrue(viewerBottom.isHittable, "The viewer's bottom is covered")
-        let window = app.windows.firstMatch.frame
-        XCTAssertGreaterThan(viewerBottom.frame.maxY, window.maxY - 120,
-                             "The viewer stops short of the bottom of the screen")
+        let fullScreenBottomGap = app.webViews.firstMatch.frame.maxY - viewerBottom.frame.maxY
         attachScreenshot("work-item-viewer-open")
 
         closeViewer.tap()
@@ -99,6 +100,11 @@ final class WorkItemViewerUITests: XCTestCase {
         app.webViews.buttons["Older work item pill"].tap()
         XCTAssertTrue(closeViewer.waitForExistence(timeout: 10))
         assertChromeShown(reload, composer, "with an unmarked overlay")
+        XCTAssertTrue(viewerBottom.isHittable)
+        let unmarkedBottomGap = app.webViews.firstMatch.frame.maxY - viewerBottom.frame.maxY
+        // Both presentations share the system safe area. The unmarked one also reserves the composer.
+        XCTAssertGreaterThan(unmarkedBottomGap - fullScreenBottomGap, composerHeight / 2,
+                             "The full-screen viewer still reserves the native composer inset")
         attachScreenshot("unmarked-overlay-open")
         closeViewer.tap()
         XCTAssertTrue(closeViewer.waitForNonExistence(timeout: 10))
