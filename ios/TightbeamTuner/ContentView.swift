@@ -372,7 +372,6 @@ private struct AgentChatView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
                     // Keep the draft and focus handling mounted while the viewer owns the chat area.
                     .frame(height: bridge.workItemViewerOpen ? 0 : nil)
-                    .clipped()
                     .opacity(bridge.workItemViewerOpen ? 0 : 1)
                     .allowsHitTesting(!bridge.workItemViewerOpen)
                     .accessibilityHidden(bridge.workItemViewerOpen)
