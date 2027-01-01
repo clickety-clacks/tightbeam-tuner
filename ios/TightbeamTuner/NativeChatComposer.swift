@@ -144,128 +144,11 @@ struct NativeChatComposer: View {
 
     var body: some View {
         TunerGlassContainer(spacing: Self.glassMergeSpacing) {
-            VStack(alignment: .leading, spacing: 8) {
-                if !attachments.isEmpty || loadingPhotos > 0 || loadingPaste {
-                    DraftAttachmentStrip(attachments: $attachments, loading: loadingPhotos + (loadingPaste ? 1 : 0),
-                                         wontReach: { bridge.wontReachReason(for: $0) })
-                }
-                ForEach(attachments.filter { bridge.wontReachReason(for: $0.id) != nil }) { attachment in
-                    let reason = bridge.wontReachReason(for: attachment.id) ?? ""
-                    Label {
-                        Text("\(attachment.filename) won't reach the agent" + (reason.isEmpty ? "" : ": \(reason)"))
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle")
-                    }
-                    .font(TunerTypography.supporting)
-                    .foregroundStyle(Color.chatDanger)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .tunerGlass(in: .capsule)
-                    .accessibilityIdentifier("wont-reach")
-                }
-                if let issue = pasteState.issue, !loadingPaste,
-                   pasteIssueAffectsDraft || issue.stillTargets(draft, attachments: attachments) {
-                    HStack {
-                        Text("Some pasted content couldn’t be added.")
-                        Button(pasteIssueAffectsDraft ? "Continue with draft" : "Dismiss") { pasteState.issue = nil }
-                    }
-                    .font(TunerTypography.supporting)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .tunerGlass(in: .capsule)
-                }
-                if let notice {
-                    Label(notice, systemImage: "exclamationmark.circle")
-                        .font(TunerTypography.supporting)
-                        .foregroundStyle(Color.chatDanger)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .tunerGlass(in: .capsule)
-                        .transition(.opacity)
-                }
-                HStack(alignment: .bottom, spacing: Self.horizontalGap) {
-                    HStack(alignment: .bottom, spacing: 0) {
-                        // Connection status, the same dot Chat's own composer shows at its left.
-                        Button {
-                            showConnectionDetails()
-                        } label: {
-                            Circle()
-                                .fill(bridge.connection.color)
-                                .frame(width: 11.5, height: 11.5)
-                                .frame(width: Self.statusButtonSize, height: Self.statusButtonSize)
-                                .contentShape(.circle)
-                        }
-                        .buttonStyle(.plain)
-                        // Keep the status dot centered as before; its trailing inset is now the
-                        // external 5 pt gap before Send, preserving the text field's usable width.
-                        .padding(.leading, Self.horizontalGap)
-                        .padding(.vertical, statusVerticalGap)
-                        .accessibilityLabel("Connection status: \(bridge.connection.label). Show details")
-                        .popover(isPresented: $showingStatus) {
-                            ConnectionDetails(bridge: bridge, agent: agent) { showingStatus = false }
-                                .presentationCompactAdaptation(.popover)
-                        }
-#if os(visionOS)
-                        .pressedInUITests(as: "Composer connection status", showConnectionDetails)
-                        .onGeometryChange(for: CGRect.self) {
-                            $0.frame(in: .named(ComposerPopoverHost.coordinateSpace))
-                        } action: { statusButtonFrame = $0 }
-#endif
-
-                        addAttachmentButton
-                            .padding(.vertical, statusVerticalGap)
-
-                        ComposerPasteInput(
-                            text: $draft,
-                            focused: $focused,
-                            field: field,
-                            onPaste: acquirePaste,
-                            onUserInteraction: onUserInteraction,
-                            onReturn: send
-                        )
-                            .overlay(alignment: .leading) {
-                                if draft.isEmpty {
-                                    HStack(spacing: 0) {
-                                        Text(verbatim: placeholderName)
-                                        if let model = bridge.agentModel {
-                                            Text(verbatim: " • " + model).layoutPriority(1)
-                                        }
-                                    }
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .foregroundStyle(Color(uiColor: .placeholderText))
-                                    .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
-                                }
-                            }
-                            .padding(.trailing, 4)
-                            .padding(.vertical, textFieldVerticalPadding)
-                            .frame(minHeight: contentHeight, alignment: .center)
-                            .accessibilityLabel("Message")
-                            .accessibilityHint(draft.isEmpty ? bridge.agentModel.map { "\(placeholderName) • \($0)" } ?? "" : "")
-                    }
-                    .padding(.vertical, glassVerticalInset)
-                    .tunerGlass(interactive: true, in: .rect(cornerRadius: cornerRadius, style: .continuous))
-
-                    // Size the label so the glass style draws its circle at contentHeight.
-                    Button(action: send) {
-                        Image(systemName: isRetry ? "arrow.clockwise" : "arrow.up")
-                            .frame(width: 20, height: 20)
-                            .padding(sendLabelPadding)
-                    }
-                        .accessibilityLabel(sendTitle)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(canSend ? Color.chatOnAccent : Color.nordicSecondaryText)
-                        // Grey whenever a tap would not send, so Send never looks available when it is not.
-                        .tint(canSend ? Color.chatAccent : Color.nordicSecondaryText.opacity(0.25))
-                        .tunerProminentButtonStyle()
-                        .buttonBorderShape(.circle)
-                        // The glass style pads wider than tall and centers its circle in that
-                        // width; pin the layout to the circle so the gap is the same on every side.
-                        .frame(width: contentHeight, height: contentHeight)
-                        .disabled(!canSend)
-                        .contentShape(Rectangle())
-                }
+            // Keep the recovery observers attached to a stable view while its controls are absent.
+            if bridge.workItemViewerOpen {
+                Color.clear.frame(height: 0)
+            } else {
+                composerControls
             }
         }
         .frame(maxWidth: maxWidth)
@@ -339,6 +222,132 @@ struct NativeChatComposer: View {
             switch outgoing.status {
             case .failed, .uncertain, .interrupted: restoreDraft(outgoing)
             default: break
+            }
+        }
+    }
+
+    private var composerControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !attachments.isEmpty || loadingPhotos > 0 || loadingPaste {
+                DraftAttachmentStrip(attachments: $attachments, loading: loadingPhotos + (loadingPaste ? 1 : 0),
+                                     wontReach: { bridge.wontReachReason(for: $0) })
+            }
+            ForEach(attachments.filter { bridge.wontReachReason(for: $0.id) != nil }) { attachment in
+                let reason = bridge.wontReachReason(for: attachment.id) ?? ""
+                Label {
+                    Text("\(attachment.filename) won't reach the agent" + (reason.isEmpty ? "" : ": \(reason)"))
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle")
+                }
+                .font(TunerTypography.supporting)
+                .foregroundStyle(Color.chatDanger)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .tunerGlass(in: .capsule)
+                .accessibilityIdentifier("wont-reach")
+            }
+            if let issue = pasteState.issue, !loadingPaste,
+               pasteIssueAffectsDraft || issue.stillTargets(draft, attachments: attachments) {
+                HStack {
+                    Text("Some pasted content couldn’t be added.")
+                    Button(pasteIssueAffectsDraft ? "Continue with draft" : "Dismiss") { pasteState.issue = nil }
+                }
+                .font(TunerTypography.supporting)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .tunerGlass(in: .capsule)
+            }
+            if let notice {
+                Label(notice, systemImage: "exclamationmark.circle")
+                    .font(TunerTypography.supporting)
+                    .foregroundStyle(Color.chatDanger)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .tunerGlass(in: .capsule)
+                    .transition(.opacity)
+            }
+            HStack(alignment: .bottom, spacing: Self.horizontalGap) {
+                HStack(alignment: .bottom, spacing: 0) {
+                    // Connection status, the same dot Chat's own composer shows at its left.
+                    Button {
+                        showConnectionDetails()
+                    } label: {
+                        Circle()
+                            .fill(bridge.connection.color)
+                            .frame(width: 11.5, height: 11.5)
+                            .frame(width: Self.statusButtonSize, height: Self.statusButtonSize)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    // Keep the status dot centered as before; its trailing inset is now the
+                    // external 5 pt gap before Send, preserving the text field's usable width.
+                    .padding(.leading, Self.horizontalGap)
+                    .padding(.vertical, statusVerticalGap)
+                    .accessibilityLabel("Connection status: \(bridge.connection.label). Show details")
+                    .popover(isPresented: $showingStatus) {
+                        ConnectionDetails(bridge: bridge, agent: agent) { showingStatus = false }
+                            .presentationCompactAdaptation(.popover)
+                    }
+#if os(visionOS)
+                    .pressedInUITests(as: "Composer connection status", showConnectionDetails)
+                    .onGeometryChange(for: CGRect.self) {
+                        $0.frame(in: .named(ComposerPopoverHost.coordinateSpace))
+                    } action: { statusButtonFrame = $0 }
+#endif
+
+                    addAttachmentButton
+                        .padding(.vertical, statusVerticalGap)
+
+                    ComposerPasteInput(
+                        text: $draft,
+                        focused: $focused,
+                        field: field,
+                        onPaste: acquirePaste,
+                        onUserInteraction: onUserInteraction,
+                        onReturn: send
+                    )
+                        .overlay(alignment: .leading) {
+                            if draft.isEmpty {
+                                HStack(spacing: 0) {
+                                    Text(verbatim: placeholderName)
+                                    if let model = bridge.agentModel {
+                                        Text(verbatim: " • " + model).layoutPriority(1)
+                                    }
+                                }
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .foregroundStyle(Color(uiColor: .placeholderText))
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.trailing, 4)
+                        .padding(.vertical, textFieldVerticalPadding)
+                        .frame(minHeight: contentHeight, alignment: .center)
+                        .accessibilityLabel("Message")
+                        .accessibilityHint(draft.isEmpty ? bridge.agentModel.map { "\(placeholderName) • \($0)" } ?? "" : "")
+                }
+                .padding(.vertical, glassVerticalInset)
+                .tunerGlass(interactive: true, in: .rect(cornerRadius: cornerRadius, style: .continuous))
+
+                // Size the label so the glass style draws its circle at contentHeight.
+                Button(action: send) {
+                    Image(systemName: isRetry ? "arrow.clockwise" : "arrow.up")
+                        .frame(width: 20, height: 20)
+                        .padding(sendLabelPadding)
+                }
+                    .accessibilityLabel(sendTitle)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(canSend ? Color.chatOnAccent : Color.nordicSecondaryText)
+                    // Grey whenever a tap would not send, so Send never looks available when it is not.
+                    .tint(canSend ? Color.chatAccent : Color.nordicSecondaryText.opacity(0.25))
+                    .tunerProminentButtonStyle()
+                    .buttonBorderShape(.circle)
+                    // The glass style pads wider than tall and centers its circle in that
+                    // width; pin the layout to the circle so the gap is the same on every side.
+                    .frame(width: contentHeight, height: contentHeight)
+                    .disabled(!canSend)
+                    .contentShape(Rectangle())
             }
         }
     }

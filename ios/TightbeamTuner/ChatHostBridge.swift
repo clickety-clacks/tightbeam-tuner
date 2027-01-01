@@ -218,6 +218,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
     /// Why Chat last reported the conversation unavailable.
     private(set) var unavailableReason: String?
     private(set) var overlayOpen = false
+    private(set) var workItemViewerOpen = false
     private(set) var lastCommandJSON: String?
     /// Set when `ready` advertises existing photo support and upload limits; nil keeps its action disabled.
     private(set) var attachmentCapabilities: AttachmentCapabilities?
@@ -339,6 +340,11 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             """
         } ?? ""
         let linkEvent = sceneHost == nil ? "" : ",\n      'host-link': Object.freeze([1])"
+        #if os(iOS)
+        let workItemFullscreen = ", workItemFullscreen: Object.freeze([1])"
+        #else
+        let workItemFullscreen = ""
+        #endif
         let source = """
         (() => {
           if (window.location.origin !== \(origin)) return;
@@ -346,7 +352,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
           if (!handler) return;
           window.\(Self.declarationName) = Object.freeze({
             versions: [1],
-            capabilities: Object.freeze({ fileAttachments: Object.freeze([1]) }),
+            capabilities: Object.freeze({ fileAttachments: Object.freeze([1])\(workItemFullscreen) }),
             events: Object.freeze({
               'restore-requested': Object.freeze([1]),
               'agent-model': Object.freeze([1])\(linkEvent)
@@ -441,6 +447,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
         reportedAgentModel = nil
         unavailableReason = nil
         overlayOpen = false
+        workItemViewerOpen = false
         reconnectSupported = false
         fileAttachmentsEnabled = false
         attachmentAssessmentEnabled = false
@@ -733,6 +740,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
                 unavailableReason = event["reason"] as? String
                 reportedAgentModel = nil
                 phase = .unavailable(lifetimeId: lifetimeId)
+                workItemViewerOpen = false
                 fileAttachmentsEnabled = false
                 attachmentAssessmentEnabled = false
                 assessment = nil
@@ -743,6 +751,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
                 unavailableReason = "lifetime-ended"
                 reportedAgentModel = nil
                 phase = .unavailable(lifetimeId: lifetimeId)
+                workItemViewerOpen = false
                 reconnectSupported = false
                 fileAttachmentsEnabled = false
                 attachmentAssessmentEnabled = false
@@ -855,6 +864,7 @@ final class ChatHostBridge: NSObject, WKScriptMessageHandler {
             guard (event["version"] as? Int) == 1, let lifetimeId,
                   lifetimeId == currentLifetimeId, let open = event["open"] as? Bool else { return }
             overlayOpen = open
+            workItemViewerOpen = open && event["presentation"] as? String == "work-item"
         case "rejected":
             guard var current = matching(event), current.attempt == nil, current.status == .sending else { return }
             let reason = event["reason"] as? String ?? "rejected"
