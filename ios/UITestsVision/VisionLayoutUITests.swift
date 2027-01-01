@@ -881,7 +881,8 @@ final class VisionLayoutUITests: XCTestCase {
     /// The Safe Area tilts up and down with the head, and the bottom flags with it. Looking down, a hand
     /// can carry the agent bar's field down until its bottom edge is on the bottom of the Safe Area where
     /// the bottom flag stands in view, lower than that many degrees below level, and no lower, pinching
-    /// the collapsed circle without opening search first. Dropped there, it stays while the head looks that far down, comes up with the bottom as the head comes up,
+    /// the collapsed circle without opening search first. Dropped there, it stays while the head looks
+    /// that far down, comes up with the bottom as the head comes up,
     /// goes back where it was dropped as the head looks down again, and keeps to the bottom as that is
     /// set. Matches listed above it do not take it below the bottom, with the head up, level or down.
     /// After a relaunch it is where it was dropped.
