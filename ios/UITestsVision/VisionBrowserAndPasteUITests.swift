@@ -19,6 +19,10 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "/chat": UITestChat.page,
             "/page": Self.browserPage,
             "/next": Self.nextPage,
+            "/links": Self.linksPage,
+            "/third": Self.thirdPage,
+            "/frame": Self.framePage,
+            "/frame-next": Self.frameNextPage,
             "/photo-chat": UITestChat.page.replacingOccurrences(of: "capabilities: {}", with: """
                 capabilities: { attachments: { maxAttachments: 4, maxAttachmentBytes: 100000, maxTotalBytes: 400000 } }
                 """),
@@ -96,10 +100,13 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         XCTAssertTrue(filter.exists, "The list stays beside the page")
         attachScreenshot("browser-page")
 
-        // Back, forward and reload.
-        center(app.links["Next page"]).tap()
+        // Back, forward and reload. A form sent from the page loads in the same page; a link would
+        // open a new one.
+        let nextURL = server.url("/next?via=form").absoluteString
+        center(app.buttons["Send form"]).tap()
         XCTAssertTrue(app.staticTexts["Second page"].waitForExistence(timeout: 10))
-        XCTAssertEqual(address.value as? String, server.url("/next").absoluteString)
+        XCTAssertEqual(address.value as? String, nextURL)
+        XCTAssertEqual(pageRows.count, 1, "A sent form opened another page: \(pageRows)")
         app.buttons["Back"].tap()
         XCTAssertTrue(app.staticTexts[Self.browserText].waitForExistence(timeout: 10))
         app.buttons["Forward"].tap()
@@ -112,6 +119,87 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         agentRow().tap()
         XCTAssertTrue(app.staticTexts[Self.replyText].waitForExistence(timeout: 20))
         XCTAssertFalse(address.exists)
+    }
+
+    /// Every link tapped on a page opens one new page, a plain link as well as one that asks for a
+    /// new window, and the page it was tapped on stays open at its address. Outside the Immersive
+    /// Space the new page takes the right side and gets its own row in the list; in the Immersive
+    /// Space the same page code opens a new browser window instead, which the simulator does not
+    /// expose to UI tests. Links that are not to another web page stay where they are: a link in a
+    /// frame changes the frame, a mail link opens no page, and a link to a place on the same page
+    /// moves there.
+    func testLinksOnAPageOpenNewPagesAndTheSourceStays() throws {
+        app.launch()
+        let filter = filterField()
+        let linksURL = server.url("/links").absoluteString
+        filter.tap()
+        filter.typeText(linksURL + "\n")
+        XCTAssertTrue(app.staticTexts["Page of links"].waitForExistence(timeout: 20))
+        let address = app.textFields["BrowserAddress"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, linksURL)
+        XCTAssertTrue(waitFor { self.pageRows == ["Links Test"] }, "Rows: \(pageRows)")
+
+        // A plain link opens a new page on the right.
+        center(app.links["Plain link"]).tap()
+        XCTAssertTrue(app.staticTexts["Second page"].waitForExistence(timeout: 10))
+        XCTAssertEqual(address.value as? String, server.url("/next").absoluteString)
+        XCTAssertFalse(app.buttons["Back"].isEnabled, "The link loaded in the page it was tapped on")
+        XCTAssertTrue(waitFor { self.pageRows == ["Links Test", "Second"] }, "Rows: \(pageRows)")
+        attachScreenshot("plain-link-new-page")
+
+        // The page the link was on is still there, at its own address.
+        pageRow("Links Test").tap()
+        XCTAssertTrue(app.staticTexts["Page of links"].waitForExistence(timeout: 10))
+        XCTAssertEqual(address.value as? String, linksURL)
+        XCTAssertFalse(app.buttons["Back"].isEnabled)
+
+        // A link that asks for a new window opens one new page too.
+        center(app.links["New window link"]).tap()
+        XCTAssertTrue(app.staticTexts["Third page"].waitForExistence(timeout: 10))
+        XCTAssertEqual(address.value as? String, server.url("/third").absoluteString)
+        XCTAssertFalse(app.buttons["Back"].isEnabled, "The link loaded in the page it was tapped on")
+        XCTAssertTrue(waitFor { self.pageRows == ["Links Test", "Second", "Third"] }, "Rows: \(pageRows)")
+        attachScreenshot("new-window-link-new-page")
+
+        pageRow("Links Test").tap()
+        XCTAssertTrue(app.staticTexts["Page of links"].waitForExistence(timeout: 10))
+        XCTAssertEqual(address.value as? String, linksURL)
+        XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"])
+
+        // Links that are not to another web page stay where they are. A link inside a frame on
+        // the page changes only the frame.
+        let frameLink = app.links["Frame link"]
+        XCTAssertTrue(frameLink.waitForExistence(timeout: 10), "The frame did not load")
+        center(frameLink).tap()
+        XCTAssertTrue(app.staticTexts["Frame second page"].waitForExistence(timeout: 10),
+                      "The frame link did not load in its frame")
+        XCTAssertTrue(app.staticTexts["Page of links"].exists, "The frame link replaced the page")
+        XCTAssertEqual(address.value as? String, linksURL)
+        XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"], "A frame link opened a new page")
+        attachScreenshot("frame-link-in-frame")
+
+        // A mail link opens no new page and leaves the page where it is.
+        center(app.links["Mail link"]).tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertTrue(app.staticTexts["Page of links"].exists, "The mail link replaced the page")
+        XCTAssertEqual(address.value as? String, linksURL)
+        XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"], "A mail link opened a new page")
+
+        // A link to a place on the same page moves to it in the page, without a new page.
+        // The page shows "Details in view" only while the details section is visibly on screen.
+        XCTAssertFalse(app.staticTexts["Details in view"].exists, "The details section was on screen before the tap")
+        center(app.links["Details link"]).tap()
+        XCTAssertTrue(waitFor { address.value as? String == linksURL + "#details" },
+                      "Address: \(String(describing: address.value))")
+        XCTAssertTrue(app.staticTexts["Details in view"].waitForExistence(timeout: 10),
+                      "The page did not move to the place")
+        XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"], "A link on the same page opened a new page")
+        XCTAssertTrue(app.buttons["Back"].isEnabled, "The place is in the page's own history")
+        attachScreenshot("fragment-link-in-page")
+        app.buttons["Back"].tap()
+        XCTAssertTrue(waitFor { address.value as? String == linksURL }, "Address: \(String(describing: address.value))")
+        XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"])
     }
 
     func testCopyFromBrowserPageAndPasteIntoItsField() throws {
@@ -374,6 +462,12 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     }
 
+    private var pageRowQuery: XCUIElementQuery { app.buttons.matching(identifier: "OpenPage") }
+    private var pageRows: [String] { pageRowQuery.allElementsBoundByIndex.map(\.label) }
+    private func pageRow(_ title: String) -> XCUIElement {
+        pageRowQuery.matching(NSPredicate(format: "label == %@", title)).firstMatch
+    }
+
     private func clear(_ field: XCUIElement) {
         let value = field.value as? String ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
@@ -401,8 +495,42 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         <!doctype html><html><head><title>Browser Test</title>\(UITestChat.style)</head><body>
         <p>\(browserText)</p>
         <p><input aria-label="Page field" placeholder="Page field"></p>
-        <p><a href="/next">Next page</a></p>
+        <form action="/next"><input type="hidden" name="via" value="form"><button type="submit">Send form</button></form>
         </body></html>
+        """
+
+    private static let linksPage = """
+        <!doctype html><html><head><title>Links Test</title>\(UITestChat.style)</head><body>
+        <p>Page of links</p>
+        <p><a href="/next">Plain link</a></p>
+        <p><a href="/third" target="_blank">New window link</a></p>
+        <p><a href="mailto:someone@example.com">Mail link</a></p>
+        <p><a href="#details">Details link</a></p>
+        <p><iframe src="/frame" title="Embedded frame" style="width: 90%; height: 200px"></iframe></p>
+        <div style="height: 2400px"></div>
+        <p id="details">Details section</p>
+        <p id="details-in-view" hidden style="position: fixed; left: 8px; bottom: 8px; margin: 0">Details in view</p>
+        <script>
+        new IntersectionObserver(function (entries) {
+            document.getElementById("details-in-view").hidden = !entries[0].isIntersecting;
+        }, { threshold: 1.0 }).observe(document.getElementById("details"));
+        </script>
+        </body></html>
+        """
+
+    private static let framePage = """
+        <!doctype html><html><head><title>Frame</title>\(UITestChat.style)</head><body>
+        <p>Frame first page</p>
+        <p><a href="/frame-next">Frame link</a></p>
+        </body></html>
+        """
+
+    private static let frameNextPage = """
+        <!doctype html><html><head><title>Frame Next</title>\(UITestChat.style)</head><body><p>Frame second page</p></body></html>
+        """
+
+    private static let thirdPage = """
+        <!doctype html><html><head><title>Third</title>\(UITestChat.style)</head><body><p>Third page</p></body></html>
         """
 
     private static let nextPage = """

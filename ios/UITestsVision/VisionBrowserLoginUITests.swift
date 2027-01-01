@@ -16,7 +16,8 @@ final class VisionBrowserLoginUITests: XCTestCase {
         continueAfterFailure = false
         server = try await PageServer.start(pages: [
             "/app": Self.popupOpenerPage,
-            "/popup": Self.popupPage,
+            "/popup": Self.popupAccountPage,
+            "/popup-approve": Self.popupPage,
         ], routes: [
             "/login": Self.login,
             "/whoami": Self.whoami,
@@ -55,7 +56,8 @@ final class VisionBrowserLoginUITests: XCTestCase {
     }
 
     /// A sign-in in a pop-up window (Google, Apple, single sign-on) reports back to the page that
-    /// opened it, then closes, leaving the page signed in.
+    /// opened it, then closes, leaving the page signed in. A link followed inside the pop-up, such
+    /// as choosing an account, stays in the pop-up.
     func testPopupSignInFinishesInTheOpeningPage() throws {
         app.launch()
         try open(server.url("/app"))
@@ -63,15 +65,23 @@ final class VisionBrowserLoginUITests: XCTestCase {
         XCTAssertTrue(signIn.waitForExistence(timeout: 20))
         signIn.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
 
-        let approve = app.buttons["Approve sign-in"]
-        XCTAssertTrue(approve.waitForExistence(timeout: 20), "The pop-up did not open")
+        // A link in the pop-up loads in the pop-up, as a sign-in's steps do, not in a page of its own.
+        let account = app.links["Continue as test user"]
+        XCTAssertTrue(account.waitForExistence(timeout: 20), "The pop-up did not open")
         attachScreenshot("popup-open")
+        account.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+
+        let approve = app.buttons["Approve sign-in"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 20), "The pop-up's link did not load in the pop-up")
+        XCTAssertEqual(pageRows, ["Popup App"], "The pop-up's link opened a new page")
+        attachScreenshot("popup-step-two")
         XCTAssertFalse(app.staticTexts["No opener"].exists, "The pop-up lost the page that opened it")
         approve.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
 
         XCTAssertTrue(app.staticTexts["Signed in via pop-up"].waitForExistence(timeout: 20),
                       app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " | "))
         XCTAssertTrue(waitFor { !approve.exists }, "The pop-up did not close")
+        XCTAssertEqual(pageRows, ["Popup App"])
         attachScreenshot("popup-signed-in")
     }
 
@@ -109,6 +119,11 @@ final class VisionBrowserLoginUITests: XCTestCase {
         expect("Lasting cookie", lasting)
         expect("Session cookie", session)
         expect("Local storage", storage)
+    }
+
+    /// The titles of the pages listed beside the agents, in order.
+    private var pageRows: [String] {
+        app.buttons.matching(identifier: "OpenPage").allElementsBoundByIndex.map(\.label)
     }
 
     private func waitFor(timeout: TimeInterval = 10, _ condition: () -> Bool) -> Bool {
@@ -177,6 +192,13 @@ final class VisionBrowserLoginUITests: XCTestCase {
           if (event.data === 'signed-in') document.getElementById('status').textContent = 'Signed in via pop-up';
         });
         </script></body></html>
+        """
+
+    /// The pop-up's first step, choosing an account, which links to its second.
+    private static let popupAccountPage = """
+        <!doctype html><html><head><title>Choose Account</title>\(UITestChat.style)</head><body>
+        <p><a href="/popup-approve" style="font: 28px -apple-system">Continue as test user</a></p>
+        </body></html>
         """
 
     private static let popupPage = """
