@@ -174,12 +174,13 @@ struct ImmersivePalmPanel: View {
         .overlay(alignment: .top) {
             if presence.shown {
                 HUDIconButton(systemImage: "location", label: "Recenter Agent Bar", action: onRecenterAgentBar)
-                    .offset(y: -ImmersiveSpotlightHUD.fieldHeight - Self.listPadding)
 #if DEBUG
+                    // Observe the button inside the offset transform, not its unshifted layout wrapper.
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.uiTestSpace)) } action: { frame in
                         UITestControls.armListFrames["recenter"] = Self.uiTestRect(frame)
                     }
 #endif
+                    .offset(y: -ImmersiveSpotlightHUD.fieldHeight - Self.listPadding)
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)

@@ -88,11 +88,15 @@ final class ConnectingUITests: XCTestCase {
 #if os(iOS)
         XCUIDevice.shared.appearance = .dark
         // Changing system appearance can dismiss the floating sidebar on a portrait iPad.
-        showAgentList()
-        XCTAssertTrue(waitFor(10) { self.decisionDots(Self.amber.dark) == 1 }, "The dot is not the pill's dark color")
+        XCTAssertTrue(waitFor(10) {
+            self.showAgentList()
+            return self.decisionDots(Self.amber.dark) == 1
+        }, "The dot is not the pill's dark color")
         XCUIDevice.shared.appearance = .light
-        showAgentList()
-        XCTAssertTrue(waitFor(10) { self.decisionDots(Self.amber.light) == 1 }, "The dot is not the pill's light color")
+        XCTAssertTrue(waitFor(10) {
+            self.showAgentList()
+            return self.decisionDots(Self.amber.light) == 1
+        }, "The dot is not the pill's light color")
 #endif
         keepPicture("decision-request-in-replies")
 
@@ -183,7 +187,7 @@ final class ConnectingUITests: XCTestCase {
     /// An iPad in portrait opens on the chat area, with the agent list behind Show Sidebar.
     private func showAgentList() {
         let sidebar = app.buttons["Show Sidebar"]
-        if !agent.waitForExistence(timeout: 5), sidebar.exists { sidebar.tap() }
+        if (!agent.waitForExistence(timeout: 5) || !agent.isHittable), sidebar.isHittable { sidebar.tap() }
     }
 
     /// Brings the agent list back beside or over an open chat: an iPhone shows the chat in its
