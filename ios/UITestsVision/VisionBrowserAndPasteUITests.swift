@@ -21,6 +21,8 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "/next": Self.nextPage,
             "/links": Self.linksPage,
             "/third": Self.thirdPage,
+            "/frame": Self.framePage,
+            "/frame-next": Self.frameNextPage,
             "/photo-chat": UITestChat.page.replacingOccurrences(of: "capabilities: {}", with: """
                 capabilities: { attachments: { maxAttachments: 4, maxAttachmentBytes: 100000, maxTotalBytes: 400000 } }
                 """),
@@ -123,7 +125,9 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
     /// new window, and the page it was tapped on stays open at its address. Outside the Immersive
     /// Space the new page takes the right side and gets its own row in the list; in the Immersive
     /// Space the same page code opens a new browser window instead, which the simulator does not
-    /// expose to UI tests.
+    /// expose to UI tests. Links that are not to another web page stay where they are: a link in a
+    /// frame changes the frame, a mail link opens no page, and a link to a place on the same page
+    /// moves there.
     func testLinksOnAPageOpenNewPagesAndTheSourceStays() throws {
         app.launch()
         let filter = filterField()
@@ -161,6 +165,37 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         pageRow("Links Test").tap()
         XCTAssertTrue(app.staticTexts["Page of links"].waitForExistence(timeout: 10))
         XCTAssertEqual(address.value as? String, linksURL)
+        XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"])
+
+        // Links that are not to another web page stay where they are. A link inside a frame on
+        // the page changes only the frame.
+        let frameLink = app.links["Frame link"]
+        XCTAssertTrue(frameLink.waitForExistence(timeout: 10), "The frame did not load")
+        center(frameLink).tap()
+        XCTAssertTrue(app.staticTexts["Frame second page"].waitForExistence(timeout: 10),
+                      "The frame link did not load in its frame")
+        XCTAssertTrue(app.staticTexts["Page of links"].exists, "The frame link replaced the page")
+        XCTAssertEqual(address.value as? String, linksURL)
+        XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"], "A frame link opened a new page")
+        attachScreenshot("frame-link-in-frame")
+
+        // A mail link opens no new page and leaves the page where it is.
+        center(app.links["Mail link"]).tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertTrue(app.staticTexts["Page of links"].exists, "The mail link replaced the page")
+        XCTAssertEqual(address.value as? String, linksURL)
+        XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"], "A mail link opened a new page")
+
+        // A link to a place on the same page moves to it in the page, without a new page.
+        center(app.links["Details link"]).tap()
+        XCTAssertTrue(waitFor { address.value as? String == linksURL + "#details" },
+                      "Address: \(String(describing: address.value))")
+        XCTAssertTrue(app.staticTexts["Details section"].isHittable, "The page did not move to the place")
+        XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"], "A link on the same page opened a new page")
+        XCTAssertTrue(app.buttons["Back"].isEnabled, "The place is in the page's own history")
+        attachScreenshot("fragment-link-in-page")
+        app.buttons["Back"].tap()
+        XCTAssertTrue(waitFor { address.value as? String == linksURL }, "Address: \(String(describing: address.value))")
         XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"])
     }
 
@@ -466,7 +501,23 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         <p>Page of links</p>
         <p><a href="/next">Plain link</a></p>
         <p><a href="/third" target="_blank">New window link</a></p>
+        <p><a href="mailto:someone@example.com">Mail link</a></p>
+        <p><a href="#details">Details link</a></p>
+        <p><iframe src="/frame" title="Embedded frame" style="width: 90%; height: 200px"></iframe></p>
+        <div style="height: 2400px"></div>
+        <p id="details">Details section</p>
         </body></html>
+        """
+
+    private static let framePage = """
+        <!doctype html><html><head><title>Frame</title>\(UITestChat.style)</head><body>
+        <p>Frame first page</p>
+        <p><a href="/frame-next">Frame link</a></p>
+        </body></html>
+        """
+
+    private static let frameNextPage = """
+        <!doctype html><html><head><title>Frame Next</title>\(UITestChat.style)</head><body><p>Frame second page</p></body></html>
         """
 
     private static let thirdPage = """
