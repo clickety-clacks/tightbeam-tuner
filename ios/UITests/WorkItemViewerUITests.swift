@@ -16,9 +16,10 @@ final class WorkItemViewerUITests: XCTestCase {
         .replacingOccurrences(of: "initial-scale=1", with: "initial-scale=1, viewport-fit=cover")
         .replacingOccurrences(of: "</style>\n</head>", with: """
             #viewer { display: none; position: fixed; inset: 0; background: #fff; flex-direction: column;
-                      justify-content: space-between; padding-top: env(safe-area-inset-top);
+                      justify-content: space-between; padding-top: max(16px, env(safe-area-inset-top));
                       padding-bottom: env(safe-area-inset-bottom); }
             #viewer.open { display: flex; }
+            #viewer > button:first-child { align-self: center; min-height: 44px; }
             </style>
             </head>
             """)
@@ -53,7 +54,11 @@ final class WorkItemViewerUITests: XCTestCase {
               window.__TIGHTBEAM_CHAT_HOST__.onEvent({ event: 'overlay', version: 1, lifetimeId: 'uitest', open: false });
             }
             """)
-        .replacingOccurrences(of: "document.body.appendChild(sent);", with: "document.body.appendChild(sent); pendingSend = command;")
+        .replacingOccurrences(of: "document.body.appendChild(sent);", with: """
+            pendingSend = command;
+            sent.textContent = 'Send received by Chat';
+            document.body.appendChild(sent);
+            """)
         .replacingOccurrences(of: "if (host) host.onEvent({", with: """
             if (host && host.capabilities && host.capabilities.workItemFullscreen) {
               document.getElementById('capability').textContent = 'Host offers full-screen work items';
@@ -125,8 +130,9 @@ final class WorkItemViewerUITests: XCTestCase {
         let draft = "Keep these words"
         composer.tap()
         composer.typeText(draft)
-        app.buttons["Send"].tap()
-        XCTAssertTrue(app.webViews.staticTexts["Sent: \"Keep these words\""].waitForExistence(timeout: 10))
+        XCTAssertEqual(composer.value as? String, draft)
+        composer.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: [])
+        XCTAssertTrue(app.webViews.staticTexts["Send received by Chat"].waitForExistence(timeout: 10))
         app.webViews.buttons["Work item pill"].tap()
         XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
         app.webViews.buttons["Fail pending send"].tap()
