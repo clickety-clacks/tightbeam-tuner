@@ -190,6 +190,80 @@ final class VisionSearchResultsTests: XCTestCase {
         }
     }
 
+    /// The view tilts up and down with the head, and the safe area with it, while the field's frame stays
+    /// level. The list has to end inside the view where the head looks, and never brings the field's
+    /// bottom edge below the bottom of the safe area as that is in view.
+    func testTheListKeepsTheFieldInViewAndAboveTheBottomOfTheSafeAreaWhereTheHeadLooks() {
+        let degree = Float.pi / 180
+        let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
+        func reach(_ lines: Int) -> Float {
+            Float(ImmersiveSpotlightHUD.listReach(lines: lines)) / ImmersiveSpotlightHUD.pointsPerMeter
+        }
+        /// The up of a head tilted `pitch` up, and the elevation of a point from straight ahead of it.
+        func head(pitch: Float) -> (up: SIMD3<Float>, elevation: (SIMD3<Float>) -> Float) {
+            let tilt = simd_quatf(angle: pitch * degree, axis: SIMD3(1, 0, 0))
+            return (tilt.act(SIMD3(0, 1, 0)), { HeadSpace.angles(of: tilt.inverse.act($0)).y })
+        }
+        func listTop(_ place: SIMD3<Float>, lines: Int) -> SIMD3<Float> {
+            place + HeadSpace.levelOrientationFacingHead(from: place, in: matrix_identity_float4x4).act(SIMD3(0, reach(lines), 0))
+        }
+        /// Where a field at `offset` is drawn once `lines` matches have been up for a while.
+        func shown(_ offset: SIMD3<Float>, lines: Int, bottom: Float, up: SIMD3<Float>) -> SIMD3<Float> {
+            var drop = SearchListDrop()
+            drop.listReach = reach(lines)
+            for _ in 0..<360 { drop.step(from: offset, headUp: up, stiffness: 6, deltaTime: 1 / 90) }
+            return drop.place(offset, noLowerThan: SpatialTurntableController.lowestSpotlightHUDElevation(
+                at: offset, bottomSafeArea: bottom * degree, headUp: up
+            ))
+        }
+        func bottomEdge(_ place: SIMD3<Float>) -> SIMD3<Float> { place - SIMD3(0, fieldHalfHeight, 0) }
+
+        // Looking up, a field left low is on the bottom of the safe area, which is up there too. Ten
+        // matches end well inside the view, and leave it where it is.
+        let up = head(pitch: 25)
+        let lifted = SpatialTurntableController.placedSpotlightHUDOffset(
+            SIMD3(0, -0.148, -0.45), bottomSafeArea: 20 * degree, headUp: up.up
+        )
+        XCTAssertEqual(up.elevation(bottomEdge(lifted)), -20 * degree, accuracy: 1e-3)
+        XCTAssertGreaterThan(HeadSpace.angles(of: listTop(lifted, lines: 10)).y, SearchListDrop.highestListElevation)
+        XCTAssertLessThan(up.elevation(listTop(lifted, lines: 10)), SearchListDrop.highestListElevation)
+        XCTAssertEqual(shown(lifted, lines: 10, bottom: 20, up: up.up), lifted)
+
+        // Looking down, the top of the view is lower in the room: a list that a level head sees whole
+        // has to come down, until it ends at the top of the view.
+        let down = head(pitch: -25), high = SIMD3<Float>(0, 0.1, -1)
+        XCTAssertEqual(shown(high, lines: 11, bottom: 20, up: SIMD3(0, 1, 0)), high)
+        let lowered = shown(high, lines: 11, bottom: 20, up: down.up)
+        XCTAssertLessThan(lowered.y, high.y - 0.3)
+        XCTAssertEqual(simd_length(lowered), simd_length(high), accuracy: 1e-3)
+        XCTAssertEqual(down.elevation(listTop(lowered, lines: 11)), SearchListDrop.highestListElevation, accuracy: 0.1 * degree)
+
+        // A list too long for the room above the bottom brings the field's bottom edge down onto the
+        // bottom, as far from the head as it was, and no lower; with a lower bottom it has the room.
+        let near = SIMD3<Float>(0, 0.1, -0.45)
+        for pitch in [Float(-20), 0, 15] {
+            let tilted = head(pitch: pitch)
+            XCTAssertGreaterThan(
+                SearchListDrop.needed(at: near, listReach: reach(11), headUp: tilted.up) * 180 / .pi,
+                HeadSpace.angles(of: near).y * 180 / .pi - pitch + 8, "\(pitch)"
+            )
+            let stopped = shown(near, lines: 11, bottom: 8, up: tilted.up)
+            XCTAssertEqual(tilted.elevation(bottomEdge(stopped)), -8 * degree, accuracy: 1e-3, "\(pitch)")
+            XCTAssertEqual(simd_length(stopped), simd_length(near), accuracy: 1e-4, "\(pitch)")
+            XCTAssertLessThan(simd_distance(SpatialTurntableController.placedSpotlightHUDOffset(
+                stopped, bottomSafeArea: 8 * degree, headUp: tilted.up
+            ), stopped), 1e-4, "\(pitch)")
+        }
+        let roomy = shown(near, lines: 11, bottom: 30, up: SIMD3(0, 1, 0))
+        XCTAssertEqual(HeadSpace.angles(of: listTop(roomy, lines: 11)).y, SearchListDrop.highestListElevation, accuracy: 0.1 * degree)
+        XCTAssertGreaterThan(HeadSpace.angles(of: bottomEdge(roomy)).y, -30 * degree)
+
+        // A field already below the bottom, as one never dragged may be, is not taken lower.
+        let below = SIMD3<Float>(0, -0.45 * tan(10 * degree), -0.45)
+        XCTAssertGreaterThan(SearchListDrop.needed(at: below, listReach: reach(11)), degree)
+        XCTAssertEqual(shown(below, lines: 11, bottom: 8, up: SIMD3(0, 1, 0)), below)
+    }
+
     /// Typing on narrows the list without moving the field, until the list is gone.
     func testTheFieldStaysPutWhileItsListShortens() {
         func reach(_ lines: Int) -> Float {

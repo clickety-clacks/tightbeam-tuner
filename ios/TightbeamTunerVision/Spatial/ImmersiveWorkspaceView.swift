@@ -983,9 +983,12 @@ struct ImmersiveWorkspaceView: View {
 
     /// Where the search field is drawn: where it was dragged, kept above the bottom of the safe area
     /// in effect as that is in view, even as it changes or the head tilts, or its default spot; or
-    /// lower while its matches need it.
+    /// lower while its matches need it, though they never bring it down past that bottom.
     private var shownSpotlightHUDOffset: SIMD3<Float> {
-        rig.searchListDrop.place(placedSpotlightHUDOffset)
+        let placed = placedSpotlightHUDOffset
+        return rig.searchListDrop.place(placed, noLowerThan: SpatialTurntableController.lowestSpotlightHUDElevation(
+            at: placed, bottomSafeArea: activeSafeArea.bottom, headUp: safeAreaHeadUp
+        ))
     }
 
     private var placedSpotlightHUDOffset: SIMD3<Float> {
@@ -1013,6 +1016,7 @@ struct ImmersiveWorkspaceView: View {
         if case .spotlightHUD = rig.activeDrag { return }
         rig.searchListDrop.step(
             from: placedSpotlightHUDOffset,
+            headUp: safeAreaHeadUp,
             stiffness: ImmersiveFollowSpring.hud.defaultStiffness,
             deltaTime: deltaTime
         )

@@ -117,6 +117,23 @@ enum HeadSpace {
         )
     }
 
+    /// The elevation from level, in radians, at which the direction toward `point` meets the line
+    /// `elevation` radians above straight ahead of a head whose up is `headUp`. Both are in a level
+    /// frame on that head: the answer is `elevation` while the head is level, and higher or lower as
+    /// it tilts up or down. Nil where the head is tilted so far that no direction that way meets it.
+    static func levelElevation(
+        ofViewElevation elevation: Float, toward point: SIMD3<Float>, headUp: SIMD3<Float>
+    ) -> Float? {
+        let ahead = hypot(point.x, point.z)
+        // How far the head's up leans toward the point, and what is left of it for the direction to
+        // turn against as it goes up or down.
+        let lean = ahead > 0 ? (point.x * headUp.x + point.z * headUp.z) / ahead : 0
+        let turn = hypot(lean, headUp.y)
+        guard turn > abs(sin(elevation)) else { return nil }
+        let level = asin(sin(elevation) / turn) - atan2(lean, headUp.y)
+        return abs(level) < .pi / 2 ? level : nil
+    }
+
     /// The head's pose without its roll: it turns and tilts with the head, but its sideways axis
     /// stays level with the floor, so what rides on it never leans when the head does.
     static func leveled(_ head: simd_float4x4) -> simd_float4x4 {
