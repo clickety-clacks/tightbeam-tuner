@@ -9,9 +9,9 @@ final class ArmListPresence {
     var side: HandSide = .left
 }
 
-/// The arm list: shown beside a hand held open with its palm toward the face. Up to ten recently
-/// opened agents, in white text inside a thin rounded border with nothing filled in behind it. Tapping one opens or
-/// focuses its chat window. Replies are in the list of the window outside and the off-screen indicators.
+/// Recents beside the right arm and the 3D scenes list beside the left. Recents shows up to ten
+/// recently opened agents, in white text inside a thin rounded border. Tapping one opens or focuses
+/// its chat window. Replies are in the window outside Immersive and the off-screen indicators.
 ///
 /// As the list shows, its rows fade in while flying out from the arm to their places, top row
 /// first; as it hides, they fly back into the arm, bottom row first. The border fades in while it
@@ -75,6 +75,28 @@ struct ImmersivePalmPanel: View {
     }
 
     var body: some View {
+        Group {
+            if presence.side == .right {
+                recentPanel
+            } else {
+                ZStack {
+                    if presence.shown {
+                        ImmersiveHUDMenu.Card(
+                            items: model.playground.menuItems,
+                            heading: "3D Scenes",
+                            emptyMessage: "No 3D scenes"
+                        )
+                        .transition(.scale(scale: 0.3).combined(with: .opacity))
+                    }
+                }
+                .animation(ListItemMotion.animation, value: presence.shown)
+            }
+        }
+        .allowsHitTesting(presence.shown)
+        .accessibilityHidden(!presence.shown)
+    }
+
+    private var recentPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
             if recents.isEmpty {
                 Text("No recent agents")
@@ -103,8 +125,6 @@ struct ImmersivePalmPanel: View {
         .frame(width: Self.size.width, height: Self.size.height)
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.55), radius: 2)
-        .allowsHitTesting(presence.shown)
-        .accessibilityHidden(!presence.shown)
         .onChange(of: presence.shown) { _, shown in
             announceMotion(shown: shown)
         }
