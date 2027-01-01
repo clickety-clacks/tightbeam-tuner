@@ -135,6 +135,7 @@ final class VisionLayoutUITests: XCTestCase {
             var buttons: [String]
             var keyboard: String?
             var fields: [String: String]?
+            var indicatorDots: [String: String]?
         }
 
         private let lock = NSLock()
@@ -165,6 +166,8 @@ final class VisionLayoutUITests: XCTestCase {
         func paste(_ text: String) { lock.withLock { step = Step(number: step.number + 1, paste: text) } }
         /// The field that has the keyboard, by its placeholder.
         var keyboard: String? { lock.withLock { report?.keyboard } }
+        /// The decision-request dot's color on each off-screen indicator showing one, by window key.
+        var indicatorDots: [String: String]? { lock.withLock { report?.indicatorDots } }
         /// What the field with this placeholder holds.
         func field(_ name: String) -> String? { lock.withLock { report?.fields?[name] } }
         func removeDefaults(_ keys: [String]) { lock.withLock { step = Step(number: step.number + 1, removeDefaults: keys) } }
@@ -185,6 +188,23 @@ final class VisionLayoutUITests: XCTestCase {
 
     private let buttons = Buttons()
     private let places = Places()
+    /// The fixture Chat's decision-request pills, change stream and agents, for a launch that follows it.
+    private let pills = UITestDecisionPills()
+    private let changes = ChangeFeed()
+    private let roster = FixtureRoster()
+    private static let amber = UITestDecisionPills.Pill(token: "amber", light: "#B7791F", dark: "#F6C35B")
+
+    private final class FixtureRoster: @unchecked Sendable {
+        private let lock = NSLock()
+        private var names: [String] = []
+        func set(_ names: [String]) { lock.withLock { self.names = names } }
+        var body: String {
+            let agents = lock.withLock { names }.enumerated().map { index, name in
+                ["sessionKey": index == 0 ? "s_uitest" : "s_uitest\(index + 1)", "displayName": name, "archetype": "generic", "host": "one"]
+            }
+            return String(decoding: try! JSONSerialization.data(withJSONObject: ["agents": agents, "incompleteCount": 0]), as: UTF8.self)
+        }
+    }
     private static let agents = ["Layout Second Agent", "Layout Third Agent"]
 
     override func setUp() async throws {
@@ -194,7 +214,9 @@ final class VisionLayoutUITests: XCTestCase {
                 "/chat": UITestChat.page,
                 "/page": "<!doctype html><html><head><title>Opened Page</title>\(UITestChat.style)</head><body><h1>Opened page</h1></body></html>",
             ],
-            routes: [
+            routes: pills.routes.merging([
+                "/chat-config.json": { _ in PageServer.Response(body: #"{"gateway":"http://127.0.0.1:9","sessionKey":"s_uitest","principalKey":"tester"}"#) },
+                "/__chat/api/tuner/roster": { [roster] _ in PageServer.Response(body: roster.body) },
                 "/controls": { [buttons] in PageServer.Response(body: buttons.answer($0.query["state"] ?? "")) },
                 "/layout-report": { [report, reported] request in
                     report.set(request.query)
@@ -205,7 +227,8 @@ final class VisionLayoutUITests: XCTestCase {
                     places.add(request.query)
                     return PageServer.Response(body: "")
                 },
-            ]
+            ]) { _, test in test },
+            changes: changes
         )
     }
 
@@ -1274,7 +1297,7 @@ final class VisionLayoutUITests: XCTestCase {
     private func launchTileRow(
         chats: [Left]?, names: [String] = [], pages: [Left] = [], around eye: [Double], every interval: Double = 1,
         environment: [String: String] = [:], rowSettings: [String] = usualRowSettings,
-        scalingSettings: [String] = usualScalingSettings
+        scalingSettings: [String] = usualScalingSettings, followingChat: Bool = false
     ) {
         app?.terminate()
         places.reset()
@@ -1304,7 +1327,13 @@ final class VisionLayoutUITests: XCTestCase {
                 return "<key>\(key)</key><array>" + (place + left.size).map { "<real>\($0)</real>" }.joined() + "</array>"
             }.joined() + "</dict></plist>"
         }
-        app.launchArguments += UITestChat.seededDefaults(extraAgentNames: chats.indices.dropFirst().map { $0 < names.count ? names[$0] : "Tile Agent \($0 + 1)" })
+        let extraNames = chats.indices.dropFirst().map { $0 < names.count ? names[$0] : "Tile Agent \($0 + 1)" }
+        roster.set([UITestChat.agentName] + extraNames)
+        // Following the fixture Chat, the app reads its agents, decision requests and changes.
+        app.launchArguments += UITestChat.seededDefaults(
+            chatServer: followingChat ? server.url("").absoluteString : "https://chat.invalid", extraAgentNames: extraNames
+        )
+        if followingChat { app.launchArguments += ["-repliedLocalReadMarkers", "{}", "-repliedStateSnapshot.v1", ""] }
         app.launchArguments += [
             "-immersiveChatLayout.v1", layout(chats.enumerated().map { ($0 == 0 ? "s_uitest" : "s_uitest\($0 + 1)", $1) }),
             "-immersiveBrowserLayout.v1", layout(Array(zip(addresses, pages))),
@@ -1791,8 +1820,21 @@ final class VisionLayoutUITests: XCTestCase {
         XCTAssertTrue(waitFor(timeout: 60) { self.places.resting != nil }, "the window never came to rest")
         let eye = try XCTUnwrap(places.resting).eye
 
-        launchTileRow(chats: Self.allRound.chats, pages: Self.allRound.pages, around: eye)
+        // A chat with a decision request shows the request's dot, in the pill's color, on its
+        // indicator, and only that one; resolved, the dot goes.
+        pills.show(Self.amber, for: "s_uitest2")
+        launchTileRow(chats: Self.allRound.chats, pages: Self.allRound.pages, around: eye, followingChat: true)
         try checkIndicators("all round", count: 9, areInPlace: true)
+        XCTAssertTrue(waitFor(timeout: 20) {
+            guard let dots = self.buttons.indicatorDots, dots.count == 1, let dot = dots["s_uitest2"] else { return false }
+            return [Self.amber.light, Self.amber.dark].contains(dot)
+        }, "The indicator of the chat with a decision request has no dot in the pill's color: \(String(describing: buttons.indicatorDots))")
+        XCTAssertNotNil(places.all.last?.indicators["s_uitest2"], "The chat with a decision request has no off-screen indicator")
+        XCTAssertTrue(waitFor(timeout: 20) { self.changes.hasSubscriber }, "Tuner is not following Chat's changes")
+        pills.resolveAll()
+        changes.push("decision_request.changed", refs: ["sessionKey": "s_uitest2"])
+        XCTAssertTrue(waitFor(timeout: 20) { self.buttons.indicatorDots?.isEmpty == true },
+                      "A resolved request's dot is still on its indicator: \(String(describing: buttons.indicatorDots))")
 
         launchTileRow(
             chats: [Left(azimuth: 0, elevation: 0, distance: 1.5, size: [480, 560])]

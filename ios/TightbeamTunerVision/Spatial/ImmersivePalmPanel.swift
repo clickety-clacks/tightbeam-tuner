@@ -61,6 +61,32 @@ struct ImmersivePalmPanel: View {
 
     private var replies: [Agent] { model.repliesAgents }
 
+#if DEBUG
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// The rows as a UI test reads them: each heading, then its rows, with a reply's indicator and
+    /// the color a decision-request dot is drawn in.
+    private var uiTestRows: [String] {
+        func indicator(_ agent: Agent) -> String {
+            switch model.repliedFeed.state.rowIndicator(for: agent.id) {
+            case .decisionPill(let pill): " [decision \(colorScheme == .dark ? pill.color.dark : pill.color.light)]"
+            case .reply: " [reply]"
+            case .waiting: " [waiting]"
+            case nil: ""
+            }
+        }
+        guard rowCount > 0 else { return ["No recent agents"] }
+        return (replies.isEmpty ? [] : ["Replies"] + replies.map { "Replies: \($0.name)" + indicator($0) })
+            + (recents.isEmpty ? [] : ["Recent"] + recents.map { "Recents: \($0.name)" })
+    }
+
+    private static let uiTestSpace = "uitest-arm-list"
+
+    private static func uiTestRect(_ frame: CGRect) -> [Double] {
+        [frame.minX, frame.minY, frame.maxX, frame.maxY].map(Double.init)
+    }
+#endif
+
     private var rowCount: Int { replies.count + recents.count }
 
     private var contentHeight: CGFloat {
@@ -132,6 +158,11 @@ struct ImmersivePalmPanel: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Self.listPadding)
+#if DEBUG
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.uiTestSpace)) } action: { frame in
+            UITestControls.armListFrames["border"] = Self.uiTestRect(frame)
+        }
+#endif
         .background {
             ImmersiveListBorder(cornerRadius: 16)
                 .scaleEffect(presence.shown ? 1 : Self.borderStartScale)
@@ -144,6 +175,11 @@ struct ImmersivePalmPanel: View {
             if presence.shown {
                 HUDIconButton(systemImage: "location", label: "Recenter Agent Bar", action: onRecenterAgentBar)
                     .offset(y: -ImmersiveSpotlightHUD.fieldHeight - Self.listPadding)
+#if DEBUG
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.uiTestSpace)) } action: { frame in
+                        UITestControls.armListFrames["recenter"] = Self.uiTestRect(frame)
+                    }
+#endif
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)
@@ -152,6 +188,10 @@ struct ImmersivePalmPanel: View {
         .onChange(of: presence.shown) { _, shown in
             announceMotion(shown: shown)
         }
+#if DEBUG
+        .coordinateSpace(.named(Self.uiTestSpace))
+        .onChange(of: uiTestRows, initial: true) { _, rows in UITestControls.armList = rows }
+#endif
     }
 
     /// Where row `index` of `count` rests, from the list's center in view points, y up. A list of
