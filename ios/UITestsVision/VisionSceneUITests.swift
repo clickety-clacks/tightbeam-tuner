@@ -257,8 +257,11 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
 
         try openAgentBarMenu()
-        let menuActions = ["Exit Immersive", "Settings…", "Crosshair", "Tile Row"]
-        wait("the populated Agent Bar menu") { Set(menuActions).isSubset(of: $0.buttons) }
+        let menuActions = ["Exit Immersive", "Settings…", "Tile Row"]
+        wait("the populated Agent Bar menu") {
+            Set(menuActions).isSubset(of: $0.buttons)
+                && ($0.buttons.contains("Crosshair On") || $0.buttons.contains("Crosshair Off"))
+        }
         let menuButtons = try XCTUnwrap(controls.report?.buttons)
         XCTAssertFalse(menuButtons.contains("Bezier"))
         XCTAssertFalse(menuButtons.contains("Remove Bezier"))
