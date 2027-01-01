@@ -829,13 +829,16 @@ struct ImmersiveWorkspaceView: View {
 
     #if DEBUG
     /// For UI tests: the middle of the bottom edge of the bar's field as drawn, in the space the head
-    /// is tracked in, then its elevation from the head in degrees, while the bar is shown.
+    /// is tracked in, then its elevation from the head in degrees, from level and then from straight
+    /// ahead of the head the flags are drawn on, while the bar is shown.
     private var agentBarFieldBottom: [Float]? {
         guard rig.hudHead.isEnabled else { return nil }
         let half = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
         let local = rig.spotlightContainer.transform.matrix * SIMD4(0, -half, 0, 1)
         let tracked = rig.hudHead.transform.matrix * local
-        return [tracked.x, tracked.y, tracked.z, atan2(local.y, hypot(local.x, local.z)) * 180 / .pi]
+        let seen = rig.indicatorHead.transform.matrix.inverse * tracked
+        return [tracked.x, tracked.y, tracked.z, atan2(local.y, hypot(local.x, local.z)) * 180 / .pi,
+                HeadSpace.angles(of: SIMD3(seen.x, seen.y, seen.z)).y * 180 / .pi]
     }
     #endif
 
@@ -979,13 +982,27 @@ struct ImmersiveWorkspaceView: View {
     }
 
     /// Where the search field is drawn: where it was dragged, kept above the bottom of the safe area
-    /// in effect even as that changes, or its default spot; or lower while its matches need it.
+    /// in effect as that is in view, even as it changes or the head tilts, or its default spot; or
+    /// lower while its matches need it, though they never bring it down past that bottom.
     private var shownSpotlightHUDOffset: SIMD3<Float> {
-        rig.searchListDrop.place(placedSpotlightHUDOffset)
+        let placed = placedSpotlightHUDOffset
+        return rig.searchListDrop.place(placed, noLowerThan: SpatialTurntableController.lowestSpotlightHUDElevation(
+            at: placed, bottomSafeArea: activeSafeArea.bottom, headUp: safeAreaHeadUp
+        ))
     }
 
     private var placedSpotlightHUDOffset: SIMD3<Float> {
-        turntableController.spotlightHUDOffset(bottomSafeArea: activeSafeArea.bottom)
+        turntableController.spotlightHUDOffset(bottomSafeArea: activeSafeArea.bottom, headUp: safeAreaHeadUp)
+    }
+
+    /// The up of the head the safe area is laid out round, the one the flags ride on, in the Agent
+    /// Bar's frame. The bar's frame stays level while that head tilts up and down with the user's, so
+    /// the bottom of the safe area goes down in the bar's frame as the user looks down, and up as they
+    /// look up.
+    private var safeAreaHeadUp: SIMD3<Float> {
+        let head = turntableController.indicators.follower.transform ?? HeadSpace.leveled(trackingCoordinator.headTransform)
+        let up = agentBarFrame.inverse * head.columns.1
+        return SIMD3(up.x, up.y, up.z)
     }
 
     /// The safe area as set in Settings, or with an edge where the hand has it while one is dragged,
@@ -999,6 +1016,7 @@ struct ImmersiveWorkspaceView: View {
         if case .spotlightHUD = rig.activeDrag { return }
         rig.searchListDrop.step(
             from: placedSpotlightHUDOffset,
+            headUp: safeAreaHeadUp,
             stiffness: ImmersiveFollowSpring.hud.defaultStiffness,
             deltaTime: deltaTime
         )
@@ -2430,7 +2448,9 @@ struct ImmersiveWorkspaceView: View {
         // The bar's direction from the head is Forward at once, with a fresh history and no dwell;
         // its distance and height are kept for Forward to carry it round later.
         rig.generalForward.reset(to: atan2(away.x, -away.z))
-        turntableController.setSpotlightHUDOffset(SIMD3(0, away.y, -radius), bottomSafeArea: activeSafeArea.bottom)
+        turntableController.setSpotlightHUDOffset(
+            SIMD3(0, away.y, -radius), bottomSafeArea: activeSafeArea.bottom, headUp: safeAreaHeadUp
+        )
         rig.hudHead.transform = Transform(matrix: agentBarFrame)
         applySceneTransforms()
     }

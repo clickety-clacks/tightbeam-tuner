@@ -128,7 +128,8 @@ final class UITestGatherDrag {
         /// The edge an indicator is dragging, and the line drawn along it.
         var edgeDrag: String?
         var guide: Guide?
-        /// The middle of the bottom edge of the agent bar's field, then its elevation in degrees.
+        /// The middle of the bottom edge of the agent bar's field, then its elevation in degrees, from level
+        /// and from straight ahead of the head the indicators are drawn on.
         var barBottom: [Float]?
     }
 

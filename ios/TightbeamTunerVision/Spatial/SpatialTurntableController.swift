@@ -63,8 +63,8 @@ struct SpatialChatWindow: Identifiable, Equatable, Sendable {
 /// shortens, so typing does not move the field, and goes back up once the list is gone. The place the
 /// field was dragged to stays as it is.
 struct SearchListDrop: Sendable {
-    /// The highest in view a list may end, in radians above eye level. The very edge of the view, at
-    /// about 30°, cuts it off.
+    /// The highest in view a list may end, in radians above straight ahead of the head. The very
+    /// edge of the view, at about 30°, cuts it off.
     static let highestListElevation: Float = 27 * .pi / 180
 
     /// How far the matches reach above the field's center, in meters: `0` with none.
@@ -84,16 +84,23 @@ struct SearchListDrop: Sendable {
     init() { spring.snap(to: matrix_identity_float4x4) }
 
     /// How far down a field at `offset` from the head must come for its whole list to be seen.
-    static func needed(at offset: SIMD3<Float>, listReach: Float) -> Float {
-        guard listReach > 0 else { return 0 }
+    /// `headUp` is the up of the head the view is round, in the field's frame, which stays level: the
+    /// top of the view goes up and down in that frame as the head tilts.
+    static func needed(at offset: SIMD3<Float>, listReach: Float, headUp: SIMD3<Float> = SIMD3(0, 1, 0)) -> Float {
+        // A head tilted far enough up has the whole way up in view.
+        guard listReach > 0, let highest = HeadSpace.levelElevation(
+            ofViewElevation: highestListElevation, toward: offset, headUp: headUp
+        ) else { return 0 }
         // The field faces the head, so its list rises square to the line of sight.
         let list = atan(listReach / simd_length(offset))
-        return max(HeadSpace.angles(of: offset).y + list - highestListElevation, 0)
+        return max(HeadSpace.angles(of: offset).y + list - highest, 0)
     }
 
-    mutating func step(from offset: SIMD3<Float>, stiffness: Float, deltaTime: Float) {
+    mutating func step(
+        from offset: SIMD3<Float>, headUp: SIMD3<Float> = SIMD3(0, 1, 0), stiffness: Float, deltaTime: Float
+    ) {
         var target = matrix_identity_float4x4
-        target.columns.3.x = Self.needed(at: offset, listReach: longestReach)
+        target.columns.3.x = Self.needed(at: offset, listReach: longestReach, headUp: headUp)
         spring.stiffness = stiffness
         angle = spring.step(toward: target, deltaTime: deltaTime).columns.3.x
     }
@@ -110,10 +117,13 @@ struct SearchListDrop: Sendable {
         return true
     }
 
-    /// Where a field dragged to `offset` is drawn: as far from the head, and as much lower in view.
-    func place(_ offset: SIMD3<Float>) -> SIMD3<Float> {
-        guard angle != 0 else { return offset }
-        return HeadSpace.point(at: HeadSpace.angles(of: offset) - SIMD2(0, angle), distance: simd_length(offset))
+    /// Where a field dragged to `offset` is drawn: as far from the head, and as much lower in view,
+    /// though its matches never bring its middle below `floor`, an elevation from level in radians.
+    func place(_ offset: SIMD3<Float>, noLowerThan floor: Float? = nil) -> SIMD3<Float> {
+        let angles = HeadSpace.angles(of: offset)
+        let drop = floor.map { min(angle, max(angles.y - $0, 0)) } ?? angle
+        guard drop != 0 else { return offset }
+        return HeadSpace.point(at: angles - SIMD2(0, drop), distance: simd_length(offset))
     }
 }
 
@@ -1290,22 +1300,46 @@ final class SpatialTurntableController {
 
     // MARK: - Spotlight HUD Head-Space Offset
 
-    /// Where the head-anchored Spotlight HUD goes for an `offset` it is dragged or restored to: short
+    /// Where the head-anchored Spotlight HUD goes for an `offset` it is dragged to or shown at: short
     /// of the user's own head, and with the bottom of its field no lower in view than the bottom of
-    /// the safe area, `bottomSafeArea` radians below eye level, where the bottom indicators sit.
-    static func placedSpotlightHUDOffset(_ offset: SIMD3<Float>, bottomSafeArea: Float) -> SIMD3<Float> {
-        let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
-        let lowestY = hypot(offset.x, offset.z) * tan(-bottomSafeArea) + fieldHalfHeight
+    /// the safe area, where the bottom indicators sit: `bottomSafeArea` radians below straight ahead
+    /// of the head they ride on. `headUp` is that head's up in the HUD's frame, which stays level:
+    /// straight up while the head is level, and leaning as the head tilts up or down, which takes
+    /// the bottom of the safe area up or down in view with it.
+    static func placedSpotlightHUDOffset(
+        _ offset: SIMD3<Float>, bottomSafeArea: Float, headUp: SIMD3<Float> = SIMD3(0, 1, 0)
+    ) -> SIMD3<Float> {
         var offset = offset
-        offset.y = max(offset.y, lowestY)
+        // A head tilted far enough down has the whole way down inside the safe area.
+        if let lowest = HeadSpace.levelElevation(ofViewElevation: -bottomSafeArea, toward: offset, headUp: headUp) {
+            offset.y = max(offset.y, hypot(offset.x, offset.z) * tan(lowest) + spotlightFieldHalfHeight)
+        }
         return clearOfHead(offset, head: .zero)
+    }
+
+    /// Half the height of the HUD's field, in meters.
+    private static var spotlightFieldHalfHeight: Float {
+        Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
+    }
+
+    /// The lowest the middle of a field at `offset` may be brought, as far from the head, while its
+    /// matches are listed: the elevation from level, in radians, that has its bottom edge on the
+    /// bottom of the safe area (`placedSpotlightHUDOffset`). Nil where that takes in the whole way down.
+    static func lowestSpotlightHUDElevation(
+        at offset: SIMD3<Float>, bottomSafeArea: Float, headUp: SIMD3<Float> = SIMD3(0, 1, 0)
+    ) -> Float? {
+        HeadSpace.levelElevation(ofViewElevation: -bottomSafeArea, toward: offset, headUp: headUp).map {
+            $0 + asin(min(spotlightFieldHalfHeight * cos($0) / simd_length(offset), 1))
+        }
     }
 
     /// Puts the head-anchored Spotlight HUD wherever the user drags it, within
     /// `placedSpotlightHUDOffset` for the bottom of the safe area in effect.
-    func setSpotlightHUDOffset(_ offset: SIMD3<Float>, bottomSafeArea: Float = ViewSafeArea().bottom) {
+    func setSpotlightHUDOffset(
+        _ offset: SIMD3<Float>, bottomSafeArea: Float = ViewSafeArea().bottom, headUp: SIMD3<Float> = SIMD3(0, 1, 0)
+    ) {
         guard offset.x.isFinite, offset.y.isFinite, offset.z.isFinite else { return }
-        spotlightHUDOffset = Self.placedSpotlightHUDOffset(offset, bottomSafeArea: bottomSafeArea)
+        spotlightHUDOffset = Self.placedSpotlightHUDOffset(offset, bottomSafeArea: bottomSafeArea, headUp: headUp)
         isSpotlightHUDPlaced = true
     }
 
@@ -1314,9 +1348,9 @@ final class SpatialTurntableController {
 
     /// Where the HUD is for the bottom of the safe area now in effect: where it was dragged or
     /// restored, kept above that bottom as it changes, or its default spot if it never was.
-    func spotlightHUDOffset(bottomSafeArea: Float) -> SIMD3<Float> {
+    func spotlightHUDOffset(bottomSafeArea: Float, headUp: SIMD3<Float> = SIMD3(0, 1, 0)) -> SIMD3<Float> {
         guard isSpotlightHUDPlaced else { return spotlightHUDOffset }
-        return Self.placedSpotlightHUDOffset(spotlightHUDOffset, bottomSafeArea: bottomSafeArea)
+        return Self.placedSpotlightHUDOffset(spotlightHUDOffset, bottomSafeArea: bottomSafeArea, headUp: headUp)
     }
 
     nonisolated static let spotlightHUDOffsetKey = "immersiveHUDOffset.v1"
@@ -1333,8 +1367,12 @@ final class SpatialTurntableController {
     /// off to one side by an earlier build keeps its horizontal distance and height, straight ahead.
     func restoreSpotlightHUDOffset(from defaults: UserDefaults = .standard) {
         guard let stored = defaults.array(forKey: Self.spotlightHUDOffsetKey) as? [Double], stored.count == 3 else { return }
-        let radius = Float(hypot(stored[0], stored[2]))
-        setSpotlightHUDOffset(SIMD3(0, Float(stored[1]), -radius), bottomSafeArea: ViewSafeArea(in: defaults).bottom)
+        let offset = SIMD3(0, Float(stored[1]), -Float(hypot(stored[0], stored[2])))
+        guard offset.y.isFinite, offset.z.isFinite else { return }
+        // Where it was dropped, however the head was tilted then: `spotlightHUDOffset(bottomSafeArea:headUp:)`
+        // keeps it above the bottom of the safe area as that is in view now.
+        spotlightHUDOffset = Self.clearOfHead(offset, head: .zero)
+        isSpotlightHUDPlaced = true
     }
 
     // MARK: - World-Space Transforms

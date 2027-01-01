@@ -1832,18 +1832,86 @@ final class VisionSpatialTests: XCTestCase {
         controller.setSpotlightHUDOffset(SIMD3(0, -2, -1))
         XCTAssertEqual(bottomElevation(controller.spotlightHUDOffset), -29 * degree, accuracy: 1e-3)
 
-        // A restored spot keeps to the bottom saved with it, lower or higher than 27 degrees.
+        // A restored spot keeps to the bottom in effect, lower or higher than 27 degrees.
         let suite = "hud-floor-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         controller.setSpotlightHUDOffset(SIMD3(0, -2, -1), bottomSafeArea: 30 * degree)
         controller.saveSpotlightHUDOffset(in: defaults)
-        for bottom in [30.0, 12] {
-            defaults.set(bottom, forKey: saved)
+        for bottom in [Float(30), 12] {
             let next = SpatialTurntableController()
             next.restoreSpotlightHUDOffset(from: defaults)
-            XCTAssertEqual(bottomElevation(next.spotlightHUDOffset), -Float(bottom) * degree, accuracy: 1e-3, "\(bottom)")
+            XCTAssertTrue(next.isSpotlightHUDPlaced)
+            XCTAssertEqual(bottomElevation(next.spotlightHUDOffset(bottomSafeArea: bottom * degree)), -bottom * degree, accuracy: 1e-3, "\(bottom)")
         }
+    }
+
+    /// The safe area tilts up and down with the head, as the flags on its bottom do, while the HUD's
+    /// frame stays level. So the field's bottom edge stops on the bottom where it is in view: lower
+    /// than `bottom` below level while the head looks down, higher while it looks up.
+    @MainActor
+    func testHUDFieldBottomStopsAtTheBottomOfTheSafeAreaWhereTheHeadLooks() throws {
+        let fieldHalfHeight = Float(ImmersiveSpotlightHUD.fieldHeight / 2) / ImmersiveSpotlightHUD.pointsPerMeter
+        let degree = Float.pi / 180
+        func bottomEdge(_ offset: SIMD3<Float>) -> SIMD3<Float> { offset - SIMD3(0, fieldHalfHeight, 0) }
+        /// The up of a head turned `yaw` to the left of the HUD's frame and tilted `pitch` up, and
+        /// the elevation of `point` from straight ahead of that head.
+        func head(yaw: Float, pitch: Float) -> (up: SIMD3<Float>, elevation: (SIMD3<Float>) -> Float) {
+            let turn = simd_quatf(angle: yaw * degree, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: pitch * degree, axis: SIMD3(1, 0, 0))
+            return (turn.act(SIMD3(0, 1, 0)), { HeadSpace.angles(of: turn.inverse.act($0)).y })
+        }
+
+        for bottom in [Float(8), 19.65, 30] {
+            for pitch in [Float(-50), -25, -10, 0, 15, 40] {
+                // Straight ahead of the head, the bottom is `bottom` below where the head points.
+                let ahead = head(yaw: 0, pitch: pitch)
+                for distance in [Float(0.45), 1.1] {
+                    let placed = SpatialTurntableController.placedSpotlightHUDOffset(
+                        SIMD3(0, -30, -distance), bottomSafeArea: bottom * degree, headUp: ahead.up
+                    )
+                    XCTAssertEqual(HeadSpace.angles(of: bottomEdge(placed)).y, (pitch - bottom) * degree, accuracy: 1e-3, "\(bottom) \(pitch)")
+                    XCTAssertEqual(placed.z, -distance, accuracy: 1e-5)
+                }
+                // Off to a side of where the head points, it is the same line the flags stand on: `bottom`
+                // below straight ahead as that head has it.
+                for yaw in [Float(-35), 20] {
+                    let aside = head(yaw: yaw, pitch: pitch)
+                    let placed = SpatialTurntableController.placedSpotlightHUDOffset(
+                        SIMD3(0, -30, -1.1), bottomSafeArea: bottom * degree, headUp: aside.up
+                    )
+                    XCTAssertEqual(aside.elevation(bottomEdge(placed)), -bottom * degree, accuracy: 1e-3, "\(bottom) \(pitch) \(yaw)")
+                    // Above that line it goes where it is put.
+                    let above = placed + SIMD3(0, 0.05, 0)
+                    XCTAssertLessThan(simd_distance(SpatialTurntableController.placedSpotlightHUDOffset(
+                        above, bottomSafeArea: bottom * degree, headUp: aside.up
+                    ), above), 1e-6)
+                }
+            }
+        }
+
+        // A head tilted so far down that the bottom of its safe area is past straight down stops nothing.
+        let low = SIMD3<Float>(0, -3, -1.1)
+        XCTAssertEqual(SpatialTurntableController.placedSpotlightHUDOffset(
+            low, bottomSafeArea: 20 * degree, headUp: head(yaw: 0, pitch: -75).up
+        ), low)
+
+        // Dropped at the bottom while looking down, the field is remembered where it was dropped. On the
+        // next visit it shows on the bottom as a level head has it, and where it was dropped again once
+        // the head looks down that far.
+        let suite = "hud-tilt-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let down = head(yaw: 0, pitch: -25).up, bottom = 20 * degree
+        let visit = SpatialTurntableController()
+        visit.setSpotlightHUDOffset(SIMD3(0, -3, -0.45), bottomSafeArea: bottom, headUp: down)
+        let dropped = visit.spotlightHUDOffset
+        XCTAssertEqual(HeadSpace.angles(of: bottomEdge(dropped)).y, -45 * degree, accuracy: 1e-3)
+        visit.saveSpotlightHUDOffset(in: defaults)
+        let next = SpatialTurntableController()
+        next.restoreSpotlightHUDOffset(from: defaults)
+        XCTAssertLessThan(simd_distance(next.spotlightHUDOffset, dropped), 1e-6)
+        XCTAssertEqual(HeadSpace.angles(of: bottomEdge(next.spotlightHUDOffset(bottomSafeArea: bottom))).y, -20 * degree, accuracy: 1e-3)
+        XCTAssertLessThan(simd_distance(next.spotlightHUDOffset(bottomSafeArea: bottom, headUp: down), dropped), 1e-6)
     }
 
     @MainActor
