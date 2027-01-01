@@ -956,14 +956,28 @@ final class VisionLayoutUITests: XCTestCase {
             return before
         }
         /// Types the address into the search field and waits for its matches to be listed above it.
-        func listMatches() throws -> Places.Place {
+        func listMatches(afterLookingUpBy pitch: Double) throws -> Places.Place {
             let search = "Search agents or URL"
             XCTAssertTrue(waitFor(timeout: 10) { self.buttons.shows("Open Agent Search") }, "Open Agent Search")
-            // A short tap on the circle opens search and leaves the bar where it was dropped.
+            // The lower Safe Area follows the indicators' pitch spring. Its edge can already be
+            // in view while the bar is still moving up. Wait for the followed and tracked views
+            // to agree to a fraction of a millimeter at this distance before testing the tap.
+            XCTAssertTrue(waitFor(timeout: 10) {
+                let samples = self.places.all.suffix(3)
+                return samples.count == 3 && samples.allSatisfy { place in
+                    place.bar.count == 3 && place.barBottom.count == 5
+                        && abs(seen(place.barBottom.prefix(3), from: place, pitch: pitch) - place.barBottom[4]) < 0.025
+                }
+            }, "the Safe Area pitch spring did not settle before the tap")
             let tapped = try XCTUnwrap(places.all.last)
             buttons.press("Open Agent Search")
             XCTAssertTrue(waitFor(timeout: 10) { self.buttons.keyboard == search }, "the search field did not take the keyboard")
+            let focused = try XCTUnwrap(places.all.last)
+            XCTAssertTrue(waitFor(timeout: 5) {
+                self.places.all.last.map { $0.time > focused.time && $0.bar.count == 3 } ?? false
+            }, "no Agent Bar pose after the search field took the keyboard")
             let opened = try XCTUnwrap(places.all.last)
+            print("BARVIEW short tap t=\(tapped.time) to \(opened.time) before=\(tapped.bar) after=\(opened.bar)")
             for i in 0..<3 {
                 XCTAssertEqual(opened.bar[i], tapped.bar[i], accuracy: 0.002, "the tap moved the bar")
             }
@@ -1035,7 +1049,7 @@ final class VisionLayoutUITests: XCTestCase {
         // down again with them still listed.
         look(45)
         try bottom("looking up", level: 45 - safeBottom, view: -safeBottom, pitch: 45)
-        let listed = try listMatches()
+        let listed = try listMatches(afterLookingUpBy: 45)
         _ = waitFor(timeout: 4) { (self.places.all.last?.time ?? 0) > listed.time + 3 }
         try bottom("looking up, matches listed", level: 45 - safeBottom, view: -safeBottom, pitch: 45)
         let sinceListed = places.all.filter { $0.time > listed.time && $0.barBottom.count == 5 }
