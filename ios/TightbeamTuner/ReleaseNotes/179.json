@@ -1,0 +1,42 @@
+{
+  "version": "1.0",
+  "build": 179,
+  "date": "January 1, 2027",
+  "items": [
+    {
+      "symbol": "rectangle.expand.vertical",
+      "title": "Work items fill the chat area",
+      "detail": "Opening a work item from a chat pill now gives it the whole chat area: Tuner's floating top controls and message field step aside while it is open and come back when you close it, with anything you had typed still there. This also fixes the layout on an unfolded iPhone Duo.",
+      "platforms": [
+        "iphone",
+        "ipad"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "With Chat v0.1.175 or later, tap a work-item pill in a chat: the work item should clear the top controls and reach the bottom of the screen, with the chat's pills and message field hidden. Close it and check the controls and your draft come back. On an unfolded iPhone Duo, also open a decision request and check it has even room on both sides.",
+      "platforms": [
+        "iphone"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "With Chat v0.1.175 or later, tap a work-item pill in a chat: the work item should clear the top controls and reach the bottom of the screen, with the chat's pills and message field hidden. Close it and check the controls and your draft come back.",
+      "platforms": [
+        "ipad"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161. Decision-request chats in Replies require Chat v0.1.174. Full-screen work items require Chat v0.1.175; with an older Chat, work items open as before."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
