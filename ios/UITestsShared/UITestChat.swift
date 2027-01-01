@@ -227,8 +227,11 @@ final class ChangeFeed: @unchecked Sendable {
 
     private let lock = NSLock()
     private var subscribed: [ObjectIdentifier: NWConnection] = [:]
+    private var subscriptionCount = 0
 
     var hasSubscriber: Bool { lock.withLock { !subscribed.isEmpty } }
+    /// How many sockets have subscribed so far, to tell a relaunched app's from an earlier one's.
+    var subscriptions: Int { lock.withLock { subscriptionCount } }
 
     /// Sends a `change` frame of `changeClass` carrying `payload` and `refs`.
     func push(_ changeClass: String, payload: [String: Any] = [:], refs: [String: Any] = [:]) {
@@ -255,7 +258,10 @@ final class ChangeFeed: @unchecked Sendable {
                 guard opcode == 0x1, text.contains("\"subscribe\"") else { continue }
                 connection.send(content: Self.frame(["type": "subscription_ready", "subscriptionId": "replied"]),
                                 completion: .contentProcessed { [self] _ in
-                    lock.withLock { subscribed[ObjectIdentifier(connection)] = connection }
+                    lock.withLock {
+                        subscribed[ObjectIdentifier(connection)] = connection
+                        subscriptionCount += 1
+                    }
                 })
             }
             if isComplete || error != nil { return drop(connection) }

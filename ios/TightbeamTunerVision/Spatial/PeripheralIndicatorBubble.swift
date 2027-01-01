@@ -104,6 +104,15 @@ struct PeripheralIndicatorBubble: View {
 
     private var flameState: ChatFlameState { model.flameState(for: agentID) }
 
+#if DEBUG
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// The color the decision-request dot is drawn in, for a UI test.
+    private var uiTestDot: String? {
+        model.repliedFeed.state.decisionPill(for: agentID).map { colorScheme == .dark ? $0.color.dark : $0.color.light }
+    }
+#endif
+
     var accentColor: Color {
         Self.accentColor(for: flameState)
     }
@@ -149,5 +158,9 @@ struct PeripheralIndicatorBubble: View {
                 hint: "Rotates workspace to center this agent chat window",
                 onTap: onTap
             )
+#if DEBUG
+            .onChange(of: uiTestDot, initial: true) { _, dot in UITestControls.indicatorDots[agentID] = dot }
+            .onDisappear { UITestControls.indicatorDots[agentID] = nil }
+#endif
     }
 }

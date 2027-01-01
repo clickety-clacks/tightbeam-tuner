@@ -26,7 +26,8 @@ final class VisionArmPanelRenderTests: XCTestCase {
         return try JSONDecoder().decode(Agent.self, from: JSONSerialization.data(withJSONObject: payload))
     }
 
-    private func makeModel() throws -> VisionAppModel {
+    /// With `waitingForReplies`, three agents wait for replies and so are in Replies above Recent.
+    private func makeModel(waitingForReplies: Bool = false) throws -> VisionAppModel {
         let suite = "ArmPanelRender-\(UUID().uuidString)"
         defaultsSuite = suite
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -56,7 +57,7 @@ final class VisionArmPanelRenderTests: XCTestCase {
         // Every agent but Arm panel coder is recent, one more than the list shows.
         store.recentIDs = ["s_3", "s_4", "s_5", "s_6", "s_2", "s_7", "s_8", "s_9", "s_10", "s_11", "s_12"]
         let model = VisionAppModel(store: store, repliedFeed: feed, defaults: defaults)
-        for (index, id) in ["s_1", "s_2", "s_3"].enumerated() {
+        for (index, id) in ["s_1", "s_2", "s_3"].enumerated() where waitingForReplies {
             model.repliedFeed.observePromptStatus(.accepted, sessionKey: id, correlationID: "p\(index)")
         }
         return model
@@ -84,9 +85,9 @@ final class VisionArmPanelRenderTests: XCTestCase {
     }
 
     func testRenderArmListText() throws {
-        let model = try makeModel()
-        // Three agents have replies waiting, one of them (Arm panel coder) not recent: the list
-        // shows only recent agents.
+        let model = try makeModel(waitingForReplies: true)
+        // Three agents wait for replies, one of them (Arm panel coder) not recent: the list shows
+        // them in Replies above Recent.
         XCTAssertEqual(model.repliesAgents.count, 3)
         XCTAssertEqual(model.store.recentAgents.count, 11)
         let renderer = ImageRenderer(
