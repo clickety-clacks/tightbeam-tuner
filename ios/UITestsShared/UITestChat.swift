@@ -1,3 +1,4 @@
+import CryptoKit
 import Network
 import XCTest
 
@@ -124,20 +125,25 @@ final class PageServer: @unchecked Sendable {
     private let listener: NWListener
     private let pages: [String: String]
     private let routes: [String: Route]
+    private let changes: ChangeFeed?
     private let queue = DispatchQueue(label: "PageServer")
     private(set) var port: UInt16 = 0
     private var starting: CheckedContinuation<Void, Error>?
 
-    private init(pages: [String: String], routes: [String: Route]) throws {
+    private init(pages: [String: String], routes: [String: Route], changes: ChangeFeed?) throws {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
         self.pages = pages
         self.routes = routes
+        self.changes = changes
     }
 
-    static func start(pages: [String: String], routes: [String: Route] = [:]) async throws -> PageServer {
-        let server = try PageServer(pages: pages, routes: routes)
+    /// With `changes`, the server also takes Tuner's change socket at `ChangeFeed.path`.
+    static func start(
+        pages: [String: String], routes: [String: Route] = [:], changes: ChangeFeed? = nil
+    ) async throws -> PageServer {
+        let server = try PageServer(pages: pages, routes: routes, changes: changes)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             // The handlers run one at a time on the server's queue.
             server.starting = continuation
@@ -167,7 +173,7 @@ final class PageServer: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [queue, pages, routes] data, _, _, _ in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [queue, pages, routes, changes] data, _, _, _ in
             let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             let lines = request.components(separatedBy: "\r\n")
             let target = lines.first?.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
@@ -181,6 +187,11 @@ final class PageServer: @unchecked Sendable {
                 if parts.count == 2 { headers[parts[0].lowercased()] = parts[1].trimmingCharacters(in: .whitespaces) }
             }
 
+            if path == ChangeFeed.path, let changes, headers["upgrade"]?.lowercased() == "websocket",
+               let key = headers["sec-websocket-key"] {
+                changes.accept(connection, key: key)
+                return
+            }
             let response: Response
             if let route = routes[path] {
                 response = route(Request(path: path, query: query, headers: headers))
@@ -206,6 +217,119 @@ final class PageServer: @unchecked Sendable {
                 send()
             }
         }
+    }
+}
+
+/// Stands in for Chat's change stream: it accepts Tuner's socket, authenticates it, confirms the
+/// Replies subscription, then sends each change a test pushes to every subscribed socket.
+final class ChangeFeed: @unchecked Sendable {
+    static let path = "/__chat/api/tuner/changes"
+
+    private let lock = NSLock()
+    private var subscribed: [ObjectIdentifier: NWConnection] = [:]
+
+    var hasSubscriber: Bool { lock.withLock { !subscribed.isEmpty } }
+
+    /// Sends a `change` frame of `changeClass` carrying `payload` and `refs`.
+    func push(_ changeClass: String, payload: [String: Any] = [:], refs: [String: Any] = [:]) {
+        let frame = Self.frame(["type": "change", "class": changeClass, "payload": payload, "refs": refs])
+        for socket in lock.withLock({ Array(subscribed.values) }) {
+            socket.send(content: frame, completion: .idempotent)
+        }
+    }
+
+    fileprivate func accept(_ connection: NWConnection, key: String) {
+        let digest = Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))
+        let head = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade",
+                    "Sec-WebSocket-Accept: \(Data(digest).base64EncodedString())"].joined(separator: "\r\n") + "\r\n\r\n"
+        connection.send(content: Data(head.utf8) + Self.frame(["type": "auth_result", "success": true]),
+                        completion: .idempotent)
+        receive(on: connection, buffer: Data())
+    }
+
+    private func receive(on connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [self] data, _, isComplete, error in
+            var buffer = buffer + (data ?? Data())
+            while let (opcode, text) = Self.nextClientFrame(in: &buffer) {
+                if opcode == 0x8 { return drop(connection) }
+                guard opcode == 0x1, text.contains("\"subscribe\"") else { continue }
+                connection.send(content: Self.frame(["type": "subscription_ready", "subscriptionId": "replied"]),
+                                completion: .contentProcessed { [self] _ in
+                    lock.withLock { subscribed[ObjectIdentifier(connection)] = connection }
+                })
+            }
+            if isComplete || error != nil { return drop(connection) }
+            receive(on: connection, buffer: buffer)
+        }
+    }
+
+    private func drop(_ connection: NWConnection) {
+        _ = lock.withLock { subscribed.removeValue(forKey: ObjectIdentifier(connection)) }
+        connection.cancel()
+    }
+
+    /// An unmasked server text frame.
+    private static func frame(_ object: [String: Any]) -> Data {
+        let payload = try! JSONSerialization.data(withJSONObject: object)
+        var frame = Data([0x81])
+        switch payload.count {
+        case ..<126: frame.append(UInt8(payload.count))
+        case ..<65_536: frame.append(126); frame.append(contentsOf: [UInt8(payload.count >> 8), UInt8(payload.count & 0xff)])
+        default: frame.append(127); frame.append(contentsOf: (0..<8).reversed().map { UInt8((payload.count >> ($0 * 8)) & 0xff) })
+        }
+        return frame + payload
+    }
+
+    /// Takes one complete masked client frame off the front of `buffer`.
+    private static func nextClientFrame(in buffer: inout Data) -> (UInt8, String)? {
+        let bytes = [UInt8](buffer)
+        guard bytes.count >= 2 else { return nil }
+        var index = 2, length = Int(bytes[1] & 0x7f)
+        if length == 126 {
+            guard bytes.count >= 4 else { return nil }
+            length = Int(bytes[2]) << 8 | Int(bytes[3]); index = 4
+        } else if length == 127 {
+            guard bytes.count >= 10 else { return nil }
+            length = bytes[2..<10].reduce(0) { $0 << 8 | Int($1) }; index = 10
+        }
+        let masked = bytes[1] & 0x80 != 0
+        let mask = masked ? Array(bytes.dropFirst(index).prefix(4)) : []
+        index += mask.count
+        guard mask.count == (masked ? 4 : 0), bytes.count >= index + length else { return nil }
+        let payload = bytes[index..<index + length].enumerated().map { masked ? $1 ^ mask[$0 % 4] : $1 }
+        buffer = Data(bytes.dropFirst(index + length))
+        return (bytes[0] & 0x0f, String(decoding: payload, as: UTF8.self))
+    }
+}
+
+/// The decision-request pills a fixture Chat server shows, by session, as Chat's Tuner route lists them.
+final class UITestDecisionPills: @unchecked Sendable {
+    struct Pill { let token, light, dark: String }
+
+    private let lock = NSLock()
+    private var pills: [(sessionKey: String, pill: Pill)] = []
+
+    func show(_ pill: Pill, for sessionKey: String) {
+        lock.withLock { pills.removeAll { $0.sessionKey == sessionKey }; pills.append((sessionKey, pill)) }
+    }
+
+    func resolveAll() { lock.withLock { pills.removeAll() } }
+
+    /// `GET /__chat/api/tuner/decision-pills`, and the empty read-marker and sequence pages Replies reads.
+    var routes: [String: PageServer.Route] {
+        [
+            "/__chat/api/tuner/decision-pills": { [self] _ in
+                let items = lock.withLock {
+                    pills.map { ["sessionKey": $0.sessionKey,
+                                 "color": ["token": $0.pill.token, "light": $0.pill.light, "dark": $0.pill.dark]] as [String: Any] }
+                }
+                return PageServer.Response(body: String(decoding: try! JSONSerialization.data(withJSONObject: ["items": items]), as: UTF8.self))
+            },
+            "/__chat/api/tuner/read-markers": { _ in
+                PageServer.Response(body: #"{"items":[],"page":{"hasMoreAfter":false,"newestCursor":null}}"#)
+            },
+            "/__chat/api/tuner/message-sequences": { _ in PageServer.Response(body: #"{"items":[]}"#) },
+        ]
     }
 }
 
