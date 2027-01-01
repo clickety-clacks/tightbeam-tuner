@@ -88,10 +88,18 @@ final class ConnectingUITests: XCTestCase {
 #if os(iOS)
         XCUIDevice.shared.appearance = .dark
         // Changing system appearance can dismiss the floating sidebar on a portrait iPad.
-        XCTAssertTrue(waitFor(10) {
+        let darkDotMatched = waitFor(10) {
             self.showAgentList()
             return self.decisionDots(Self.amber.dark) == 1
-        }, "The dot is not the pill's dark color")
+        }
+        if !darkDotMatched {
+            let hierarchy = XCTAttachment(string: app.debugDescription)
+            hierarchy.name = "dark-dot-failure-hierarchy"
+            hierarchy.lifetime = .keepAlways
+            add(hierarchy)
+            keepPicture("dark-dot-failure")
+        }
+        XCTAssertTrue(darkDotMatched, "The dot is not the pill's dark color")
         XCUIDevice.shared.appearance = .light
         XCTAssertTrue(waitFor(10) {
             self.showAgentList()
