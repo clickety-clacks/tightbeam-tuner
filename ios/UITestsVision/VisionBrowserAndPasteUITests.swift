@@ -187,10 +187,13 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"], "A mail link opened a new page")
 
         // A link to a place on the same page moves to it in the page, without a new page.
+        // The page shows "Details in view" only while the details section is visibly on screen.
+        XCTAssertFalse(app.staticTexts["Details in view"].exists, "The details section was on screen before the tap")
         center(app.links["Details link"]).tap()
         XCTAssertTrue(waitFor { address.value as? String == linksURL + "#details" },
                       "Address: \(String(describing: address.value))")
-        XCTAssertTrue(app.staticTexts["Details section"].isHittable, "The page did not move to the place")
+        XCTAssertTrue(app.staticTexts["Details in view"].waitForExistence(timeout: 10),
+                      "The page did not move to the place")
         XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"], "A link on the same page opened a new page")
         XCTAssertTrue(app.buttons["Back"].isEnabled, "The place is in the page's own history")
         attachScreenshot("fragment-link-in-page")
@@ -506,6 +509,12 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         <p><iframe src="/frame" title="Embedded frame" style="width: 90%; height: 200px"></iframe></p>
         <div style="height: 2400px"></div>
         <p id="details">Details section</p>
+        <p id="details-in-view" hidden style="position: fixed; left: 8px; bottom: 8px; margin: 0">Details in view</p>
+        <script>
+        new IntersectionObserver(function (entries) {
+            document.getElementById("details-in-view").hidden = !entries[0].isIntersecting;
+        }, { threshold: 1.0 }).observe(document.getElementById("details"));
+        </script>
         </body></html>
         """
 
