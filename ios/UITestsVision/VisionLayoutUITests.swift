@@ -114,6 +114,7 @@ final class VisionLayoutUITests: XCTestCase {
             var forwardHysteresis: Double?
             var dragBar: [Float]?
             var removeDefaults: [String]?
+            var paste: String?
         }
 
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
@@ -131,6 +132,8 @@ final class VisionLayoutUITests: XCTestCase {
             var done: Int
             var found: Bool
             var buttons: [String]
+            var keyboard: String?
+            var fields: [String: String]?
         }
 
         private let lock = NSLock()
@@ -155,6 +158,12 @@ final class VisionLayoutUITests: XCTestCase {
         }
         /// Carries the Agent Bar by `delta` meters, as a hand holding it would.
         func dragBar(_ delta: [Float]) { lock.withLock { step = Step(number: step.number + 1, dragBar: delta) } }
+        /// Puts `text` in the field that has the keyboard, in place of what it holds.
+        func paste(_ text: String) { lock.withLock { step = Step(number: step.number + 1, paste: text) } }
+        /// The field that has the keyboard, by its placeholder.
+        var keyboard: String? { lock.withLock { report?.keyboard } }
+        /// What the field with this placeholder holds.
+        func field(_ name: String) -> String? { lock.withLock { report?.fields?[name] } }
         func removeDefaults(_ keys: [String]) { lock.withLock { step = Step(number: step.number + 1, removeDefaults: keys) } }
         /// Sets how far out the indicators stand, as Settings does: top, bottom and sides in degrees.
         func setSafeArea(_ angles: [Double]) { lock.withLock { step = Step(number: step.number + 1, safeArea: angles) } }
@@ -871,12 +880,16 @@ final class VisionLayoutUITests: XCTestCase {
     /// the bottom flag stands in view, lower than that many degrees below level, and no lower. Dropped
     /// there, it stays while the head looks that far down, comes up with the bottom as the head comes up,
     /// goes back where it was dropped as the head looks down again, and keeps to the bottom as that is
-    /// set. After a relaunch it is where it was dropped.
+    /// set. Matches listed above it do not take it below the bottom, with the head up, level or down.
+    /// After a relaunch it is where it was dropped.
     func testAgentBarFieldReachesTheBottomOfTheSafeAreaWhereTheHeadLooks() throws {
+        let address = "example.com"
         func launch() {
-            // The second chat is far below, so its flag stands on the bottom of the Safe Area.
+            // The second chat is far below, so its flag stands on the bottom of the Safe Area. Its
+            // agent's name matches the address typed in the search field.
             launchTileRow(
                 chats: [Left(azimuth: 12, elevation: 0, distance: 1.7), Left(azimuth: -25, elevation: -80, distance: 1.7)],
+                names: ["", "\(address) worker"],
                 around: [0, 1.4, 0, 0], every: 0.2, environment: ["TUNER_UITEST_HEAD_LOOK": "720"]
             )
         }
@@ -934,6 +947,25 @@ final class VisionLayoutUITests: XCTestCase {
             XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
             return before
         }
+        /// Types the address into the search field and waits for its matches to be listed above it.
+        func listMatches() throws -> Places.Place {
+            let search = "Search agents or URL"
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.shows("Open Agent Search") }, "Open Agent Search")
+            buttons.press("Open Agent Search")
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.keyboard == search }, "the search field did not take the keyboard")
+            // The system's keyboard is slow with the first key in a field, and can lose it.
+            var arrived = false
+            for _ in 0..<3 where !arrived {
+                app.typeKey(XCUIKeyboardKey(rawValue: "e"), modifierFlags: [])
+                arrived = waitFor(timeout: 3) { self.buttons.field(search) == "e" }
+            }
+            XCTAssertTrue(arrived, "typing did not reach the search field")
+            buttons.paste(address)
+            XCTAssertTrue(waitFor(timeout: 10) {
+                self.buttons.isPressed && self.buttons.field(search) == address && self.buttons.shows("Open in Browser")
+            }, "no matches for \(address)")
+            return try XCTUnwrap(places.all.last)
+        }
 
         XCTAssertTrue(waitFor(timeout: 25) { self.places.all.last.map { $0.barBottom.count == 5 && $0.time > 1 } ?? false }, "the bar")
         setSafeArea([18, safeBottom, 45])
@@ -979,6 +1011,23 @@ final class VisionLayoutUITests: XCTestCase {
         try bottom("live bottom 12, looking down", level: -37, view: -12, pitch: -25)
         setSafeArea([18, safeBottom, 45])
         try bottom("live bottom back, looking down", level: -25 - safeBottom, view: -safeBottom, pitch: -25)
+
+        // Looking up, the bottom has the field up where a list above it ends higher than the top of a
+        // level head's view. The top of the view is up there too: the matches are listed and the field
+        // stays on the bottom, not below it, and keeps to the bottom as the head comes level and looks
+        // down again with them still listed.
+        look(45)
+        try bottom("looking up", level: 45 - safeBottom, view: -safeBottom, pitch: 45)
+        let listed = try listMatches()
+        _ = waitFor(timeout: 4) { (self.places.all.last?.time ?? 0) > listed.time + 3 }
+        try bottom("looking up, matches listed", level: 45 - safeBottom, view: -safeBottom, pitch: 45)
+        let sinceListed = places.all.filter { $0.time > listed.time && $0.barBottom.count == 5 }
+        XCTAssertFalse(sinceListed.contains { $0.barBottom[4] < -safeBottom - 0.25 }, "the matches took the field below the bottom: \(sinceListed.map { $0.barBottom[4] })")
+        look(0)
+        try bottom("level, matches listed", level: -safeBottom, view: -safeBottom, pitch: 0)
+        look(-25)
+        try bottom("looking down, matches listed", level: -25 - safeBottom, view: -safeBottom, pitch: -25)
+        XCTAssertTrue(buttons.shows("Open in Browser"), "the matches are no longer listed")
 
         // After a relaunch the head is level and the field is on the bottom; looking down, it is where
         // it was dropped.
