@@ -21,7 +21,7 @@ final class VisionGatherDragUITests: XCTestCase {
         continueAfterFailure = false
         let hands = hands
         server = try await PageServer.start(pages: [
-            "/chat": Self.page, "/page": Self.page, "/resizable": Self.resizablePage, "/followed": Self.resizablePage,
+            "/chat": Self.page, "/page": Self.page, "/resizable": Self.resizablePage, "/continued": Self.resizablePage,
         ], routes: [
             "/go": { _ in PageServer.Response(body: hands.destination) },
             "/event": { request in
@@ -224,10 +224,12 @@ final class VisionGatherDragUITests: XCTestCase {
         XCTAssertLessThan(simd_distance(point(reopened.anchor), point(placed.anchor)), 0.005)
         waitForViewport("loaded", near: expectedViewport)
 
-        // A link followed in the resized window opens at the window's size.
-        hands.destination = "/followed"
-        waitForViewport("followed", near: expectedViewport)
-        XCTAssertEqual(try XCTUnwrap(hands.report?.window(reopened.key)).size, placed.size)
+        // A GET form navigates in place, so the next page uses the restored viewport.
+        hands.destination = "/continued"
+        waitForViewport("continued", near: expectedViewport)
+        let browsers = try XCTUnwrap(hands.report).windows.filter { $0.key.hasPrefix("browser:") }
+        XCTAssertEqual(browsers.map(\.key), [reopened.key])
+        XCTAssertEqual(try XCTUnwrap(browsers.first).size, placed.size)
     }
 
     func testATapCentersAWindowInTheCurrentRow() throws {
@@ -1476,16 +1478,22 @@ final class VisionGatherDragUITests: XCTestCase {
     private static let resizablePage = """
         <!doctype html><html><head><title>Resizable Page</title>\(UITestChat.style)</head><body>
         <p>My layout follows the browser viewport.</p>
+        <form method="get"></form>
         <script>
         function report(event) {
           fetch('/event?what=' + [event, innerWidth, innerHeight].join(':'));
         }
         addEventListener('resize', () => report('viewport'));
-        addEventListener('load', () => report(location.pathname === '/followed' ? 'followed' : 'loaded'));
-        // Follows a link when the test says where to.
-        setInterval(() => fetch('/go').then(r => r.text()).then(path => {
-          if (path && path !== location.pathname) { location.href = path; }
-        }), 300);
+        addEventListener('load', () => report(location.pathname === '/continued' ? 'continued' : 'loaded'));
+        if (location.pathname === '/resizable') {
+          const form = document.querySelector('form');
+          const poll = setInterval(() => fetch('/go').then(r => r.text()).then(path => {
+            if (!path) return;
+            clearInterval(poll);
+            form.action = path;
+            form.requestSubmit();
+          }), 300);
+        }
         </script></body></html>
         """
 }
