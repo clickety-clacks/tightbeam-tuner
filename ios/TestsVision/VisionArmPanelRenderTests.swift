@@ -65,6 +65,7 @@ final class VisionArmPanelRenderTests: XCTestCase {
     /// The list with its rows out, as it is once a hand has opened toward the face.
     private func shownArmList() -> ArmListPresence {
         let presence = ArmListPresence()
+        presence.side = .right
         presence.shown = true
         return presence
     }
@@ -78,7 +79,9 @@ final class VisionArmPanelRenderTests: XCTestCase {
     }
 
     private func renderPanel(_ model: VisionAppModel) -> UIImage? {
-        let renderer = ImageRenderer(content: ImmersivePalmPanel(model: model, presence: shownArmList(), onOpenAgent: { _ in }))
+        let renderer = ImageRenderer(content: ImmersivePalmPanel(
+            model: model, presence: shownArmList(), onRecenterAgentBar: {}, onOpenAgent: { _ in }
+        ))
         renderer.scale = 2
         return renderer.uiImage
     }
@@ -90,9 +93,11 @@ final class VisionArmPanelRenderTests: XCTestCase {
         XCTAssertEqual(model.repliesAgents.count, 3)
         XCTAssertEqual(model.store.recentAgents.count, 11)
         let renderer = ImageRenderer(
-            content: ImmersivePalmPanel(model: model, presence: shownArmList(), onOpenAgent: { _ in })
-                .padding(24)
-                .background(Color(white: 0.22))
+            content: ImmersivePalmPanel(
+                model: model, presence: shownArmList(), onRecenterAgentBar: {}, onOpenAgent: { _ in }
+            )
+            .padding(24)
+            .background(Color(white: 0.22))
         )
         renderer.scale = 2
         try attach(renderer.uiImage, "arm-list-text")
@@ -136,7 +141,10 @@ final class VisionArmPanelRenderTests: XCTestCase {
         let model = try makeModel()
         model.store.recentIDs = Array(model.store.recentIDs.prefix(3))
         let picture = try pixels(of: renderPanel(model))
-        let drawn = (0..<picture.height).filter { picture.row($0).contains { $0 != 0 } }
+        // Read the left third to measure the border, clear of Recenter above its middle.
+        let drawn = (0..<picture.height).filter {
+            picture.row($0).prefix(picture.bytesPerRow / 3).contains { $0 != 0 }
+        }
         let above = try XCTUnwrap(drawn.first)
         let below = picture.height - 1 - (try XCTUnwrap(drawn.last))
         // Seven rows' room is left over, half of it on each side.
@@ -152,12 +160,13 @@ final class VisionArmPanelRenderTests: XCTestCase {
             model.store.recentIDs = Array(model.store.recentIDs.prefix(recents))
             let rows = min(recents, 10)
             let presence = ArmListPresence()
+            presence.side = .right
             let list = Entity()
             var gains: [TunerSound: [Double]] = [:]
             let engine = SoundEngine(output: { sound, _, gain in gains[sound, default: []].append(gain) })
             let window = UIWindow(windowScene: scene)
             window.rootViewController = UIHostingController(rootView: ImmersivePalmPanel(
-                model: model, presence: presence, onOpenAgent: { _ in },
+                model: model, presence: presence, onRecenterAgentBar: {}, onOpenAgent: { _ in },
                 onItemMotion: { ListItemSwoosh.play($0.event(list: .armRecents, entity: list), engine: engine) }
             ))
             window.makeKeyAndVisible()
