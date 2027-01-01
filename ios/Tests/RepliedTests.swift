@@ -1542,7 +1542,8 @@ final class RepliedTests: XCTestCase {
         let filters = try XCTUnwrap(frame["filters"] as? [String: Any])
         XCTAssertEqual(
             try XCTUnwrap(filters["classes"] as? [String]),
-            ["message.created", "read_marker.updated", "session.spawned", "session.updated", "session.harness_changed", "session.retired"]
+            ["message.created", "read_marker.updated", "session.spawned", "session.updated", "session.harness_changed", "session.retired",
+             "decision_request.", "decision_request.changed", "session_record_event.created"]
         )
     }
 

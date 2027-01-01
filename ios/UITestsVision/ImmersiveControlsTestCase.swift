@@ -97,6 +97,12 @@ class ImmersiveControlsTestCase: XCTestCase {
             var fields: [String: String]
             /// What the list in front reads out.
             var list: [String]
+            /// The right-arm list's headings and rows, top first, with each reply's indicator.
+            var armList: [String]?
+            /// Where the right-arm list's border and Recenter button are: minX, minY, maxX, maxY, y down.
+            var armListFrames: [String: [Double]]?
+            /// The decision-request dot's color on each off-screen indicator showing one, by window key.
+            var indicatorDots: [String: String]?
             var scenes: [String: String]
             var sceneRoomHandles: [String]
             var sceneRoomPoses: [String: [Float]]

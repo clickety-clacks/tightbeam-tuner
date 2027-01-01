@@ -765,17 +765,32 @@ struct ImmersiveAgentRow: View {
     var nameSize: CGFloat = 16
     var detailsSize: CGFloat = 12
     var horizontalPadding: CGFloat = 14
+    var replyIndicator: RepliesRowIndicator?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(agent.name)
-                    .font(.system(size: nameSize, weight: .semibold))
-                if let details = agent.immersiveHUDDetails {
-                    Text(details)
-                        .font(.system(size: detailsSize))
-                        .opacity(0.85)
+            HStack(spacing: 10) {
+                if let replyIndicator {
+                    switch replyIndicator {
+                    case .decisionPill(let pill):
+                        DecisionPillDot(pill: pill)
+                    case .waiting:
+                        ProgressView().controlSize(.small)
+                            .accessibilityLabel("Waiting for reply")
+                    case .reply:
+                        Image(systemName: "arrowshape.turn.up.left")
+                            .accessibilityLabel("Replied")
+                    }
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(agent.name)
+                        .font(.system(size: nameSize, weight: .semibold))
+                    if let details = agent.immersiveHUDDetails {
+                        Text(details)
+                            .font(.system(size: detailsSize))
+                            .opacity(0.85)
+                    }
                 }
             }
             .lineLimit(1)
