@@ -137,7 +137,9 @@ final class VisionGatherDragUITests: XCTestCase {
         app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
         app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] = server.url("/resizable").absoluteString
         app.launchEnvironment["TUNER_UITEST_WINDOW_MOMENTUM_STORE"] = "BrowserResizeTests.\(UUID())"
-        app.launchArguments += UITestChat.seededDefaults()
+        // The isolated layout store starts empty. Launch arguments that force an empty layout
+        // would also override the placement this test saves for the second launch.
+        app.launchArguments = UITestChat.seededDefaults()
         app.launch()
         enterImmersive()
 
