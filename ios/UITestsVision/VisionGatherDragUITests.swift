@@ -20,7 +20,10 @@ final class VisionGatherDragUITests: XCTestCase {
     override func setUp() async throws {
         continueAfterFailure = false
         let hands = hands
-        server = try await PageServer.start(pages: ["/chat": Self.page, "/page": Self.page], routes: [
+        server = try await PageServer.start(pages: [
+            "/chat": Self.page, "/page": Self.page, "/resizable": Self.resizablePage, "/continued": Self.resizablePage,
+        ], routes: [
+            "/go": { _ in PageServer.Response(body: hands.destination) },
             "/event": { request in
                 hands.pageSaw(request.query["what"] ?? "")
                 return PageServer.Response(body: "")
@@ -129,6 +132,104 @@ final class VisionGatherDragUITests: XCTestCase {
         app.launch()
         enterImmersive()
         try dragFromTheMiddle()
+    }
+
+    func testBrowserResizesFromBothCornersAndKeepsItsViewportOnReturn() throws {
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] = server.url("/resizable").absoluteString
+        app.launchEnvironment["TUNER_UITEST_WINDOW_MOMENTUM_STORE"] = "BrowserResizeTests.\(UUID())"
+        // The isolated layout store starts empty. Launch arguments that force an empty layout
+        // would also override the placement this test saves for the second launch.
+        app.launchArguments = UITestChat.seededDefaults()
+        app.launch()
+        enterImmersive()
+
+        let opened = try XCTUnwrap(hands.report?.windows.first { $0.key.hasPrefix("browser:") })
+        let key = opened.key
+        func window() throws -> DragReport.Window { try XCTUnwrap(hands.report?.window(key)) }
+        func viewport(after event: String) -> [Float]? {
+            hands.events.last { $0.hasPrefix(event + ":") }?
+                .split(separator: ":").dropFirst().compactMap { Float($0) }
+        }
+        func waitForViewport(_ event: String, near size: [Float]) {
+            XCTAssertTrue(waitUntil(10) {
+                viewport(after: event).map { measured in
+                    measured.count == 2 && zip(measured, size).allSatisfy { abs($0 - $1) < 4 }
+                } == true
+            }, "Expected WebKit viewport near \(size); got \(String(describing: viewport(after: event)))")
+        }
+        func release() {
+            hands.set { $0.pinch = nil }
+            wait("the hand to release the window", for: 5) { !$0.pinchDown && $0.pinched == nil }
+        }
+
+        XCTAssertTrue(waitUntil(15) { viewport(after: "loaded") != nil })
+        let originalViewport = try XCTUnwrap(viewport(after: "loaded"))
+        XCTAssertEqual(originalViewport.count, 2)
+        let cornerDrags: [(String, Float, Float)] = [("leading", -1, 1), ("trailing", 1, -0.65)]
+        for (corner, outward, travel) in cornerDrags {
+            let before = try window()
+            let target = "chat-resize-\(corner)-\(key)"
+            XCTAssertTrue(waitUntil(10) { hands.buttons.contains("Reveal \(target)") && hands.buttons.contains("Hide \(target)") })
+            hands.press("Hide \(target)")
+            let x = outward * (before.size[0] / 2720 + 0.014)
+            let y = -before.size[1] / 2720 + 0.008
+            // Begin on the corner collider, then move in the panel plane.
+            hands.set { $0.pinch = .init(window: key, at: [x, y], moved: [0, 0, 0]) }
+            wait("the \(corner) resize handle to be picked up", for: 5) { $0.pinched == target }
+            let eye = point(try XCTUnwrap(hands.report?.eye))
+            let normal = simd_normalize(eye - point(before.position))
+            let right = simd_normalize(simd_cross([0, 1, 0], normal))
+            let up = simd_cross(normal, right)
+            let movement = travel * (outward * 0.05 * right - 0.035 * up)
+            hands.set { $0.pinch?.moved = [movement.x, movement.y, movement.z] }
+            wait("the \(corner) corner to reach the hand", for: 8) { report in
+                guard let panel = report.window(key), let moved = report.pinchTravel else { return false }
+                return simd_distance(self.point(moved), movement) < 0.001
+                    && (panel.size[0] - before.size[0]) / travel > 40
+                    && (panel.size[1] - before.size[1]) / travel > 40
+            }
+            let resized = try window().size
+            let expectedViewport = zip(originalViewport, zip(resized, opened.size)).map { $0 + $1.0 - $1.1 }
+            waitForViewport("viewport", near: expectedViewport)
+            release()
+        }
+
+        let resized = try window()
+        let bar = [Float(0), -resized.size[1] / 2720 - 0.012]
+        hands.set { $0.pinch = .init(window: key, at: bar, moved: [0.12, 0.04, 0]) }
+        wait("the browser bar to move the resized window", for: 8) {
+            guard let panel = $0.window(key) else { return false }
+            return $0.pinched == "chat-grab-handle-\(key)" && panel.isDragged
+                && simd_distance(self.point(panel.position), self.point(resized.position)) > 0.09
+        }
+        release()
+        let placed = try window()
+        XCTAssertEqual(placed.size, resized.size)
+        let expectedViewport = zip(originalViewport, zip(placed.size, opened.size)).map { $0 + $1.0 - $1.1 }
+        XCTAssertTrue(waitUntil(10) { hands.buttons.contains("Reload Page") })
+        hands.clearEvents()
+        hands.press("Reload Page")
+        waitForViewport("loaded", near: expectedViewport)
+
+        app.terminate()
+        hands.startOver()
+        hands.clearReports()
+        hands.clearEvents()
+        app.launch()
+        enterImmersive()
+        let reopened = try XCTUnwrap(hands.report?.windows.first { $0.key.hasPrefix("browser:") })
+        XCTAssertNotEqual(reopened.key, key)
+        XCTAssertEqual(reopened.size, placed.size)
+        XCTAssertLessThan(simd_distance(point(reopened.anchor), point(placed.anchor)), 0.005)
+        waitForViewport("loaded", near: expectedViewport)
+
+        // A GET form navigates in place, so the next page uses the restored viewport.
+        hands.destination = "/continued"
+        waitForViewport("continued", near: expectedViewport)
+        let browsers = try XCTUnwrap(hands.report).windows.filter { $0.key.hasPrefix("browser:") }
+        XCTAssertEqual(browsers.map(\.key), [reopened.key])
+        XCTAssertEqual(try XCTUnwrap(browsers.first).size, placed.size)
     }
 
     func testATapCentersAWindowInTheCurrentRow() throws {
@@ -1373,6 +1474,28 @@ final class VisionGatherDragUITests: XCTestCase {
         tell('loaded');
         </script></body></html>
         """
+
+    private static let resizablePage = """
+        <!doctype html><html><head><title>Resizable Page</title>\(UITestChat.style)</head><body>
+        <p>My layout follows the browser viewport.</p>
+        <form method="get"></form>
+        <script>
+        function report(event) {
+          fetch('/event?what=' + [event, innerWidth, innerHeight].join(':'));
+        }
+        addEventListener('resize', () => report('viewport'));
+        addEventListener('load', () => report(location.pathname === '/continued' ? 'continued' : 'loaded'));
+        if (location.pathname === '/resizable') {
+          const form = document.querySelector('form');
+          const poll = setInterval(() => fetch('/go').then(r => r.text()).then(path => {
+            if (!path) return;
+            clearInterval(poll);
+            form.action = path;
+            form.requestSubmit();
+          }), 300);
+        }
+        </script></body></html>
+        """
 }
 
 /// What the app says each time it asks for the hands (`UITestGatherDrag.Report`).
@@ -1485,6 +1608,7 @@ private final class Hands: @unchecked Sendable {
     private var seen: [String] = []
     private var step = ControlStep(number: 0)
     private var named: [String] = []
+    private var next = ""
 
     /// Every report, oldest first, and the latest.
     var reports: [DragReport] { lock.withLock { all } }
@@ -1502,6 +1626,11 @@ private final class Hands: @unchecked Sendable {
     /// The buttons there are to press.
     var buttons: [String] { lock.withLock { named } }
     func pageSaw(_ event: String) { lock.withLock { seen.append(event) } }
+    /// Where the resizable page goes next, when it asks (`/go`); nowhere while empty.
+    var destination: String {
+        get { lock.withLock { next } }
+        set { lock.withLock { next = newValue } }
+    }
     func clearReports() { lock.withLock { all = [] } }
     func clearEvents() { lock.withLock { seen = [] } }
 

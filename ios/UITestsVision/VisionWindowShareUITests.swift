@@ -291,6 +291,17 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         colors.contains { $0.count == 3 && $0[0] > 180 && $0[1] < 110 && $0[2] > 180 }
     }
 
+    private func assertFollowsPlacement(of key: String, width: Double, height: Double, x: Float) throws {
+        let before = try XCTUnwrap(shared(key)?.placement)
+        try perform(controls.next(resize: .init(window: key, width: width, height: height)), "The window could not be resized")
+        try perform(controls.next(place: .init(window: key, x: x, y: -0.05, z: -1.15)), "The window could not be moved")
+        wait("the shared window's new place and size", timeout: 20) { report in
+            guard let sent = Self.shared(key, in: report), let shown = Self.viewer(sent.id, in: report) else { return false }
+            return Self.distance(sent.placement, before, 0..<3) > 0.05 && abs(sent.placement[7] - before[7]) > 0.02
+                && Self.placementsMatch(sent.placement, shown.placement)
+        }
+    }
+
     func testSharedChatAndPageStreamLiveAndGoAwayOnStopCloseAndLeave() throws {
         let page = try enterSharedSpace()
 
@@ -303,14 +314,7 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         try assertDraftShown()
 
         // Moved and resized, the window shown follows.
-        let before = try XCTUnwrap(shared(Self.chat)?.placement)
-        try perform(controls.next(resize: .init(window: Self.chat, width: 560, height: 640)), "The chat could not be resized")
-        try perform(controls.next(place: .init(window: Self.chat, x: -0.35, y: -0.05, z: -1.15)), "The chat could not be moved")
-        wait("the shared chat's new place and size", timeout: 20) { report in
-            guard let sent = Self.shared(Self.chat, in: report), let shown = Self.viewer(sent.id, in: report) else { return false }
-            return Self.distance(sent.placement, before, 0..<3) > 0.05 && abs(sent.placement[7] - before[7]) > 0.02
-                && Self.placementsMatch(sent.placement, shown.placement)
-        }
+        try assertFollowsPlacement(of: Self.chat, width: 560, height: 640, x: -0.35)
         print("SHARE chat moved: \(String(describing: shared(Self.chat)?.placement))")
         shot("chat-moved")
 
@@ -318,6 +322,19 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         try press("Share Window \(page)")
         try assertShown(page, kind: "browser", what: "the shared page")
         try assertFollowsChange(of: page, fixture: "page")
+        try assertFollowsPlacement(of: page, width: 860, height: 680, x: 0.35)
+        // The sharer resizes their own windows by their corners; the windows others share take no input.
+        wait("resize corners on the sharer's own windows only", timeout: 10) { report in
+            guard let viewers = report.sharedWindows?.viewers, viewers.count == 2 else { return false }
+            let cornered = Set(report.buttons.compactMap { button -> String? in
+                for corner in ["leading", "trailing"] where button.hasPrefix("Reveal chat-resize-\(corner)-") {
+                    return String(button.dropFirst("Reveal chat-resize-\(corner)-".count))
+                }
+                return nil
+            })
+            return cornered.isSuperset(of: [Self.chat, page]) && cornered.isSubset(of: Set(report.windowsOpen.keys))
+                && !viewers.contains { cornered.contains($0.id) }
+        }
         shot("both-shared")
         print("SHARE transport: \(controls.report?.windowShare ?? "none")")
         try assertShown(Self.chat, kind: "chat", what: "the chat beside the page")
