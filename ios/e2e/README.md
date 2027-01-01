@@ -7,7 +7,7 @@ ios/e2e/run.sh ios "$IOS_SIMULATOR_UDID" "$RUN_DIR/ios"
 ios/e2e/run.sh visionos "$VISIONOS_SIMULATOR_UDID" "$RUN_DIR/visionos"
 ```
 
-Both commands run the existing `ConnectingUITests/testTheChatServersAddressConnects` journey. It launches Tuner, enters a fixture Chat address, checks the warning for an older server, connects to the supported fixture, selects an agent, and checks the reply in chat. The fixture runs locally inside the test environment.
+Both commands run the existing `ConnectingUITests/testTheChatServersAddressConnects` journey. It launches Tuner, enters a fixture Chat address, checks the warning for an older server, connects to the supported fixture, selects an agent, and checks the reply in chat. It then follows the fixture's change stream through Replies: a chat with a decision-request pill and no new reply appears there once with a dot in the pill's color (light and dark on iPhone and iPad), stays while open and read, and leaves when the request is resolved, while a chat with an unread reply stays. The fixture runs locally inside the test environment.
 
 The visionOS batch also runs `VisionSceneUITests/testIndexedBufferGeometryPreservesNativeMeshAndMovesWithItsHandle`. This journey opens a linked Playground scene in Immersive, checks the indexed mesh and tests its movement. The same batch runs `VisionSceneUITests/testLinkedSceneDragsReportsAndReloads` to exercise dragging and hot reload.
 
