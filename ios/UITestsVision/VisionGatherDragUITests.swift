@@ -21,8 +21,9 @@ final class VisionGatherDragUITests: XCTestCase {
         continueAfterFailure = false
         let hands = hands
         server = try await PageServer.start(pages: [
-            "/chat": Self.page, "/page": Self.page, "/resizable": Self.resizablePage,
+            "/chat": Self.page, "/page": Self.page, "/resizable": Self.resizablePage, "/followed": Self.resizablePage,
         ], routes: [
+            "/go": { _ in PageServer.Response(body: hands.destination) },
             "/event": { request in
                 hands.pageSaw(request.query["what"] ?? "")
                 return PageServer.Response(body: "")
@@ -222,6 +223,11 @@ final class VisionGatherDragUITests: XCTestCase {
         XCTAssertEqual(reopened.size, placed.size)
         XCTAssertLessThan(simd_distance(point(reopened.anchor), point(placed.anchor)), 0.005)
         waitForViewport("loaded", near: expectedViewport)
+
+        // A link followed in the resized window opens at the window's size.
+        hands.destination = "/followed"
+        waitForViewport("followed", near: expectedViewport)
+        XCTAssertEqual(try XCTUnwrap(hands.report?.window(reopened.key)).size, placed.size)
     }
 
     func testATapCentersAWindowInTheCurrentRow() throws {
@@ -1475,7 +1481,11 @@ final class VisionGatherDragUITests: XCTestCase {
           fetch('/event?what=' + [event, innerWidth, innerHeight].join(':'));
         }
         addEventListener('resize', () => report('viewport'));
-        addEventListener('load', () => report('loaded'));
+        addEventListener('load', () => report(location.pathname === '/followed' ? 'followed' : 'loaded'));
+        // Follows a link when the test says where to.
+        setInterval(() => fetch('/go').then(r => r.text()).then(path => {
+          if (path && path !== location.pathname) { location.href = path; }
+        }), 300);
         </script></body></html>
         """
 }
@@ -1590,6 +1600,7 @@ private final class Hands: @unchecked Sendable {
     private var seen: [String] = []
     private var step = ControlStep(number: 0)
     private var named: [String] = []
+    private var next = ""
 
     /// Every report, oldest first, and the latest.
     var reports: [DragReport] { lock.withLock { all } }
@@ -1607,6 +1618,11 @@ private final class Hands: @unchecked Sendable {
     /// The buttons there are to press.
     var buttons: [String] { lock.withLock { named } }
     func pageSaw(_ event: String) { lock.withLock { seen.append(event) } }
+    /// Where the resizable page goes next, when it asks (`/go`); nowhere while empty.
+    var destination: String {
+        get { lock.withLock { next } }
+        set { lock.withLock { next = newValue } }
+    }
     func clearReports() { lock.withLock { all = [] } }
     func clearEvents() { lock.withLock { seen = [] } }
 
