@@ -26,7 +26,7 @@ struct ChatServer: Equatable, Sendable {
     let user: String
 
     enum Route {
-        case roster, planUsage, readMarkers, messageSequences
+        case roster, planUsage, readMarkers, messageSequences, decisionPills
         case messages(sessionKey: String)
 
         var path: String {
@@ -35,6 +35,7 @@ struct ChatServer: Equatable, Sendable {
             case .planUsage: "/__chat/api/tuner/plan-usage"
             case .readMarkers: "/__chat/api/tuner/read-markers"
             case .messageSequences: "/__chat/api/tuner/message-sequences"
+            case .decisionPills: "/__chat/api/tuner/decision-pills"
             case .messages(let sessionKey): "/__chat/api/sessions/\(ChatServer.encoded(sessionKey))/messages"
             }
         }
