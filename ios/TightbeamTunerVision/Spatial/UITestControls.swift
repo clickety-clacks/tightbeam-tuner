@@ -120,6 +120,13 @@ final class UITestControls {
         var fields: [String: String] = [:]
         /// What the list in front reads out, such as Settings' rows and sliders.
         var list: [String] = []
+        /// The right-arm list's headings and rows, top first (`ImmersivePalmPanel`).
+        var armList: [String] = []
+        /// Where the right-arm list's border and Recenter button are, as minX, minY, maxX, maxY in
+        /// the list's points, y down.
+        var armListFrames: [String: [Double]] = [:]
+        /// The decision-request dot's color on each off-screen indicator that shows one, by window key.
+        var indicatorDots: [String: String] = [:]
         /// The state of each scene in sight, by name, as its agent would get it.
         var scenes: [String: String] = [:]
         var sceneRoomHandles: [String] = []
@@ -144,6 +151,10 @@ final class UITestControls {
 
     /// What each control in sight does, by name.
     static var actions: [String: () -> Void] = [:]
+    /// The right-arm list's headings and rows, as it last drew them.
+    static var armList: [String] = []
+    static var armListFrames: [String: [Double]] = [:]
+    static var indicatorDots: [String: String] = [:]
 
     static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_CONTROLS"].flatMap(URL.init(string:))
     private var untilNext: Float = 0
@@ -162,6 +173,9 @@ final class UITestControls {
         let views = Self.views
         report.windowsOpen = windows()
         report.buttons = Self.actions.keys.sorted()
+        report.armList = Self.armList
+        report.armListFrames = Self.armListFrames
+        report.indicatorDots = Self.indicatorDots
         report.keyboard = KeyboardHolder.currentField.map(Self.name(of:))
         report.sharePlay = Self.sharePlay?.report ?? ""
         report.sharedWindows = Self.windowSharing?.testReport ?? SharedWindowsTestReport()

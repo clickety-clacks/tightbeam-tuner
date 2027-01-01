@@ -62,6 +62,7 @@ private struct AgentRowLabel: View {
     var contextOnly = false
     var symbol: String?
     var waitingForReply = false
+    var decisionPill: DecisionPill?
 
     var body: some View {
         let text = VStack(alignment: .leading, spacing: 1) {
@@ -80,7 +81,9 @@ private struct AgentRowLabel: View {
                 .foregroundStyle(Color.nordicSecondaryText)
             }
         }
-        if waitingForReply {
+        if let decisionPill {
+            Label { text } icon: { DecisionPillDot(pill: decisionPill) }
+        } else if waitingForReply {
             Label { text } icon: {
                 ProgressView()
                     .controlSize(.small)
@@ -292,7 +295,8 @@ struct AgentSidebar: View {
                         NavigationLink(value: agent.id) {
                             AgentRowLabel(agent: agent,
                                           symbol: waitingForReply ? nil : "arrowshape.turn.up.left",
-                                          waitingForReply: waitingForReply)
+                                          waitingForReply: waitingForReply,
+                                          decisionPill: repliedFeed.state.decisionPill(for: agent.id))
                         }
                         .simultaneousGesture(TapGesture().onEnded { openRepliedAgent(agent.id) })
                         .listRowBackground(store.selectedID == agent.id

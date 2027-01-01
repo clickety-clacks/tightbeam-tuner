@@ -4,8 +4,8 @@ The **Build E2E harnesses** workflow packages every registered journey on each p
 
 | Target | Journey | Resource |
 | --- | --- | --- |
-| `ios` | Connect to a fixture Chat server through the app | Allocated Mac with Xcode and an iOS Simulator runtime |
-| `visionos` | Connect to fixture Chat, move an indexed mesh, then drag and hot-reload a linked scene | Allocated Mac with Xcode and a visionOS Simulator runtime |
+| `ios` | Connect to a fixture Chat server through the app, then follow decision-request chats through Replies | Allocated Mac with Xcode and an iOS Simulator runtime |
+| `visionos` | Connect to fixture Chat and follow decision-request chats through Replies, move an indexed mesh, then drag and hot-reload a linked scene | Allocated Mac with Xcode and a visionOS Simulator runtime |
 | `desktop` | Select a fixture agent in the picker and wait for its Chat page to load | Linux with the [desktop journey dependencies](../tests/desktop/README.md) |
 | `r3f` | Edit, reload and redraw a scene against both the source-built runtime and the shipped bundle | Linux with Node 22 or later, npm and access to the locked dependencies |
 

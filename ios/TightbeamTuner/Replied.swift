@@ -1,6 +1,41 @@
 import Foundation
 import Observation
 import os
+import SwiftUI
+
+/// Chat projects its displayed pill; Tuner does not infer decision state or choose a palette.
+struct DecisionPill: Codable, Sendable, Equatable {
+    struct Palette: Codable, Sendable, Equatable {
+        let token: String
+        let light: String
+        let dark: String
+    }
+    let sessionKey: String
+    let color: Palette
+
+    func dotColor(for scheme: ColorScheme) -> Color {
+        let hex = scheme == .dark ? color.dark : color.light
+        let rgb = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0
+        return Color(.sRGB, red: Double((rgb >> 16) & 255) / 255,
+                     green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255, opacity: 1)
+    }
+}
+
+struct DecisionPillDot: View {
+    let pill: DecisionPill
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Circle().fill(pill.dotColor(for: colorScheme))
+            .frame(width: 10, height: 10)
+            .accessibilityLabel("Decision request")
+            .accessibilityValue(colorScheme == .dark ? pill.color.dark : pill.color.light)
+    }
+}
+
+private struct DecisionPillsPage: Decodable {
+    let items: [DecisionPill]
+}
 
 struct RepliedMessage: Decodable, Sendable, Equatable {
     let seq: Int
@@ -68,6 +103,14 @@ enum RepliedFrame: Sendable, Equatable {
     case authenticated, subscriptionReady, message(RepliedMessage), readMarker(RepliedReadMarker)
     case sessionSpawned(Agent), sessionUpdated(Agent), sessionHarnessChanged(Agent)
     case retired(String), serverError, ignored
+    case decisionPillsChanged
+
+    var changesDecisionPills: Bool {
+        switch self {
+        case .decisionPillsChanged, .sessionSpawned, .retired: return true
+        default: return false
+        }
+    }
 
     var changesRoster: Bool {
         switch self {
@@ -85,6 +128,12 @@ enum RepliedFrame: Sendable, Equatable {
         case "auth_result": return header.success == true ? .authenticated : .serverError
         case "error": return .serverError
         case "change":
+            if header.changeClass?.hasPrefix("decision_request.") == true {
+                return .decisionPillsChanged
+            }
+            if header.changeClass == "session_record_event.created" {
+                return header.payload?.kind == "work_item.filed" ? .decisionPillsChanged : .ignored
+            }
             switch header.changeClass {
             case "message.created":
                 guard let body = try? decoder.decode(Envelope<RepliedMessage>.self, from: data) else { return .ignored }
@@ -114,13 +163,45 @@ enum RepliedFrame: Sendable, Equatable {
 private struct Envelope<T: Decodable>: Decodable { let payload: T }
 private struct FrameHeader: Decodable {
     struct Refs: Decodable { let sessionKey: String? }
+    struct RecordEvent: Decodable { let kind: String? }
     let type: String
     let subscriptionId, changeClass: String?
     let success: Bool?
     let refs: Refs?
+    let payload: RecordEvent?
     private enum CodingKeys: String, CodingKey {
-        case type, subscriptionId, success, refs
+        case type, subscriptionId, success, refs, payload
         case changeClass = "class"
+    }
+}
+
+/// One worker per changes connection. Invalidations received during a read request another
+/// snapshot, while the socket keeps receiving ordinary reply and read-marker frames.
+@MainActor
+private final class DecisionPillRefresh {
+    private var pending = false
+    private var task: Task<Void, Never>?
+    private let refresh: @MainActor () async -> Void
+
+    init(refresh: @escaping @MainActor () async -> Void) {
+        self.refresh = refresh
+    }
+
+    func request() {
+        pending = true
+        guard task == nil else { return }
+        task = Task {
+            defer { task = nil }
+            while pending && !Task.isCancelled {
+                pending = false
+                await refresh()
+            }
+        }
+    }
+
+    func cancel() {
+        pending = false
+        task?.cancel()
     }
 }
 
@@ -201,9 +282,21 @@ enum RepliedSocketDiagnostic {
 enum RepliesRowIndicator: Equatable {
     case waiting
     case reply
+    case decisionPill(DecisionPill)
 }
 
 struct RepliedState: Codable, Sendable {
+    // Optional so snapshots written before the projection existed still decode.
+    private(set) var decisionPillsBySession: [String: DecisionPill]?
+
+    mutating func replaceDecisionPills(_ pills: [DecisionPill]) {
+        decisionPillsBySession = Dictionary(pills.map { ($0.sessionKey, $0) }, uniquingKeysWith: { _, last in last })
+    }
+
+    func decisionPill(for sessionKey: String) -> DecisionPill? {
+        guard !retiredSessionKeys.contains(sessionKey) else { return nil }
+        return decisionPillsBySession?[sessionKey]
+    }
     private(set) var latestReplyBySession: [String: Int] = [:]
     private(set) var readMarkerBySession: [String: RepliedReadMarker] = [:]
     private(set) var localReadMarkerBySession: [String: Int]
@@ -447,6 +540,12 @@ struct RepliedState: Codable, Sendable {
 
     func rowIndicator(for sessionKey: String) -> RepliesRowIndicator? {
         guard !retiredSessionKeys.contains(sessionKey) else { return nil }
+        if let pill = decisionPill(for: sessionKey) { return .decisionPill(pill) }
+        return ordinaryRowIndicator(for: sessionKey)
+    }
+
+    func ordinaryRowIndicator(for sessionKey: String) -> RepliesRowIndicator? {
+        guard !retiredSessionKeys.contains(sessionKey) else { return nil }
         if isWaitingForReply(sessionKey) { return .waiting }
         return hasUnreadReply(sessionKey) ? .reply : nil
     }
@@ -550,6 +649,8 @@ struct RepliedShownChat {
             messageSequenceWatermarks = nil
             state = RepliedState(localReadMarkerBySession: Self.localReadMarkers(from: defaults))
         }
+        // Visibility comes from the current server snapshot, never a saved attention flag.
+        state.replaceDecisionPills([])
     }
 
     func markOpened(_ key: String) {
@@ -636,6 +737,9 @@ struct RepliedShownChat {
             let socket = URLSession.shared.webSocketTask(with: server.changesRequest)
             socket.resume()
             var snapshotTask: Task<Void, Never>?
+            let pillRefresh = DecisionPillRefresh { [weak self] in
+                await self?.loadDecisionPills(server: server)
+            }
             var ready = false
             var phase = RepliedSocketPhase.receive
             var dropDiagnostic: String?
@@ -655,6 +759,7 @@ struct RepliedShownChat {
                             guard !ready else { continue }
                             ready = true
                             retry = 1
+                            pillRefresh.request()
                             let isReconnect = subscriptionState.subscriptionReadyNeedsCatchUp()
                             if isReconnect { await onReconnect() }
                             let mode: RepliedSnapshotMode = isReconnect ? .reconnect : .initial
@@ -680,6 +785,7 @@ struct RepliedShownChat {
                         default:
                             apply(frame, userID: user)
                             if frame.changesRoster { onRosterEvent(frame) }
+                            if frame.changesDecisionPills { pillRefresh.request() }
                         }
                     }
                 } catch {
@@ -695,6 +801,7 @@ struct RepliedShownChat {
                 }
             } onCancel: { socket.cancel(with: .goingAway, reason: nil) }
             snapshotTask?.cancel()
+            pillRefresh.cancel()
             socket.cancel(with: .goingAway, reason: nil)
             guard !Task.isCancelled else { return }
             if let dropDiagnostic {
@@ -702,6 +809,21 @@ struct RepliedShownChat {
             }
             do { try await Task.sleep(nanoseconds: retry * 1_000_000_000) } catch { return }
             retry = min(retry * 2, 30)
+        }
+    }
+
+    private func loadDecisionPills(server: ChatServer) async {
+        do {
+            let data = try await server.data(.decisionPills)
+            let page = try JSONDecoder().decode(DecisionPillsPage.self, from: data)
+            guard !Task.isCancelled else { return }
+            state.replaceDecisionPills(page.items)
+        } catch ChatServerError.tooOld {
+            guard !Task.isCancelled else { return }
+            state.replaceDecisionPills([])
+        } catch {
+            // A failed read leaves the last server projection until the next live update/reconnect.
+            logger.notice("Could not refresh decision pills")
         }
     }
 
@@ -812,7 +934,7 @@ struct RepliedShownChat {
 }
 
 enum RepliedAPI {
-    static let subscriptionFrame = #"{"type":"subscribe","protocolVersion":2,"subscriptionId":"replied","filters":{"classes":["message.created","read_marker.updated","session.spawned","session.updated","session.harness_changed","session.retired"]}}"#
+    static let subscriptionFrame = #"{"type":"subscribe","protocolVersion":2,"subscriptionId":"replied","filters":{"classes":["message.created","read_marker.updated","session.spawned","session.updated","session.harness_changed","session.retired","decision_request.","decision_request.changed","session_record_event.created"]}}"#
 
     /// The only page size the Chat server's messages route takes.
     static let messagesPageSize = 50

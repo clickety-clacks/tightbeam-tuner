@@ -266,3 +266,157 @@ private final class Reports: @unchecked Sendable {
         }
     }
 }
+
+
+/// The right arm's list shows Replies above Recent, as the window's sidebar does: a chat with an
+/// unread reply, one waiting for its reply, and one with a decision-request pill, whose dot is the
+/// pill's color, until the request is resolved. Recenter stays above the list's border however
+/// many sections it has, and the left arm's scenes list gets none of it. The app says what the list
+/// holds and where it is drawn (`UITestControls`), as Immersive views are not exposed to UI tests.
+@MainActor
+final class VisionArmRepliesUITests: ImmersiveControlsTestCase {
+    private static let replyingAgent = "Replying Test Agent"
+    private static let decisionAgent = "Decision Test Agent"
+    private static let amber = UITestDecisionPills.Pill(token: "amber", light: "#B7791F", dark: "#F6C35B")
+
+    private var server: PageServer!
+    private let pills = UITestDecisionPills()
+    private let changes = ChangeFeed()
+
+    /// Stands in for Chat, and says a message it is sent is accepted and delivered, so Tuner waits
+    /// for the agent's reply.
+    private static let page = UITestChat.page.replacingOccurrences(of: "if (command.type !== 'send') return;", with: """
+        if (command.type !== 'send') return;
+          for (const event of ['accepted', 'delivered'])
+            host.onEvent({ version: 1, lifetimeId: 'uitest', sessionKey: 's_uitest', event,
+                           correlationId: command.correlationId, attempt: 1 });
+        """)
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        let controls = controls
+        let chat = UITestChat.chatServerRoutes(agentNames: [UITestChat.agentName, Self.replyingAgent, Self.decisionAgent])
+            .merging(pills.routes) { _, pill in pill }
+        server = try await PageServer.start(pages: ["/chat": Self.page], routes: chat.merging([
+            "/controls": { PageServer.Response(body: controls.answer($0.query["state"] ?? "")) },
+        ]) { _, test in test }, changes: changes)
+    }
+
+    override func tearDown() async throws {
+        app?.terminate()
+        server?.stop()
+    }
+
+    private func launch(recents: [String]) {
+        app?.terminate()
+        controls.startOver()
+        app = XCUIApplication()
+        app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchEnvironment["TUNER_UITEST_CONTROLS"] = server.url("/controls").absoluteString
+        app.launchArguments += UITestChat.seededDefaults(
+            chatServer: server.url("").absoluteString, extraAgentNames: [Self.replyingAgent, Self.decisionAgent]
+        )
+        let recent = recents.map { "<string>\($0)</string>" }.joined()
+        app.launchArguments += [
+            "-recentAgents.v1", "<?xml version=\"1.0\"?><plist version=\"1.0\"><array>\(recent)</array></plist>",
+            "-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}",
+            // Replies starts from nothing an earlier test read.
+            "-repliedLocalReadMarkers", "{}", "-repliedStateSnapshot.v1", "",
+        ]
+        app.launch()
+        let immersive = app.buttons["Immersive"]
+        XCTAssertTrue(immersive.waitForExistence(timeout: 30))
+        immersive.tap()
+        XCTAssertTrue(immersive.waitForNonExistence(timeout: 20))
+    }
+
+    private func raiseRightArm(_ what: String) throws {
+        try perform(controls.next(arm: "right"), "raise the right arm: \(what)")
+        wait("Recenter by the right arm: \(what)") { $0.buttons.contains("Recenter Agent Bar") }
+    }
+
+    /// Recenter is above the list's border, clear of it and centered on it.
+    private func checkRecenterAboveTheBorder(_ what: String) {
+        wait("Recenter above the border: \(what)") { report in
+            guard let border = report.armListFrames?["border"], let recenter = report.armListFrames?["recenter"],
+                  border.count == 4, recenter.count == 4 else { return false }
+            return recenter[3] <= border[1] + 1 && abs((recenter[0] + recenter[2]) - (border[0] + border[2])) / 2 < 2
+        }
+    }
+
+    private func rows(_ what: String, _ isMet: @escaping ([String]) -> Bool) {
+        wait("the arm list: \(what)", timeout: 30) { isMet($0.armList ?? []) }
+    }
+
+    private func decisionRow(_ rows: [String]) -> String? {
+        let drawn = [Self.amber.light, Self.amber.dark].map { "Replies: \(Self.decisionAgent) [decision \($0)]" }
+        let matching = rows.filter { $0.hasPrefix("Replies: \(Self.decisionAgent)") }
+        return matching.count == 1 && drawn.contains(matching[0]) ? matching[0] : nil
+    }
+
+    func testRepliesAboveRecentByTheRightArm() throws {
+        // With neither Replies nor Recent, the list says so and Recenter is above its border.
+        launch(recents: [])
+        try raiseRightArm("nothing to list")
+        rows("nothing to list") { $0 == ["No recent agents"] }
+        checkRecenterAboveTheBorder("nothing to list")
+
+        // With Recent alone, no Replies heading, and Recenter above the border.
+        let earlier = changes.subscriptions
+        launch(recents: ["s_uitest"])
+        try raiseRightArm("Recent alone")
+        rows("Recent alone") { $0 == ["Recent", "Recents: \(UITestChat.agentName)"] }
+        checkRecenterAboveTheBorder("Recent alone")
+
+        // An unread reply and a decision request put their chats in Replies, above Recent; the
+        // request's dot is the pill's color.
+        wait("Tuner following Chat's changes") { _ in self.changes.subscriptions > earlier && self.changes.hasSubscriber }
+        pills.show(Self.amber, for: "s_uitest3")
+        changes.push("decision_request.changed", refs: ["sessionKey": "s_uitest3"])
+        changes.push("message.created",
+                     payload: ["seq": 7, "sessionKey": "s_uitest2", "role": "assistant", "turnIncludesHuman": true],
+                     refs: ["sessionKey": "s_uitest2"])
+        let replied = "Replies: \(Self.replyingAgent) [reply]"
+        rows("Replies above Recent") { rows in
+            guard rows.first == "Replies", let recent = rows.firstIndex(of: "Recent"),
+                  let reply = rows.firstIndex(of: replied),
+                  let decision = self.decisionRow(rows).flatMap(rows.firstIndex(of:)) else { return false }
+            return reply < recent && decision < recent && rows[recent...] == ["Recent", "Recents: \(UITestChat.agentName)"]
+        }
+        checkRecenterAboveTheBorder("Replies and Recent")
+
+        // The left arm's scenes list has neither Replies nor Recenter.
+        try perform(controls.next(arm: "left"), "switch to the raised left arm")
+        wait("the scenes list by the left arm") { report in
+            !report.buttons.contains { $0.hasPrefix("Replies: ") || $0.hasPrefix("Recents: ") }
+                && !report.buttons.contains("Recenter Agent Bar")
+        }
+
+        // A message sent to the Recent chat puts it in Replies, waiting for its reply.
+        try perform(controls.next(arm: ""), "lower both arms")
+        try raiseRightArm("before opening the Recent chat")
+        try press("Recents: \(UITestChat.agentName)")
+        wait("the Recent chat to open") { $0.windowsOpen["s_uitest"] != nil }
+        try perform(controls.next(arm: ""), "lower both arms to type")
+        try typeIn("Message", "")
+        typeFirst("h", "Message") { self.controls.report?.fields["Message"]?.lowercased() == "h" }
+        type("ello")
+        wait("the message typed") { $0.fields["Message"]?.lowercased() == "hello" }
+        app.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: [])
+        try raiseRightArm("waiting for a reply")
+        rows("the Recent chat waiting in Replies") { rows in
+            guard let recent = rows.firstIndex(of: "Recent"),
+                  let waiting = rows.firstIndex(of: "Replies: \(UITestChat.agentName) [waiting]") else { return false }
+            return waiting < recent
+        }
+
+        // Resolved, the request leaves Replies; the unread reply stays.
+        pills.resolveAll()
+        changes.push("decision_request.changed", refs: ["sessionKey": "s_uitest3"])
+        rows("the resolved request gone from Replies") { rows in
+            rows.first == "Replies" && rows.contains(replied)
+                && !rows.contains { $0.hasPrefix("Replies: \(Self.decisionAgent)") }
+        }
+        checkRecenterAboveTheBorder("after the request is resolved")
+    }
+}
