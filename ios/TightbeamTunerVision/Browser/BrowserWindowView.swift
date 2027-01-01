@@ -270,6 +270,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var popup: BrowserPage?
     /// Told when the person touches, scrolls or types in the page or its pop-up.
     @ObservationIgnored var onInteraction: (() -> Void)?
+    @ObservationIgnored var onOpenLink: ((URL) -> Void)?
     @ObservationIgnored private weak var opener: BrowserPage?
     @ObservationIgnored private let history: BrowserHistory?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -304,6 +305,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private convenience init(popupOf opener: BrowserPage, configuration: WKWebViewConfiguration) {
         self.init(configuration: configuration, url: nil, history: nil)
         self.opener = opener
+        onOpenLink = opener.onOpenLink
     }
 
     private init(configuration: WKWebViewConfiguration, url: URL?, history: BrowserHistory?) {
@@ -431,11 +433,29 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         if opener == nil { findSiteIcon() }
     }
 
-    /// A window the page opens with script opens over it, keeping its link to the page, which
-    /// sign-ins through a pop-up need to report back. A link that asks for a new window opens in
-    /// this one.
+    /// Existing-frame links are handled here. WebKit asks the UI delegate about new windows.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.targetFrame != nil, openLink(action) {
+            decisionHandler(.cancel)
+        } else {
+            decisionHandler(.allow)
+        }
+    }
+
+    private func openLink(_ action: WKNavigationAction) -> Bool {
+        guard action.navigationType == .linkActivated, let url = action.request.url, let onOpenLink else {
+            return false
+        }
+        onOpenLink(url)
+        return true
+    }
+
+    /// A link opens in its own Tuner window. Script pop-ups stay over their opener so a sign-in
+    /// can report back.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.targetFrame == nil, openLink(action) { return nil }
         if action.navigationType == .other && opener == nil {
             let popup = BrowserPage(popupOf: self, configuration: configuration)
             self.popup = popup

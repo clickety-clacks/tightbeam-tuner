@@ -529,6 +529,7 @@ final class VisionAppModel {
         let page = BrowserPage(url: restored?.url ?? request.url, zoom: restored?.zoom ?? 1,
                                title: restored?.title, siteIconData: restored?.icon, history: browserHistory)
         page.onInteraction = { [weak self] in self?.recordWindowInteraction(for: request.windowKey) }
+        page.onOpenLink = { [weak self] in self?.openBrowser($0) }
         browserPages[request.id] = page
         browserPagesMade += 1
         return page
