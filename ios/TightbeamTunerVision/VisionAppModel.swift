@@ -390,7 +390,7 @@ final class VisionAppModel {
         if repliedFeed.state.isWaitingForReply(agentID) {
             return .working
         }
-        if repliedFeed.state.rowIndicator(for: agentID) == .reply {
+        if repliedFeed.state.ordinaryRowIndicator(for: agentID) == .reply {
             return .answered
         }
         return .none

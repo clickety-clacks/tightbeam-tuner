@@ -118,7 +118,12 @@ struct PeripheralIndicatorBubble: View {
 
     var body: some View {
         let flag = PointerFlagShape(direction: indicator.direction)
-        Text(model.displayName(for: agentID))
+        HStack(spacing: 8) {
+            if let pill = model.repliedFeed.state.decisionPill(for: agentID) {
+                DecisionPillDot(pill: pill)
+            }
+            Text(model.displayName(for: agentID))
+        }
             .font(.system(size: 17, weight: .semibold, design: .rounded))
             .foregroundStyle(.white)
             .lineLimit(1)
