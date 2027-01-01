@@ -56,19 +56,32 @@ final class TurntableWindowEntities {
 
     /// Poses the root and every window's container as the controller has them now.
     func apply(_ controller: SpatialTurntableController) {
-        root.position = controller.turntableOrigin
+        if root.position != controller.turntableOrigin { root.position = controller.turntableOrigin }
         for window in controller.windows {
             apply(window, from: controller)
         }
     }
 
+    /// The steps a window's drawn size moves in. One step moves the edge of a chat window less than
+    /// a tenth of a millimeter, well under a pixel of the display at any distance a window stands.
+    static let scaleStep: Float = 1 / 4096
+
     /// A new hand sample can pose its own window immediately. The scene frame poses every
     /// window after the model has updated facing, scale, and the neighbours' peeks.
+    ///
+    /// Moving a container makes SwiftUI work through every view attached under it again, on the
+    /// main thread, and the head's direction sizes every window, so a head that is never quite
+    /// still would move them all every frame. A container is therefore moved only when its pose
+    /// has changed, and its size only a step at a time.
     func apply(_ window: SpatialChatWindow, from controller: SpatialTurntableController) {
         guard let container = containers[window.agentID] else { return }
-        container.position = controller.drawnWindow(window).localPosition
-        container.orientation = controller.drawnOrientation(window)
-        container.scale = SIMD3(repeating: controller.drawnScale(window.agentID))
+        let scale = (controller.drawnScale(window.agentID) / Self.scaleStep).rounded() * Self.scaleStep
+        let pose = Transform(
+            scale: SIMD3(repeating: scale),
+            rotation: controller.drawnOrientation(window),
+            translation: controller.drawnWindow(window).localPosition
+        )
+        if container.transform != pose { container.transform = pose }
     }
 
     /// Lets go of every window's container, as the Immersive Space closes.
