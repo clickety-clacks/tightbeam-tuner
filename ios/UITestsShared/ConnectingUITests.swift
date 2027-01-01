@@ -87,8 +87,11 @@ final class ConnectingUITests: XCTestCase {
         XCTAssertTrue(isInReplies(UITestChat.agentName), "The chat with the request is not in Replies")
 #if os(iOS)
         XCUIDevice.shared.appearance = .dark
+        // Changing system appearance can dismiss the floating sidebar on a portrait iPad.
+        showAgentList()
         XCTAssertTrue(waitFor(10) { self.decisionDots(Self.amber.dark) == 1 }, "The dot is not the pill's dark color")
         XCUIDevice.shared.appearance = .light
+        showAgentList()
         XCTAssertTrue(waitFor(10) { self.decisionDots(Self.amber.light) == 1 }, "The dot is not the pill's light color")
 #endif
         keepPicture("decision-request-in-replies")
