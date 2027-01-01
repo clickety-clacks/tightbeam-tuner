@@ -29,20 +29,31 @@ final class WorkItemViewerUITests: XCTestCase {
             <div id="viewer" role="dialog">
               <button onclick="closeViewer()">Close work item</button>
               <p>Work item details</p>
+              <button id="fail-send" hidden onclick="failSend()">Fail pending send</button>
               <p>Bottom of work item</p>
             </div>
             <script>
+            let pendingSend;
             function openViewer(marked) {
               document.getElementById('viewer').classList.add('open');
+              document.getElementById('fail-send').hidden = !marked || !pendingSend;
               const event = { event: 'overlay', version: 1, lifetimeId: 'uitest', open: true };
               if (marked) event.presentation = 'work-item';
               window.__TIGHTBEAM_CHAT_HOST__.onEvent(event);
+            }
+            function failSend() {
+              const { lifetimeId, correlationId } = pendingSend;
+              pendingSend = undefined;
+              window.__TIGHTBEAM_CHAT_HOST__.onEvent({
+                event: 'failed', version: 1, lifetimeId, correlationId, attempt: 1, reason: 'refused'
+              });
             }
             function closeViewer() {
               document.getElementById('viewer').classList.remove('open');
               window.__TIGHTBEAM_CHAT_HOST__.onEvent({ event: 'overlay', version: 1, lifetimeId: 'uitest', open: false });
             }
             """)
+        .replacingOccurrences(of: "document.body.appendChild(sent);", with: "document.body.appendChild(sent); pendingSend = command;")
         .replacingOccurrences(of: "if (host) host.onEvent({", with: """
             if (host && host.capabilities && host.capabilities.workItemFullscreen) {
               document.getElementById('capability').textContent = 'Host offers full-screen work items';
@@ -109,6 +120,19 @@ final class WorkItemViewerUITests: XCTestCase {
         closeViewer.tap()
         XCTAssertTrue(closeViewer.waitForNonExistence(timeout: 10))
         assertChromeShown(reload, composer, "after the unmarked overlay closes")
+
+        // A send can fail while the composer is out of sight. Closing the viewer returns the text.
+        let draft = "Keep these words"
+        composer.tap()
+        composer.typeText(draft)
+        app.buttons["Send"].tap()
+        XCTAssertTrue(app.webViews.staticTexts["Sent: \"Keep these words\""].waitForExistence(timeout: 10))
+        app.webViews.buttons["Work item pill"].tap()
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
+        app.webViews.buttons["Fail pending send"].tap()
+        closeViewer.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertEqual(composer.value as? String, draft)
     }
 
     private func assertChromeShown(_ reload: XCUIElement, _ composer: XCUIElement, _ when: String) {

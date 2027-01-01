@@ -355,12 +355,11 @@ private struct AgentChatView: View {
     }
 
     var body: some View {
-        let showsComposer = bridge.hostComposerActive && !bridge.workItemViewerOpen
         ChatWebView(url: url, reloadToken: reloadToken, bridge: bridge,
-                    composerInset: showsComposer ? composerHeight : 0)
+                    composerInset: bridge.hostComposerActive && !bridge.workItemViewerOpen ? composerHeight : 0)
             .ignoresSafeArea(.container, edges: .vertical)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if showsComposer {
+                if bridge.hostComposerActive {
                     NativeChatComposer(
                         draft: $draft,
                         attachments: $attachments,
@@ -371,12 +370,14 @@ private struct AgentChatView: View {
                     ) { _ in }
                     .padding(.bottom, keyboardShown ? Self.keyboardGap : 0)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+                    // The composer still recovers failed sends while the viewer is open.
+                    .frame(height: bridge.workItemViewerOpen ? 0 : nil)
+                    .opacity(bridge.workItemViewerOpen ? 0 : 1)
+                    .allowsHitTesting(!bridge.workItemViewerOpen)
+                    .accessibilityHidden(bridge.workItemViewerOpen)
                 }
             }
             .toolbarVisibility(bridge.workItemViewerOpen ? .hidden : .automatic, for: .navigationBar)
-            .onChange(of: bridge.workItemViewerOpen) { _, open in
-                if open { _ = bridge.webView?.becomeFirstResponder() }
-            }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
                 keyboardShown = true
             }

@@ -219,6 +219,7 @@ struct NativeChatComposer: View {
                             text: $draft,
                             focused: $focused,
                             field: field,
+                            isHidden: bridge.workItemViewerOpen,
                             onPaste: acquirePaste,
                             onUserInteraction: onUserInteraction,
                             onReturn: send
@@ -1100,6 +1101,7 @@ struct ComposerPasteInput: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
     let field: Field
+    let isHidden: Bool
     let onPaste: ([ComposerPasteItem], @escaping (String) -> Bool) -> Void
     var onUserInteraction: (() -> Void)? = nil
     /// Return on a hardware keyboard with no modifier, as in Chat's own composer.
@@ -1129,6 +1131,8 @@ struct ComposerPasteInput: UIViewRepresentable {
         field.input = view
         view.onPaste = onPaste
         view.onReturn = onReturn
+        view.isHidden = isHidden
+        view.accessibilityElementsHidden = isHidden
         if view.text != text {
             let selection = view.selectedRange
             let length = (text as NSString).length
@@ -1136,9 +1140,10 @@ struct ComposerPasteInput: UIViewRepresentable {
             let start = min(selection.location, length)
             view.selectedRange = NSRange(location: start, length: min(selection.length, length - start))
         }
-        if focused && !view.isFirstResponder {
+        let shouldFocus = focused && !isHidden
+        if shouldFocus && !view.isFirstResponder {
             view.becomeFirstResponder()
-        } else if !focused && view.isFirstResponder {
+        } else if !shouldFocus && view.isFirstResponder {
             view.resignFirstResponder()
         }
     }
