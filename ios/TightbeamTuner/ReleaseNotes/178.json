@@ -1,0 +1,51 @@
+{
+  "version": "1.0",
+  "build": 178,
+  "date": "January 1, 2027",
+  "items": [
+    {
+      "symbol": "circle.fill",
+      "title": "Decision requests stay in Replies",
+      "detail": "A chat with a decision-request pill now stays in Replies with a dot the same color as the pill, even after you have read it or while it is open. When the pill goes away, the chat leaves Replies unless it has an unread reply.",
+      "platforms": [
+        "iphone",
+        "ipad",
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "With a decision request pending in a chat, hold your right hand open with its palm toward you and check that chat sits in Replies above Recents with a dot matching the pill, also after you open and read it. Answer the request and check the chat leaves Replies unless it has an unread reply.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "With a decision request pending in a chat, check that chat sits in Replies in the sidebar with a dot matching the pill, also after you open and read it. Answer the request and check the chat leaves Replies unless it has an unread reply.",
+      "platforms": [
+        "iphone"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "With a decision request pending in a chat, check that chat sits in Replies in the sidebar with a dot matching the pill, also after you open and read it. Answer the request and check the chat leaves Replies unless it has an unread reply.",
+      "platforms": [
+        "ipad"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161. Decision-request chats in Replies require Chat v0.1.174; with an older Chat, Replies works as before."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
