@@ -41,6 +41,24 @@ final class VisionEdgeScalingUITests: XCTestCase {
         }
     }
 
+    /// The worst gaps, over every report since launch, between each window's container entity as
+    /// RealityKit has it and the pose the app asked of it, and the scene frames that posed them.
+    private struct DrawnGap: Sendable {
+        var position = 0.0, scale = 0.0, turn = 0.0
+        var worst = ""
+        var checks = 0
+        var frames: ClosedRange<Double>?
+
+        mutating func add(_ gaps: [String: [Double]], frames reported: Double?) {
+            for (key, gap) in gaps where gap.count == 3 {
+                checks += 1
+                if gap[0] > position || gap[1] > scale || gap[2] > turn { worst = "\(key) \(gap)" }
+                (position, scale, turn) = (max(position, gap[0]), max(scale, gap[1]), max(turn, gap[2]))
+            }
+            if let reported { frames = frames.map { min($0.lowerBound, reported)...max($0.upperBound, reported) } ?? reported...reported }
+        }
+    }
+
     /// What the app last told of its hands (`UITestGatherDrag.Report`).
     private struct HandReport: Decodable {
         struct Window: Decodable {
@@ -88,10 +106,13 @@ final class VisionEdgeScalingUITests: XCTestCase {
         private var all: [Seen] = []
         private var hand: HandReport?
         private var worst: Float = 0
+        private var drawnGap = DrawnGap()
         private var held = Hands()
         private var step = Step()
 
         var seen: [Seen] { lock.withLock { all } }
+        /// How far the windows' entities have been from where the app placed them since launch.
+        var drawn: DrawnGap { lock.withLock { drawnGap } }
         var report: HandReport? { lock.withLock { hand } }
         /// The farthest the spot under the hand was from it since the last `reset`, in meters.
         var offHand: Float { lock.withLock { worst } }
@@ -99,6 +120,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
             lock.withLock {
                 held = Hands()
                 hand = nil
+                drawnGap = DrawnGap()
                 step = Step(number: step.number + 1)
                 controls = nil
             }
@@ -132,7 +154,9 @@ final class VisionEdgeScalingUITests: XCTestCase {
                     place: SIMD3(place[0], place[1], place[2]), drawnAt: SIMD3(at[0], at[1], at[2]), size: SIMD2(place[3], place[4]), scale: scale
                 )
             }
+            let gaps = read("entityGaps"), frames = read("entityFrames")["frames"]?.first
             lock.withLock {
+                drawnGap.add(gaps, frames: frames)
                 all.append(Seen(
                     windows: windows, eye: SIMD3(eye[0], eye[1], eye[2]), effectEye: effectEye,
                     indicatorOpacity: read("indicatorOpacity").compactMapValues { $0.first }, facing: eye[3],
@@ -251,6 +275,23 @@ final class VisionEdgeScalingUITests: XCTestCase {
         return try XCTUnwrap(space.seen.last).eye.y
     }
 
+    /// Every window the app placed since launch was drawn there: its entity at the place and turn
+    /// asked, in every report, and its size within half a 1/4096 step, while the scene kept posing
+    /// them. The app's own reports above say where windows should be; this says they are drawn there,
+    /// so a window that is left where it was when its pose changes, however little, fails here.
+    private func assertWindowsDrawnWherePlaced(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let drawn = space.drawn
+        print("DRAWN_GAP \(what): \(drawn.checks) window reports, worst \(drawn.position) m, scale \(drawn.scale), "
+              + "turn \(drawn.turn) rad (\(drawn.worst)), frames \(String(describing: drawn.frames))")
+        XCTAssertGreaterThan(drawn.checks, 20, "\(what): no window entity poses were reported", file: file, line: line)
+        XCTAssertGreaterThan(drawn.frames.map { $0.upperBound - $0.lowerBound } ?? 0, 10,
+                             "\(what): the scene stopped posing the windows", file: file, line: line)
+        XCTAssertLessThan(drawn.position, 0.0001, "\(what): a window was drawn away from its place: \(drawn.worst)", file: file, line: line)
+        XCTAssertLessThanOrEqual(drawn.scale, 1.0 / 8192 + 0.000001, "\(what): a window was drawn at a stale size: \(drawn.worst)",
+                                 file: file, line: line)
+        XCTAssertLessThan(drawn.turn, 0.001, "\(what): a window was drawn turned from its facing: \(drawn.worst)", file: file, line: line)
+    }
+
     func testLiveGraphFollowsYawAndPitchAndMatchesWindowScaling() throws {
         launch([.zero], height: try eyeHeight(), editingCurves: true, environment: ["TUNER_UITEST_HEAD_LOOK": "45"])
         func press(_ label: String) {
@@ -359,6 +400,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
             XCTAssertEqual(final.windows[id]?.place, initial.windows[id]?.place)
             XCTAssertEqual(final.windows[id]?.size, Self.ownSize)
         }
+        assertWindowsDrawnWherePlaced("Depth bringing windows in and back")
         print("DEPTH_FIXED UI standing \(standing) m; drawn front \(distance(front, in: initial)) m, side \(distance(side, in: atSide)) m, nearer \(distance(near, in: final)) m; target \(target) m; \(samples.count) reports")
     }
 
@@ -456,6 +498,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
             self.space.seen.last?.windows[front].map { simd_distance($0.drawnAt, start.drawnAt) > 0.001 } == true
         }
         XCTAssertEqual(space.seen.last?.windows[front]?.place, start.place)
+        // The bypassed bob moves the window by only millimetres and its size a little: still drawn.
+        assertWindowsDrawnWherePlaced("small head bobs, held and bypassed")
     }
 
     func testWindowsScaleAsTheHeadTurnsPastThem() throws {
@@ -491,6 +535,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
         // The new ramp has a steeper slope. Check full size after the existing spring settles.
         XCTAssertEqual(try XCTUnwrap(last.windows[key(0)]).scale, 1, accuracy: 0.002)
         XCTAssertEqual(seen.map { $0.windows[key(0)]!.scale }.min()!, 0.6, accuracy: 0.01)
+        assertWindowsDrawnWherePlaced("the head turning past the windows")
         XCTAssertEqual(app.state, .runningForeground)
     }
 
@@ -562,6 +607,8 @@ final class VisionEdgeScalingUITests: XCTestCase {
                 XCTAssertEqual(window.scale, Self.scale(at: rest.angles(of: key)), accuracy: 0.01, key)
             }
         }
+        // Carried by the hand, resized by its corner, and the rows turned both ways and lowered by two fists.
+        assertWindowsDrawnWherePlaced("a window carried and resized, and the rows turned by two fists")
         XCTAssertEqual(app.state, .runningForeground)
     }
 
@@ -597,6 +644,7 @@ final class VisionEdgeScalingUITests: XCTestCase {
             XCTAssertLessThan(simd_distance(window.place, homes[key]!), 0.001, "\(key)'s own place changed")
             XCTAssertLessThan(simd_distance(window.drawnAt, window.place), 0.002, "\(key) did not settle back")
         }
+        assertWindowsDrawnWherePlaced("a tiled row making room as the head turns along it")
         XCTAssertEqual(app.state, .runningForeground)
     }
 

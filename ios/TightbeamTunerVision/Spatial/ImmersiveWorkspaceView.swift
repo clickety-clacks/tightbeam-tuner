@@ -709,7 +709,7 @@ struct ImmersiveWorkspaceView: View {
                 indicators: rig.indicatorEntities.mapValues(\.model),
                 settings: rig.chatPanelEntities[VisionAppModel.settingsWindowKey], visibleMarker: rig.gapClosers.visibleID,
                 scalingHeadPreview: rig.scalingHeadPreview, crosshair: rig.crosshair.testReport,
-                generalForward: generalForwardYaw
+                generalForward: generalForwardYaw, windowEntities: rig.windowEntities
             ) {
                 rig.chatPanelStates[$0]?.size ?? .zero
             }
