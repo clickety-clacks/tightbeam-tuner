@@ -43,7 +43,7 @@ final class GroupSessionSignaling: WindowStreamSignaling {
     func send(_ message: WindowStreamMessage, to participants: Set<UUID>) {
         let targets = Set(recipients.handles(for: participants))
         guard !stopped, !targets.isEmpty else { return }
-        messenger.send(message, to: .only(targets)) { error in
+        messenger.send(message, to: .only(targets)) { @Sendable error in
             if let error { print("WindowStream: sending failed: \(error)") }
         }
     }
