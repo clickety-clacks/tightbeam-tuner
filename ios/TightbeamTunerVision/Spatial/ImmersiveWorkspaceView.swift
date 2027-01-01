@@ -756,6 +756,8 @@ struct ImmersiveWorkspaceView: View {
                 turntableController.moveWindow(agentID: placement.window,
                                                toLocalPosition: SIMD3(local.x, local.y, local.z), headTransform: head)
                 return true
+            }, raiseArm: { side in
+                rig.uiTestArmList.holdPalm(side)
             }, dragBar: { delta, circle in
                 guard delta.count == 3, rig.uiTestBarDrag == nil, rig.activeDrag == nil,
                       circle ? !rig.agentBarVisibility.isSuppressed : rig.agentBarVisibility.controlsAreInteractive
@@ -1097,6 +1099,7 @@ struct ImmersiveWorkspaceView: View {
     /// move to that arm's side first, and fly out from it on the next frame.
     private func showArmList(beside side: HandSide) {
         if rig.armList.side != side {
+            rig.armList.shown = false
             rig.armList.side = side
         } else {
             rig.armList.shown = true

@@ -6,20 +6,20 @@ A scene is one React Three Fiber JSX file. Publish it at an HTTP or HTTPS addres
 [Bezier](tuner://scene?url=https://example.com/bezier.jsx)
 ```
 
-Everything after `url=` is the file's address, including any query string. Tuner uses that address to identify the scene. A finished reply in an open Immersive chat can show the scene. Tap an older link to show it, or open the same URL from another app. The Immersive menu lets you show, hide, and remove scenes. Tuner remembers room placement and the changes you make inside a scene across launches.
+Everything after `url=` is the file's address, including any query string. Tuner uses that address to identify the scene. A finished reply in an open Immersive chat can show the scene. Tap an older link to show it, or open the same URL from another app. Hold your left hand open with its palm toward your face to see **3D Scenes**. Tap a scene to show or hide it, or tap its trash button to remove it. Tuner remembers room placement and the changes you make inside a scene across launches.
 
 Export `const draggable = true` to show a white grab bar below the scene. Pinch and drag the bar to move the entire scene in the room. The drawing and its authored handles use scene-local coordinates and move together. Authored `DragControls` work with or without the bar. Adding or removing the declaration in a live edit preserves the saved room placement.
 
 ## Command links
 
-Agents send these links only when Mike asks. A command runs from a fresh finished reply in an open Immersive chat, or when you explicitly open the link. Use the scene's exact display name from the Immersive menu. Percent-encode spaces and special characters, for example `name=Solar%20System`. If several rows share a name, the first row in menu order is used. A missing scene has no effect.
+Agents send these links only when Mike asks. A command runs from a fresh finished reply in an open Immersive chat, or when you explicitly open the link. Use the scene's exact display name from the left-arm 3D Scenes list. Percent-encode spaces and special characters, for example `name=Solar%20System`. If several rows share a name, the first row in list order is used. A missing scene has no effect.
 
 | Link | Effect |
 | --- | --- |
 | `tuner://scene/close?name=Orrery` | Hide Orrery and keep its saved state. |
 | `tuner://scene/hide?name=Orrery` | Same as close. |
 | `tuner://scene/show?name=Orrery` | Show the existing Orrery. |
-| `tuner://scene/remove?name=Orrery` | Remove Orrery and forget its saved state, like the menu's trash button. |
+| `tuner://scene/remove?name=Orrery` | Remove Orrery and forget its saved state, like the list's trash button. |
 | `tuner://scene/move?name=Orrery&position=front&distance=1.2` | Place Orrery 1.2 meters in front of you. |
 | `tuner://scene/move?name=Orrery&position=left` | Place Orrery 0.8 meters to your left. |
 | `tuner://scene/resize?name=Orrery&scale=0.75` | Set Orrery to 75% of its authored size. Use `scale=1` to restore the original size. |
