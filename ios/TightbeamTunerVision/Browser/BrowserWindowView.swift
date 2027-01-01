@@ -305,7 +305,6 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private convenience init(popupOf opener: BrowserPage, configuration: WKWebViewConfiguration) {
         self.init(configuration: configuration, url: nil, history: nil)
         self.opener = opener
-        onOpenLink = opener.onOpenLink
     }
 
     private init(configuration: WKWebViewConfiguration, url: URL?, history: BrowserHistory?) {
@@ -433,22 +432,36 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         if opener == nil { findSiteIcon() }
     }
 
-    /// Existing-frame links are handled here. WebKit asks the UI delegate about new windows.
+    /// Main-frame links are handled here. WebKit asks the UI delegate about new windows.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if action.targetFrame != nil, openLink(action) {
+        if action.targetFrame?.isMainFrame == true, openLink(action, leaving: webView.url) {
             decisionHandler(.cancel)
         } else {
             decisionHandler(.allow)
         }
     }
 
-    private func openLink(_ action: WKNavigationAction) -> Bool {
-        guard action.navigationType == .linkActivated, let url = action.request.url, let onOpenLink else {
+    private func openLink(_ action: WKNavigationAction, leaving currentDocument: URL? = nil) -> Bool {
+        guard action.navigationType == .linkActivated, let url = action.request.url,
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let onOpenLink else {
             return false
         }
+        if let currentDocument, isFragmentLink(url, in: currentDocument) { return false }
         onOpenLink(url)
         return true
+    }
+
+    private func isFragmentLink(_ url: URL, in currentDocument: URL) -> Bool {
+        guard var destination = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              destination.fragment != nil,
+              var document = URLComponents(url: currentDocument, resolvingAgainstBaseURL: true) else {
+            return false
+        }
+        destination.fragment = nil
+        document.fragment = nil
+        return destination == document
     }
 
     /// A link opens in its own Tuner window. Script pop-ups stay over their opener so a sign-in
