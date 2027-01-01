@@ -79,7 +79,8 @@ struct ImmersivePalmPanel: View {
 
     /// Top row first on the way out; bottom row first on the way back.
     private func delay(forRowAt index: Int, of count: Int) -> TimeInterval {
-        ListItemMotion.stagger(of: count) * TimeInterval(presence.shown ? index : count - 1 - index)
+        ListItemMotion.stagger(of: max(count, Self.rowLimit))
+            * TimeInterval(presence.shown ? index : count - 1 - index)
     }
 
     var body: some View {
