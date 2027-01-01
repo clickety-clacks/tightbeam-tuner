@@ -94,13 +94,13 @@ struct ImmersivePalmPanel: View {
                 .animation(ListItemMotion.animation, value: presence.shown)
         }
         .animation(ListItemMotion.animation, value: recents.map(\.id))
-        .frame(width: Self.size.width, height: Self.size.height)
         .overlay(alignment: .top) {
             if presence.shown {
                 HUDIconButton(systemImage: "location", label: "Recenter Agent Bar", action: onRecenterAgentBar)
                     .offset(y: -ImmersiveSpotlightHUD.fieldHeight - Self.listPadding)
             }
         }
+        .frame(width: Self.size.width, height: Self.size.height)
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.55), radius: 2)
         .allowsHitTesting(presence.shown)
