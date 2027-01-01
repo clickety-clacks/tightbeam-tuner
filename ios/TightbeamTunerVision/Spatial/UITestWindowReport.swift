@@ -15,6 +15,9 @@ import simd
 /// and its layout angles in degrees.
 /// While Settings is open, also the lower left, lower right and upper left corners of its window
 /// and of its strip of tabs.
+/// For each window, how far its container entity, as RealityKit has it, is from the pose the
+/// turntable last asked of it (meters, share of its size, radians), and how many scene frames
+/// have posed the windows.
 struct UITestWindowReport {
     static let address = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_REPORT"].flatMap(URL.init(string:))
     private static let interval = ProcessInfo.processInfo.environment["TUNER_UITEST_WINDOW_REPORT_EVERY"].flatMap(Float.init) ?? 1
@@ -27,7 +30,7 @@ struct UITestWindowReport {
         bar: SIMD3<Float>?, barBottom: [Float]?, indicators: [String: PeripheralIndicatorModel], settings: Entity?,
         visibleMarker: SpatialTurntableController.RowMarker.ID?,
         scalingHeadPreview: WindowScalingHeadPreview, crosshair: [String: [Double]],
-        generalForward: Float?, size: (String) -> CGSize
+        generalForward: Float?, windowEntities: TurntableWindowEntities, size: (String) -> CGSize
     ) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
@@ -85,6 +88,8 @@ struct UITestWindowReport {
             "windows": report { turntable.worldPosition(for: $0) },
             "drawn": report { turntable.worldPosition(for: turntable.drawnWindow($0)) },
             "scales": Dictionary(uniqueKeysWithValues: turntable.windows.map { ($0.agentID, [Double(turntable.drawnScale($0.agentID))]) }),
+            "entityGaps": windowEntities.uiTestGaps(),
+            "entityFrames": ["frames": [Double(windowEntities.uiTestFrames)]],
             "indicators": indicatorPlaces,
             "indicatorOpacity": turntable.indicators.items.mapValues { [Double($0.opacity)] },
             "eye": ["eye": [Double(eye.x), Double(eye.y), Double(eye.z), Double(facing)]],

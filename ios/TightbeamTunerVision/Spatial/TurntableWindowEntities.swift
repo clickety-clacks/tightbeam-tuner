@@ -57,6 +57,10 @@ final class TurntableWindowEntities {
     /// Poses the root and every window's container as the controller has them now.
     func apply(_ controller: SpatialTurntableController) {
         if root.position != controller.turntableOrigin { root.position = controller.turntableOrigin }
+        #if DEBUG
+        uiTestAsked.origin = controller.turntableOrigin
+        uiTestAsked.frames += 1
+        #endif
         for window in controller.windows {
             apply(window, from: controller)
         }
@@ -82,7 +86,37 @@ final class TurntableWindowEntities {
             translation: controller.drawnWindow(window).localPosition
         )
         if container.transform != pose { container.transform = pose }
+        #if DEBUG
+        uiTestAsked.windows[window.agentID] = Transform(
+            scale: SIMD3(repeating: controller.drawnScale(window.agentID)), rotation: pose.rotation, translation: pose.translation
+        )
+        #endif
     }
+
+    #if DEBUG
+    /// For UI tests: the pose the controller last asked of the root and of each window, with the
+    /// window's size before it is stepped, and how many scene frames have posed them.
+    private var uiTestAsked = (origin: SIMD3<Float>?.none, windows: [String: Transform](), frames: 0)
+
+    /// For UI tests: how many scene frames have posed the windows.
+    var uiTestFrames: Int { uiTestAsked.frames }
+
+    /// For UI tests: how far each window's container, as RealityKit has it, is from the pose the
+    /// controller last asked of it: in meters, as a share of the window's size, and in radians.
+    func uiTestGaps() -> [String: [Double]] {
+        let rootGap = uiTestAsked.origin.map { simd_distance(root.position, $0) } ?? 0
+        return containers.reduce(into: [:]) { gaps, entry in
+            guard let asked = uiTestAsked.windows[entry.key] else { return }
+            let drawn = entry.value.transform
+            let turn = min(1, abs(simd_dot(drawn.rotation.normalized.vector, asked.rotation.normalized.vector)))
+            gaps[entry.key] = [
+                Double(max(rootGap, simd_distance(drawn.translation, asked.translation))),
+                Double(simd_reduce_max(simd_abs(drawn.scale - asked.scale))),
+                Double(2 * acos(turn)),
+            ]
+        }
+    }
+    #endif
 
     /// Lets go of every window's container, as the Immersive Space closes.
     func removeAll() {
