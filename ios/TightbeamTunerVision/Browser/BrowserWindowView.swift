@@ -433,13 +433,11 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     /// Main-frame links are handled here. WebKit asks the UI delegate about new windows.
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         if action.targetFrame?.isMainFrame == true, openLink(action, leaving: webView.url) {
-            decisionHandler(.cancel)
-        } else {
-            decisionHandler(.allow)
+            return .cancel
         }
+        return .allow
     }
 
     private func openLink(_ action: WKNavigationAction, leaving currentDocument: URL? = nil) -> Bool {
