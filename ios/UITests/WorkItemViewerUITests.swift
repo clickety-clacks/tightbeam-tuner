@@ -131,8 +131,11 @@ final class WorkItemViewerUITests: XCTestCase {
         composer.tap()
         composer.typeText(draft)
         XCTAssertEqual(composer.value as? String, draft)
-        composer.typeKey(XCUIKeyboardKey(rawValue: "\n"), modifierFlags: [])
-        XCTAssertTrue(app.webViews.staticTexts["Send received by Chat"].waitForExistence(timeout: 10))
+        let send = app.buttons["Send"]
+        let readyToSend = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: send)
+        XCTAssertEqual(XCTWaiter.wait(for: [readyToSend], timeout: 10), .completed)
+        send.tap()
+        XCTAssertTrue(app.staticTexts["Send received by Chat"].waitForExistence(timeout: 10))
         app.webViews.buttons["Work item pill"].tap()
         XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
         app.webViews.buttons["Fail pending send"].tap()
