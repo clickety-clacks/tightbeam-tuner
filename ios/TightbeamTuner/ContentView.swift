@@ -370,11 +370,7 @@ private struct AgentChatView: View {
                     ) { _ in }
                     .padding(.bottom, keyboardShown ? Self.keyboardGap : 0)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
-                    // The composer still recovers failed sends while the viewer is open.
                     .frame(height: bridge.workItemViewerOpen ? 0 : nil)
-                    .opacity(bridge.workItemViewerOpen ? 0 : 1)
-                    .allowsHitTesting(!bridge.workItemViewerOpen)
-                    .accessibilityHidden(bridge.workItemViewerOpen)
                 }
             }
             .toolbarVisibility(bridge.workItemViewerOpen ? .hidden : .automatic, for: .navigationBar)
