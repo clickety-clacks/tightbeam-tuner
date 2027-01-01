@@ -19,6 +19,8 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
             "/chat": UITestChat.page,
             "/page": Self.browserPage,
             "/next": Self.nextPage,
+            "/links": Self.linksPage,
+            "/third": Self.thirdPage,
             "/photo-chat": UITestChat.page.replacingOccurrences(of: "capabilities: {}", with: """
                 capabilities: { attachments: { maxAttachments: 4, maxAttachmentBytes: 100000, maxTotalBytes: 400000 } }
                 """),
@@ -96,10 +98,13 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         XCTAssertTrue(filter.exists, "The list stays beside the page")
         attachScreenshot("browser-page")
 
-        // Back, forward and reload.
-        center(app.links["Next page"]).tap()
+        // Back, forward and reload. A form sent from the page loads in the same page; a link would
+        // open a new one.
+        let nextURL = server.url("/next?via=form").absoluteString
+        center(app.buttons["Send form"]).tap()
         XCTAssertTrue(app.staticTexts["Second page"].waitForExistence(timeout: 10))
-        XCTAssertEqual(address.value as? String, server.url("/next").absoluteString)
+        XCTAssertEqual(address.value as? String, nextURL)
+        XCTAssertEqual(pageRows.count, 1, "A sent form opened another page: \(pageRows)")
         app.buttons["Back"].tap()
         XCTAssertTrue(app.staticTexts[Self.browserText].waitForExistence(timeout: 10))
         app.buttons["Forward"].tap()
@@ -112,6 +117,51 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         agentRow().tap()
         XCTAssertTrue(app.staticTexts[Self.replyText].waitForExistence(timeout: 20))
         XCTAssertFalse(address.exists)
+    }
+
+    /// Every link tapped on a page opens one new page, a plain link as well as one that asks for a
+    /// new window, and the page it was tapped on stays open at its address. Outside the Immersive
+    /// Space the new page takes the right side and gets its own row in the list; in the Immersive
+    /// Space the same page code opens a new browser window instead, which the simulator does not
+    /// expose to UI tests.
+    func testLinksOnAPageOpenNewPagesAndTheSourceStays() throws {
+        app.launch()
+        let filter = filterField()
+        let linksURL = server.url("/links").absoluteString
+        filter.tap()
+        filter.typeText(linksURL + "\n")
+        XCTAssertTrue(app.staticTexts["Page of links"].waitForExistence(timeout: 20))
+        let address = app.textFields["BrowserAddress"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        XCTAssertEqual(address.value as? String, linksURL)
+        XCTAssertTrue(waitFor { self.pageRows == ["Links Test"] }, "Rows: \(pageRows)")
+
+        // A plain link opens a new page on the right.
+        center(app.links["Plain link"]).tap()
+        XCTAssertTrue(app.staticTexts["Second page"].waitForExistence(timeout: 10))
+        XCTAssertEqual(address.value as? String, server.url("/next").absoluteString)
+        XCTAssertFalse(app.buttons["Back"].isEnabled, "The link loaded in the page it was tapped on")
+        XCTAssertTrue(waitFor { self.pageRows == ["Links Test", "Second"] }, "Rows: \(pageRows)")
+        attachScreenshot("plain-link-new-page")
+
+        // The page the link was on is still there, at its own address.
+        pageRow("Links Test").tap()
+        XCTAssertTrue(app.staticTexts["Page of links"].waitForExistence(timeout: 10))
+        XCTAssertEqual(address.value as? String, linksURL)
+        XCTAssertFalse(app.buttons["Back"].isEnabled)
+
+        // A link that asks for a new window opens one new page too.
+        center(app.links["New window link"]).tap()
+        XCTAssertTrue(app.staticTexts["Third page"].waitForExistence(timeout: 10))
+        XCTAssertEqual(address.value as? String, server.url("/third").absoluteString)
+        XCTAssertFalse(app.buttons["Back"].isEnabled, "The link loaded in the page it was tapped on")
+        XCTAssertTrue(waitFor { self.pageRows == ["Links Test", "Second", "Third"] }, "Rows: \(pageRows)")
+        attachScreenshot("new-window-link-new-page")
+
+        pageRow("Links Test").tap()
+        XCTAssertTrue(app.staticTexts["Page of links"].waitForExistence(timeout: 10))
+        XCTAssertEqual(address.value as? String, linksURL)
+        XCTAssertEqual(pageRows, ["Links Test", "Second", "Third"])
     }
 
     func testCopyFromBrowserPageAndPasteIntoItsField() throws {
@@ -374,6 +424,12 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     }
 
+    private var pageRowQuery: XCUIElementQuery { app.buttons.matching(identifier: "OpenPage") }
+    private var pageRows: [String] { pageRowQuery.allElementsBoundByIndex.map(\.label) }
+    private func pageRow(_ title: String) -> XCUIElement {
+        pageRowQuery.matching(NSPredicate(format: "label == %@", title)).firstMatch
+    }
+
     private func clear(_ field: XCUIElement) {
         let value = field.value as? String ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
@@ -401,8 +457,20 @@ final class VisionBrowserAndPasteUITests: XCTestCase {
         <!doctype html><html><head><title>Browser Test</title>\(UITestChat.style)</head><body>
         <p>\(browserText)</p>
         <p><input aria-label="Page field" placeholder="Page field"></p>
-        <p><a href="/next">Next page</a></p>
+        <form action="/next"><input type="hidden" name="via" value="form"><button type="submit">Send form</button></form>
         </body></html>
+        """
+
+    private static let linksPage = """
+        <!doctype html><html><head><title>Links Test</title>\(UITestChat.style)</head><body>
+        <p>Page of links</p>
+        <p><a href="/next">Plain link</a></p>
+        <p><a href="/third" target="_blank">New window link</a></p>
+        </body></html>
+        """
+
+    private static let thirdPage = """
+        <!doctype html><html><head><title>Third</title>\(UITestChat.style)</head><body><p>Third page</p></body></html>
         """
 
     private static let nextPage = """
