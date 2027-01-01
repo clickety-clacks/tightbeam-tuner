@@ -9,9 +9,8 @@ final class ArmListPresence {
     var side: HandSide = .left
 }
 
-/// Recents beside the right arm and the 3D scenes list beside the left. Recents shows up to ten
-/// recently opened agents, in white text inside a thin rounded border. Tapping one opens or focuses
-/// its chat window. Replies are in the window outside Immersive and the off-screen indicators.
+/// Replies above Recent beside the right arm and the 3D scenes list beside the left. Recent shows
+/// up to ten recently opened agents. Tapping a row opens or focuses its chat window.
 ///
 /// As the list shows, its rows fade in while flying out from the arm to their places, top row
 /// first; as it hides, they fly back into the arm, bottom row first. The border fades in while it
@@ -60,6 +59,15 @@ struct ImmersivePalmPanel: View {
         Array(model.store.recentAgents.prefix(Self.rowLimit))
     }
 
+    private var replies: [Agent] { model.repliesAgents }
+
+    private var rowCount: Int { replies.count + recents.count }
+
+    private var contentHeight: CGFloat {
+        CGFloat(rowCount) * Self.rowHeight
+            + CGFloat((replies.isEmpty ? 0 : 1) + (recents.isEmpty ? 0 : 1)) * Self.headerHeight
+    }
+
     /// The list is on the little-finger side of the hand: right of a left hand, left of a right
     /// hand, as the user sees a palm turned to them. Rows come from, and go back to, the arm on the
     /// other side.
@@ -71,7 +79,7 @@ struct ImmersivePalmPanel: View {
 
     /// Top row first on the way out; bottom row first on the way back.
     private func delay(forRowAt index: Int, of count: Int) -> TimeInterval {
-        Self.rowStagger * TimeInterval(presence.shown ? index : count - 1 - index)
+        ListItemMotion.stagger(of: count) * TimeInterval(presence.shown ? index : count - 1 - index)
     }
 
     var body: some View {
@@ -96,16 +104,30 @@ struct ImmersivePalmPanel: View {
         .accessibilityHidden(!presence.shown)
     }
 
-    private var recentPanel: some View {
+    private var sections: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if recents.isEmpty {
+            if replies.isEmpty && recents.isEmpty {
                 Text("No recent agents")
                     .font(.system(size: 16))
                     .opacity(0.8)
                     .padding(.horizontal, 14)
                     .listItemFlight(shown: presence.shown, offset: towardArm, delay: 0)
             }
-            section("Recent", recents)
+            section("Replies", replies, isReplies: true, rowOffset: 0)
+            section("Recent", recents, isReplies: false, rowOffset: replies.count)
+        }
+    }
+
+    private var recentPanel: some View {
+        Group {
+            if contentHeight > Self.size.height - Self.listPadding * 2 {
+                ScrollView {
+                    sections
+                }
+                .frame(height: Self.size.height - Self.listPadding * 2)
+            } else {
+                sections
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Self.listPadding)
@@ -116,6 +138,7 @@ struct ImmersivePalmPanel: View {
                 .animation(ListItemMotion.animation, value: presence.shown)
         }
         .animation(ListItemMotion.animation, value: recents.map(\.id))
+        .animation(ListItemMotion.animation, value: replies.map(\.id))
         .overlay(alignment: .top) {
             if presence.shown {
                 HUDIconButton(systemImage: "location", label: "Recenter Agent Bar", action: onRecenterAgentBar)
@@ -139,10 +162,12 @@ struct ImmersivePalmPanel: View {
 
     /// Reports each row as it starts to fly out of the arm or back into it.
     private func announceMotion(shown: Bool) {
-        let count = recents.count
+        let count = rowCount
         let arm = CGPoint(x: towardArm.width, y: 0)
         for index in 0..<count {
-            let place = Self.rowCenter(index: index, of: count)
+            let headerCount: CGFloat = index < replies.count || replies.isEmpty ? 1 : 2
+            let place = CGPoint(x: 0, y: contentHeight / 2 - headerCount * Self.headerHeight
+                                - (CGFloat(index) + 0.5) * Self.rowHeight)
             let from = CGPoint(x: arm.x, y: place.y)
             let points = ListItemMotionPoints(
                 direction: shown ? .appear : .disappear,
@@ -164,7 +189,7 @@ struct ImmersivePalmPanel: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ agents: [Agent]) -> some View {
+    private func section(_ title: String, _ agents: [Agent], isReplies: Bool, rowOffset: Int) -> some View {
         if !agents.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 Text(title.uppercased())
@@ -180,15 +205,16 @@ struct ImmersivePalmPanel: View {
                         agent: agent,
                         rowHeight: Self.rowHeight,
                         nameSize: Self.nameSize,
-                        detailsSize: Self.detailsSize
+                        detailsSize: Self.detailsSize,
+                        replyIndicator: isReplies ? model.repliedFeed.state.rowIndicator(for: agent.id) : nil
                     ) {
                         open(agent)
                     }
-                    .pressedInUITests(as: "Recents: \(agent.name)") { open(agent) }
+                    .pressedInUITests(as: "\(isReplies ? "Replies" : "Recents"): \(agent.name)") { open(agent) }
                     .listItemFlight(
                         shown: presence.shown,
                         offset: towardArm,
-                        delay: delay(forRowAt: index, of: agents.count)
+                        delay: delay(forRowAt: rowOffset + index, of: rowCount)
                     )
                 }
             }
