@@ -674,7 +674,9 @@ struct ImmersiveWorkspaceView: View {
                         }
                         return handleAgentBarCirclePinch(hand: trackedPoint(hand), grip: trackedPoint(grip), ended: ended)
                     },
-                    onCircleDragCancelled: { finishSpatialDrag(committingSpace: false) }
+                    onCircleDragCancelled: {
+                        if case .spotlightHUD = rig.activeDrag { finishSpatialDrag(committingSpace: false) }
+                    }
                 )
             )
         )

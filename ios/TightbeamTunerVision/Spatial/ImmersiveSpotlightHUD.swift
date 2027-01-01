@@ -493,15 +493,18 @@ struct ImmersiveSpotlightHUD: View {
         .compositingGroup()
         .hoverEffect(hover.effect { $0.opacity($1 ? 1 : Double(reveal)) }, in: hover.followingGroup)
         .overlay {
-            AgentBarOutline(hover: hover, reveal: reveal, stroke: Self.strokeWidth)
-                .contentShape(Circle().size(width: Self.fieldHeight, height: Self.fieldHeight, anchor: .center))
-                .gesture(circlePinch)
-                .allowsHitTesting(!keepsControlsExpanded || isDraggingCircle)
-                .accessibilityRepresentation {
-                    if !keepsControlsExpanded {
-                        Button("Open Agent Search", action: focusSearch)
-                    }
+            Button(action: focusSearch) {
+                AgentBarOutline(hover: hover, reveal: reveal, stroke: Self.strokeWidth)
+                    .contentShape(Circle().size(width: Self.fieldHeight, height: Self.fieldHeight, anchor: .center))
+            }
+            .buttonStyle(.plain)
+            .simultaneousGesture(circlePinch)
+            .allowsHitTesting(!keepsControlsExpanded || isDraggingCircle)
+            .accessibilityRepresentation {
+                if !keepsControlsExpanded {
+                    Button("Open Agent Search", action: focusSearch)
                 }
+            }
         }
         .contentShape(.hoverEffect, Capsule(style: .circular))
         .hoverEffect(hover.aperture(reveal: reveal), in: hover.targetGroup)
@@ -537,13 +540,12 @@ struct ImmersiveSpotlightHUD: View {
     }
 
     private func releaseCircle(at hand: Point3D, from grip: Point3D) {
-        let dragged = onCirclePinch(hand, grip, true)
-        isDraggingCircle = false
-        if !dragged { focusSearch() }
+        isDraggingCircle = onCirclePinch(hand, grip, true)
+        if !isDraggingCircle { focusSearch() }
     }
 
     private func focusSearch() {
-        guard !visibility.isSuppressed else { return }
+        guard !isDraggingCircle, !visibility.isSuppressed else { return }
         searchFocused = true
     }
 
