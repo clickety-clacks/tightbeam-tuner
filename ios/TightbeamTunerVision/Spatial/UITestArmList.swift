@@ -75,6 +75,7 @@ struct UITestArmList {
         var badges: Int
     }
 
+    private var requested: Step?
     private var time: Float = 0
     private var untilReport: Float = 0
     private var reportedStep: String?
@@ -83,6 +84,7 @@ struct UITestArmList {
     private var bones: [ModelEntity] = []
 
     private var current: (step: Step, held: Float) {
+        if let requested { return (requested, time) }
         var start: Float = 0
         for step in Self.steps {
             if time < start + step.duration { return (step, time - start) }
@@ -91,9 +93,15 @@ struct UITestArmList {
         return (Self.steps[Self.steps.count - 1], time - start)
     }
 
+    /// Stands in for raising or lowering an arm when a test asks.
+    mutating func holdPalm(_ side: HandSide?) {
+        requested = Step(name: "requested", duration: 0,
+                         left: side == .left ? .open : nil, right: side == .right ? .open : nil)
+    }
+
     /// Holds the hands where they are this frame, and draws them on `parent`, which is in the room.
     mutating func step(deltaTime: Float, tracking: SpatialTrackingCoordinator, on parent: Entity) {
-        guard Self.address != nil else { return }
+        guard Self.address != nil || requested != nil else { return }
         if time > 0 || Self.startingQuery == nil ||
             (KeyboardHolder.currentField as? UITextField)?.text == Self.startingQuery {
             time += deltaTime

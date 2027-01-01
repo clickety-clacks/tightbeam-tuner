@@ -18,11 +18,6 @@ struct ImmersiveHUDMenu: View {
     @Binding var isShown: Bool
     let items: [Item]
 
-    static let width: CGFloat = 210
-    static let rowHeight: CGFloat = 46
-    static let textSize: CGFloat = 16
-    static let cornerRadius: CGFloat = 18
-    static let padding: CGFloat = 6
     /// Between the button and the menu above it.
     static let gap: CGFloat = 8
     /// In front of the search matches, which rise where the menu is.
@@ -35,10 +30,13 @@ struct ImmersiveHUDMenu: View {
                     .contentShape(.rect)
                     .onTapGesture { isShown = false }
                     .accessibilityHidden(true)
-                card
-                    .transition(.scale(scale: 0.3, anchor: .bottomTrailing).combined(with: .opacity))
-                    .padding(.bottom, (ImmersiveSpotlightHUD.size.height + ImmersiveSpotlightHUD.fieldHeight) / 2 + Self.gap)
-                    .offset(z: Self.frontOffset)
+                Card(items: items) { item in
+                    isShown = false
+                    item.action()
+                }
+                .transition(.scale(scale: 0.3, anchor: .bottomTrailing).combined(with: .opacity))
+                .padding(.bottom, (ImmersiveSpotlightHUD.size.height + ImmersiveSpotlightHUD.fieldHeight) / 2 + Self.gap)
+                .offset(z: Self.frontOffset)
             }
         }
         .frame(width: ImmersiveSpotlightHUD.size.width, height: ImmersiveSpotlightHUD.size.height, alignment: .bottomTrailing)
@@ -46,45 +44,67 @@ struct ImmersiveHUDMenu: View {
         .animation(ListItemMotion.animation, value: isShown)
     }
 
-    private var card: some View {
-        VStack(spacing: 0) {
-            ForEach(items) { item in
-                HStack(spacing: 0) {
-                    Button {
-                        isShown = false
-                        item.action()
-                    } label: {
-                        Label(item.title, systemImage: item.systemImage)
-                            .font(.system(size: Self.textSize, weight: .medium))
-                            .padding(.horizontal, 12)
-                            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
-                            .contentShape(.rect(cornerRadius: Self.cornerRadius - Self.padding, style: .continuous))
-                            .hoverEffect(.highlight)
+    /// A list of the same action rows for the HUD menu and the left arm's scene list.
+    struct Card: View {
+        let items: [Item]
+        var heading: String?
+        var emptyMessage: String?
+        var choose: (Item) -> Void = { $0.action() }
+
+        private static let width: CGFloat = 210
+        private static let rowHeight: CGFloat = 46
+        private static let textSize: CGFloat = 16
+        private static let cornerRadius: CGFloat = 18
+        private static let padding: CGFloat = 6
+
+        var body: some View {
+            VStack(spacing: 0) {
+                if let heading {
+                    Text(heading)
+                        .font(.system(size: Self.textSize, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                if items.isEmpty, let emptyMessage {
+                    Text(emptyMessage)
+                        .font(.system(size: Self.textSize))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+                        .padding(.horizontal, 12)
+                }
+                ForEach(items) { item in
+                    HStack(spacing: 0) {
+                        Button { choose(item) } label: {
+                            Label(item.title, systemImage: item.systemImage)
+                                .font(.system(size: Self.textSize, weight: .medium))
+                                .padding(.horizontal, 12)
+                                .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+                                .contentShape(.rect(cornerRadius: Self.cornerRadius - Self.padding, style: .continuous))
+                                .hoverEffect(.highlight)
+                        }
+                        .buttonStyle(.plain)
+                        .pressedInUITests(as: item.title) { choose(item) }
+                        if let onRemove = item.onRemove { removeButton(item.title, onRemove) }
                     }
-                    .buttonStyle(.plain)
-                    .pressedInUITests(as: item.title) {
-                        isShown = false
-                        item.action()
-                    }
-                    if let onRemove = item.onRemove { removeButton(item.title, onRemove) }
                 }
             }
+            .padding(Self.padding)
+            .frame(width: Self.width)
+            .glassBackgroundEffect(in: .rect(cornerRadius: Self.cornerRadius, style: .continuous))
         }
-        .padding(Self.padding)
-        .frame(width: Self.width)
-        .glassBackgroundEffect(in: .rect(cornerRadius: Self.cornerRadius, style: .continuous))
-    }
 
-    private func removeButton(_ title: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: "trash")
-                .font(.system(size: Self.textSize - 2, weight: .medium))
-                .frame(width: Self.rowHeight, height: Self.rowHeight)
-                .contentShape(.rect(cornerRadius: Self.cornerRadius - Self.padding, style: .continuous))
-                .hoverEffect(.highlight)
+        private func removeButton(_ title: String, _ action: @escaping () -> Void) -> some View {
+            Button(action: action) {
+                Image(systemName: "trash")
+                    .font(.system(size: Self.textSize - 2, weight: .medium))
+                    .frame(width: Self.rowHeight, height: Self.rowHeight)
+                    .contentShape(.rect(cornerRadius: Self.cornerRadius - Self.padding, style: .continuous))
+                    .hoverEffect(.highlight)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(title)")
+            .pressedInUITests(as: "Remove \(title)", action)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Remove \(title)")
-        .pressedInUITests(as: "Remove \(title)", action)
     }
 }

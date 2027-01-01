@@ -107,6 +107,9 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
 
     private func launchIntoImmersive(reopening: Bool = false) {
         app.launchArguments = UITestChat.seededDefaults(reopening: reopening)
+        app.launchArguments += [
+            "-recentAgents.v1", "<plist version=\"1.0\"><array><string>s_uitest</string></array></plist>",
+        ]
         if !reopening {
             // Earlier scenarios send prompts without replies. A fresh scene starts idle,
             // while reopening retains the scenario's own persisted reply state.
@@ -254,9 +257,26 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
 
         try openAgentBarMenu()
+        let menuActions = ["Exit Immersive", "Settings…", "Crosshair", "Tile Row"]
+        wait("the populated Agent Bar menu") { Set(menuActions).isSubset(of: $0.buttons) }
+        let menuButtons = try XCTUnwrap(controls.report?.buttons)
+        XCTAssertFalse(menuButtons.contains("Bezier"))
+        XCTAssertFalse(menuButtons.contains("Remove Bezier"))
+
+        let recent = "Recents: \(UITestChat.agentName)"
+        try perform(controls.next(arm: "right"), "raise the right arm")
+        wait("Recents and Recenter by the right arm") {
+            $0.buttons.contains(recent) && $0.buttons.contains("Recenter Agent Bar")
+        }
+        XCTAssertFalse(try XCTUnwrap(controls.report).buttons.contains("Bezier"))
+
+        try perform(controls.next(arm: "left"), "switch to the raised left arm")
+        wait("the scene controls by the left arm") {
+            $0.buttons.contains("Bezier") && $0.buttons.contains("Remove Bezier")
+                && !$0.buttons.contains(recent) && !$0.buttons.contains("Recenter Agent Bar")
+        }
         try press("Bezier")
         wait("scene hidden") { $0.scenes["Bezier"] == nil }
-        try openAgentBarMenu()
         try press("Bezier")
         wait("scene shown again") { $0.scenes["Bezier"]?.contains("0.22") == true }
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
@@ -270,10 +290,10 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let movedPair = try places()
         XCTAssertEqual(movedPair["tangent 2 in"], [-0.03, 0.09, 0.05])
         XCTAssertEqual(movedPair["tangent 2 out"], [0.09, -0.01, -0.03])
-        try openAgentBarMenu()
         try press("Remove Bezier")
-        wait("scene removed") { $0.scenes["Bezier"] == nil }
-        wait("scene menu entry removed") { $0.buttons.contains("Exit Immersive") && !$0.buttons.contains("Bezier") }
+        wait("scene and its controls removed") {
+            $0.scenes["Bezier"] == nil && !$0.buttons.contains("Bezier") && !$0.buttons.contains("Remove Bezier")
+        }
     }
 
     func testSceneCommandLinksAndPersistence() throws {
@@ -340,8 +360,8 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         }
         chat.linkTo("tuner://scene/remove?\(encoded)")
         wait("the scene removed") { $0.scenes[name] == nil }
-        try openAgentBarMenu()
-        wait("no menu row remains for the removed scene") {
+        try perform(controls.next(arm: "left"), "raise the left arm")
+        wait("no left-arm row remains for the removed scene") {
             $0.buttons.contains("Other") && !$0.buttons.contains(name)
         }
         chat.offer(file, source: source, name: name)
