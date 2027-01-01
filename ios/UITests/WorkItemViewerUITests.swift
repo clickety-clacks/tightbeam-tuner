@@ -1,0 +1,119 @@
+import XCTest
+
+/// Tapping a work-item pill in a chat opens Chat's work-item viewer. When Chat marks the overlay as
+/// the work-item viewer, Tuner gives it the whole chat area: the floating top controls and the
+/// native composer go away while it is open and come back when it closes. An overlay without the
+/// marker, as an older Chat sends, leaves them in place.
+@MainActor
+final class WorkItemViewerUITests: XCTestCase {
+    private var server: PageServer!
+    private var app: XCUIApplication!
+
+    /// Stands in for Chat: the usual reply and handshake, two work-item pills, and a full-page viewer.
+    /// The first pill reports the viewer with Chat's `presentation: 'work-item'` marker; the second
+    /// reports a plain overlay, as Chat did before the marker.
+    private static let page = UITestChat.page
+        .replacingOccurrences(of: "</style>\n</head>", with: """
+            #viewer { display: none; position: fixed; inset: 0; background: #fff; flex-direction: column;
+                      justify-content: space-between; padding-top: env(safe-area-inset-top);
+                      padding-bottom: env(safe-area-inset-bottom); }
+            #viewer.open { display: flex; }
+            </style>
+            </head>
+            """)
+        .replacingOccurrences(of: "<script>", with: """
+            <button id="pill" onclick="openViewer(true)">Work item pill</button>
+            <button id="legacy-pill" onclick="openViewer(false)">Older work item pill</button>
+            <p id="capability"></p>
+            <div id="viewer" role="dialog">
+              <button onclick="closeViewer()">Close work item</button>
+              <p>Work item details</p>
+              <p>Bottom of work item</p>
+            </div>
+            <script>
+            function openViewer(marked) {
+              document.getElementById('viewer').classList.add('open');
+              const event = { event: 'overlay', version: 1, lifetimeId: 'uitest', open: true };
+              if (marked) event.presentation = 'work-item';
+              window.__TIGHTBEAM_CHAT_HOST__.onEvent(event);
+            }
+            function closeViewer() {
+              document.getElementById('viewer').classList.remove('open');
+              window.__TIGHTBEAM_CHAT_HOST__.onEvent({ event: 'overlay', version: 1, lifetimeId: 'uitest', open: false });
+            }
+            """)
+        .replacingOccurrences(of: "if (host) host.onEvent({", with: """
+            if (host && host.capabilities && host.capabilities.workItemFullscreen) {
+              document.getElementById('capability').textContent = 'Host offers full-screen work items';
+            }
+            if (host) host.onEvent({
+            """)
+
+    override func setUp() async throws {
+        continueAfterFailure = false
+        server = try await PageServer.start(pages: ["/chat": Self.page])
+        app = XCUIApplication()
+        app.launchEnvironment["TUNER_UITEST_CHAT_PAGE"] = server.url("/chat").absoluteString
+        app.launchArguments += UITestChat.seededDefaults()
+    }
+
+    override func tearDown() async throws {
+        app?.terminate()
+        server?.stop()
+    }
+
+    func testTheWorkItemViewerGetsTheWholeChatAreaUntilItCloses() throws {
+        app.launch()
+        // An iPad in portrait opens on the chat area, with the agent list behind Show Sidebar.
+        let sidebar = app.buttons["Show Sidebar"]
+        if sidebar.waitForExistence(timeout: 10) { sidebar.tap() }
+        let agent = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
+        XCTAssertTrue(agent.waitForExistence(timeout: 20))
+        agent.tap()
+        XCTAssertTrue(app.staticTexts[UITestChat.replyText].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Host offers full-screen work items"].waitForExistence(timeout: 10))
+
+        let reload = app.buttons["Reload Chat"]
+        let composer = app.textViews["Message"]
+        let closeViewer = app.webViews.buttons["Close work item"]
+        let viewerBottom = app.webViews.staticTexts["Bottom of work item"]
+        assertChromeShown(reload, composer, "before the viewer opens")
+
+        // Chat marks the viewer: Tuner's top controls and composer leave the viewer the chat area.
+        app.webViews.buttons["Work item pill"].tap()
+        XCTAssertTrue(closeViewer.waitForExistence(timeout: 10))
+        XCTAssertTrue(reload.waitForNonExistence(timeout: 10), "The top controls stayed over the work-item viewer")
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 10), "The composer stayed over the work-item viewer")
+        XCTAssertTrue(closeViewer.isHittable, "The viewer's top is covered")
+        XCTAssertTrue(viewerBottom.isHittable, "The viewer's bottom is covered")
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(viewerBottom.frame.maxY, window.maxY - 120,
+                             "The viewer stops short of the bottom of the screen")
+        attachScreenshot("work-item-viewer-open")
+
+        closeViewer.tap()
+        XCTAssertTrue(closeViewer.waitForNonExistence(timeout: 10))
+        assertChromeShown(reload, composer, "after the viewer closes")
+
+        // An older Chat sends no marker: the top controls and composer stay where they were.
+        app.webViews.buttons["Older work item pill"].tap()
+        XCTAssertTrue(closeViewer.waitForExistence(timeout: 10))
+        assertChromeShown(reload, composer, "with an unmarked overlay")
+        attachScreenshot("unmarked-overlay-open")
+        closeViewer.tap()
+        XCTAssertTrue(closeViewer.waitForNonExistence(timeout: 10))
+        assertChromeShown(reload, composer, "after the unmarked overlay closes")
+    }
+
+    private func assertChromeShown(_ reload: XCUIElement, _ composer: XCUIElement, _ when: String) {
+        XCTAssertTrue(reload.waitForExistence(timeout: 10), "No top controls \(when)")
+        XCTAssertTrue(composer.waitForExistence(timeout: 10), "No composer \(when)")
+    }
+
+    private func attachScreenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
