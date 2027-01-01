@@ -107,7 +107,7 @@ enum RepliedFrame: Sendable, Equatable {
 
     var changesDecisionPills: Bool {
         switch self {
-        case .decisionPillsChanged, .sessionSpawned, .sessionUpdated, .retired: return true
+        case .decisionPillsChanged, .sessionSpawned, .retired: return true
         default: return false
         }
     }
@@ -128,9 +128,11 @@ enum RepliedFrame: Sendable, Equatable {
         case "auth_result": return header.success == true ? .authenticated : .serverError
         case "error": return .serverError
         case "change":
-            if header.changeClass?.hasPrefix("decision_request.") == true
-                || header.changeClass == "session_record_event.created" {
+            if header.changeClass?.hasPrefix("decision_request.") == true {
                 return .decisionPillsChanged
+            }
+            if header.changeClass == "session_record_event.created" {
+                return header.payload?.kind == "work_item.filed" ? .decisionPillsChanged : .ignored
             }
             switch header.changeClass {
             case "message.created":
@@ -161,13 +163,45 @@ enum RepliedFrame: Sendable, Equatable {
 private struct Envelope<T: Decodable>: Decodable { let payload: T }
 private struct FrameHeader: Decodable {
     struct Refs: Decodable { let sessionKey: String? }
+    struct RecordEvent: Decodable { let kind: String? }
     let type: String
     let subscriptionId, changeClass: String?
     let success: Bool?
     let refs: Refs?
+    let payload: RecordEvent?
     private enum CodingKeys: String, CodingKey {
-        case type, subscriptionId, success, refs
+        case type, subscriptionId, success, refs, payload
         case changeClass = "class"
+    }
+}
+
+/// One worker per changes connection. Invalidations received during a read request another
+/// snapshot, while the socket keeps receiving ordinary reply and read-marker frames.
+@MainActor
+private final class DecisionPillRefresh {
+    private var pending = false
+    private var task: Task<Void, Never>?
+    private let refresh: @MainActor () async -> Void
+
+    init(refresh: @escaping @MainActor () async -> Void) {
+        self.refresh = refresh
+    }
+
+    func request() {
+        pending = true
+        guard task == nil else { return }
+        task = Task {
+            defer { task = nil }
+            while pending && !Task.isCancelled {
+                pending = false
+                await refresh()
+            }
+        }
+    }
+
+    func cancel() {
+        pending = false
+        task?.cancel()
     }
 }
 
@@ -703,6 +737,9 @@ struct RepliedShownChat {
             let socket = URLSession.shared.webSocketTask(with: server.changesRequest)
             socket.resume()
             var snapshotTask: Task<Void, Never>?
+            let pillRefresh = DecisionPillRefresh { [weak self] in
+                await self?.loadDecisionPills(server: server)
+            }
             var ready = false
             var phase = RepliedSocketPhase.receive
             var dropDiagnostic: String?
@@ -722,7 +759,7 @@ struct RepliedShownChat {
                             guard !ready else { continue }
                             ready = true
                             retry = 1
-                            await loadDecisionPills(server: server)
+                            pillRefresh.request()
                             let isReconnect = subscriptionState.subscriptionReadyNeedsCatchUp()
                             if isReconnect { await onReconnect() }
                             let mode: RepliedSnapshotMode = isReconnect ? .reconnect : .initial
@@ -748,7 +785,7 @@ struct RepliedShownChat {
                         default:
                             apply(frame, userID: user)
                             if frame.changesRoster { onRosterEvent(frame) }
-                            if frame.changesDecisionPills { await loadDecisionPills(server: server) }
+                            if frame.changesDecisionPills { pillRefresh.request() }
                         }
                     }
                 } catch {
@@ -764,6 +801,7 @@ struct RepliedShownChat {
                 }
             } onCancel: { socket.cancel(with: .goingAway, reason: nil) }
             snapshotTask?.cancel()
+            pillRefresh.cancel()
             socket.cancel(with: .goingAway, reason: nil)
             guard !Task.isCancelled else { return }
             if let dropDiagnostic {
