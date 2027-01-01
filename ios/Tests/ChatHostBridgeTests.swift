@@ -1252,7 +1252,7 @@ final class ChatHostBridgeTests: XCTestCase {
         let declaration = "window.__TIGHTBEAM_CHAT_HOST__"
         XCTAssertEqual(context.evaluateScript("JSON.stringify(\(declaration).versions)")?.toString(), "[1]")
         XCTAssertEqual(context.evaluateScript("JSON.stringify(\(declaration).capabilities)")?.toString(),
-                       #"{"fileAttachments":[1]}"#)
+                       #"{"fileAttachments":[1],"workItemFullscreen":[1]}"#)
         XCTAssertEqual(context.evaluateScript("JSON.stringify(\(declaration).events)")?.toString(),
                        #"{"restore-requested":[1],"agent-model":[1]}"#)
         XCTAssertTrue(context.evaluateScript("typeof \(declaration).onEvent === 'function'")?.toBool() ?? false)
