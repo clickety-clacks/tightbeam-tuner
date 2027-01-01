@@ -26,6 +26,7 @@ final class WorkItemViewerUITests: XCTestCase {
         .replacingOccurrences(of: "<script>", with: """
             <button id="pill" onclick="openViewer(true)">Work item pill</button>
             <button id="legacy-pill" onclick="openViewer(false)">Older work item pill</button>
+            <button onclick="startDraft()">Edit previous message</button>
             <p id="capability"></p>
             <div id="viewer" role="dialog">
               <button onclick="closeViewer()">Close work item</button>
@@ -35,6 +36,13 @@ final class WorkItemViewerUITests: XCTestCase {
             </div>
             <script>
             let pendingSend;
+            function startDraft() {
+              window.__TIGHTBEAM_CHAT_HOST__.onEvent({
+                event: 'restore-requested', version: 1, lifetimeId: 'uitest',
+                sessionKey: new URLSearchParams(location.search).get('session') || 's_uitest',
+                messageId: 'fixture-message', content: 'Keep these words'
+              });
+            }
             function openViewer(marked) {
               document.getElementById('viewer').classList.add('open');
               document.getElementById('fail-send').hidden = !marked || !pendingSend;
@@ -128,14 +136,13 @@ final class WorkItemViewerUITests: XCTestCase {
 
         // A send can fail while the composer is out of sight. Closing the viewer returns the text.
         let draft = "Keep these words"
-        composer.tap()
-        composer.typeText(draft)
-        XCTAssertEqual(composer.value as? String, draft)
+        app.webViews.buttons["Edit previous message"].tap()
         let send = app.buttons["Send"]
         let readyToSend = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: send)
-        XCTAssertEqual(XCTWaiter.wait(for: [readyToSend], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [readyToSend], timeout: 10), .completed, app.debugDescription)
+        XCTAssertEqual(composer.value as? String, draft)
         send.tap()
-        XCTAssertTrue(app.staticTexts["Send received by Chat"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Send received by Chat"].waitForExistence(timeout: 10), app.debugDescription)
         app.webViews.buttons["Work item pill"].tap()
         XCTAssertTrue(composer.waitForNonExistence(timeout: 10))
         app.webViews.buttons["Fail pending send"].tap()
