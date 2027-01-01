@@ -55,7 +55,8 @@ final class VisionSearchResultsTests: XCTestCase {
                 onOpenAgent: { _ in }, onExitImmersive: {}, onOpenSettings: {}, onTileRow: {}, onRotateTurntableStep: { _ in },
                 onItemMotion: { [weak self] in self?.motions.append(($0, Date())) },
                 onListReach: { [weak self] in self?.reach = $0 },
-                visibility: AgentBarVisibility()
+                visibility: AgentBarVisibility(),
+                onCirclePinch: { _, _, _ in false }, onCircleDragCancelled: {}
             ))
             window.makeKeyAndVisible()
         }
