@@ -86,8 +86,7 @@ final class ConnectingUITests: XCTestCase {
         XCTAssertTrue(waitFor(10) { self.repliesCount == 1 }, "Replies counts \(String(describing: repliesCount)), not one chat")
         XCTAssertTrue(isInReplies(UITestChat.agentName), "The chat with the request is not in Replies")
 #if os(iOS)
-        XCUIDevice.shared.appearance = .dark
-        // Changing system appearance can dismiss the floating sidebar on a portrait iPad.
+        chooseTheme("Dark")
         let darkDotMatched = waitFor(10) {
             self.showAgentList()
             return self.decisionDots(Self.amber.dark) == 1
@@ -100,11 +99,12 @@ final class ConnectingUITests: XCTestCase {
             keepPicture("dark-dot-failure")
         }
         XCTAssertTrue(darkDotMatched, "The dot is not the pill's dark color")
-        XCUIDevice.shared.appearance = .light
+        chooseTheme("Light")
         XCTAssertTrue(waitFor(10) {
             self.showAgentList()
             return self.decisionDots(Self.amber.light) == 1
         }, "The dot is not the pill's light color")
+        chooseTheme("System")
 #endif
         keepPicture("decision-request-in-replies")
 
@@ -191,6 +191,24 @@ final class ConnectingUITests: XCTestCase {
     private var agent: XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", UITestChat.agentName)).firstMatch
     }
+
+#if os(iOS)
+    /// Exercise Tuner's effective appearance through the same control the person uses. Changing
+    /// XCUIDevice.appearance during this journey can leave the running app in its light appearance.
+    private func chooseTheme(_ name: String) {
+        showAgentList()
+        app.buttons["Settings"].tap()
+        let theme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme'")).firstMatch
+        XCTAssertTrue(theme.waitForExistence(timeout: 10))
+        if !theme.isHittable { app.swipeUp() }
+        theme.tap()
+        app.buttons[name].tap()
+        XCTAssertTrue(waitFor(10) { theme.label.contains(name) || theme.value as? String == name })
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(theme.waitForNonExistence(timeout: 10))
+        showAgentList()
+    }
+#endif
 
     /// An iPad in portrait opens on the chat area, with the agent list behind Show Sidebar.
     private func showAgentList() {
