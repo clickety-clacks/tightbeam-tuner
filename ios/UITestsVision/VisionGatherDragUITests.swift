@@ -846,12 +846,12 @@ final class VisionGatherDragUITests: XCTestCase {
         let flag = try XCTUnwrap(try openWithAnIndicatorOnEachEdge(
             safeArea: [18, 30, 30], arguments: ["-immersiveHUDOffset.v1", placed]
         )["bottom"])
-        wait("the agent bar to be shown", for: 10) { $0.barBottom?.count == 4 }
+        wait("the agent bar to be shown", for: 10) { $0.barBottom?.count == 5 }
         let resting = try XCTUnwrap(hands.report?.barBottom)
         // Put back at 25 degrees down, or higher if the bottom saved when Tuner opened was higher.
         XCTAssertGreaterThanOrEqual(resting[3], -25.1, "\(resting)")
         func fieldOnEdge(_ report: DragReport) -> Bool {
-            guard let bottom = report.barBottom, bottom.count == 4 else { return false }
+            guard let bottom = report.barBottom, bottom.count == 5 else { return false }
             return abs(bottom[3] + report.safeArea[1]) < 0.1
         }
 
@@ -1429,7 +1429,8 @@ private struct DragReport: Decodable {
     var savedSafeArea: [Float]
     var edgeDrag: String?
     var guide: Guide?
-    /// The middle of the bottom edge of the agent bar's field, then its elevation in degrees.
+    /// The middle of the bottom edge of the agent bar's field, then its elevation in degrees, from level
+    /// and from straight ahead of the head the flags are drawn on.
     var barBottom: [Float]?
 
     func window(_ key: String) -> Window? { windows.first { $0.key == key } }

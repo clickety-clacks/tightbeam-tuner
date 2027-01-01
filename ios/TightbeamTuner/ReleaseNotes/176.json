@@ -1,0 +1,41 @@
+{
+  "version": "1.0",
+  "build": 176,
+  "date": "December 31, 2026",
+  "items": [
+    {
+      "symbol": "arrow.down.to.line",
+      "title": "Drag the Agent Bar all the way down",
+      "detail": "Dragging the Agent Bar down now reaches the bottom of your Safe Area wherever you are looking, instead of stopping around the middle of the view. Search results no longer push it below that line.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "figure.walk.motion",
+      "title": "Smoother motion in Immersive",
+      "detail": "Windows in Immersive no longer redraw on every small head movement, so looking around and moving your head is smoother, with or without SharePlay.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "In Immersive, look down and drag the Agent Bar down: it should stop on the bottom Safe Area line, not mid-view. Release it, look up and back, and relaunch: it should stay on that line. With the bar low, search for something and look up: the results stay in view and the bar never goes below the line. Then look around slowly and sway your head with several windows open, with and without a SharePlay session: motion should be smooth. Turning the whole room with two fists may still be less smooth than looking around.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

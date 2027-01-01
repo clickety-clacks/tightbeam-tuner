@@ -45,7 +45,8 @@ final class VisionLayoutUITests: XCTestCase {
             var level: Double
             /// The middle of the agent bar's field.
             var bar: [Double]
-            /// The middle of the bottom edge of the agent bar's field, then that edge's elevation in degrees.
+            /// The middle of the bottom edge of the agent bar's field, then that edge's elevation in degrees,
+            /// from level and from straight ahead of the head the flags are drawn on.
             var barBottom: [Double]
             /// Each indicator in sight: its center, where its point grows from, the point's tip, and the
             /// lower left and upper right corners of its body, followed by its layout angles in degrees.
@@ -113,6 +114,7 @@ final class VisionLayoutUITests: XCTestCase {
             var forwardHysteresis: Double?
             var dragBar: [Float]?
             var removeDefaults: [String]?
+            var paste: String?
         }
 
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
@@ -130,6 +132,8 @@ final class VisionLayoutUITests: XCTestCase {
             var done: Int
             var found: Bool
             var buttons: [String]
+            var keyboard: String?
+            var fields: [String: String]?
         }
 
         private let lock = NSLock()
@@ -154,6 +158,12 @@ final class VisionLayoutUITests: XCTestCase {
         }
         /// Carries the Agent Bar by `delta` meters, as a hand holding it would.
         func dragBar(_ delta: [Float]) { lock.withLock { step = Step(number: step.number + 1, dragBar: delta) } }
+        /// Puts `text` in the field that has the keyboard, in place of what it holds.
+        func paste(_ text: String) { lock.withLock { step = Step(number: step.number + 1, paste: text) } }
+        /// The field that has the keyboard, by its placeholder.
+        var keyboard: String? { lock.withLock { report?.keyboard } }
+        /// What the field with this placeholder holds.
+        func field(_ name: String) -> String? { lock.withLock { report?.fields?[name] } }
         func removeDefaults(_ keys: [String]) { lock.withLock { step = Step(number: step.number + 1, removeDefaults: keys) } }
         /// Sets how far out the indicators stand, as Settings does: top, bottom and sides in degrees.
         func setSafeArea(_ angles: [Double]) { lock.withLock { step = Step(number: step.number + 1, safeArea: angles) } }
@@ -797,7 +807,7 @@ final class VisionLayoutUITests: XCTestCase {
         @discardableResult
         func bottom(_ label: String, at elevation: Double, timeout: Double = 10) throws -> Places.Place {
             XCTAssertTrue(waitFor(timeout: timeout) {
-                self.places.all.last.map { $0.barBottom.count == 4 && $0.time > 1 && abs($0.barBottom[3] - elevation) < 0.1 } ?? false
+                self.places.all.last.map { $0.barBottom.count == 5 && $0.time > 1 && abs($0.barBottom[3] - elevation) < 0.1 } ?? false
             }, "\(label): \(places.all.last?.barBottom ?? [])")
             let p = try XCTUnwrap(places.all.last)
             print("BARFLOOR \(label) t=\(p.time) eye=\(p.eye) bar=\(p.bar) barBottom=\(p.barBottom) radius=\(field(p).radius)")
@@ -819,7 +829,7 @@ final class VisionLayoutUITests: XCTestCase {
         try bottom("never dragged, bottom 8", at: natural)
         let still = try XCTUnwrap(places.all.last)
         _ = waitFor(timeout: 1.5) { false }
-        XCTAssertFalse(places.all.contains { $0.time > still.time && $0.barBottom.count == 4 && abs($0.barBottom[3] - natural) > 0.1 }, "the default spot moved")
+        XCTAssertFalse(places.all.contains { $0.time > still.time && $0.barBottom.count == 5 && abs($0.barBottom[3] - natural) > 0.1 }, "the default spot moved")
         setSafeArea([18, 30, 30])
         let start = try bottom("bottom 30", at: natural)
 
@@ -863,6 +873,169 @@ final class VisionLayoutUITests: XCTestCase {
         try bottom("bottom 12 before relaunch", at: -12)
         launch()
         try bottom("relaunched at 12", at: -12, timeout: 25)
+    }
+
+    /// The Safe Area tilts up and down with the head, and the bottom flags with it. Looking down, a hand
+    /// can carry the agent bar's field down until its bottom edge is on the bottom of the Safe Area where
+    /// the bottom flag stands in view, lower than that many degrees below level, and no lower. Dropped
+    /// there, it stays while the head looks that far down, comes up with the bottom as the head comes up,
+    /// goes back where it was dropped as the head looks down again, and keeps to the bottom as that is
+    /// set. Matches listed above it do not take it below the bottom, with the head up, level or down.
+    /// After a relaunch it is where it was dropped.
+    func testAgentBarFieldReachesTheBottomOfTheSafeAreaWhereTheHeadLooks() throws {
+        let address = "example.com"
+        func launch() {
+            // The second chat is far below, so its flag stands on the bottom of the Safe Area. Its
+            // agent's name matches the address typed in the search field.
+            launchTileRow(
+                chats: [Left(azimuth: 12, elevation: 0, distance: 1.7), Left(azimuth: -25, elevation: -80, distance: 1.7)],
+                names: ["", "\(address) worker"],
+                around: [0, 1.4, 0, 0], every: 0.2, environment: ["TUNER_UITEST_HEAD_LOOK": "720"]
+            )
+        }
+        launch()
+        defaultsToForget = ["immersiveHUDOffset.v1", "safeArea.top", "safeArea.bottom", "safeArea.left", "safeArea.right", "safeArea.sides"]
+        let flag = "s_uitest2", safeBottom = 20.0
+        /// How far up from straight ahead of a head tilted `pitch` degrees up a point is seen, in degrees.
+        func seen(_ point: ArraySlice<Double>, from p: Places.Place, pitch: Double) -> Double {
+            let point = Array(point), tilt = pitch * .pi / 180, facing = p.eye[3]
+            let away = [point[0] - p.eye[0], point[1] - p.eye[1], point[2] - p.eye[2]]
+            let up = [-sin(facing) * sin(tilt), cos(tilt), cos(facing) * sin(tilt)]
+            let along = zip(away, up).map(*).reduce(0, +)
+            return asin(along / sqrt(away.map { $0 * $0 }.reduce(0, +))) * 180 / .pi
+        }
+        /// Waits for the field's bottom edge to rest `level` degrees up from level and `view` degrees up
+        /// from straight ahead of the head the flags are drawn on, which has to be tilted `pitch`.
+        @discardableResult
+        func bottom(_ label: String, level: Double, view: Double, pitch: Double, timeout: Double = 10) throws -> Places.Place {
+            func rests(_ p: Places.Place) -> Bool {
+                p.barBottom.count == 5 && p.time > 1 && abs(p.barBottom[3] - level) < 0.25 && abs(p.barBottom[4] - view) < 0.25
+            }
+            XCTAssertTrue(waitFor(timeout: timeout) {
+                let last = self.places.all.suffix(3)
+                return last.count == 3 && last.allSatisfy(rests)
+            }, "\(label): \(places.all.last?.barBottom ?? [])")
+            let p = try XCTUnwrap(places.all.last)
+            // The same edge, from where the test itself has the head.
+            XCTAssertEqual(seen(p.barBottom.prefix(3), from: p, pitch: pitch), view, accuracy: 0.25, label)
+            print("BARVIEW \(label) t=\(p.time) pitch=\(pitch) eye=\(p.eye) barBottom=\(p.barBottom) flag=\(p.indicators[flag] ?? [])")
+            return p
+        }
+        /// The bottom flag stands on the bottom of the Safe Area, `safeBottom` below straight ahead of the
+        /// head, and the field's bottom edge is level with the middle of it in view.
+        func checkOnTheFlagsLine(_ label: String, _ p: Places.Place, pitch: Double) throws {
+            let place = try XCTUnwrap(p.indicators[flag], "\(label): no bottom flag")
+            XCTAssertEqual(try XCTUnwrap(place.last), -safeBottom, accuracy: 0.5, "\(label): the flag is off the bottom")
+            XCTAssertEqual(seen(place.prefix(3), from: p, pitch: pitch), seen(p.barBottom.prefix(3), from: p, pitch: pitch),
+                           accuracy: 0.5, "\(label): the field's bottom edge is off the line the bottom flag stands on")
+        }
+        func setSafeArea(_ area: [Double]) {
+            buttons.setSafeArea(area)
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "\(area)")
+        }
+        func look(_ pitch: Float) {
+            buttons.pitch(pitch)
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "pitch \(pitch)")
+        }
+        /// A hand takes the bar and carries it `meters` up.
+        func carry(_ meters: Float) throws -> Places.Place {
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.shows("Open Agent Search") }, "Open Agent Search")
+            buttons.press("Open Agent Search")
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "Open Agent Search")
+            let before = try XCTUnwrap(places.all.last)
+            buttons.dragBar([0, meters, 0])
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
+            return before
+        }
+        /// Types the address into the search field and waits for its matches to be listed above it.
+        func listMatches() throws -> Places.Place {
+            let search = "Search agents or URL"
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.shows("Open Agent Search") }, "Open Agent Search")
+            buttons.press("Open Agent Search")
+            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.keyboard == search }, "the search field did not take the keyboard")
+            // The system's keyboard is slow with the first key in a field, and can lose it.
+            var arrived = false
+            for _ in 0..<3 where !arrived {
+                app.typeKey(XCUIKeyboardKey(rawValue: "e"), modifierFlags: [])
+                arrived = waitFor(timeout: 3) { self.buttons.field(search) == "e" }
+            }
+            XCTAssertTrue(arrived, "typing did not reach the search field")
+            buttons.paste(address)
+            XCTAssertTrue(waitFor(timeout: 10) {
+                self.buttons.isPressed && self.buttons.field(search) == address && self.buttons.shows("Open in Browser")
+            }, "no matches for \(address)")
+            return try XCTUnwrap(places.all.last)
+        }
+
+        XCTAssertTrue(waitFor(timeout: 25) { self.places.all.last.map { $0.barBottom.count == 5 && $0.time > 1 } ?? false }, "the bar")
+        setSafeArea([18, safeBottom, 45])
+
+        // With a level head, carried far down it stops that many degrees below level.
+        _ = try carry(-3)
+        let level = try bottom("level head, carried down", level: -safeBottom, view: -safeBottom, pitch: 0)
+        try checkOnTheFlagsLine("level head", level, pitch: 0)
+
+        // Looking down takes the bottom of the Safe Area and its flag down in the room. The field, still
+        // where it was dropped, is now above the middle of the view.
+        look(-25)
+        let above = try bottom("looking down, before the carry", level: -safeBottom, view: 25 - safeBottom, pitch: -25)
+        XCTAssertEqual(try XCTUnwrap(above.indicators[flag]?.last), -safeBottom, accuracy: 0.5, "the flag stays on the bottom")
+
+        // A hand carries it far down from there. It never passes the bottom on the way, and stops on it.
+        let before = try carry(-3)
+        let low = try bottom("looking down, carried down", level: -25 - safeBottom, view: -safeBottom, pitch: -25)
+        try checkOnTheFlagsLine("looking down", low, pitch: -25)
+        let carried = places.all.filter { $0.time > before.time && $0.barBottom.count == 5 }
+        XCTAssertTrue(carried.contains { $0.barBottom[4] < 25 - safeBottom - 1 && $0.time <= low.time }, "no report of the carry")
+        XCTAssertFalse(carried.contains { $0.barBottom[4] < -safeBottom - 0.25 }, "the field passed the bottom: \(carried.map { $0.barBottom[4] })")
+        let radius = hypot(low.barBottom[0] - low.eye[0], low.barBottom[2] - low.eye[2])
+        XCTAssertEqual(radius, hypot(level.barBottom[0] - level.eye[0], level.barBottom[2] - level.eye[2]), accuracy: 0.01)
+
+        // Let go, it stays there.
+        _ = waitFor(timeout: 2) { (self.places.all.last?.time ?? 0) > low.time + 2 }
+        try bottom("looking down, after the drop", level: -25 - safeBottom, view: -safeBottom, pitch: -25)
+
+        // The head comes up and the bottom brings the field up with it; looking down again, the field is
+        // back where it was dropped; looking further down leaves it there, above the bottom.
+        look(0)
+        try checkOnTheFlagsLine("level again", try bottom("level again", level: -safeBottom, view: -safeBottom, pitch: 0), pitch: 0)
+        look(-25)
+        try bottom("looking down again", level: -25 - safeBottom, view: -safeBottom, pitch: -25)
+        look(-40)
+        try bottom("looking further down", level: -25 - safeBottom, view: 15 - safeBottom, pitch: -40)
+
+        // Raised in Settings, the bottom lifts the field at once, as seen; lowered again, it comes back down.
+        look(-25)
+        try bottom("looking down once more", level: -25 - safeBottom, view: -safeBottom, pitch: -25)
+        setSafeArea([18, 12, 45])
+        try bottom("live bottom 12, looking down", level: -37, view: -12, pitch: -25)
+        setSafeArea([18, safeBottom, 45])
+        try bottom("live bottom back, looking down", level: -25 - safeBottom, view: -safeBottom, pitch: -25)
+
+        // Looking up, the bottom has the field up where a list above it ends higher than the top of a
+        // level head's view. The top of the view is up there too: the matches are listed and the field
+        // stays on the bottom, not below it, and keeps to the bottom as the head comes level and looks
+        // down again with them still listed.
+        look(45)
+        try bottom("looking up", level: 45 - safeBottom, view: -safeBottom, pitch: 45)
+        let listed = try listMatches()
+        _ = waitFor(timeout: 4) { (self.places.all.last?.time ?? 0) > listed.time + 3 }
+        try bottom("looking up, matches listed", level: 45 - safeBottom, view: -safeBottom, pitch: 45)
+        let sinceListed = places.all.filter { $0.time > listed.time && $0.barBottom.count == 5 }
+        XCTAssertFalse(sinceListed.contains { $0.barBottom[4] < -safeBottom - 0.25 }, "the matches took the field below the bottom: \(sinceListed.map { $0.barBottom[4] })")
+        look(0)
+        try bottom("level, matches listed", level: -safeBottom, view: -safeBottom, pitch: 0)
+        look(-25)
+        try bottom("looking down, matches listed", level: -25 - safeBottom, view: -safeBottom, pitch: -25)
+        XCTAssertTrue(buttons.shows("Open in Browser"), "the matches are no longer listed")
+
+        // After a relaunch the head is level and the field is on the bottom; looking down, it is where
+        // it was dropped.
+        launch()
+        try bottom("relaunched, level", level: -safeBottom, view: -safeBottom, pitch: 0, timeout: 25)
+        look(-25)
+        let kept = try bottom("relaunched, looking down", level: -25 - safeBottom, view: -safeBottom, pitch: -25)
+        try checkOnTheFlagsLine("relaunched, looking down", kept, pitch: -25)
     }
 
     func testForwardHysteresisDwellFollowsTheLiveSetting() throws {
