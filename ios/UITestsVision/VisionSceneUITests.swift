@@ -280,6 +280,13 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         try press("Bezier")
         wait("scene shown again") { $0.scenes["Bezier"]?.contains("0.22") == true }
         XCTAssertEqual(controls.report?.sceneRoomPoses["Bezier"], movedPose)
+
+        // Lowering the arm puts the scenes list away and leaves the shown scene in place.
+        try perform(controls.next(arm: ""), "lower both arms")
+        wait("the scenes list put away with the arm") {
+            !$0.buttons.contains("Bezier") && !$0.buttons.contains("Remove Bezier")
+                && $0.scenes["Bezier"]?.contains("0.22") == true
+        }
         chat.edit(labeled + "\nexport const reset = true")
         wait("scene reset") { report in
             guard let json = report.scenes["Bezier"],
@@ -290,6 +297,10 @@ final class VisionSceneUITests: ImmersiveControlsTestCase {
         let movedPair = try places()
         XCTAssertEqual(movedPair["tangent 2 in"], [-0.03, 0.09, 0.05])
         XCTAssertEqual(movedPair["tangent 2 out"], [0.09, -0.01, -0.03])
+        try perform(controls.next(arm: "left"), "raise the left arm again")
+        wait("the scenes list back by the left arm") {
+            $0.buttons.contains("Bezier") && $0.buttons.contains("Remove Bezier") && !$0.buttons.contains(recent)
+        }
         try press("Remove Bezier")
         wait("scene and its controls removed") {
             $0.scenes["Bezier"] == nil && !$0.buttons.contains("Bezier") && !$0.buttons.contains("Remove Bezier")
