@@ -68,6 +68,9 @@ final class UITestControls {
         var forwardHysteresis: Double?
         /// Carries the Agent Bar by this much, in meters in the space the head is tracked in.
         var dragBar: [Float]?
+        var dragBarCircle: Bool?
+        /// Holds an open palm to show that arm's list. An empty string lowers both arms.
+        var arm: String?
         /// Preferences to forget, so a test leaves none of its own behind.
         var removeDefaults: [String]?
         var resize: Resize?
@@ -150,7 +153,8 @@ final class UITestControls {
     /// `windows` gives each open window's center as the head sees it, and which way it faces.
     func step(deltaTime: Float, windows: () -> [String: [Float]], tracking: SpatialTrackingCoordinator,
               resize: @escaping (Resize) -> Bool, place: @escaping (Placement) -> Bool,
-              dragBar: @escaping ([Float]) -> Bool) {
+              raiseArm: @escaping (HandSide?) -> Void,
+              dragBar: @escaping ([Float], Bool) -> Bool) {
         guard let address = Self.address else { return }
         untilNext -= deltaTime
         guard untilNext <= 0, !isAsking else { return }
@@ -294,8 +298,12 @@ final class UITestControls {
                 for key in keys { UserDefaults.standard.removeObject(forKey: key) }
                 report.found = true
             }
+            if let arm = step.arm {
+                raiseArm(HandSide(rawValue: arm))
+                report.found = true
+            }
             if let delta = step.dragBar {
-                report.found = dragBar(delta)
+                report.found = dragBar(delta, step.dragBarCircle == true)
             }
             if let seconds = step.forwardHysteresis {
                 if seconds > 0 {

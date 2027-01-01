@@ -270,6 +270,7 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var popup: BrowserPage?
     /// Told when the person touches, scrolls or types in the page or its pop-up.
     @ObservationIgnored var onInteraction: (() -> Void)?
+    @ObservationIgnored var onOpenLink: ((URL) -> Void)?
     @ObservationIgnored private weak var opener: BrowserPage?
     @ObservationIgnored private let history: BrowserHistory?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -431,11 +432,41 @@ final class BrowserPage: NSObject, WKNavigationDelegate, WKUIDelegate {
         if opener == nil { findSiteIcon() }
     }
 
-    /// A window the page opens with script opens over it, keeping its link to the page, which
-    /// sign-ins through a pop-up need to report back. A link that asks for a new window opens in
-    /// this one.
+    /// Main-frame links are handled here. WebKit asks the UI delegate about new windows.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        if action.targetFrame?.isMainFrame == true, openLink(action, leaving: webView.url) {
+            return .cancel
+        }
+        return .allow
+    }
+
+    private func openLink(_ action: WKNavigationAction, leaving currentDocument: URL? = nil) -> Bool {
+        guard action.navigationType == .linkActivated, let url = action.request.url,
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let onOpenLink else {
+            return false
+        }
+        if let currentDocument, isFragmentLink(url, in: currentDocument) { return false }
+        onOpenLink(url)
+        return true
+    }
+
+    private func isFragmentLink(_ url: URL, in currentDocument: URL) -> Bool {
+        guard var destination = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              destination.fragment != nil,
+              var document = URLComponents(url: currentDocument, resolvingAgainstBaseURL: true) else {
+            return false
+        }
+        destination.fragment = nil
+        document.fragment = nil
+        return destination == document
+    }
+
+    /// A link opens in its own Tuner window. Script pop-ups stay over their opener so a sign-in
+    /// can report back.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.targetFrame == nil, openLink(action) { return nil }
         if action.navigationType == .other && opener == nil {
             let popup = BrowserPage(popupOf: self, configuration: configuration)
             self.popup = popup

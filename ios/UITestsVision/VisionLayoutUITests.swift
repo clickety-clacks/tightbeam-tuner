@@ -113,6 +113,7 @@ final class VisionLayoutUITests: XCTestCase {
             var place: Placement?
             var forwardHysteresis: Double?
             var dragBar: [Float]?
+            var dragBarCircle: Bool?
             var removeDefaults: [String]?
             var paste: String?
         }
@@ -157,7 +158,9 @@ final class VisionLayoutUITests: XCTestCase {
             lock.withLock { step = Step(number: step.number + 1, forwardHysteresis: seconds) }
         }
         /// Carries the Agent Bar by `delta` meters, as a hand holding it would.
-        func dragBar(_ delta: [Float]) { lock.withLock { step = Step(number: step.number + 1, dragBar: delta) } }
+        func dragBar(_ delta: [Float], circle: Bool = false) {
+            lock.withLock { step = Step(number: step.number + 1, dragBar: delta, dragBarCircle: circle) }
+        }
         /// Puts `text` in the field that has the keyboard, in place of what it holds.
         func paste(_ text: String) { lock.withLock { step = Step(number: step.number + 1, paste: text) } }
         /// The field that has the keyboard, by its placeholder.
@@ -877,8 +880,9 @@ final class VisionLayoutUITests: XCTestCase {
 
     /// The Safe Area tilts up and down with the head, and the bottom flags with it. Looking down, a hand
     /// can carry the agent bar's field down until its bottom edge is on the bottom of the Safe Area where
-    /// the bottom flag stands in view, lower than that many degrees below level, and no lower. Dropped
-    /// there, it stays while the head looks that far down, comes up with the bottom as the head comes up,
+    /// the bottom flag stands in view, lower than that many degrees below level, and no lower, pinching
+    /// the collapsed circle without opening search first. Dropped there, it stays while the head looks
+    /// that far down, comes up with the bottom as the head comes up,
     /// goes back where it was dropped as the head looks down again, and keeps to the bottom as that is
     /// set. Matches listed above it do not take it below the bottom, with the head up, level or down.
     /// After a relaunch it is where it was dropped.
@@ -937,22 +941,46 @@ final class VisionLayoutUITests: XCTestCase {
             buttons.pitch(pitch)
             XCTAssertTrue(waitFor(timeout: 10) { self.buttons.isPressed }, "pitch \(pitch)")
         }
-        /// A hand takes the bar and carries it `meters` up.
-        func carry(_ meters: Float) throws -> Places.Place {
-            XCTAssertTrue(waitFor(timeout: 10) { self.buttons.shows("Open Agent Search") }, "Open Agent Search")
-            buttons.press("Open Agent Search")
-            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "Open Agent Search")
+        /// A hand takes the bar by the collapsed circle or by its expanded handle.
+        func carry(_ meters: Float, circle: Bool) throws -> Places.Place {
+            if circle {
+                XCTAssertTrue(waitFor(timeout: 10) { !self.buttons.shows("Menu") },
+                              "the bar should be collapsed before the pinch")
+            } else {
+                buttons.press("Open Agent Search")
+                XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "Open Agent Search")
+            }
             let before = try XCTUnwrap(places.all.last)
-            buttons.dragBar([0, meters, 0])
-            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the bar")
+            buttons.dragBar([0, meters, 0], circle: circle)
+            XCTAssertTrue(waitFor(timeout: 5) { self.buttons.isPressed }, "drag the Agent Bar")
             return before
         }
         /// Types the address into the search field and waits for its matches to be listed above it.
-        func listMatches() throws -> Places.Place {
+        func listMatches(afterLookingUpBy pitch: Double) throws -> Places.Place {
             let search = "Search agents or URL"
             XCTAssertTrue(waitFor(timeout: 10) { self.buttons.shows("Open Agent Search") }, "Open Agent Search")
+            // The lower Safe Area follows the indicators' pitch spring. Its edge can already be
+            // in view while the bar is still moving up. Wait for the followed and tracked views
+            // to agree to a fraction of a millimeter at this distance before testing the tap.
+            XCTAssertTrue(waitFor(timeout: 10) {
+                let samples = self.places.all.suffix(3)
+                return samples.count == 3 && samples.allSatisfy { place in
+                    place.bar.count == 3 && place.barBottom.count == 5
+                        && abs(seen(place.barBottom.prefix(3), from: place, pitch: pitch) - place.barBottom[4]) < 0.025
+                }
+            }, "the Safe Area pitch spring did not settle before the tap")
+            let tapped = try XCTUnwrap(places.all.last)
             buttons.press("Open Agent Search")
             XCTAssertTrue(waitFor(timeout: 10) { self.buttons.keyboard == search }, "the search field did not take the keyboard")
+            let focused = try XCTUnwrap(places.all.last)
+            XCTAssertTrue(waitFor(timeout: 5) {
+                self.places.all.last.map { $0.time > focused.time && $0.bar.count == 3 } ?? false
+            }, "no Agent Bar pose after the search field took the keyboard")
+            let opened = try XCTUnwrap(places.all.last)
+            print("BARVIEW short tap t=\(tapped.time) to \(opened.time) before=\(tapped.bar) after=\(opened.bar)")
+            for i in 0..<3 {
+                XCTAssertEqual(opened.bar[i], tapped.bar[i], accuracy: 0.002, "the tap moved the bar")
+            }
             // The system's keyboard is slow with the first key in a field, and can lose it.
             var arrived = false
             for _ in 0..<3 where !arrived {
@@ -971,8 +999,9 @@ final class VisionLayoutUITests: XCTestCase {
         setSafeArea([18, safeBottom, 45])
 
         // With a level head, carried far down it stops that many degrees below level.
-        _ = try carry(-3)
+        _ = try carry(-3, circle: true)
         let level = try bottom("level head, carried down", level: -safeBottom, view: -safeBottom, pitch: 0)
+        XCTAssertNotEqual(buttons.keyboard, "Search agents or URL", "the drag should not focus search")
         try checkOnTheFlagsLine("level head", level, pitch: 0)
 
         // Looking down takes the bottom of the Safe Area and its flag down in the room. The field, still
@@ -981,9 +1010,11 @@ final class VisionLayoutUITests: XCTestCase {
         let above = try bottom("looking down, before the carry", level: -safeBottom, view: 25 - safeBottom, pitch: -25)
         XCTAssertEqual(try XCTUnwrap(above.indicators[flag]?.last), -safeBottom, accuracy: 0.5, "the flag stays on the bottom")
 
-        // A hand carries it far down from there. It never passes the bottom on the way, and stops on it.
-        let before = try carry(-3)
+        // A hand pinches the collapsed circle and carries it far down from there. It never passes the
+        // bottom on the way, and stops on it. This drop is the one the relaunch below brings back.
+        let before = try carry(-3, circle: true)
         let low = try bottom("looking down, carried down", level: -25 - safeBottom, view: -safeBottom, pitch: -25)
+        XCTAssertNotEqual(buttons.keyboard, "Search agents or URL", "the drag should not focus search")
         try checkOnTheFlagsLine("looking down", low, pitch: -25)
         let carried = places.all.filter { $0.time > before.time && $0.barBottom.count == 5 }
         XCTAssertTrue(carried.contains { $0.barBottom[4] < 25 - safeBottom - 1 && $0.time <= low.time }, "no report of the carry")
@@ -1018,7 +1049,7 @@ final class VisionLayoutUITests: XCTestCase {
         // down again with them still listed.
         look(45)
         try bottom("looking up", level: 45 - safeBottom, view: -safeBottom, pitch: 45)
-        let listed = try listMatches()
+        let listed = try listMatches(afterLookingUpBy: 45)
         _ = waitFor(timeout: 4) { (self.places.all.last?.time ?? 0) > listed.time + 3 }
         try bottom("looking up, matches listed", level: 45 - safeBottom, view: -safeBottom, pitch: 45)
         let sinceListed = places.all.filter { $0.time > listed.time && $0.barBottom.count == 5 }
@@ -1036,6 +1067,59 @@ final class VisionLayoutUITests: XCTestCase {
         look(-25)
         let kept = try bottom("relaunched, looking down", level: -25 - safeBottom, view: -safeBottom, pitch: -25)
         try checkOnTheFlagsLine("relaunched, looking down", kept, pitch: -25)
+    }
+
+    func testRecentsRecentersTheAgentBarImmediately() throws {
+        launchTileRow(
+            chats: [Left(azimuth: 12, elevation: 0, distance: 1.7)],
+            around: [0, 1.4, 0, 0], every: 0.12,
+            environment: [
+                "TUNER_UITEST_HEAD_LOOK": "720",
+                "TUNER_UITEST_ARM_LIST": server.url("/arm").absoluteString,
+            ],
+            rowSettings: Self.usualRowSettings + ["-immersiveForwardHysteresis", "30"]
+        )
+
+        let label = "Recenter Agent Bar"
+        func angleBetween(_ a: Double, _ b: Double) -> Double { abs(remainder(a - b, 2 * .pi)) }
+        func barOffset(_ place: Places.Place) -> (yaw: Double, height: Double, radius: Double) {
+            let x = place.bar[0] - place.eye[0], z = place.bar[2] - place.eye[2]
+            return (atan2(x, -z), place.bar[1] - place.eye[1], hypot(x, z))
+        }
+
+        XCTAssertTrue(waitFor(timeout: 20) {
+            self.places.all.last.map { $0.bar.count == 3 && $0.forward.count == 1 } ?? false
+        }, "the circle was not drawn")
+        XCTAssertFalse(buttons.shows(label), "recenter should only be offered with Recents")
+        buttons.look(55)
+        XCTAssertTrue(waitFor(timeout: 12) {
+            self.buttons.shows(label) && (self.places.all.last.map { place in
+                angleBetween(place.forward[0], place.eye[3]) > .pi / 4
+            } ?? false)
+        }, "Recents did not offer recenter while the head faced away from General Forward")
+        let before = try XCTUnwrap(places.all.last)
+
+        buttons.press(label)
+        XCTAssertTrue(waitFor(timeout: 5) {
+            self.buttons.isPressed && (self.places.all.last.map { place in
+                place.time > before.time && angleBetween(barOffset(place).yaw, place.eye[3]) < .pi / 180
+            } ?? false)
+        }, "the circle should turn to the head before Forward's dwell")
+        let after = try XCTUnwrap(places.all.last)
+        XCTAssertFalse(buttons.keyboard == "Search agents or URL", "recenter should not open search")
+        XCTAssertEqual(barOffset(after).height, barOffset(before).height, accuracy: 0.002)
+        XCTAssertEqual(barOffset(after).radius, barOffset(before).radius, accuracy: 0.002)
+        XCTAssertEqual(after.windows.keys.sorted(), before.windows.keys.sorted())
+        for (key, window) in before.windows {
+            for (was, now) in zip(window, try XCTUnwrap(after.windows[key])) {
+                XCTAssertEqual(now, was, accuracy: 0.002)
+            }
+        }
+
+        // Recentered, the bar stays facing where the head faced rather than going back.
+        _ = waitFor(timeout: 2) { (self.places.all.last?.time ?? 0) > after.time + 1.5 }
+        let settled = try XCTUnwrap(places.all.last)
+        XCTAssertLessThan(angleBetween(barOffset(settled).yaw, settled.eye[3]), .pi / 90, "the bar went back after the recenter")
     }
 
     func testForwardHysteresisDwellFollowsTheLiveSetting() throws {

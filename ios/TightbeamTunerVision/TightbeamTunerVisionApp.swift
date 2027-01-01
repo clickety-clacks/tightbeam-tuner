@@ -52,7 +52,8 @@ struct TightbeamTunerVisionApp: App {
                 model: model, trackingCoordinator: SpatialTrackingCoordinator(),
                 onOpenAgent: model.openAgent,
                 onExitImmersive: {}, onOpenSettings: {}, onTileRow: {}, onRotateTurntableStep: { _ in },
-                visibility: testAgentBarVisibility
+                visibility: testAgentBarVisibility,
+                onCirclePinch: { _, _, _ in false }, onCircleDragCancelled: {}
             )
             .task(id: testAgentBarVisibility.showsControls) {
                 // The window fixture has no RealityKit scene frame to advance the shared reveal.

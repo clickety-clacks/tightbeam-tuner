@@ -1,0 +1,49 @@
+{
+  "version": "1.0",
+  "build": 177,
+  "date": "January 1, 2027",
+  "items": [
+    {
+      "symbol": "hand.draw",
+      "title": "Drag the Agent Bar circle directly",
+      "detail": "In Immersive, pinch and drag the collapsed Agent Bar circle to move the bar; you no longer need to open it or grab its handle first. A short tap still opens search. Above Recents, Recenter Agent Bar turns the bar to face where you are looking.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "hand.raised",
+      "title": "Recents on your right hand, 3D Scenes on your left",
+      "detail": "Hold your right hand open with its palm toward you to see Replies and Recents. Hold up your left hand to see 3D Scenes, where you show, hide and remove scenes. Scenes are no longer listed in the Agent Bar menu; its other actions stay.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "macwindow.badge.plus",
+      "title": "Web links open in new windows",
+      "detail": "Tapping a link to another web page opens it in a new browser window in Immersive, or as a new page in the sidebar outside Immersive. The page you came from stays where it was. Links within the same page, sign-in pop-ups and email links work as before.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "In Immersive, pinch the collapsed Agent Bar circle and drag it down to the bottom Safe Area line, then tap it once: search should open. Hold up your right hand and pinch Recenter Agent Bar while facing a new direction. Hold up your left hand and show, hide and remove a 3D scene; check the Agent Bar menu no longer lists scenes. In a browser window, tap a link: it should open a new window while the first stays.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}

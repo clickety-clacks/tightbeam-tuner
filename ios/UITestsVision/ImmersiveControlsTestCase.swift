@@ -20,6 +20,7 @@ class ImmersiveControlsTestCase: XCTestCase {
             var drag: Drag?
             var sceneTracking: Bool?
             var manipulation: Manipulation?
+            var arm: String?
         }
 
         /// A two-fist grab that moves at a steady pace for `seconds`, holds still and lets go
@@ -155,10 +156,11 @@ class ImmersiveControlsTestCase: XCTestCase {
 
         func next(press: String? = nil, type: String? = nil, paste: String? = nil, place: Placement? = nil,
                   fists: Fists? = nil, resize: Resize? = nil, drag: Drag? = nil,
-                  sceneTracking: Bool? = nil, manipulation: Manipulation? = nil) -> Int {
+                  sceneTracking: Bool? = nil, manipulation: Manipulation? = nil, arm: String? = nil) -> Int {
             lock.withLock {
                 step = Step(number: step.number + 1, press: press, type: type, paste: paste, place: place,
-                            fists: fists, resize: resize, drag: drag, sceneTracking: sceneTracking, manipulation: manipulation)
+                            fists: fists, resize: resize, drag: drag, sceneTracking: sceneTracking, manipulation: manipulation,
+                            arm: arm)
                 return step.number
             }
         }
