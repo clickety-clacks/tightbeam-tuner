@@ -6,13 +6,15 @@ import Observation
 /// app's transport shares to a second, simulated participant in the same app, over real WebRTC
 /// connections, with loopback signaling in place of the messenger. What that participant receives
 /// and decodes is what the app shows as remote windows, so a UI test sees shared windows come back.
-/// Pressing "Simulated Peer Leaves" (`UITestControls`) takes the simulated participant out.
+/// Pressing "Simulated Peer Leaves" (`UITestControls`) takes the simulated participant out, and
+/// "Simulated Peer Joins" then brings a new one in while the session goes on, as when someone
+/// joins the call's SharePlay after Tuner has.
 @MainActor @Observable
 final class StandInWindowStreams: WindowShareTransport {
     @ObservationIgnored private let hub = LoopbackSignalingHub()
-    @ObservationIgnored private let peerSignaling: LoopbackSignaling
+    @ObservationIgnored private var peerSignaling: LoopbackSignaling
     private let sharer: WindowStreamTransport
-    private let peer: WindowStreamTransport
+    private var peer: WindowStreamTransport
 
     init() {
         sharer = WindowStreamTransport(signaling: hub.join())
@@ -32,19 +34,31 @@ final class StandInWindowStreams: WindowShareTransport {
 
     func stopSharing(id: UUID) { sharer.stopSharing(id: id) }
 
-    /// Both ends' connections, the app's first.
+    /// How many signaling messages have reached a participant, then both ends' connections, the
+    /// app's first. Empty after the session ends.
     var report: String {
-        [sharer.connectionReport, peer.connectionReport].filter { !$0.isEmpty }.joined(separator: "; ")
+        guard !sharer.isEnded else { return "" }
+        return (["signaling: \(hub.delivered) delivered"] + [sharer.connectionReport, peer.connectionReport].filter { !$0.isEmpty })
+            .joined(separator: "; ")
     }
 
     private func peerLeaves() {
         UITestControls.actions["Simulated Peer Leaves"] = nil
         hub.leave(peerSignaling)
         peer.end()
+        UITestControls.actions["Simulated Peer Joins"] = { [weak self] in self?.peerJoins() }
+    }
+
+    private func peerJoins() {
+        UITestControls.actions["Simulated Peer Joins"] = nil
+        peerSignaling = hub.join()
+        peer = WindowStreamTransport(signaling: peerSignaling)
+        UITestControls.actions["Simulated Peer Leaves"] = { [weak self] in self?.peerLeaves() }
     }
 
     func end() {
         UITestControls.actions["Simulated Peer Leaves"] = nil
+        UITestControls.actions["Simulated Peer Joins"] = nil
         sharer.end()
         peer.end()
     }
@@ -58,6 +72,8 @@ final class StandInWindowStreams: WindowShareTransport {
 @MainActor
 final class LoopbackSignalingHub {
     private var members: [UUID: LoopbackSignaling] = [:]
+    /// Messages that have reached a participant, counted once for each participant reached.
+    private(set) var delivered = 0
 
     /// A new participant, seen by everyone once it starts. With `seesRosterLate`, it is not told
     /// who is in the session until `showRoster(to:)`, though it is sent and sends messages.
@@ -93,7 +109,11 @@ final class LoopbackSignalingHub {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.members[sender] != nil else { return }
-                for id in recipients { self.members[id]?.receive(copy, from: sender) }
+                for id in recipients {
+                    guard let member = self.members[id] else { continue }
+                    self.delivered += 1
+                    member.receive(copy, from: sender)
+                }
             }
         }
     }

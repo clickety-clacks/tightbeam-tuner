@@ -204,7 +204,8 @@ private final class GroupSessionHandle: SpatialPersonaSession {
 /// With `TUNER_UITEST_SHAREPLAY` set, a stand-in for FaceTime: `eligible` says a call can take
 /// SharePlay, and starting it gives a session at once; `incoming` also gives one as Tuner launches;
 /// `streaming` is `incoming` with window streaming to a simulated participant in the app
-/// (`StandInWindowStreams`). A UI test ends that session by pressing "End SharePlay Session"
+/// (`StandInWindowStreams`); `eligible-streaming` is `eligible`, and the session SharePlay starts
+/// while Tuner is running streams as `streaming` does. A UI test ends that session by pressing "End SharePlay Session"
 /// (`UITestControls`), as when the call ends or the person leaves.
 @MainActor
 private struct SharePlayStandIn {
@@ -214,8 +215,9 @@ private struct SharePlayStandIn {
 
     static var fromEnvironment: SharePlayStandIn? {
         ProcessInfo.processInfo.environment["TUNER_UITEST_SHAREPLAY"].map {
-            SharePlayStandIn(isEligible: ["eligible", "incoming", "streaming"].contains($0),
-                             isIncoming: $0 == "incoming" || $0 == "streaming", isStreaming: $0 == "streaming")
+            SharePlayStandIn(isEligible: ["eligible", "incoming", "streaming", "eligible-streaming"].contains($0),
+                             isIncoming: $0 == "incoming" || $0 == "streaming",
+                             isStreaming: $0 == "streaming" || $0 == "eligible-streaming")
         }
     }
 

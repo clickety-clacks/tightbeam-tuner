@@ -4,6 +4,10 @@ import XCTest
 /// own chat or browser windows, and the others see its live pixels as a read-only window where the
 /// sharer has it, the sharer's size. Stopping, closing the window and leaving the session take it away.
 ///
+/// Joining with nothing shared still signals the other participants, whether the session is there as
+/// Tuner launches or is joined while it runs, and so does someone joining later; Tuner keeps running
+/// through each.
+///
 /// The simulator has no FaceTime, so the SharePlay stand-in gives a session, and the transport runs
 /// two genuine WebRTC peers in the app, joined only by a simulated group messenger: this app's
 /// windows are captured and encoded by one peer and decoded by the other, whose received windows
@@ -11,7 +15,8 @@ import XCTest
 /// The fixture pages show four colored quadrants that swap when the test says, so what is sent and
 /// what is shown can be compared by their coarse colors (`SharedWindowSignature`), read back from
 /// the shown window's texture. A real call between two Vision Pros, hardware encoding, and
-/// networks other than this one are for devices to show.
+/// networks other than this one are for devices to show, and so is the SharePlay messenger itself,
+/// which calls back from its own queue as it sends: the stand-in's signaling does not use it.
 @MainActor
 final class VisionWindowShareUITests: ImmersiveControlsTestCase {
     private var server: PageServer!
@@ -119,15 +124,13 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         app.launchEnvironment["TUNER_UITEST_FLOAT_ALL_CHATS"] = "1"
         app.launchEnvironment["TUNER_UITEST_FLOAT_PAGES"] = server.url("/page").absoluteString
         app.launchEnvironment["TUNER_UITEST_SHARED_VIEWER_OFFSET"] = Self.viewerOffset.map { "\($0)" }.joined(separator: ",")
-        for (name, value) in Self.transportEnvironment { app.launchEnvironment[name] = value }
+        // The SharePlay stand-in, with the transport's two peers in the app. Its session is there as
+        // Tuner launches, which opens the Immersive Space; `enterSharedSpace(joinsAtLaunch: false)`
+        // has it started from the Agent Bar Menu instead.
+        app.launchEnvironment["TUNER_UITEST_SHAREPLAY"] = "streaming"
         app.launchArguments += UITestChat.seededDefaults()
         app.launchArguments += ["-immersiveChatLayout.v1", "{}", "-immersiveBrowserLayout.v1", "{}"]
     }
-
-    /// The SharePlay stand-in, with the transport's two peers in the app. It joins its session as
-    /// Tuner launches, which opens the Immersive Space.
-    private static let transportEnvironment = ["TUNER_UITEST_SHAREPLAY": "streaming"]
-    private static var joinsAtLaunch: Bool { transportEnvironment["TUNER_UITEST_SHAREPLAY"] == "streaming" }
 
     override func tearDown() async throws {
         app?.terminate()
@@ -135,11 +138,14 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
     }
 
     /// Into the Immersive Space with the chat and the page, in a joined session, and the `chats - 1`
-    /// other chats `useChats` seeded. Gives the page's key.
-    private func enterSharedSpace(chats: Int = 1) throws -> String {
+    /// other chats `useChats` seeded. The session is there as Tuner launches, or with `joinsAtLaunch`
+    /// false, SharePlay is started from the Agent Bar Menu once Tuner is running. Either way, nothing
+    /// is shared yet, and the participants have signaled each other. Gives the page's key.
+    private func enterSharedSpace(chats: Int = 1, joinsAtLaunch: Bool = true) throws -> String {
+        if !joinsAtLaunch { app.launchEnvironment["TUNER_UITEST_SHAREPLAY"] = "eligible-streaming" }
         app.launch()
         let immersive = app.buttons["Immersive"]
-        if Self.joinsAtLaunch {
+        if joinsAtLaunch {
             wait("the session waiting at launch to open Immersive", timeout: 40) { $0.sharePlay?.hasSuffix("joined") == true }
         } else {
             XCTAssertTrue(immersive.waitForExistence(timeout: 30))
@@ -148,7 +154,7 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         }
         wait("the chats and the page", timeout: 30) { $0.windowsOpen.count == chats + 1 && $0.windowsOpen[Self.chat] != nil }
         let page = try XCTUnwrap(controls.report?.windowsOpen.keys.first { $0.hasPrefix("browser:") })
-        if !Self.joinsAtLaunch {
+        if !joinsAtLaunch {
             // Not offered before a session.
             XCTAssertFalse(try XCTUnwrap(controls.report).buttons.contains { $0.hasPrefix("Share Window") }, "Share offered with no session")
             try openAgentBarMenu()
@@ -159,12 +165,49 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
             $0.sharedWindows?.canShare == true && $0.buttons.contains("Share Window \(Self.chat)")
                 && $0.buttons.contains("Share Window \(page)")
         }
+        assertSignaledWithNothingShared(since: 0, what: "joining")
         return page
     }
 
-    /// The other participant leaves: what this device shared with them stops, and Share goes.
-    func testThePeerLeavingStopsSharing() throws {
+    /// Nothing is shared or shown, and more signaling than `since` has reached a participant: the
+    /// window lists a participant is sent as it joins, empty here. Tuner is still running.
+    @discardableResult
+    private func assertSignaledWithNothingShared(since: Int, what: String) -> Int {
+        wait("the participants to signal each other after \(what), with nothing shared", timeout: 30) { report in
+            report.sharePlay?.hasSuffix("joined") == true && report.sharedWindows?.canShare == true
+                && report.sharedWindows?.shared.isEmpty == true && report.sharedWindows?.viewers.isEmpty == true
+                && Self.signaled(report) > since
+        }
+        XCTAssertEqual(app.state, .runningForeground, "Tuner stopped running after \(what)")
+        let signaled = controls.report.map(Self.signaled) ?? 0
+        print("SHARE signaled after \(what): \(signaled); \(controls.report?.windowShare ?? "none")")
+        return signaled
+    }
+
+    /// Signaling messages that have reached a participant, as the stand-in counts them.
+    private static func signaled(_ report: Controls.Report) -> Int {
+        guard let share = report.windowShare, let range = share.range(of: #"signaling: \d+ delivered"#, options: .regularExpression)
+        else { return 0 }
+        return Int(share[range].split(separator: " ")[1]) ?? 0
+    }
+
+    /// Tuner keeps running in the joined session for a while, nothing shared.
+    private func assertStaysJoined(_ what: String) {
+        let end = Date().addingTimeInterval(4)
+        while Date() < end {
+            XCTAssertEqual(app.state, .runningForeground, "Tuner stopped running \(what)")
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        XCTAssertEqual(controls.report?.sharePlay?.hasSuffix("joined"), true, "The session did not stay joined \(what)")
+    }
+
+    /// Tuner launches into a session with nothing shared and keeps running. The other participant
+    /// leaves: what this device shared with them stops, and Share goes. Someone joins while Tuner
+    /// runs, still with nothing shared: Share comes back, and a window shared and stopped reaches
+    /// them and goes. Ending the session takes the rest away.
+    func testThePeerLeavingStopsSharingAndSomeoneJoiningCanBeSharedWith() throws {
         let page = try enterSharedSpace()
+        assertStaysJoined("in the session it launched into, with nothing shared")
         try press("Share Window \(page)")
         try assertShown(page, kind: "browser", what: "the shared page")
         let id = try XCTUnwrap(shared(page)?.id)
@@ -177,12 +220,43 @@ final class VisionWindowShareUITests: ImmersiveControlsTestCase {
         shot("peer-left")
         assertStaysGone([id])
         XCTAssertNotNil(controls.report?.windowsOpen[page], "The page closed when the peer left")
+
+        // Someone joins while Tuner runs, with nothing shared.
+        let before = controls.report.map(Self.signaled) ?? 0
+        try press("Simulated Peer Joins")
+        wait("Share back on the page for the one who joined", timeout: 30) { $0.buttons.contains("Share Window \(page)") }
+        assertSignaledWithNothingShared(since: before, what: "someone joined")
+        assertStaysJoined("after someone joined, with nothing shared")
+        shot("peer-joined")
+
+        // Shared with them, and stopped.
+        try press("Share Window \(page)")
+        try assertShown(page, kind: "browser", what: "the page shared with the one who joined")
+        let again = try XCTUnwrap(shared(page)?.id)
+        try press("Stop Sharing Window \(page)")
+        wait("the page to go from the one who joined") { report in
+            Self.shared(page, in: report) == nil && Self.viewer(again, in: report) == nil
+                && report.buttons.contains("Share Window \(page)")
+        }
+        assertStaysGone([again])
+
+        // The session ends.
+        try press("End SharePlay Session")
+        wait("the session to end, and Share with it") { report in
+            report.sharePlay == "none" && report.sharedWindows?.canShare == false
+                && report.sharedWindows?.shared.isEmpty == true && report.sharedWindows?.viewers.isEmpty == true
+                && !report.buttons.contains { $0.hasPrefix("Share Window") || $0.hasPrefix("Simulated Peer") }
+        }
+        XCTAssertEqual(app.state, .runningForeground, "Tuner stopped running as the session ended")
+        shot("joined-peer-session-ended")
     }
 
-    /// Leaving the Immersive Space with a window shared stops sharing it; the session stays, and
-    /// back in the space the window is offered to share again, and shares.
+    /// SharePlay started from the Agent Bar Menu while Tuner runs joins with nothing shared, and Tuner
+    /// keeps running. Leaving the Immersive Space with a window shared stops sharing it; the session
+    /// stays, and back in the space the window is offered to share again, and shares.
     func testLeavingImmersiveWhileSharingStopsIt() throws {
-        _ = try enterSharedSpace()
+        _ = try enterSharedSpace(joinsAtLaunch: false)
+        assertStaysJoined("in the session joined while running, with nothing shared")
         try press("Share Window \(Self.chat)")
         try assertShown(Self.chat, kind: "chat", what: "the shared chat")
         let id = try XCTUnwrap(shared(Self.chat)?.id)
