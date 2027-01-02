@@ -35,9 +35,10 @@ final class StandInWindowStreams: WindowShareTransport {
     func stopSharing(id: UUID) { sharer.stopSharing(id: id) }
 
     /// How many signaling messages have reached a participant, then both ends' connections, the
-    /// app's first.
+    /// app's first. Empty after the session ends.
     var report: String {
-        (["signaling: \(hub.delivered) delivered"] + [sharer.connectionReport, peer.connectionReport].filter { !$0.isEmpty })
+        guard !sharer.isEnded else { return "" }
+        return (["signaling: \(hub.delivered) delivered"] + [sharer.connectionReport, peer.connectionReport].filter { !$0.isEmpty })
             .joined(separator: "; ")
     }
 
