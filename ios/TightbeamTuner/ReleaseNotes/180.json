@@ -1,0 +1,33 @@
+{
+  "version": "1.0",
+  "build": 180,
+  "date": "January 1, 2027",
+  "items": [
+    {
+      "symbol": "shareplay",
+      "title": "Fixed a SharePlay crash",
+      "detail": "Tuner no longer crashes when you open it while a SharePlay session is already running in FaceTime, or when someone joins before any window is shared.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "checklist",
+      "title": "What to Test",
+      "detail": "During a FaceTime call with another Vision Pro, start SharePlay, then open Tuner: it should open normally. With Tuner already open, join SharePlay and have the other person join before you share a window; then share and unshare a chat or browser window and end the session.",
+      "platforms": [
+        "vision"
+      ]
+    },
+    {
+      "symbol": "info.circle",
+      "title": "Compatibility",
+      "detail": "Tuner retains compatibility with Tightbeam 0.1.18 and Chat v0.1.159. Opening linked scenes from chat requires Chat v0.1.161. Decision-request chats in Replies require Chat v0.1.174. Full-screen work items require Chat v0.1.175."
+    },
+    {
+      "symbol": "exclamationmark.triangle",
+      "title": "Breaking changes",
+      "detail": "None."
+    }
+  ]
+}
